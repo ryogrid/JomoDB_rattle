@@ -1,0 +1,161 @@
+# TODO — JomoDB_rattle port
+
+Port of [ryogrid/JomoDB](https://github.com/ryogrid/JomoDB) (C++23)
+to the rattle language. Design: `design/00-overview.md` …
+`design/06-open-decisions.md`. The original `jomodb-design/`
+documents remain normative for behaviour.
+
+Working rules:
+
+- Commit (and push) at each phase boundary, after agent review of
+  the diff. Design docs are reviewed before Phase 0 starts.
+- Plain rattle with `requires`/`ensures` contracts (D8); proofs
+  not discharged, build is `--unproved`. No FFI. Explicit
+  bounds-checking discipline for unchecked arithmetic/indexing
+  (`design/01-architecture.md` section 8.3).
+- The original's `bench/` is explicitly not ported.
+- Check items off here as they land; keep this file in the same
+  commit as the work it describes.
+
+## Phase 0 — Skeleton and build script
+
+- [ ] Repository layout: `crates/jomodb`, `crates/jomodb-cli`,
+      `crates/jomodb-test-helper`, `tests/`, `design/`
+- [ ] `build.sh`: resolve `$RATTLE` / `$RATTLE_LIBRARY`, build the
+      two binary crates (each linking `jomodb` in; no library-only
+      build) into `build/`, `--release` adds `-O3`; measure
+      per-invocation rebuild time
+- [ ] Minimal `lib.rt` (version constants, `Error`/`ErrorState`/
+      `Result`, with contracts) and stub `main.rt` for both
+      binaries; plain rattle throughout (no dialect), crate roots
+      carry `#![targets("x86_64-linux")]`, `#[unconfined]` mains
+- [ ] Unit-test harness (D9): `jomodb-test-helper unit <area>`
+      subcommand skeleton + `tests/run-all.sh` stub, so every
+      later phase adds tests to a running mechanism
+- [ ] Verify: `./build.sh` succeeds from a clean checkout on Ryo's
+      machine; binaries run and print a banner/version; a contract
+      on a stub function compiles unproved
+- [ ] Agent review, commit, push
+
+## Phase 1 — Page format, disk manager, CRC-32C
+
+- [ ] `crc32c.rt`: table-driven CRC-32C (const-generated table if
+      plain rattle accepts it, else checked-in literal) +
+      known-vector tests; functional contract
+- [ ] `page.rt`: header/cell encode-decode, slotted-page insert /
+      delete / compact, split page surgery, checksum verify; page
+      type invariant + surgery contracts; checked offset helpers
+- [ ] `disk.rt`: two-file management (`Mutex<Option<File>>` close),
+      `read_at`/`write_at`, `sync_all`, `set_len`, `rename`,
+      directory sync (bare filename ⇒ `.`); exactly-one-file
+      detection
+- [ ] Meta page encode/decode, creation (meta + empty root leaf),
+      page allocator under meta mutex
+- [ ] Unit tests: page surgery, CRC vectors, meta round-trip
+- [ ] Agent review, commit, push
+
+## Phase 2 — Buffer pool
+
+- [ ] Frames (`RwLock` latch per frame, writer-preferring), page
+      table, pin counts, Clock eviction with reference bits
+- [ ] Fetch/guard protocol: page-table claim at victim
+      reservation, loading/evicting state + condvar wait, dirty
+      clear order (F3), `fetch_new` for allocated pages,
+      `BufferFull` when no victim; concurrent-miss test (F1)
+- [ ] Dirty write-back honouring the WAL rule via a flush callback
+      (stubbed until Phase 4, then wired)
+- [ ] Unit tests: eviction order, pin protection, BufferFull
+- [ ] Agent review, commit, push
+
+## Phase 3 — B-link tree
+
+- [ ] Descent with move-right and latch coupling; root latch for
+      root publication
+- [ ] Search, insert with splits and separator posting by
+      re-descent, root installation
+- [ ] Delete without merge; range scan with bounds validation
+      (`start >= end` empty success, over-long bound `KeyTooLarge`)
+- [ ] Size-limit enforcement (`KeyTooLarge`, per-operation
+      `ValueTooLarge`, guaranteed 1978)
+- [ ] Model-based randomized tests vs sorted map
+- [ ] Agent review, commit, push
+
+## Phase 4 — WAL, locking, transaction API
+
+- [ ] `wal.rt`: record encode/decode, log manager (append/flush
+      mutexes, claim protocol, watermarks, `flush_up_to` target
+      `min(lsn, next_lsn)`, oversized-record path, sticky I/O error
+      as kind + raw_os_error); watermark/WAL-rule contracts
+- [ ] Fault-injection test hook (default-off, test-only surface)
+      in disk/WAL layer for poisoned-Db tests
+- [ ] Page-LSN stamping (record end offset); WAL rule wired into
+      buffer-pool write-back
+- [ ] `lock_manager.rt`: striped per-key S/X table, No-Wait grant,
+      upgrade rule
+- [ ] `Db::open` (create path; `frame_count == 0` ⇒
+      `InvalidArgument`), `begin`, `Tx::put/get/delete_/
+      scan_range/commit/rollback` with contracts, shared
+      `Arc<Mutex<TxState>>` + registry weak refs, `Tx` not-Sync,
+      write set + runtime rollback (BufferFull retry in undo,
+      abort-append-failure stamp fallback, no Abort record for
+      read-only tx), put atomicity after WAL append, error
+      liveness table, drop-rolls-back, `DbClosed` precedence
+- [ ] Poisoned-Db behaviour on WAL failure
+- [ ] Unit/integration tests: lock matrix, abort semantics, commit
+      durability ordering (as observable without crash harness)
+- [ ] Agent review, commit, push
+
+## Phase 5 — Recovery, rebuild, shutdown
+
+- [ ] Recovery: streaming analysis (torn tail, bounded memory),
+      redo from last checkpoint, per-key undo (undo pages stamped
+      `valid_log_end`), `next_tx_id` seeding, appends resume at
+      `valid_log_end`
+- [ ] Torn-page rebuild: triggers, WAL-valid-prefix gate,
+      `.rebuild` file, full-log replay, atomic rename + dir sync,
+      one attempt per open
+- [ ] `Db::shutdown` protocol (closing state, registry
+      force-abort incl. idle Tx, drain, flush + sync, Checkpoint
+      only after successful sync, close); idempotent/retryable,
+      poisoned-Db behaviour
+- [ ] Internal close protocol on last-handle drop (write-back +
+      sync + WAL flush, no Checkpoint; failed-open rebuild path)
+- [ ] Tests: torn WAL tail at every truncation offset, checkpoint
+      vs full replay equivalence, per-key undo interleavings,
+      rebuild triggers and gate
+- [ ] Agent review, commit, push
+
+## Phase 6 — REPL
+
+- [ ] `jomodb-cli <dbfile>`: banner via pre-open existence check,
+      command loop (`begin/put/get/del/scan/commit/rollback/help/
+      quit`) with exact messages/help/prompt rules from
+      `design/04-api-and-repl.md` section 2, liveness-based Tx
+      drop, EOF rollback, clean shutdown on exit, exit codes
+- [ ] Acceptance session from `design/04-api-and-repl.md` runs
+      verbatim
+- [ ] Agent review, commit, push
+
+## Phase 7 — Test suites
+
+- [ ] `jomodb-test-helper` modes: unit suite, `write-loop`,
+      `verify`, `stress`, torn-page helpers
+- [ ] `tests/run-all.sh` + suites: unit, REPL transcript, crash
+      harness (kill -9 loop), torn-page rebuild, concurrency
+      stress (disjoint keys + hot key), watchdog timeouts
+- [ ] Cross-implementation compatibility suite vs the C++ build
+      (create/read/write/recover/rebuild in both directions), if D1
+      byte compatibility stands
+- [ ] Full run green on Ryo's machine; record iteration counts and
+      runtime in the commit message
+- [ ] Agent review, commit, push
+
+## Phase 8 — README and finish
+
+- [ ] README: what it is, build/run instructions, API example
+      (compiles as written), design-doc links, parity/compatibility
+      claims matched to demonstrated tests, license note
+- [ ] Final pass over `design/` for drift vs implementation;
+      record D1–D9 outcomes in `06-open-decisions.md`; contract
+      inventory checked against `01-architecture.md` section 8
+- [ ] Agent review, commit, push
