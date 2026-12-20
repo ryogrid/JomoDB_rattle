@@ -24,7 +24,7 @@ from Rattle.jomodb.crate.proofs.Prov use
      committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
     prov_to_committed_keep, prov_to_uncommitted, prov_without,
     singleton_holders, sole_x_holders,
-    uncommitted_witness
+    scan_observed_snoc, uncommitted_witness
 
 pub ruleset default_tactic =
     (auto, elem_of_get, no_conflict_contra, no_conflict_succ, take_all,
@@ -36,4 +36,4 @@ pub ruleset default_tactic =
      committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
      prov_to_committed_keep, prov_to_uncommitted, prov_without,
      singleton_holders, sole_x_holders,
-     uncommitted_witness)
+     scan_observed_snoc, uncommitted_witness)

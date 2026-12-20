@@ -433,6 +433,54 @@ pub fn abort_transaction(
     }
 }
 
+/// Scan accumulator: the entries a scan_range visitor has
+/// collected, the own flag recorded for each at validation
+/// under the leaf read latch, and whether a key was denied.
+/// The ghost invariant is the per-returned-key pinning
+/// predicate (design/09 sections 2.2, 6.3): it holds for
+/// every value of this type, so it survives the visitor
+/// closure and the generic tree scan without either
+/// contract naming it. Entries are added only through
+/// `push_validated`, whose requires is the validation
+/// ensures for that key.
+#[derive(Drop)]
+struct ScanAcc {
+    me: u64,
+    out: Vec<Entry>,
+    owns: Vec<bool>,
+    denied: bool,
+    ghost ok: {
+        specs.ScanObservedOk (λ e. e.value) me owns out
+    },
+}
+
+impl ScanAcc {
+    fn new(me: u64) -> ScanAcc
+        ensures { result.me ≡ me }
+        ensures { result.out ≡ [] }
+        ensures { result.owns ≡ [] }
+        ensures { result.denied ≡ false }
+    {
+        ScanAcc {
+            me: me,
+            out: Vec::new(),
+            owns: Vec::new(),
+            denied: false,
+        }
+    }
+
+    fn push_validated(&mut self, own: bool, entry: Entry)
+        requires {
+            specs.ObservedOk self.old.me own (Some entry.value)
+        }
+        ensures { self.new.me ≡ self.old.me }
+        ensures { self.new.denied ≡ self.old.denied }
+    {
+        self.owns.push(own);
+        self.out.push(entry);
+    }
+}
+
 /// A transaction handle: move-only, Send, not Sync (one thread
 /// drives it at a time; design/04 section 1). Dropping a
 /// still-active Tx does no IO (see the Drop impl): a read-only
@@ -462,6 +510,10 @@ pub struct Tx {
     observed_own: bool,
     before_value: Option<Vec<u8>>,
     before_own: bool,
+    // Per-returned-key own flags of the last successful
+    // scan_range, in returned order (design/09 section
+    // 6.3): what the scan ObservedOk ensures names.
+    scan_own: Vec<bool>,
     _not_sync: PhantomData<*mut ()>,
 }
 
@@ -482,6 +534,7 @@ impl Tx {
             observed_own: false,
             before_value: None,
             before_own: false,
+            scan_own: Vec::new(),
             _not_sync: PhantomData,
         }
     }
@@ -818,18 +871,19 @@ impl Tx {
         }
     }
 
-    // TODO(proof): scan pinning ensures (design/09 phase 3):
-    // per returned key, ObservedOk over the observed shadow.
-    // The grant half is available (try_acquire ensures
-    // CommittedOrOwn at grant); the visitor closure must
-    // record per-key own flags in a shadow list, which is
-    // the next phase. Ensures below are unchanged for now.
     /// Entries with start <= key < end, ascending, owned copies.
     /// Empty start = from first key; empty end = unbounded;
     /// start >= end (both non-empty) is empty success. Every
     /// returned key is S-locked under the leaf read latch via the
     /// tree visitor; phantoms are possible (design/03 section 1).
     /// Mid-scan conflict discards the partial result and aborts.
+    /// Pinning observation (design/09 sections 2.2, 6.3): each
+    /// returned key is validated under the leaf read latch,
+    /// immediately after its S grant, and the ensures states
+    /// ObservedOk per returned entry, with the own flag
+    /// recorded for that key in the scan_own shadow. Keys not
+    /// returned (phantoms, keys past a conflict) carry no
+    /// claim.
     pub fn scan_range(
         &mut self,
         start: &str,
@@ -837,6 +891,11 @@ impl Tx {
     ) -> Result<Vec<Entry>>
         ensures { length start.now > 1024 → (v : _) → result ≢ Ok v }
         ensures { length end.now > 1024 → (v : _) → result ≢ Ok v }
+        ensures observed {
+            (entries : _) → result ≡ Ok entries
+            → specs.ScanObservedOk (λ e. e.value)
+                self.new.id_shadow self.new.scan_own entries
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
@@ -846,31 +905,60 @@ impl Tx {
         check_usable(&inner, state)?;
         validate_key_arg(start, true)?;
         validate_key_arg(end, true)?;
-        let mut out: Vec<Entry> = Vec::new();
-        let mut denied = false;
+        let mut acc = ScanAcc::new(self.id_shadow);
         let scanned = {
             let inner_ref = &*inner;
+            // The accumulator's ghost invariant (per-key
+            // ObservedOk over the collected entries) holds
+            // for every ScanAcc value, so it needs no
+            // closure clause to survive the generic scan.
             let mut visit = |key: &str, value: &[u8]| -> Result<bool> {
                 if !acquire_lock(inner_ref, state, key, LockMode::Shared)
                 {
-                    denied = true;
+                    acc.denied = true;
                     return Ok(false);
                 }
-                out.push(Entry {
-                    key: String::from(key),
-                    value: value.to_vec(),
-                });
-                Ok(true)
+                // Pinning validation under the leaf read
+                // latch, right after the S grant (leaf ->
+                // stripe, the existing lock order). None is
+                // unreachable (the lock was just granted to
+                // this tx) and discards the scan like a
+                // conflict.
+                let observed = Some(value.to_vec());
+                match inner_ref.locks.validate(acc.me, key, &observed) {
+                    Some(own) => {
+                        acc.push_validated(own, Entry {
+                            key: String::from(key),
+                            value: value.to_vec(),
+                        });
+                        Ok(true)
+                    }
+                    None => {
+                        acc.denied = true;
+                        Ok(false)
+                    }
+                }
             };
             inner.tree.scan_range_visit(start, end, &mut visit)
         };
         match scanned {
             Ok(_complete) => {
-                if denied {
+                if acc.denied {
+                    let _ = abort_transaction(&inner, state);
+                    Err(ErrorState::new(Error::TxAborted))
+                } else if acc.me != self.id_shadow {
+                    // Unreachable: acc.me is set from
+                    // id_shadow at construction and no code
+                    // path assigns it. The check is what
+                    // ties the accumulator invariant's `me`
+                    // to this transaction in the ensures,
+                    // since the generic tree scan does not
+                    // transport capture equalities.
                     let _ = abort_transaction(&inner, state);
                     Err(ErrorState::new(Error::TxAborted))
                 } else {
-                    Ok(out)
+                    self.scan_own = acc.owns;
+                    Ok(acc.out)
                 }
             }
             Err(e) => {

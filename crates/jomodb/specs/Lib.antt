@@ -456,3 +456,23 @@ to_committed present n =
 abbrev pub to_committed_keep : ℕ → ℕ
 to_committed_keep n =
     encode (committed (decode n).present ((decode n).version + 1))
+
+-- Per-returned-key scan observation (design/09 sections 2.2,
+-- 6.3): every entry a scan returns is ObservedOk, with the
+-- own flag recorded for that key at validation under the
+-- leaf read latch. The two lists have the same length by
+-- construction of the predicate (a length mismatch is ⊥).
+-- Keys a scan does not return (phantoms, keys past a denied
+-- key) carry no claim: the predicate ranges over the
+-- returned entries only. value_of projects an entry to its
+-- value bytes, so the predicate does not name the Entry
+-- type.
+abbrev pub ScanObservedOk
+    : {E : Type 0} → (E → List ℕ) → ℕ → List Bool → List E
+    → Type 0
+ScanObservedOk _ _ [] [] = ⊤
+ScanObservedOk value_of me (own ∷ owns) (entry ∷ entries) =
+    ObservedOk me own (Some (value_of entry))
+    × ScanObservedOk value_of me owns entries
+ScanObservedOk _ _ [] (_ ∷ _) = ⊥
+ScanObservedOk _ _ (_ ∷ _) [] = ⊥

@@ -20,7 +20,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.jomodb.crate.proofs.RepeatableRead use nodup_tx_unique
 from Rattle.jomodb.specs use
     CommittedOrOwn, Elem, HoldersOk, NoConflict, NoDupTx, ObservedOk, Prov,
-    ProvHoldersOk, committed, decode, encode, to_committed,
+    ProvHoldersOk, ScanObservedOk, committed, decode, encode, to_committed,
     to_committed_keep, to_uncommitted, uncommitted
 
 pub decode_encode : (p : Prov) → p.status ≤ 1
@@ -293,3 +293,23 @@ committed_witness present =
 pub committed_keep_witness :
     (p : Prov) × p.status ≡ 0
 committed_keep_witness = (committed false 0, refl)
+
+-- Scan observation accumulation (design/09 section 6.3):
+-- appending one validated entry and its own flag preserves
+-- the per-returned-key predicate. The visitor closure's
+-- ensures is this step; the empty scan is ⊤ by definition.
+pub scan_observed_snoc : {E : Type 0} → (value_of : E → List ℕ)
+    (me : ℕ) (owns : List Bool) (entries : List E)
+    (own : Bool) (entry : E)
+    → ScanObservedOk value_of me owns entries
+    → ObservedOk me own (Some (value_of entry))
+    → ScanObservedOk value_of me (owns ++ [ own ])
+        (entries ++ [ entry ])
+scan_observed_snoc _ _ [] [] _ _ _ observed = (observed, tt)
+scan_observed_snoc value_of me (o ∷ owns) (e ∷ entries) own entry
+    ok observed =
+    (ok.0,
+     scan_observed_snoc value_of me owns entries own entry
+       ok.1 observed)
+scan_observed_snoc _ _ [] (_ ∷ _) _ _ ok _ = absurd ok
+scan_observed_snoc _ _ (_ ∷ _) [] _ _ ok _ = absurd ok
