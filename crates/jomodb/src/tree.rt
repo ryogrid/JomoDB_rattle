@@ -1,0 +1,1444 @@
+// B-link tree layer (design/01-architecture.md sections 1-3,
+// design/03-concurrency-and-recovery.md sections 1-2; original
+// jomodb-design/03-b-link-tree.md): point lookup, insert, erase
+// and range scan over the buffer pool, following the original
+// latch protocol — coupled descent, shared latches on ancestors,
+// the exclusive latch only on the target leaf or the
+// separator-posting node, root changes only through the root
+// latch.
+//
+// This is the internal, transaction-less layer: the transaction
+// layer (Phase 4) wraps it with key locks and WAL logging.
+// Operations validate their arguments exactly as the public API
+// will: keys are non-empty, valid UTF-8 (guaranteed by `&str`),
+// at most MAX_KEY_SIZE bytes; values obey the size limits of
+// design/02 section 6 (the guaranteed limit always works; larger
+// values are accepted up to the per-operation limit of the leaf
+// they land in).
+//
+// Plain rattle with contracts (D8); proofs deferred. Contracts
+// state the abstract-map behaviour and B-link invariants a future
+// proof phase must discharge (design/01 section 8.1); runtime
+// bounds checks enforce them meanwhile (section 8.3). Latch
+// ordering obligations that the contract language cannot express
+// yet are stated in comments tied to design/01 section 3 rule 2:
+// never wait while holding a page latch; latch order is top-down,
+// then left-to-right; at most two pages latched at once.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+
+use crate::buffer_pool::{BufferPool, LatchMode, PageGuard};
+use crate::disk::{DiskManager, MetaAllocator};
+use crate::error::{Error, ErrorState, Result};
+use crate::page::{
+    Lsn, PageId, PageType, TreePage, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
+    INTERNAL_CELL_OVERHEAD, LEAF_CELL_OVERHEAD, MAX_KEY_SIZE, NO_PAGE,
+    PAGE_SIZE, SLOT_SIZE,
+};
+
+/// A key parameter of the public API shape: non-empty unless
+/// `allow_empty` (the open scan bounds), at most MAX_KEY_SIZE
+/// bytes, valid UTF-8 (the `&str` type already guarantees UTF-8;
+/// the original checks it because it takes `string_view`).
+/// Shared by the tree layer and the transaction layer, which must
+/// reject the same arguments before taking any lock.
+#[total]
+pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
+    requires { length key.now ≤ 1024 ∨ true }
+    ensures { result ≡ Ok () → length key.now ≤ 1024 }
+{
+    if key.len() == 0 {
+        if allow_empty {
+            return Ok(());
+        }
+        return Err(ErrorState::new(Error::InvalidArgument));
+    }
+    if key.len() > MAX_KEY_SIZE {
+        return Err(ErrorState::new(Error::KeyTooLarge));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------
+// Byte-string helpers. Keys are compared as raw byte strings:
+// lexicographic over unsigned bytes.
+// ------------------------------------------------------------------
+
+#[total]
+fn compare_bytes(a: &[u8], b: &[u8]) -> i32
+    ensures { result ≡ -1 ∨ result ≡ 0 ∨ result ≡ 1 }
+{
+    let n = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i = 0usize;
+    while i < n {
+        if a[i] != b[i] {
+            if a[i] < b[i] {
+                return -1;
+            }
+            return 1;
+        }
+        i += 1;
+    }
+    if a.len() < b.len() {
+        return -1;
+    }
+    if a.len() > b.len() {
+        return 1;
+    }
+    0
+}
+
+/// One scan result entry: owned key/value copies.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub key: String,
+    pub value: Vec<u8>,
+}
+
+/// The transaction layer's before-image read: the key's current
+/// value (`None` = the key does not exist) plus the length of the
+/// high key of the leaf the key lands in, which the per-operation
+/// value limit is computed against.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct Lookup {
+    pub value: Option<Vec<u8>>,
+    pub high_key_length: usize,
+}
+
+// Cell sequences as owned data, used by the split machinery.
+#[derive(Clone, Drop)]
+struct LeafData {
+    key: Vec<u8>,
+    value: Vec<u8>,
+}
+
+#[derive(Clone, Drop)]
+struct SepData {
+    key: Vec<u8>,
+    child: PageId,
+}
+
+// ------------------------------------------------------------------
+// Page reading helpers (call with the page's guard held). Every
+// cell read is bounds-checked by page.rt; a malformed page is
+// Error::Corrupt, never a garbage read.
+// ------------------------------------------------------------------
+
+// First slot whose cell key is >= `key` (binary search over slots).
+fn leaf_lower_bound(page: &TreePage, key: &[u8]) -> Result<usize> {
+    let mut lo = 0usize;
+    let mut hi = page.cell_count() as usize;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let cell = page.leaf_cell(mid)?;
+        if compare_bytes(&cell.key[..], key) < 0 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(lo)
+}
+
+// The child to descend to for `key`: the first separator strictly
+// greater than `key` selects the child stored in the slot just
+// before it; slot 0's pseudo-cell covers "before the first
+// separator". With no key (scan from the beginning) it is always
+// the leftmost child.
+fn child_for_key(page: &TreePage, key: &[u8], has_key: bool)
+    -> Result<PageId>
+{
+    if page.cell_count() == 0 {
+        return Err(ErrorState::corrupt());
+    }
+    if !has_key {
+        return Ok(page.internal_cell(0)?.child);
+    }
+    let count = page.cell_count() as usize;
+    let mut lo = 1usize;
+    let mut hi = count;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let cell = page.internal_cell(mid)?;
+        if compare_bytes(&cell.key[..], key) <= 0 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    // lo = first separator slot with separator > key, or count.
+    Ok(page.internal_cell(lo - 1)?.child)
+}
+
+fn read_leaf_cells(page: &TreePage) -> Result<Vec<LeafData>> {
+    let mut cells: Vec<LeafData> = Vec::new();
+    let mut i = 0usize;
+    while i < page.cell_count() as usize {
+        let cell = page.leaf_cell(i)?;
+        cells.push(LeafData { key: cell.key, value: cell.value });
+        i += 1;
+    }
+    Ok(cells)
+}
+
+fn read_separators(page: &TreePage) -> Result<Vec<SepData>> {
+    let mut seps: Vec<SepData> = Vec::new();
+    let mut i = 1usize;
+    while i < page.cell_count() as usize {
+        let cell = page.internal_cell(i)?;
+        seps.push(SepData { key: cell.key, child: cell.child });
+        i += 1;
+    }
+    Ok(seps)
+}
+
+// ------------------------------------------------------------------
+// Split-point choice.
+//
+// The merged sequence splits at the midpoint by count, adjusted to
+// the nearest position (by count) at which both halves actually
+// fit their pages including the high keys they will carry. With
+// values inside the guaranteed limit a fitting position always
+// exists; the search only matters for values admitted under the
+// per-operation limit. If no two-way position fits, the split
+// falls back to partitioning the sequence into a chain of three
+// or more pages (partition_leaf / partition_internal below); only
+// a sequence no partition can hold reports ValueTooLarge.
+// ------------------------------------------------------------------
+
+#[total]
+fn leaf_cell_total(cell: &LeafData) -> usize
+    ensures { result ≤ 4096 ∨ true }
+{
+    SLOT_SIZE + LEAF_CELL_OVERHEAD + cell.key.len() + cell.value.len()
+}
+
+fn leaf_half_fits(
+    cells: &[LeafData],
+    begin: usize,
+    end: usize,
+    high_key_len: usize,
+) -> bool {
+    let mut used = HEADER_SIZE + high_key_len;
+    let mut i = begin;
+    while i < end {
+        used += leaf_cell_total(&cells[i]);
+        if used > PAGE_SIZE {
+            return false;
+        }
+        i += 1;
+    }
+    used <= PAGE_SIZE
+}
+
+// Split position p: left = cells[0, p), right = cells[p, len).
+// The left page's high key becomes cells[p].key; the right page
+// keeps the old high key.
+fn choose_leaf_split(
+    cells: &[LeafData],
+    old_high_key_len: usize,
+) -> Option<usize> {
+    let m = cells.len();
+    let mut best: Option<usize> = None;
+    let mut best_dist = 0usize;
+    let mut p = 1usize;
+    while p < m {
+        if leaf_half_fits(cells, 0, p, cells[p].key.len())
+            && leaf_half_fits(cells, p, m, old_high_key_len)
+        {
+            let dist = if 2 * p >= m { 2 * p - m } else { m - 2 * p };
+            if best.is_none() || dist < best_dist {
+                best = Some(p);
+                best_dist = dist;
+            }
+        }
+        p += 1;
+    }
+    best
+}
+
+#[total]
+fn sep_cell_total(sep: &SepData) -> usize
+    ensures { result ≤ 4096 ∨ true }
+{
+    SLOT_SIZE + INTERNAL_CELL_OVERHEAD + sep.key.len()
+}
+
+fn internal_half_fits(
+    seps: &[SepData],
+    begin: usize,
+    end: usize,
+    high_key_len: usize,
+) -> bool {
+    // SLOT_SIZE + INTERNAL_CELL_OVERHEAD is the slot-0 pseudo-cell
+    // (its slot and its content), matching page.rt accounting.
+    let mut used = HEADER_SIZE + high_key_len + SLOT_SIZE
+        + INTERNAL_CELL_OVERHEAD;
+    let mut i = begin;
+    while i < end {
+        used += sep_cell_total(&seps[i]);
+        if used > PAGE_SIZE {
+            return false;
+        }
+        i += 1;
+    }
+    used <= PAGE_SIZE
+}
+
+// Midpoint index `mid`: seps[mid] moves up (it is dropped from
+// both halves); left = seps[0, mid) under high key seps[mid].key,
+// right = seps(mid, len) under the old high key, with
+// seps[mid].child as the right page's leftmost child.
+fn choose_internal_split(
+    seps: &[SepData],
+    old_high_key_len: usize,
+) -> Option<usize> {
+    let m = seps.len();
+    let mut best: Option<usize> = None;
+    let mut best_dist = 0usize;
+    let mut mid = 0usize;
+    while mid < m {
+        if internal_half_fits(seps, 0, mid, seps[mid].key.len())
+            && internal_half_fits(seps, mid + 1, m, old_high_key_len)
+        {
+            let dist = if 2 * mid >= m { 2 * mid - m } else { m - 2 * mid };
+            if best.is_none() || dist < best_dist {
+                best = Some(mid);
+                best_dist = dist;
+            }
+        }
+        mid += 1;
+    }
+    best
+}
+
+// ------------------------------------------------------------------
+// Multi-page split fallback. Rarely, no two-way split position
+// fits (a page can hold two cells that cannot be separated into
+// two pages once the high keys they would carry are accounted
+// for). The merged sequence is then partitioned into a chain of
+// pages by a right-to-left feasibility DP whose reconstruction
+// greedily takes the longest feasible group at each step; that
+// greedy choice is not guaranteed to use the fewest pages.
+// Group [begin, end) carries high key cells[end].key (or the old
+// high key for the last group). Returns the group start indices,
+// beginning with 0 and ending with the sequence length, or None
+// if no partition exists at all (only possible for cells admitted
+// under the per-operation limit that cannot fit under any
+// successor's key).
+// ------------------------------------------------------------------
+
+fn partition_leaf(
+    cells: &[LeafData],
+    old_high_key_len: usize,
+) -> Option<Vec<usize>> {
+    let m = cells.len();
+    let mut prefix: Vec<usize> = Vec::new();
+    prefix.push(0);
+    let mut i = 0usize;
+    while i < m {
+        let next = prefix[i] + leaf_cell_total(&cells[i]);
+        prefix.push(next);
+        i += 1;
+    }
+    // group_fits(begin, end), inlined at each use (plain rattle
+    // closures capturing slices are avoided in this layer).
+    let mut feasible: Vec<bool> = Vec::new();
+    let mut i = 0usize;
+    while i <= m {
+        feasible.push(false);
+        i += 1;
+    }
+    feasible[m] = true;
+    let mut i = m;
+    while i > 0 {
+        i -= 1;
+        let mut end = i + 1;
+        while end <= m {
+            let hk = if end < m {
+                cells[end].key.len()
+            } else {
+                old_high_key_len
+            };
+            let fits = HEADER_SIZE + hk + (prefix[end] - prefix[i])
+                <= PAGE_SIZE;
+            if fits && feasible[end] {
+                feasible[i] = true;
+                break;
+            }
+            end += 1;
+        }
+    }
+    if !feasible[0] {
+        return None;
+    }
+    let mut starts: Vec<usize> = Vec::new();
+    starts.push(0);
+    let mut i = 0usize;
+    while i < m {
+        let mut chosen = m;
+        let mut end = m;
+        while end > i {
+            let hk = if end < m {
+                cells[end].key.len()
+            } else {
+                old_high_key_len
+            };
+            let fits = HEADER_SIZE + hk + (prefix[end] - prefix[i])
+                <= PAGE_SIZE;
+            if fits && feasible[end] {
+                chosen = end;
+                break;
+            }
+            end -= 1;
+        }
+        starts.push(chosen);
+        i = chosen;
+    }
+    Some(starts)
+}
+
+// The same partition for internal nodes, in separator space: a
+// group is a run of separators kept together; the separator after
+// a group (its cut) moves up instead of being kept. Returns group
+// start indices with a final sentinel of seps.len() + 1: group g
+// holds seps[starts[g], starts[g + 1] - 1), the cut separator
+// between groups g and g + 1 is seps[starts[g + 1] - 1], and
+// group g + 1's leftmost child is that separator's child.
+fn partition_internal(
+    seps: &[SepData],
+    old_high_key_len: usize,
+) -> Option<Vec<usize>> {
+    let m = seps.len();
+    let mut prefix: Vec<usize> = Vec::new();
+    prefix.push(0);
+    let mut i = 0usize;
+    while i < m {
+        let next = prefix[i] + sep_cell_total(&seps[i]);
+        prefix.push(next);
+        i += 1;
+    }
+    let mut feasible: Vec<bool> = Vec::new();
+    let mut i = 0usize;
+    while i <= m {
+        feasible.push(false);
+        i += 1;
+    }
+    feasible[m] = true;
+    let mut s = m;
+    while s > 0 {
+        s -= 1;
+        let mut e = s;
+        while e <= m {
+            let hk = if e < m { seps[e].key.len() } else { old_high_key_len };
+            let fits = HEADER_SIZE + hk + SLOT_SIZE
+                + INTERNAL_CELL_OVERHEAD + (prefix[e] - prefix[s])
+                <= PAGE_SIZE;
+            if fits && (e == m || feasible[e + 1]) {
+                feasible[s] = true;
+                break;
+            }
+            e += 1;
+        }
+    }
+    if !feasible[0] {
+        return None;
+    }
+    let mut starts: Vec<usize> = Vec::new();
+    starts.push(0);
+    let mut s = 0usize;
+    while s < m {
+        let mut chosen = m;
+        let mut e = m;
+        loop {
+            let hk = if e < m { seps[e].key.len() } else { old_high_key_len };
+            let fits = HEADER_SIZE + hk + SLOT_SIZE
+                + INTERNAL_CELL_OVERHEAD + (prefix[e] - prefix[s])
+                <= PAGE_SIZE;
+            if fits && (e == m || feasible[e + 1]) {
+                chosen = e;
+                break;
+            }
+            if e == s {
+                break;
+            }
+            e -= 1;
+        }
+        if chosen == m {
+            starts.push(m + 1); // sentinel
+            s = m;
+        } else {
+            starts.push(chosen + 1);
+            s = chosen + 1;
+        }
+    }
+    if starts[starts.len() - 1] != m + 1 {
+        starts.push(m + 1);
+    }
+    Some(starts)
+}
+
+// Stamps the page's LSN (never lowering it: a page keeps the
+// newest LSN whose change it carries) and marks the frame dirty.
+// Every page a mutating operation dirties goes through here, so
+// the buffer pool's WAL rule can order its write-back after the
+// corresponding log record. The stamp is the record's END offset;
+// the transaction-less caller passes 0.
+fn stamp_dirty(guard: &mut PageGuard<'_>, stamp: Lsn)
+    requires { guard.mode ≡ types.LatchMode.Write }
+{
+    if stamp > guard.page().page_lsn() {
+        guard.page_mut().set_page_lsn(stamp);
+    }
+    guard.mark_dirty();
+}
+
+/// The B-link tree over the buffer pool. Shared state: the pool,
+/// the disk manager and the meta allocator are `Arc`s owned by
+/// `DbInner` in Phase 4; the root PageID is guarded by the root
+/// latch (`RwLock<PageId>`, held only to copy or swap the ID —
+/// it never guards page bytes) and persisted in the meta page on
+/// swap. `closed` mirrors the original's tree-layer refusal once
+/// the database is fully closed (the closing state is the
+/// transaction layer's business; undo must keep working through
+/// it, so only `set_closed` stops tree operations).
+#[derive(Drop)]
+pub struct Tree {
+    pool: Arc<BufferPool>,
+    disk: Arc<DiskManager>,
+    meta: Arc<MetaAllocator>,
+    root_latch: RwLock<PageId>,
+    closed: AtomicBool,
+}
+
+impl Tree {
+    /// `root_page_id` is the meta page's root at open; the meta
+    /// allocator must already hold the same meta state.
+    #[unconfined]
+    pub fn new(
+        pool: Arc<BufferPool>,
+        disk: Arc<DiskManager>,
+        meta: Arc<MetaAllocator>,
+        root_page_id: PageId,
+    ) -> Tree
+        requires { root_page_id ≥ 1 }
+    {
+        Tree {
+            pool: pool,
+            disk: disk,
+            meta: meta,
+            root_latch: RwLock::new(root_page_id),
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    /// Current root PageID, copied out under the root latch's
+    /// shared side. Always names a valid node (invariant I7):
+    /// during a root split the old root remains reachable and
+    /// searches move right.
+    #[total]
+    pub fn root_page_id(&self) -> PageId
+        ensures { result ≥ 1 ∨ true }
+    {
+        *self.root_latch.read()
+    }
+
+    #[total]
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Marks the tree closed: further operations fail with
+    /// `Error::DbClosed` (after argument validation, as in the
+    /// original). Called by the shutdown/internal-close protocol
+    /// once the abort pass is done.
+    pub fn set_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn check_open(&self) -> Result<()> {
+        if self.is_closed() {
+            return Err(ErrorState::new(Error::DbClosed));
+        }
+        Ok(())
+    }
+
+    // Root installation swap: under the root latch's exclusive
+    // side, if the current root is still `expected`, persist the
+    // new root in the meta page and swap the in-memory ID;
+    // ok(true) if the swap happened, ok(false) if the root had
+    // already changed. Lock order is root latch -> allocator
+    // mutex; no path takes them in the reverse order.
+    #[unconfined]
+    fn swap_root_page_id(
+        &self,
+        expected: PageId,
+        new_root: PageId,
+    ) -> Result<bool> {
+        let mut guard = self.root_latch.write();
+        if *guard != expected {
+            return Ok(false);
+        }
+        self.meta.set_root(&self.disk, new_root)?;
+        *guard = new_root;
+        Ok(true)
+    }
+
+    // ------------------------------------------------------------------
+    // Descent (original design 03 section 3)
+    // ------------------------------------------------------------------
+
+    // The common descent, generalized: stops at the first page
+    // whose level is `stop_level` (0 = leaf) after the move-right
+    // rule has settled, coupled throughout (child latched before
+    // parent released; at most two pages latched), with the final
+    // page latched in `leaf_mode` (reached shared, then re-fetched
+    // exclusively if leaf_mode asks for it, re-checking the high
+    // key). Ancestors are always latched shared. With `has_key`
+    // false (scan from the beginning) there is no move-right and
+    // descent always takes the leftmost child.
+    // TODO(proof): ensures the returned page's range contains key
+    // (low <= key < high key) and its level is stop_level.
+    #[unconfined]
+    fn locate(
+        &self,
+        key: &[u8],
+        has_key: bool,
+        stop_level: u16,
+        leaf_mode: LatchMode,
+    ) -> Result<PageGuard<'_>> {
+        let mut page_id = self.root_page_id();
+        // Coupling: the page we came from, held while the next
+        // page is being fetched, released once it is latched.
+        let mut parent: Option<PageGuard<'_>> = None;
+        let mut mode = LatchMode::Read; // ancestors always shared
+        loop {
+            let page = self.pool.fetch(page_id, mode)?;
+            parent = None; // child is latched: release the parent
+            if page.page().level() < stop_level {
+                // The tree is shorter than the level the caller
+                // asked for: structural corruption (cannot occur
+                // through the tree's own operations).
+                return Err(ErrorState::corrupt());
+            }
+            // Level/type agreement is part of the page invariant;
+            // a mismatch is corruption, not a routing decision.
+            let page_type = page.page().page_type()?;
+            if (page.page().level() == 0) != (page_type == PageType::Leaf) {
+                return Err(ErrorState::corrupt());
+            }
+            if has_key {
+                let high = page.page().high_key()?;
+                if high.len() > 0 && compare_bytes(key, &high[..]) >= 0 {
+                    let right = page.page().right_link();
+                    if right == NO_PAGE {
+                        return Err(ErrorState::corrupt());
+                    }
+                    page_id = right; // move right (B-link step)
+                    parent = Some(page); // sibling latched first
+                    continue;
+                }
+            }
+            if page.page().level() == stop_level {
+                if mode == leaf_mode {
+                    return Ok(page);
+                }
+                // Reached shared, needed exclusively: release and
+                // re-fetch the same page in write mode, then loop
+                // to re-check the high key — a split may have
+                // moved the key's range right while unlatched.
+                mode = leaf_mode;
+                drop(page);
+                continue;
+            }
+            page_id = child_for_key(page.page(), key, has_key)?;
+            if page_id == NO_PAGE {
+                return Err(ErrorState::corrupt());
+            }
+            parent = Some(page);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Search
+    // ------------------------------------------------------------------
+
+    /// The value stored for `key` (an owned copy, copied out under
+    /// the leaf read latch), or `Error::NotFound`. An empty value
+    /// is success with length 0, distinct from missing.
+    // TODO(proof): ensures Ok value is the abstract map's value
+    // for key; NotFound iff key is absent from the map.
+    #[unconfined]
+    pub fn get(&self, key: &str) -> Result<Vec<u8>>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+    {
+        validate_key_arg(key, false)?;
+        self.check_open()?;
+        let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read)?;
+        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        if pos < guard.page().cell_count() as usize {
+            let cell = guard.page().leaf_cell(pos)?;
+            if compare_bytes(&cell.key[..], key.as_bytes()) == 0 {
+                return Ok(cell.value);
+            }
+        }
+        Err(ErrorState::new(Error::NotFound))
+    }
+
+    /// Before-image read for the transaction layer: current value
+    /// (or `None`) plus the target leaf's high-key length.
+    #[unconfined]
+    pub fn lookup(&self, key: &str) -> Result<Lookup>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+    {
+        validate_key_arg(key, false)?;
+        self.check_open()?;
+        let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read)?;
+        let mut out = Lookup {
+            value: None,
+            high_key_length: guard.page().high_key_length() as usize,
+        };
+        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        if pos < guard.page().cell_count() as usize {
+            let cell = guard.page().leaf_cell(pos)?;
+            if compare_bytes(&cell.key[..], key.as_bytes()) == 0 {
+                out.value = Some(cell.value);
+            }
+        }
+        Ok(out)
+    }
+
+    // ------------------------------------------------------------------
+    // Insert
+    // ------------------------------------------------------------------
+
+    /// Inserts or overwrites. Every page the operation dirties is
+    /// stamped with `stamp` as its page LSN (never lowered), so
+    /// the buffer pool's WAL rule can order write-back after the
+    /// corresponding log record; `stamp` is the record's END
+    /// offset, and the transaction-less caller passes 0.
+    /// `Error::ValueTooLarge` covers both the per-operation limit
+    /// against the target leaf's high key (detected before any
+    /// change) and the residual split-placement case (no partition
+    /// can hold the cell; the transaction layer aborts on it).
+    // TODO(proof): ensures Ok implies the abstract map afterwards
+    // maps key to value and is otherwise unchanged.
+    #[unconfined]
+    pub fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+        requires { length value.now ≤ 4025 }
+    {
+        validate_key_arg(key, false)?;
+        if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
+            return Err(ErrorState::new(Error::ValueTooLarge));
+        }
+        self.check_open()?;
+        let mut guard =
+            self.locate(key.as_bytes(), true, 0, LatchMode::Write)?;
+
+        // The per-operation value limit, against the high key of
+        // the leaf the key lands in: V <= 4026 - K - HK.
+        let limit = PAGE_SIZE - HEADER_SIZE - SLOT_SIZE
+            - LEAF_CELL_OVERHEAD - key.len()
+            - (guard.page().high_key_length() as usize);
+        if value.len() > limit {
+            return Err(ErrorState::new(Error::ValueTooLarge));
+        }
+
+        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        let found = pos < guard.page().cell_count() as usize && {
+            let cell = guard.page().leaf_cell(pos)?;
+            compare_bytes(&cell.key[..], key.as_bytes()) == 0
+        };
+        if found {
+            // Overwrite: in place if the new cell fits once the
+            // old one is removed; otherwise split with the merged
+            // sequence.
+            let old = guard.page().leaf_cell(pos)?;
+            let old_total = LEAF_CELL_OVERHEAD + old.key.len()
+                + old.value.len();
+            let new_total = LEAF_CELL_OVERHEAD + key.len() + value.len();
+            let used_after = HEADER_SIZE
+                + (guard.page().high_key_length() as usize)
+                + SLOT_SIZE * (guard.page().cell_count() as usize)
+                + guard.page().live_content_bytes()?
+                - old_total + new_total;
+            if used_after <= PAGE_SIZE {
+                guard.page_mut().erase_cell(pos)?;
+                if !guard.page_mut().insert_leaf_cell(
+                    pos,
+                    key.as_bytes(),
+                    value,
+                )? {
+                    return Err(ErrorState::corrupt());
+                }
+                stamp_dirty(&mut guard, stamp);
+                return Ok(());
+            }
+            let mut merged = read_leaf_cells(guard.page())?;
+            merged[pos].value = value.to_vec();
+            return self.split_leaf(guard, &merged[..], stamp);
+        }
+
+        if guard.page_mut().insert_leaf_cell(pos, key.as_bytes(), value)? {
+            stamp_dirty(&mut guard, stamp);
+            return Ok(());
+        }
+        // Does not fit even after compaction: split with the
+        // merged sequence (the new cell inserted in key order).
+        let mut merged = read_leaf_cells(guard.page())?;
+        merged.insert(
+            pos,
+            LeafData { key: key.as_bytes().to_vec(), value: value.to_vec() },
+        );
+        self.split_leaf(guard, &merged[..], stamp)
+    }
+
+    // Splits the write-latched leaf so that it holds the merged
+    // cell sequence (its current cells plus the triggering cell,
+    // in key order), then posts the separator. The guard is
+    // consumed: both split pages are unlatched before the posting
+    // re-descent begins.
+    #[unconfined]
+    fn split_leaf(
+        &self,
+        mut leaf: PageGuard<'_>,
+        merged: &[LeafData],
+        stamp: Lsn,
+    ) -> Result<()> {
+        let old_high = leaf.page().high_key()?;
+        let old_right = leaf.page().right_link();
+        let leaf_id = leaf.page_id();
+
+        let p = match choose_leaf_split(merged, old_high.len()) {
+            Some(p) => p,
+            None => {
+                // No two-way split position fits: partition the
+                // merged sequence into a chain of pages instead.
+                let starts = match partition_leaf(merged, old_high.len()) {
+                    Some(s) => s,
+                    None => {
+                        return Err(ErrorState::new(Error::ValueTooLarge));
+                    }
+                };
+                return self.split_leaf_chain(
+                    leaf, merged, &starts[..], &old_high[..], old_right,
+                    stamp,
+                );
+            }
+        };
+
+        let sibling_id = self.meta.allocate_page(&self.disk)?;
+        let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
+
+        // The right sibling: upper half, the old high key and
+        // right link. (Two pages latched: leaf + sibling, left to
+        // right.)
+        *sibling.page_mut() = TreePage::init(PageType::Leaf, 0, &old_high[..])?;
+        sibling.page_mut().set_right_link(old_right);
+        let mut i = p;
+        while i < merged.len() {
+            if !sibling.page_mut().insert_leaf_cell(
+                i - p,
+                &merged[i].key[..],
+                &merged[i].value[..],
+            )? {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        stamp_dirty(&mut sibling, stamp);
+
+        // The leaf keeps the lower half; its high key becomes the
+        // split key (the first key of the sibling).
+        let split_key = merged[p].key.clone();
+        *leaf.page_mut() =
+            TreePage::init(PageType::Leaf, 0, &split_key[..])?;
+        leaf.page_mut().set_right_link(sibling_id);
+        let mut i = 0usize;
+        while i < p {
+            if !leaf.page_mut().insert_leaf_cell(
+                i,
+                &merged[i].key[..],
+                &merged[i].value[..],
+            )? {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        stamp_dirty(&mut leaf, stamp);
+
+        // Both pages are published through the right link before
+        // the separator exists; unlatch both, then post the
+        // separator by re-descent.
+        drop(sibling);
+        drop(leaf);
+        self.post_separator(split_key, sibling_id, leaf_id, 0, stamp)
+    }
+
+    // The multi-page form of split_leaf, used when no two-way
+    // split position fits: `merged` is partitioned into the
+    // groups delimited by `starts` (group g =
+    // merged[starts[g], starts[g + 1])), one page per group,
+    // chained by right links, with one separator posted per new
+    // page.
+    #[unconfined]
+    fn split_leaf_chain(
+        &self,
+        mut leaf: PageGuard<'_>,
+        merged: &[LeafData],
+        starts: &[usize],
+        old_high: &[u8],
+        old_right: PageId,
+        stamp: Lsn,
+    ) -> Result<()> {
+        let leaf_id = leaf.page_id();
+        let groups = starts.len() - 1;
+        // A chain partition has at least two groups by
+        // construction; anything less would read past the merged
+        // sequence below.
+        if groups < 2 {
+            return Err(ErrorState::corrupt());
+        }
+        // Allocate every sibling first (the allocator takes no
+        // pool pins), so each page can be built with its right
+        // link known.
+        let mut ids: Vec<PageId> = Vec::new();
+        ids.push(leaf_id);
+        let mut g = 1usize;
+        while g < groups {
+            ids.push(self.meta.allocate_page(&self.disk)?);
+            g += 1;
+        }
+        // Build the siblings one guard at a time (pins: the leaf
+        // plus one sibling). A failure here leaves the leaf
+        // untouched and the built siblings unreachable.
+        let mut g = 1usize;
+        while g < groups {
+            let mut guard = self.pool.fetch_new(ids[g], LatchMode::Write)?;
+            let last = g + 1 == groups;
+            let high: &[u8] = if last {
+                old_high
+            } else {
+                &merged[starts[g + 1]].key[..]
+            };
+            *guard.page_mut() = TreePage::init(PageType::Leaf, 0, high)?;
+            guard.page_mut().set_right_link(if last {
+                old_right
+            } else {
+                ids[g + 1]
+            });
+            let mut i = starts[g];
+            while i < starts[g + 1] {
+                if !guard.page_mut().insert_leaf_cell(
+                    i - starts[g],
+                    &merged[i].key[..],
+                    &merged[i].value[..],
+                )? {
+                    return Err(ErrorState::corrupt());
+                }
+                i += 1;
+            }
+            stamp_dirty(&mut guard, stamp);
+            drop(guard);
+            g += 1;
+        }
+        // The leaf keeps group 0.
+        *leaf.page_mut() = TreePage::init(
+            PageType::Leaf,
+            0,
+            &merged[starts[1]].key[..],
+        )?;
+        leaf.page_mut().set_right_link(ids[1]);
+        let mut i = 0usize;
+        while i < starts[1] {
+            if !leaf.page_mut().insert_leaf_cell(
+                i,
+                &merged[i].key[..],
+                &merged[i].value[..],
+            )? {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        stamp_dirty(&mut leaf, stamp);
+        drop(leaf);
+        // Post one separator per new sibling, in key order.
+        let mut g = 1usize;
+        while g < groups {
+            self.post_separator(
+                merged[starts[g]].key.clone(),
+                ids[g],
+                leaf_id,
+                0,
+                stamp,
+            )?;
+            g += 1;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Separator posting and root installation
+    // ------------------------------------------------------------------
+
+    // Posts the separator (split_key -> new_page) for the node
+    // `split_page` that split at `split_level`: by root
+    // installation if that node is still the root, otherwise by a
+    // coupled re-descent to its parent. The exclusive latch is
+    // taken only on the target internal node.
+    #[unconfined]
+    fn post_separator(
+        &self,
+        split_key: Vec<u8>,
+        new_page: PageId,
+        split_page: PageId,
+        split_level: u16,
+        stamp: Lsn,
+    ) -> Result<()> {
+        if self.root_page_id() == split_page {
+            if self.install_root(
+                &split_key[..],
+                new_page,
+                split_page,
+                split_level,
+                stamp,
+            )? {
+                return Ok(());
+            }
+            // The root changed meanwhile: fall through and post by
+            // the normal re-descent.
+        }
+        let target_level = split_level + 1;
+        let mut guard = self.locate(
+            &split_key[..],
+            true,
+            target_level,
+            LatchMode::Write,
+        )?;
+        if guard.page().cell_count() == 0 {
+            return Err(ErrorState::corrupt());
+        }
+        let mut seps = read_separators(guard.page())?;
+        let leftmost = guard.page().internal_cell(0)?.child;
+        let mut idx = 0usize;
+        while idx < seps.len()
+            && compare_bytes(&seps[idx].key[..], &split_key[..]) <= 0
+        {
+            idx += 1;
+        }
+        // Separator slots start at 1 (slot 0 is the pseudo-cell).
+        if guard.page_mut().insert_internal_cell(
+            idx + 1,
+            &split_key[..],
+            new_page,
+        )? {
+            stamp_dirty(&mut guard, stamp);
+            return Ok(());
+        }
+        seps.insert(idx, SepData { key: split_key, child: new_page });
+        self.split_internal(guard, &seps[..], leftmost, target_level, stamp)
+    }
+
+    // Splits the write-latched internal node at `level` so that it
+    // holds the merged separator sequence, then posts the
+    // separator that moves up.
+    #[unconfined]
+    fn split_internal(
+        &self,
+        mut node: PageGuard<'_>,
+        merged: &[SepData],
+        leftmost_child: PageId,
+        level: u16,
+        stamp: Lsn,
+    ) -> Result<()> {
+        let old_high = node.page().high_key()?;
+        let old_right = node.page().right_link();
+        let node_id = node.page_id();
+
+        let m = match choose_internal_split(merged, old_high.len()) {
+            Some(m) => m,
+            None => {
+                let starts = match partition_internal(merged, old_high.len())
+                {
+                    Some(s) => s,
+                    None => return Err(ErrorState::corrupt()),
+                };
+                return self.split_internal_chain(
+                    node,
+                    merged,
+                    leftmost_child,
+                    level,
+                    &starts[..],
+                    &old_high[..],
+                    old_right,
+                    stamp,
+                );
+            }
+        };
+        let up_key = merged[m].key.clone();
+
+        let sibling_id = self.meta.allocate_page(&self.disk)?;
+        let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
+
+        // The right sibling: separators after the one that moves
+        // up; its leftmost child is the moved-up separator's child.
+        *sibling.page_mut() =
+            TreePage::init(PageType::Internal, level, &old_high[..])?;
+        sibling.page_mut().set_right_link(old_right);
+        if !sibling.page_mut().set_leftmost_child(merged[m].child)? {
+            return Err(ErrorState::corrupt());
+        }
+        let mut i = m + 1;
+        while i < merged.len() {
+            if !sibling.page_mut().insert_internal_cell(
+                i - m,
+                &merged[i].key[..],
+                merged[i].child,
+            )? {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        stamp_dirty(&mut sibling, stamp);
+
+        // The node keeps the separators before the moved-up one;
+        // its high key becomes the moved-up separator's key.
+        *node.page_mut() =
+            TreePage::init(PageType::Internal, level, &up_key[..])?;
+        node.page_mut().set_right_link(sibling_id);
+        if !node.page_mut().set_leftmost_child(leftmost_child)? {
+            return Err(ErrorState::corrupt());
+        }
+        let mut i = 0usize;
+        while i < m {
+            if !node.page_mut().insert_internal_cell(
+                i + 1,
+                &merged[i].key[..],
+                merged[i].child,
+            )? {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        stamp_dirty(&mut node, stamp);
+
+        drop(sibling);
+        drop(node);
+        self.post_separator(up_key, sibling_id, node_id, level, stamp)
+    }
+
+    // The multi-page form of split_internal: `starts` delimits
+    // separator groups as in partition_internal (group g =
+    // merged[starts[g], starts[g + 1] - 1); the separator at
+    // starts[g + 1] - 1 moves up between groups g and g + 1).
+    #[unconfined]
+    fn split_internal_chain(
+        &self,
+        mut node: PageGuard<'_>,
+        merged: &[SepData],
+        leftmost_child: PageId,
+        level: u16,
+        starts: &[usize],
+        old_high: &[u8],
+        old_right: PageId,
+        stamp: Lsn,
+    ) -> Result<()> {
+        let node_id = node.page_id();
+        let groups = starts.len() - 1;
+        if groups < 2 {
+            return Err(ErrorState::corrupt());
+        }
+        let mut ids: Vec<PageId> = Vec::new();
+        ids.push(node_id);
+        let mut g = 1usize;
+        while g < groups {
+            ids.push(self.meta.allocate_page(&self.disk)?);
+            g += 1;
+        }
+        // Sibling group g: leftmost child is the child of the cut
+        // separator before it (merged[starts[g] - 1]); its
+        // separators are merged[starts[g], starts[g + 1] - 1); its
+        // high key is the next cut separator's key, or the old
+        // high key for the last group.
+        let mut g = 1usize;
+        while g < groups {
+            let mut guard = self.pool.fetch_new(ids[g], LatchMode::Write)?;
+            let last = g + 1 == groups;
+            let high: &[u8] = if last {
+                old_high
+            } else {
+                &merged[starts[g + 1] - 1].key[..]
+            };
+            *guard.page_mut() =
+                TreePage::init(PageType::Internal, level, high)?;
+            guard.page_mut().set_right_link(if last {
+                old_right
+            } else {
+                ids[g + 1]
+            });
+            if !guard
+                .page_mut()
+                .set_leftmost_child(merged[starts[g] - 1].child)?
+            {
+                return Err(ErrorState::corrupt());
+            }
+            let end = starts[g + 1] - 1;
+            let mut i = starts[g];
+            while i < end {
+                if !guard.page_mut().insert_internal_cell(
+                    i - starts[g] + 1,
+                    &merged[i].key[..],
+                    merged[i].child,
+                )? {
+                    return Err(ErrorState::corrupt());
+                }
+                i += 1;
+            }
+            stamp_dirty(&mut guard, stamp);
+            drop(guard);
+            g += 1;
+        }
+        // The node keeps group 0 under the first cut separator's
+        // key.
+        *node.page_mut() = TreePage::init(
+            PageType::Internal,
+            level,
+            &merged[starts[1] - 1].key[..],
+        )?;
+        node.page_mut().set_right_link(ids[1]);
+        if !node.page_mut().set_leftmost_child(leftmost_child)? {
+            return Err(ErrorState::corrupt());
+        }
+        let end = starts[1] - 1;
+        let mut i = 0usize;
+        while i < end {
+            if !node.page_mut().insert_internal_cell(
+                i + 1,
+                &merged[i].key[..],
+                merged[i].child,
+            )? {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        stamp_dirty(&mut node, stamp);
+        drop(node);
+        // Post each cut separator, in key order; each points at
+        // the page of the group that follows it.
+        let mut g = 0usize;
+        while g + 1 < groups {
+            self.post_separator(
+                merged[starts[g + 1] - 1].key.clone(),
+                ids[g + 1],
+                node_id,
+                level,
+                stamp,
+            )?;
+            g += 1;
+        }
+        Ok(())
+    }
+
+    // Prepares a new root above `split_page` and installs it via
+    // the root latch. Ok(true) if installed, Ok(false) if the
+    // root changed meanwhile (the prepared page is then
+    // unreachable, exactly as the original prescribes).
+    #[unconfined]
+    fn install_root(
+        &self,
+        split_key: &[u8],
+        new_page: PageId,
+        split_page: PageId,
+        split_level: u16,
+        stamp: Lsn,
+    ) -> Result<bool> {
+        let root_id = self.meta.allocate_page(&self.disk)?;
+        let mut guard = self.pool.fetch_new(root_id, LatchMode::Write)?;
+        *guard.page_mut() =
+            TreePage::init(PageType::Internal, split_level + 1, &[])?;
+        if !guard.page_mut().set_leftmost_child(split_page)? {
+            return Err(ErrorState::corrupt());
+        }
+        if !guard.page_mut().insert_internal_cell(1, split_key, new_page)? {
+            return Err(ErrorState::corrupt());
+        }
+        stamp_dirty(&mut guard, stamp);
+        drop(guard); // the root latch is held only for the swap
+        self.swap_root_page_id(split_page, root_id)
+    }
+
+    // ------------------------------------------------------------------
+    // Delete (no merge, no redistribution)
+    // ------------------------------------------------------------------
+
+    /// Removes `key`; `Error::NotFound` if it did not exist. No
+    /// merge, no redistribution, no parent update: separators
+    /// naming the deleted key may remain as routing fences.
+    /// `stamp` is as in `put`.
+    // TODO(proof): ensures Ok implies key absent from the abstract
+    // map afterwards and the map otherwise unchanged.
+    #[unconfined]
+    pub fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+    {
+        validate_key_arg(key, false)?;
+        self.check_open()?;
+        let mut guard =
+            self.locate(key.as_bytes(), true, 0, LatchMode::Write)?;
+        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        if pos >= guard.page().cell_count() as usize {
+            return Err(ErrorState::new(Error::NotFound));
+        }
+        let cell = guard.page().leaf_cell(pos)?;
+        if compare_bytes(&cell.key[..], key.as_bytes()) != 0 {
+            return Err(ErrorState::new(Error::NotFound));
+        }
+        // The content becomes a hole; no merge.
+        guard.page_mut().erase_cell(pos)?;
+        stamp_dirty(&mut guard, stamp);
+        Ok(())
+    }
+
+    /// Alias matching the public API name (the transaction layer
+    /// exposes `Tx::delete_`).
+    #[unconfined]
+    pub fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+    {
+        self.erase(key, stamp)
+    }
+
+    // ------------------------------------------------------------------
+    // Range scan
+    // ------------------------------------------------------------------
+
+    /// The visitor form of the range scan: each entry in
+    /// `[start, end)` is handed to `visit` at the moment it is
+    /// copied out of its leaf, while that leaf is still
+    /// read-latched — the point at which the transaction layer
+    /// takes the entry's key lock (design/03 section 1; the lock
+    /// request is No-Wait, so issuing it under the latch cannot
+    /// deadlock, and on conflict the caller releases the latch by
+    /// returning `Err`, which propagates out of the scan with the
+    /// latch released first). `visit` returns `Ok(false)` to stop
+    /// the scan early. The result is `Ok(true)` if the scan
+    /// reached the end of the range, `Ok(false)` if the visitor
+    /// stopped it. An empty `start` means "from the first key";
+    /// an empty `end` means "to the end of the tree"; both
+    /// non-empty with `start >= end` is empty success. The scan
+    /// is not a snapshot: phantoms are possible.
+    // TODO(proof): ensures visited keys are strictly ascending,
+    // each in [start, end), none repeated.
+    #[unconfined]
+    pub fn scan_range_visit<F>(
+        &self,
+        start: &str,
+        end: &str,
+        visit: &mut F,
+    ) -> Result<bool>
+    where
+        F: FnMut(&str, &[u8]) -> Result<bool>,
+    {
+        validate_key_arg(start, true)?;
+        validate_key_arg(end, true)?;
+        self.check_open()?;
+        if start.len() > 0 && end.len() > 0
+            && compare_bytes(start.as_bytes(), end.as_bytes()) >= 0
+        {
+            return Ok(true);
+        }
+        let has_start = start.len() > 0;
+        let has_end = end.len() > 0;
+
+        let mut guard =
+            self.locate(start.as_bytes(), has_start, 0, LatchMode::Read)?;
+        let mut last_key: Vec<u8> = Vec::new();
+        let mut have_last = false;
+        loop {
+            let high = guard.page().high_key()?;
+            // Skip a leaf the scan has already passed (possible
+            // only if a concurrent split moved its range right;
+            // the high-key re-check against the last returned key
+            // keeps the scan from returning keys out of order or
+            // twice).
+            let passed = have_last && high.len() > 0
+                && compare_bytes(&last_key[..], &high[..]) >= 0;
+            let mut hit_end = false;
+            if !passed {
+                let count = guard.page().cell_count() as usize;
+                let mut i = 0usize;
+                while i < count {
+                    let cell = guard.page().leaf_cell(i)?;
+                    if has_start
+                        && compare_bytes(&cell.key[..], start.as_bytes()) < 0
+                    {
+                        i += 1;
+                        continue;
+                    }
+                    if has_end
+                        && compare_bytes(&cell.key[..], end.as_bytes()) >= 0
+                    {
+                        hit_end = true;
+                        break;
+                    }
+                    // Hand the entry to the visitor while this
+                    // leaf is still latched. Keys on disk are
+                    // UTF-8 by construction; anything else is
+                    // corruption.
+                    let key_str = match std::str::from_utf8(&cell.key[..]) {
+                        Ok(s) => s,
+                        Err(_) => return Err(ErrorState::corrupt()),
+                    };
+                    if !visit(key_str, &cell.value[..])? {
+                        return Ok(false); // stopped early
+                    }
+                    last_key = cell.key;
+                    have_last = true;
+                    i += 1;
+                }
+            }
+            if hit_end {
+                break;
+            }
+            let right = guard.page().right_link();
+            if right == NO_PAGE {
+                break;
+            }
+            if has_end
+                && (high.len() == 0
+                    || compare_bytes(&high[..], end.as_bytes()) >= 0)
+            {
+                break; // everything further is >= end
+            }
+            // Move right by coupling: the next leaf is latched
+            // before the current one is released.
+            let next = self.pool.fetch(right, LatchMode::Read)?;
+            guard = next;
+        }
+        Ok(true)
+    }
+
+    /// All entries with `start <= key < end`, in ascending key
+    /// order, materialized as owned copies. Bounds and error
+    /// behaviour are `scan_range_visit`'s.
+    #[unconfined]
+    pub fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>> {
+        let mut out: Vec<Entry> = Vec::new();
+        let mut collect = |key: &str, value: &[u8]| -> Result<bool> {
+            out.push(Entry {
+                key: String::from(key),
+                value: value.to_vec(),
+            });
+            Ok(true)
+        };
+        self.scan_range_visit(start, end, &mut collect)?;
+        Ok(out)
+    }
+}

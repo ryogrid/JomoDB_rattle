@@ -1,6 +1,6 @@
 // jomodb-test-helper — unit/integration harness driver
 // (design/05-build-and-test.md section 3.1, decision D9).
-// Usage: jomodb-test-helper unit [crc|page|disk|pool|all]
+// Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|all]
 // Exit code 0 iff every check passes.
 
 #![targets("x86_64-linux")]
@@ -11,7 +11,10 @@ use std::process;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use jomodb::buffer_pool::{BufferPool, LatchMode, WalFlusher};
+use std::collections::BTreeMap;
+
+use jomodb::buffer_pool::{BufferPool, LatchMode, NoopWalFlusher, WalFlusher};
+use jomodb::tree::{validate_key_arg, Tree};
 use jomodb::crc32c::{crc32c, Crc32c};
 use jomodb::disk::{open_or_create_files, wal_path_for, MetaAllocator};
 use jomodb::error::{Error, ErrorState, Result as DbResult};
@@ -515,6 +518,470 @@ fn test_pool(c: &mut Checks) {
     }
 }
 
+// ---- B-link tree suite (Phase 3) ----
+
+#[derive(Drop)]
+struct TreeFixture {
+    disk: Arc<jomodb::disk::DiskManager>,
+    meta: Arc<MetaAllocator>,
+    pool: Arc<BufferPool>,
+    tree: Arc<Tree>,
+    db_path: String,
+}
+
+fn tree_fixture(tag: &str, frame_count: usize) -> TreeFixture {
+    let dir = env::temp_dir();
+    let base = format!(
+        "{}/jomodb-rattle-tree-{}-{}",
+        dir.display(),
+        process::id(),
+        tag
+    );
+    let db_path = format!("{base}.db");
+    let wal_path = wal_path_for(&db_path[..]);
+    let _ = fs::remove_file(&db_path[..]);
+    let _ = fs::remove_file(&wal_path[..]);
+    let opened = open_or_create_files(&db_path[..], 1).unwrap();
+    let root = opened.meta.root_page_id;
+    let disk = Arc::new(opened.disk);
+    let meta = Arc::new(MetaAllocator::new(opened.meta));
+    let wal: Arc<dyn WalFlusher + Send + Sync + Drop> =
+        Arc::new(NoopWalFlusher);
+    let pool =
+        Arc::new(BufferPool::new(disk.clone(), frame_count, wal).unwrap());
+    let tree = Arc::new(Tree::new(
+        pool.clone(),
+        disk.clone(),
+        meta.clone(),
+        root,
+    ));
+    TreeFixture {
+        disk: disk,
+        meta: meta,
+        pool: pool,
+        tree: tree,
+        db_path: db_path,
+    }
+}
+
+fn tree_cleanup(f: &TreeFixture) {
+    f.disk.close_files();
+    let _ = fs::remove_file(&f.db_path[..]);
+    let _ = fs::remove_file(&wal_path_for(&f.db_path[..])[..]);
+}
+
+// Deterministic LCG for the model test (no rand in std).
+fn lcg(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    *state >> 33
+}
+
+fn scan_matches_model(
+    tree: &Tree,
+    model: &BTreeMap<String, Vec<u8>>,
+) -> bool {
+    let entries = match tree.scan_range("", "") {
+        Ok(e) => e,
+        Err(_) => return false,
+    };
+    if entries.len() != model.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    for (k, v) in model.iter() {
+        if entries[i].key != *k || entries[i].value != *v {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn test_tree(c: &mut Checks) {
+    // Basic put/get/delete/scan + validation + bounds semantics.
+    {
+        let f = tree_fixture("basic", 64);
+        let t = &f.tree;
+        match t.get("missing") {
+            Err(e) => c.check("tree get missing NotFound",
+                e.error == Error::NotFound),
+            Ok(_) => c.check("tree get missing NotFound", false),
+        }
+        t.put("b", b"2", 0).unwrap();
+        t.put("a", b"1", 0).unwrap();
+        t.put("d", b"", 0).unwrap();
+        t.put("c", b"3", 0).unwrap();
+        c.check("tree get a", t.get("a").unwrap() == b"1".to_vec());
+        c.check("tree get empty value",
+            t.get("d").unwrap().len() == 0);
+        // Overwrite, smaller and larger.
+        t.put("a", b"one", 0).unwrap();
+        c.check("tree overwrite", t.get("a").unwrap() == b"one".to_vec());
+        let look = t.lookup("a").unwrap();
+        c.check("tree lookup value+hk",
+            look.value == Some(b"one".to_vec())
+                && look.high_key_length == 0);
+        let look = t.lookup("zz").unwrap();
+        c.check("tree lookup missing", look.value.is_none());
+        // Delete: present, then absent.
+        t.erase("b", 0).unwrap();
+        match t.get("b") {
+            Err(e) => c.check("tree deleted gone",
+                e.error == Error::NotFound),
+            Ok(_) => c.check("tree deleted gone", false),
+        }
+        match t.delete_("b", 0) {
+            Err(e) => c.check("tree delete absent NotFound",
+                e.error == Error::NotFound),
+            Ok(_) => c.check("tree delete absent NotFound", false),
+        }
+        // Scan ranges: full, half-open, empty bounds, start>=end.
+        let all = t.scan_range("", "").unwrap();
+        c.check("tree scan all",
+            all.len() == 3 && all[0].key == "a" && all[2].key == "d");
+        let mid = t.scan_range("c", "d").unwrap();
+        c.check("tree scan half-open",
+            mid.len() == 1 && mid[0].key == "c");
+        let tail = t.scan_range("c", "").unwrap();
+        c.check("tree scan open end", tail.len() == 2);
+        let head = t.scan_range("", "c").unwrap();
+        c.check("tree scan open start", head.len() == 1);
+        c.check("tree scan start>=end empty",
+            t.scan_range("d", "c").unwrap().len() == 0);
+        c.check("tree scan start==end empty",
+            t.scan_range("c", "c").unwrap().len() == 0);
+        // Visitor: early stop and error propagation (the tx
+        // layer's lock-hook shape).
+        let mut seen: Vec<String> = Vec::new();
+        let mut visit = |key: &str, _value: &[u8]| -> DbResult<bool> {
+            seen.push(String::from(key));
+            Ok(seen.len() < 2)
+        };
+        let done = t.scan_range_visit("", "", &mut visit).unwrap();
+        c.check("tree visit early stop", !done && seen.len() == 2);
+        let mut fail_visit = |_key: &str, _value: &[u8]| -> DbResult<bool> {
+            Err(ErrorState::new(Error::TxAborted))
+        };
+        match t.scan_range_visit("", "", &mut fail_visit) {
+            Err(e) => c.check("tree visit error propagates",
+                e.error == Error::TxAborted),
+            Ok(_) => c.check("tree visit error propagates", false),
+        }
+        // Validation.
+        match t.put("", b"v", 0) {
+            Err(e) => c.check("tree empty key InvalidArgument",
+                e.error == Error::InvalidArgument),
+            Ok(_) => c.check("tree empty key InvalidArgument", false),
+        }
+        let long_key = "k".repeat(1025);
+        match t.put(&long_key[..], b"v", 0) {
+            Err(e) => c.check("tree long key KeyTooLarge",
+                e.error == Error::KeyTooLarge),
+            Ok(_) => c.check("tree long key KeyTooLarge", false),
+        }
+        match t.scan_range(&long_key[..], "") {
+            Err(e) => c.check("tree long bound KeyTooLarge",
+                e.error == Error::KeyTooLarge),
+            Ok(_) => c.check("tree long bound KeyTooLarge", false),
+        }
+        c.check("validate_key_arg empty bound ok",
+            validate_key_arg("", true).is_ok());
+        // Closed tree refuses operations (validation first).
+        t.set_closed();
+        match t.get("a") {
+            Err(e) => c.check("tree closed DbClosed",
+                e.error == Error::DbClosed),
+            Ok(_) => c.check("tree closed DbClosed", false),
+        }
+        tree_cleanup(&f);
+    }
+
+    // Boundary sizes: guaranteed value, per-operation limit on an
+    // empty root leaf (hk = 0: V <= 4026 - K), absolute ceiling.
+    {
+        let f = tree_fixture("bounds", 64);
+        let t = &f.tree;
+        let max_key = "k".repeat(1024);
+        let guaranteed = vec![7u8; 1978];
+        t.put(&max_key[..], &guaranteed[..], 0).unwrap();
+        c.check("tree max key + guaranteed value",
+            t.get(&max_key[..]).unwrap().len() == 1978);
+        // Per-operation limit with K=1024, HK=0 is 3002, but the
+        // leaf now has a high key after splits may apply; use a
+        // fresh tree for the exact-limit cell.
+        tree_cleanup(&f);
+        let f = tree_fixture("bounds2", 64);
+        let t = &f.tree;
+        let exact = vec![8u8; 3002];
+        t.put(&max_key[..], &exact[..], 0).unwrap();
+        c.check("tree per-op exact limit fits",
+            t.get(&max_key[..]).unwrap().len() == 3002);
+        let over = vec![8u8; 3003];
+        match t.put(&max_key[..], &over[..], 0) {
+            Err(e) => c.check("tree per-op over limit ValueTooLarge",
+                e.error == Error::ValueTooLarge),
+            Ok(_) => c.check("tree per-op over limit ValueTooLarge", false),
+        }
+        let huge = vec![8u8; 4026];
+        match t.put("x", &huge[..], 0) {
+            Err(e) => c.check("tree absolute ceiling ValueTooLarge",
+                e.error == Error::ValueTooLarge),
+            Ok(_) => c.check("tree absolute ceiling ValueTooLarge", false),
+        }
+        tree_cleanup(&f);
+    }
+
+    // Splits + root growth: 20000 sequential keys, then verify
+    // point lookups, full scan order, root level >= 2, and
+    // persistence through flush + a fresh pool/tree on the same
+    // files (meta root must have been updated).
+    {
+        let f = tree_fixture("splits", 256);
+        let t = &f.tree;
+        let n = 20000usize;
+        let mut i = 0usize;
+        while i < n {
+            let key = format!("key{i:06}");
+            let value = format!("val{i}");
+            t.put(&key[..], value.as_bytes(), 0).unwrap();
+            i += 1;
+        }
+        c.check("tree root moved after splits", t.root_page_id() != 1);
+        let root_guard =
+            f.pool.fetch(t.root_page_id(), LatchMode::Read).unwrap();
+        let root_level = root_guard.page().level();
+        drop(root_guard);
+        c.check("tree root level >= 2", root_level >= 2);
+        let mut ok = true;
+        let mut i = 0usize;
+        while i < n {
+            let key = format!("key{i:06}");
+            match t.get(&key[..]) {
+                Ok(v) => {
+                    if v != format!("val{i}").as_bytes().to_vec() {
+                        ok = false;
+                        break;
+                    }
+                }
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+            i += 997; // sample
+        }
+        c.check("tree split point lookups", ok);
+        let all = t.scan_range("", "").unwrap();
+        let mut ordered = all.len() == n;
+        let mut i = 1usize;
+        while ordered && i < all.len() {
+            if all[i - 1].key >= all[i].key {
+                ordered = false;
+            }
+            i += 1;
+        }
+        c.check("tree split scan ordered complete", ordered);
+        // Overwrite every 100th with a large value (split on
+        // overwrite path), delete every 100th+1 (no merge).
+        let big = vec![9u8; 1978];
+        let mut i = 0usize;
+        while i < n {
+            let key = format!("key{i:06}");
+            t.put(&key[..], &big[..], 0).unwrap();
+            let del_key = format!("key{:06}", i + 1);
+            t.erase(&del_key[..], 0).unwrap();
+            i += 100;
+        }
+        c.check("tree overwrite-large + delete",
+            t.get("key000000").unwrap().len() == 1978
+                && t.get("key000001").is_err()
+                && t.scan_range("", "").unwrap().len() == n - 200);
+        // Flush and reopen through a fresh pool/tree: meta root
+        // and page count must describe the grown tree.
+        f.pool.flush_all_dirty().unwrap();
+        f.disk.sync_db().unwrap();
+        let meta_snapshot = f.meta.snapshot();
+        c.check("tree meta root updated",
+            meta_snapshot.root_page_id == t.root_page_id());
+        let wal: Arc<dyn WalFlusher + Send + Sync + Drop> =
+            Arc::new(NoopWalFlusher);
+        let pool2 =
+            Arc::new(BufferPool::new(f.disk.clone(), 64, wal).unwrap());
+        let tree2 = Tree::new(
+            pool2,
+            f.disk.clone(),
+            f.meta.clone(),
+            meta_snapshot.root_page_id,
+        );
+        c.check("tree reopened from disk",
+            tree2.get("key010000").unwrap().len() == 1978
+                && tree2.scan_range("", "").unwrap().len() == n - 200);
+        tree_cleanup(&f);
+    }
+
+    // Model-based randomized test vs BTreeMap: put/delete/get
+    // over a bounded key space with varying value sizes
+    // (including guaranteed-limit values), periodic full-scan
+    // comparison. Small pool forces eviction during splits.
+    {
+        let f = tree_fixture("model", 32);
+        let t = &f.tree;
+        let mut model: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut state = 0x1234_5678_9abc_def0u64;
+        let mut ok = true;
+        let mut step = 0usize;
+        while step < 6000 {
+            let r = lcg(&mut state);
+            let key = format!("k{:04}", r % 500);
+            match r % 10 {
+                0..=5 => {
+                    let vlen = match (r >> 8) % 16 {
+                        0 => 1978,
+                        1 => 500,
+                        _ => ((r >> 8) % 64) as usize,
+                    };
+                    let value = vec![(step % 251) as u8; vlen];
+                    match t.put(&key[..], &value[..], 0) {
+                        Ok(()) => {
+                            model.insert(key, value);
+                        }
+                        Err(e) => {
+                            // Only split-placement ValueTooLarge
+                            // may refuse a legal put; the model
+                            // then keeps the old state. (With
+                            // <=1978 values this should not
+                            // happen, but do not mask other
+                            // errors.)
+                            if e.error != Error::ValueTooLarge {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                6..=7 => {
+                    let existed = model.remove(&key).is_some();
+                    match t.erase(&key[..], 0) {
+                        Ok(()) => {
+                            if !existed {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            if existed || e.error != Error::NotFound {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ => match (t.get(&key[..]), model.get(&key)) {
+                    (Ok(v), Some(mv)) => {
+                        if v != *mv {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    (Err(e), None) => {
+                        if e.error != Error::NotFound {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                },
+            }
+            if step % 1000 == 999 && !scan_matches_model(t, &model) {
+                ok = false;
+                break;
+            }
+            step += 1;
+        }
+        c.check("tree model randomized 6000 ops", ok);
+        c.check("tree model final scan", scan_matches_model(t, &model));
+        tree_cleanup(&f);
+    }
+
+    // Concurrent disjoint inserts + scans: 4 writer threads on
+    // disjoint key ranges (splits racing separator posting and
+    // root installation), 2 scanner threads verifying ascending
+    // order and no duplicates while writes proceed.
+    {
+        let f = tree_fixture("conc", 512);
+        let writers = 4usize;
+        let per_writer = 2000usize;
+        let scan_ok = Arc::new(Mutex::new(true));
+        let mut handles = Vec::new();
+        let mut w = 0usize;
+        while w < writers {
+            let tree = f.tree.clone();
+            handles.push(thread::spawn(move || {
+                let mut i = 0usize;
+                while i < per_writer {
+                    let key = format!("w{w}k{i:05}");
+                    let value = format!("v{w}-{i}");
+                    tree.put(&key[..], value.as_bytes(), 0).unwrap();
+                    i += 1;
+                }
+            }));
+            w += 1;
+        }
+        let mut s = 0usize;
+        while s < 2 {
+            let tree = f.tree.clone();
+            let scan_ok = scan_ok.clone();
+            handles.push(thread::spawn(move || {
+                let mut round = 0usize;
+                while round < 20 {
+                    let entries = tree.scan_range("", "").unwrap();
+                    let mut i = 1usize;
+                    while i < entries.len() {
+                        if entries[i - 1].key >= entries[i].key {
+                            *scan_ok.lock() = false;
+                        }
+                        i += 1;
+                    }
+                    round += 1;
+                }
+            }));
+            s += 1;
+        }
+        for h in handles {
+            h.join();
+        }
+        c.check("tree concurrent scans ordered", *scan_ok.lock());
+        let all = f.tree.scan_range("", "").unwrap();
+        c.check("tree concurrent inserts complete",
+            all.len() == writers * per_writer);
+        let mut ok = true;
+        let mut w = 0usize;
+        while w < writers {
+            let mut i = 0usize;
+            while i < per_writer {
+                let key = format!("w{w}k{i:05}");
+                match f.tree.get(&key[..]) {
+                    Ok(v) => {
+                        if v != format!("v{w}-{i}").as_bytes().to_vec() {
+                            ok = false;
+                        }
+                    }
+                    Err(_) => ok = false,
+                }
+                i += 499;
+            }
+            w += 1;
+        }
+        c.check("tree concurrent point lookups", ok);
+        tree_cleanup(&f);
+    }
+}
+
 #[unconfined]
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -523,7 +990,7 @@ fn main() {
     } else if args.len() == 1 {
         String::from("all")
     } else {
-        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|all]");
+        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|tree|all]");
         process::exit(2);
     };
     let mut c = Checks { passed: 0, failed: 0 };
@@ -539,7 +1006,10 @@ fn main() {
     if area == "pool" || area == "all" {
         test_pool(&mut c);
     }
-    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "all" {
+    if area == "tree" || area == "all" {
+        test_tree(&mut c);
+    }
+    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "tree" && area != "all" {
         eprintln!("unknown area: {area}");
         process::exit(2);
     }

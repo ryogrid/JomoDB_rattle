@@ -378,16 +378,32 @@ impl MetaAllocator {
         guard.page_count += 1;
         let meta = *guard;
         // Meta write under the allocator mutex, as in the original.
-        disk.write_page(0, &encode_meta_page(&meta))?;
-        Ok(id)
+        // On failure the allocation did not happen: roll the
+        // counter back so the ID is handed out again.
+        match disk.write_page(0, &encode_meta_page(&meta)) {
+            Ok(()) => Ok(id),
+            Err(e) => {
+                guard.page_count -= 1;
+                Err(e)
+            }
+        }
     }
 
     #[unconfined]
     pub fn set_root(&self, disk: &DiskManager, root: PageId) -> Result<()> {
         let mut guard = self.meta.lock();
+        let old_root = guard.root_page_id;
         guard.root_page_id = root;
         let meta = *guard;
-        disk.write_page(0, &encode_meta_page(&meta))
+        // On failure the swap did not happen (original
+        // swap_root_page_id restores the meta root likewise).
+        match disk.write_page(0, &encode_meta_page(&meta)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                guard.root_page_id = old_root;
+                Err(e)
+            }
+        }
     }
 }
 

@@ -70,15 +70,15 @@ Working rules:
 
 ## Phase 3 — B-link tree
 
-- [ ] Descent with move-right and latch coupling; root latch for
+- [x] Descent with move-right and latch coupling; root latch for
       root publication
-- [ ] Search, insert with splits and separator posting by
+- [x] Search, insert with splits and separator posting by
       re-descent, root installation
-- [ ] Delete without merge; range scan with bounds validation
+- [x] Delete without merge; range scan with bounds validation
       (`start >= end` empty success, over-long bound `KeyTooLarge`)
-- [ ] Size-limit enforcement (`KeyTooLarge`, per-operation
+- [x] Size-limit enforcement (`KeyTooLarge`, per-operation
       `ValueTooLarge`, guaranteed 1978)
-- [ ] Model-based randomized tests vs sorted map
+- [x] Model-based randomized tests vs sorted map (tree suite, 37 checks; 113 total)
 - [ ] Agent review, commit, push
 
 ## Phase 4 — WAL, locking, transaction API
