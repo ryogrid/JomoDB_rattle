@@ -2,7 +2,7 @@
 
 A port of [JomoDB](https://github.com/ryogrid/JomoDB) — a simple
 embedded on-disk key-value store — from C++23 to the
-[rattle](https://github.com/ryogrid/rattle) programming language.
+[Rattle](https://github.com/anthropics/rattle) programming language.
 
 JomoDB stores key/value pairs in a single namespace on top of a
 concurrent B-link tree whose nodes are 4 KiB pages, managed by a
