@@ -527,6 +527,38 @@ semantics stay compatible; verified build green at each commit.
       write-guard snapshot refresh, agree-source lock
       edges, separator in-range precondition, sealing
       audit gate in phase 1, segment-deposit costing note.
+      Focused re-review of that revision: verdict again not
+      ready for phase 0 (2 Critical, 2 Major, 4 minors);
+      design amended again in design/10 (focused re-review
+      disposition table section 0, superseding J1/J3 where
+      they conflict): transactional leaf split activation
+      joins bundle+stripe+registry+master in TxState ->
+      leaf write latch -> stripe -> registry -> master
+      order, recovery leaf activation registry+master
+      under auth_keys empty, internal separator-only
+      activation registry+master unchanged, phase-0/5
+      mutation witness for the narrower leaf join
+      (Critical 1); root publication serialized by holding
+      the prepared root write latch from construction
+      through flush-under-guard (no frame re-latch), swap
+      and registry+shape+master publication exchange, lock
+      edges audited in 3.4, idempotent helper rejected
+      (Critical 2); tie helpers normalize the registry in
+      the same exchange (key removed from other leaves'
+      tied sets, FullRange downgraded to deposit keys),
+      activation range-normalizes overlapping non-group
+      assertions (range_known/header_tied cleared,
+      FullRange downgraded) with no disjointness
+      precondition (Major 1); interim invariant phases 1-4
+      known_pages empty and no page assertions,
+      create-root/recovery-lazy/orphan assertions phase 5
+      only, reservoir tied-reset retest in phase-5 gate
+      (Major 2); minors: claim-time reset releases pool
+      state before registry+master, K1 mutation witness
+      key in auth_keys, reservoir adjustment resets
+      AuthKey deposits/auth_keys so final attempt starts
+      auth_keys empty (segment/scan deposits final attempt
+      only), page_bound seeded/raised to at least root+1.
       Phase 0 does not start until a further re-review of
       the amended design passes. Plumbing phases 0-7 with
       gates in design/10 section 9; phase-0 specs delta

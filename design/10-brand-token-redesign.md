@@ -13,12 +13,15 @@ The first Tier B implementation design was reviewed and found
 findings. The revision responding to that review was
 re-reviewed and again found **not ready for phase 0**
 (findings K1-K3, J1-J6 and minors, disposition in
-section 0). This revision is the response to the re-review.
-It is not a patch list over the old text; where a finding
-showed a mechanism unsound or unprovable as placed, the
-mechanism is redesigned below and the old form is withdrawn.
-Phase 0 starts only after a further re-review of this
-revision passes. Do not implement from any pre-review text.
+section 0). A focused re-review of that revision then found
+two Critical, two Major and four minor findings, also
+dispositioned in section 0. This revision is the response to
+the focused re-review. It is not a patch list over the old
+text; where a finding showed a mechanism unsound or
+unprovable as placed, the mechanism is redesigned below and
+the old form is withdrawn. Phase 0 starts only after a
+further re-review of this revision passes. Do not implement
+from any pre-review text.
 
 The question is what redesign would let contracts state, and
 the verified build prove, the statements that
@@ -123,7 +126,7 @@ and its disposition in this revision:
 
 | Finding | Disposition |
 |---|---|
-| C1. B-link split absence/shape validity contradiction: absence rule used `TreeShape` leaf chain to name the owning leaf, but a split sibling is unposted (separator posted later by re-descent) while the parent no longer holds the upper cells; shape validity also rejected the unposted sibling's `PageContent`; root latch described as guarding shape | Ownership range `[low, high)` moves into the leaf/internal assertions themselves, exact at split activation, so absence is a pairwise `AuthKey`/`LeafContent` rule needing no shape (sections 3.3, 5.3). `TreeShape(root, level, epoch)` carries no leaf chain and no separators and tolerates unposted siblings by construction. Root latch factual fix: it is `RwLock<PageId>`, held only to copy the id or, on swap, across the meta `set_root` write; it guards no ghost state. The shape fragment has its own mutex, exchanged after a swap returns, never under the root latch. |
+| C1. B-link split absence/shape validity contradiction: absence rule used `TreeShape` leaf chain to name the owning leaf, but a split sibling is unposted (separator posted later by re-descent) while the parent no longer holds the upper cells; shape validity also rejected the unposted sibling's `PageContent`; root latch described as guarding shape | Ownership range `[low, high)` moves into the leaf/internal assertions themselves, exact at split activation, so absence is a pairwise `AuthKey`/`LeafContent` rule needing no shape (sections 3.3, 5.3). `TreeShape(root, level, epoch)` carries no leaf chain and no separators and tolerates unposted siblings by construction. Root latch factual fix: it is `RwLock<PageId>`, held only to copy the id or, on swap, across the meta `set_root` write; it guards no ghost state. The shape fragment has its own mutex, exchanged after a swap returns, never under the root latch (from the focused re-review, still under the prepared root's held frame write latch, Critical 2). |
 | C2. Residency was a runtime frame flag outside `PageContent`; writer re-entry claimed to re-tie a whole loaded page after updating one key (unprovable for the other keys, and the deposit exchange itself invalid when the stale deposit cell matched neither new value nor relearned before-image); internal pages had no residency story | Residency moves inside the assertions as per-key/per-separator tied sets (`tied_keys`, `tied_seps`, or full-range tied), reset on load, set only by construction or by a writer's own application (section 3.3). Whole-page writer re-tie is withdrawn. The sound re-entry option chosen is per-key tied state **plus retention of the Tier A validate comparison** (observed cell compared against known provenance under the stripe mutex; mismatch aborts, as landed). Runtime whole-image comparison at load is evaluated and rejected as the default (unbounded deposit memory, corrupt-media semantics change, reopen still open); it remains an owner option in section 14. Internal pages get the same treatment via `InternalContent.tied_seps`/`header_tied`; an untied internal page routes by its validated image header, and no ensures quantifies over its deposit separators. |
 | C3. Recovery construction assumed one exchange splitting deposits for every recovered key and page: an unstated full open scan, including orphan and internal pages if done by page id, with cost/memory nowhere decided | Recovery construction is two-stage (section 5.7): stage B exchanges `initial_part` to base assertions only (master/session/shape, no key/page enumeration), redo/undo lazily create page assertions for routed pages and tie applied keys; first grant of an untouched key creates `AuthKey(Unknown)` and validate learns it, with the stale-relearn boundary stated exactly. Orphan pages are never fetched, hence never asserted; internal pages assert as `InternalContent`, never in map assembly. A full leaf-chain open scan buying unconditional first-read recovered equality is costed and left as an explicit owner decision (section 14), not assumed. |
 | C4. Page creation via `AuthMaster.next_page` increment was not atomic against `MetaAllocator` (meta write under the allocator mutex, counter rollback and id reuse on failure, `fetch_new` failure after allocation, concurrent allocations exchanging out of order); leaf and internal pages shared one assertion; `next_page` invariant unstated | Creation exclusion rests on `AuthMaster.known_pages`, not on a counter increment: an `OrphanPage` assertion is created by exchange only after `allocate_page` returns `Ok` (so a rolled-back, reused id is never known), activation to leaf/internal happens in the joined registry+master exchange that publishes the right link (J1), and failure at any point leaves an excluded orphan (sections 3.3, 5.3, 5.4). Assertions split into `LeafContent`/`InternalContent`/`OrphanPage`, capacity-shared by page id. `page_bound` is a monotone ghost bound (J2): greater than every known page id, never decreased, equality with the allocator's `page_count` not required across the allocation window. |
@@ -158,6 +161,22 @@ the table above, this table and the sections it cites win:
 | J6. Brand lifetime across failed open and reopen loops | A failed `open` burns the brand type; no verified reopen loop exists; instances are bounded by brand types in source (sections 7.1, 14). |
 | Minors | Write-guard snapshot refresh after each registry exchange (section 5.4); agree-source lock edges (section 3.4); separator in-range precondition for the posting tie (sections 4, 5.3); sealing audit as a phase-1 gate (sections 7.3, 9); segment-key deposit costing note (sections 5.7, 14). |
 
+### Focused re-review disposition
+
+The focused re-review verdict on the K/J revision was again
+"not ready for phase 0". Each finding and its disposition in
+this revision; where a disposition below contradicts either
+table above (in particular J1's activation join and J3's
+phase-1 tied-reset), this table and the sections it cites win:
+
+| Finding | Disposition |
+|---|---|
+| Critical 1. Leaf split activation joined only registry+master, although activation newly ties the triggering key: a hypothetical `AuthKey`/`Pin` for that key in `others` (the key is in `auth_keys`, so the master tie does not exclude it) composes with the old whole and conflicts with the newly tied cell, so the activation exchange is not `MaySplit` as joined | A transactional **leaf** split activation joins bundle+stripe+registry+master, in the lock order `TxState` → leaf write latch → stripe → registry → master, so the writer's exclusive pin and already-marked uncommitted provenance decide the new tie (sections 3.3, 3.4, 4, 5.3). **Recovery** leaf activation joins registry+master only, under the explicit helper precondition `auth_keys = ∅` (no bundle or stripe exists and the master tie then excludes every hypothetical `AuthKey`/`Pin`). **Internal** split activation is unchanged: it ties only a separator, no provenance assertion interacts with a separator tie, and registry+master remains its join. Phase-0/5 mutation check with an explicit `others` witness: the leaf activation helper stated against registry+master only must be unprovable (sections 4, 9). |
+| Critical 2. Root publication was not serialized: the shape exchange ran after the root-latch swap returned and after the prepared root's write latch was dropped, so a second root installation (splitting the new root) could swap and publish before the first publication exchange, leaving `TreeShape` naming a stale root at a regressed epoch | The latch form is chosen over an idempotent publication helper. The prepared root's **frame write latch is held from construction through the durable flush, the swap, and the registry+shape+master publication exchange**, and released only after publication (or after a swap/flush failure decides the page is an orphan). A descent that copies the new root id then blocks on that latch, so no split of the new root — hence no second swap or publication — can interleave; a contender prepared above the old root fails the swap's expected-root check. The flush under the held latch uses a write-back variant that does not re-latch the frame. Every new lock edge is audited in section 3.4 (sections 3.4, 5.3, 5.4). The shape exchange still never runs under the root latch itself. |
+| Major 1. Tie helpers assumed no other leaf tied the key and activation assumed range disjointness against the rest of the registry; neither is compose validity against a `range_known`-clear stale leaf, so the registry disjointness invariant was assumed where it had to be maintained | Tie helpers **normalize the registry in the same exchange**: tying key `k` in a leaf removes `k` from every other leaf's tied set (`Keys(S)` → `Keys(S \ {k})`; a `FullRange` leaf whose range contains `k` downgrades to `Keys(deposit cell keys \ {k})`, retaining presence ties and dropping absence ties). Activation likewise normalizes instead of assuming a disjointness precondition: any non-group assertion whose `range_known` range overlaps a group range (leaf, or internal at the same level) has `range_known` cleared and `header_tied` cleared, with `FullRange` downgraded to `Keys(deposit keys)`, and group tied keys are removed from non-group leaves as above. No registry-shadow disjointness precondition is needed or stated (sections 3.3, 4, 5.3, 5.4). |
+| Major 2. Interim phases contradicted themselves: create-root, recovery-lazy and orphan page assertions were described at wiring/recovery although the registry fragment only enters in phase 5, and reservoir tied-reset was gated in phase 1 before any page assertion exists | Interim invariant for **phases 1–4: `known_pages = ∅` and the registry fragment contains no page assertions at all.** Create/rebuild-root assertions, recovery-lazy creation and orphan creation are all **phase-5** mechanisms; in phases 1–4 allocation, routing and recovery run exactly as today with no page assertion created. Reservoir tied-reset is correspondingly a phase-5 mechanism with its retest in the phase-5 gate; the phase-1 reservoir gate tests the empty-registry reservoir and shape adjustment only (sections 3.3, 3.4, 5.3, 5.4, 5.7, 9). |
+| Minors | Claim-time tied reset releases the pool state mutex before taking registry → master, with the loading claim held across the release (sections 3.4, 5.4). The K1 mutation witness puts the untied key in `auth_keys`, without which the master tie excludes the witness `AuthKey` and the mutation proves nothing (section 4). Reservoir adjustment between open attempts resets `AuthKey` deposits and `auth_keys` together with tied state, so the final attempt starts with `auth_keys = ∅` and no deposit learned against a replaced DB file (section 5.7). `page_bound` is seeded and raised to at least `root + 1`, so shape validity `root < page_bound` holds at the base exchange even if the effective page count does not cover the root id (sections 3.3, 4, 5.7). |
+
 Recommendation: re-review this revision, then phase 0
 (specs delta, section 4) with its mutation checks. A failed
 gate at any phase stops at the corresponding scoped-out
@@ -184,8 +203,13 @@ contract.
   `next_lsn` in states the current code clamps (landed in
   Tier A), validate-compare abort on provenance mismatch
   (landed in Tier A), a failed `begin` no longer consuming
-  a tx id (section 5.2), and deposit/registry memory growth
-  (sections 5.1, 5.4). Each needs the owner's go-ahead
+  a tx id (section 5.2), deposit/registry memory growth
+  (sections 5.1, 5.4), and — phase 5, waiting only, no
+  semantics or format change — the prepared root's frame
+  write latch held from construction through flush, swap
+  and shape publication (Critical 2, sections 3.4, 5.3),
+  so descents to a just-swapped root and flush-all of the
+  prepared page wait for publication. Each needs the owner's go-ahead
   before its phase starts; several are already landed or
   already authorized, as section 14 records.
 - **No new trust base by default.** The current build uses
@@ -828,12 +852,18 @@ Field meanings that the review forced to be explicit:
   begin will allocate, or one past `u64::MAX` in the
   exhausted state (ghost natural; runtime mirror is an
   `Option`).   `page_bound` is a monotone ghost bound (J2): greater
-  than every known page id, at most the allocator's
-  `page_count` at seeding, and **never decreased** in any
-  exchange, reservoir adjustment included (C4); it is
-  updated only to `max(page_bound, id + 1)` at
-  page-assertion creation exchanges and seeded to the
-  effective page count at open. A load transition for an
+  than every known page id and greater than the shape root,
+  and **never decreased** in any exchange, reservoir
+  adjustment included (C4); it is updated only to
+  `max(page_bound, id + 1)` at page-assertion creation
+  exchanges, seeded at the base exchange to
+  `max(effective page count, root + 1)` — the `root + 1`
+  term is load-bearing, because shape validity requires
+  `root < page_bound` in the base part itself and the
+  effective page count is not proved to cover a root id
+  read from a corrupt-but-checksum-valid meta page — and
+  raised the same way, to at least `new_root + 1`, at every
+  reservoir shape adjustment between open attempts. A load transition for an
   already-known page leaves it unchanged. It is deliberately not a mirror of the allocator
   counter: allocation and ghost creation are separate
   steps (section 5.3), and equality across that window is
@@ -901,7 +931,20 @@ assertion is self-consistent and every pair agrees:
   `range_known`. Assertions with `range_known` clear, and
   orphans, are exempt — a lazily loaded page's deposit
   range may be stale, and excluding it from the rule is
-  what makes load a valid exchange. The price is stated
+  what makes load a valid exchange. Activation does not
+  assume disjointness against the rest of the registry and
+  states no registry-shadow precondition for it (Major 1):
+  the activation exchange **normalizes** any non-group
+  assertion whose `range_known` range overlaps a group
+  range — leaf assertions, and internal assertions at the
+  groups' level — by clearing `range_known` and
+  `header_tied` and downgrading `FullRange` to
+  `Keys(deposit cell/separator keys)`, retaining presence
+  ties and dropping absence ties. Clearing and downgrading
+  only relax validity, so the normalization is `MaySplit`
+  against any `others` the old whole admitted, and the
+  group ranges themselves are pairwise disjoint by
+  construction. The price is stated
   plainly: range disjointness is a theorem about
   split-constructed and scan-constructed pages, not about
   every resident page, and locate ensures do not rest on
@@ -922,10 +965,17 @@ assertion is self-consistent and every pair agrees:
   across leaf assertions are excluded by the registry
   owner invariant (tied key sets of distinct leaf
   assertions are disjoint, a `FullRange` range counting
-  as its tied set; section 5.4), and hypothetical page
-  assertions are excluded at learn/mark/activation by
-  the registry+master joins (K2/J1), which is where a
-  conflicting tied cell would otherwise enter.
+  as its tied set; section 5.4), which the tie helpers
+  **maintain by normalization in the same exchange**
+  rather than assume (Major 1, below): every exchange that
+  newly ties a key in a leaf removes that key from every
+  other leaf's tied set, downgrading a `FullRange` other
+  leaf to `Keys(deposit cell keys \ {k})`. Hypothetical
+  page assertions are excluded at learn/mark by the
+  registry+master joins and at leaf activation by the
+  bundle+stripe+registry+master join (K2, Critical 1),
+  which is where a conflicting tied cell would otherwise
+  enter.
 - Separator/child agreement is deliberately weak:
   a tied separator `(key, child)` claims the image maps
   `key` to `child`; it does not claim the child's range
@@ -982,8 +1032,22 @@ ghost state only where a later operation ties it:
   with the applied presence/value and copies the current
   header into the assertion (`header_tied = true` at that
   moment; range stays unknown unless it already was
-  known). Other keys on the page stay exactly as tied or
-  untied as they were. There is no whole-page re-tie.
+  known). The same exchange **normalizes the rest of the
+  registry for `k`** (Major 1): every other leaf assertion
+  loses `k` from its tied set — `Keys(S)` becomes
+  `Keys(S \ {k})`, and a `FullRange` leaf whose range
+  contains `k` downgrades to
+  `Keys(deposit cell keys \ {k})` with `range_known`
+  retained, dropping its absence ties. A stale duplicate
+  tie on a `range_known`-clear leaf is thereby retired by
+  the tie that supersedes it, in the same exchange, instead
+  of the registry disjointness invariant being assumed
+  against it. The normalization only relaxes the other
+  assertions, so it is `MaySplit` against any `others` the
+  old whole admitted. Other keys on the page stay exactly
+  as tied or untied as they were. There is no whole-page
+  re-tie. The recovery application tie (registry+master,
+  section 5.7) normalizes identically.
 - a split builds both images from the merged
   cell/separator sequence read under the write latch, but
   reading a cell under the latch does not tie it (K1):
@@ -1006,6 +1070,34 @@ ghost state only where a later operation ties it:
   an optional open scan (deposits created from the same
   observed cells in the joined exchange) remain the only
   whole-page ties besides a `FullRange`-parent split.
+  The activation join depends on what is newly tied
+  (Critical 1). A transactional **leaf** activation newly
+  ties the triggering key against its provenance, so it
+  joins **bundle+stripe+registry+master** in the order
+  `TxState` → leaf write latch → stripe → registry →
+  master: the bundle and stripe bring the writer's
+  exclusive pin and `Uncommitted(tx, new, before)` into
+  the whole, without which a hypothetical
+  `AuthKey(k, Committed(before), Exclusive, 1)` plus its
+  exclusive pin in `others` — admitted because
+  `k ∈ auth_keys` — composes with the old whole and
+  conflicts with the newly tied `new` cell. Partitioned
+  previously-tied keys need no such protection (their
+  cells are unchanged, so any provenance that composed
+  with the parent composes with the group), but they ride
+  in the same exchange. **Recovery** leaf activation joins
+  registry+master under the explicit precondition
+  `auth_keys = ∅`: no transaction, bundle or stripe exists,
+  and the master tie then excludes every hypothetical
+  `AuthKey`/`Pin`, so the applied key's new tie is decided
+  against the actual registry alone. **Internal** activation
+  is unchanged at registry+master: it ties only the
+  triggering separator, and no provenance or pin assertion
+  interacts with a separator tie. Every activation also
+  runs the Major-1 normalizations in the same exchange:
+  group tied keys are removed from non-group leaves, and
+  non-group `range_known` ranges overlapping a group range
+  are cleared with `FullRange` downgraded as above.
 - separator posting into an internal page ties that
   separator and the copied header; other separators stay
   as they were.
@@ -1062,9 +1154,17 @@ derived statement of section 6.3 quantifies over.
    (mark-uncommitted, commit, undo, poisoned-commit,
    duplicate) join bundle+stripe+registry+master;
    writer tie at tree application joins
-   bundle+stripe+registry under the leaf write latch;
-   split activation joins registry+master (J1); root
-   publication joins registry+shape+master (J1). The
+   bundle+stripe+registry under the leaf write latch and
+   normalizes `k` out of every other leaf's tied set in
+   the same exchange (Major 1); transactional leaf split
+   activation joins bundle+stripe+registry+master
+   (Critical 1), recovery leaf activation joins
+   registry+master under `auth_keys = ∅`, internal split
+   activation joins registry+master unchanged, and every
+   activation range-normalizes overlapping non-group
+   assertions in the same exchange; root
+   publication joins registry+shape+master under the
+   prepared root's held write latch (Critical 2). The
    joins are sequenced — mark before tree application,
    application before undo mark — and their mutex sets
    overlap by design; no step is a bundle+stripe-only or
@@ -1074,9 +1174,15 @@ derived statement of section 6.3 quantifies over.
    pin rules, budget and class), a hypothetical page
    assertion (master `known_pages` tie against the actual
    registry assertions in the whole, registry
-   completeness), or a conflicting tied cell (the actual
+   completeness), a hypothetical `AuthKey`/`Pin` for the
+   triggering key at leaf activation (the actual bundle
+   and stripe are in the whole; in recovery, excluded by
+   `auth_keys = ∅`), or a conflicting tied cell (the actual
    registry assertions are in the whole at every
-   provenance transition). The earlier claim that mark
+   provenance transition, and tie/activation normalization
+   retires stale duplicate ties and overlapping known
+   ranges in the same exchange rather than assuming them
+   away). The earlier claim that mark
    and application could be sequenced with disjoint mutex
    sets is withdrawn.
 3. Intermediate states: mark-before-put with before-image
@@ -1087,6 +1193,22 @@ derived statement of section 6.3 quantifies over.
    by the pairwise rules above, and section 5.2's bundle
    state machine names the fragment-absent intermediates
    inside exchanges.
+
+**Interim invariant, phases 1–4 (Major 2).** The algebra
+above is defined and proved in phase 0, but no page
+assertion is plumbed until phase 5. In phases 1–4 the
+registry fragment is parked empty and the master invariant
+states `known_pages = ∅` outright: no create/rebuild-root
+assertion at wiring, no recovery-lazy creation, no orphan
+creation on allocation. Allocation, routing, split and
+recovery run with no page assertion created, exactly as
+today. This is what makes the phase-4 learn/mark join
+(bundle+stripe+master, registry added in phase 5) sound as
+stated: with `known_pages = ∅` the master tie excludes
+every hypothetical page assertion, so there is no tied cell
+in `others` for a registry join to decide. Page assertions
+— and with them reservoir tied-reset — exist only from
+phase 5 (sections 5.4, 5.7, 9).
 
 ### 3.4 Fragment ownership and lock ordering
 
@@ -1121,7 +1243,7 @@ where the owner has them (section 5.2).
 | The one element | caller, passed to `open(elem)` | caller, part exactly `initial_part` | held as open reservoir across attempts (section 5.7), split at each wiring, reclaimed on failed attempts; no claim crosses open |
 | `AuthMaster` fragment + runtime mirror sets | `DbInner` master mutex, `Arc` shared to pool/tree/lock manager | stage-B open exchange | shutdown; dropped with `DbInner` |
 | Stripe fragments (`AuthKey` assertions, entries + deposits) | each lock stripe mutex | first grant via master exchange | never while `Db` lives |
-| Page registry fragment (leaf/internal/orphan assertions) | buffer pool registry mutex | orphan creation after allocation; lazy creation on first routed fetch; create/rebuild root | never while `Db` lives; load transitions variant/tied state in place (J2). Registry completeness invariant: exactly one page assertion per `known_pages` id, and leaf tied key sets pairwise disjoint (section 5.4) |
+| Page registry fragment (leaf/internal/orphan assertions) | buffer pool registry mutex | **phase 5 only** (Major 2): orphan creation after allocation; lazy creation on first routed fetch; create/rebuild root at wiring. Phases 1–4 park the fragment empty with `known_pages = ∅` and create no page assertion | never while `Db` lives; load transitions variant/tied state in place (J2). Registry completeness invariant: exactly one page assertion per `known_pages` id (vacuous in phases 1–4), and leaf tied key sets pairwise disjoint, maintained by tie/activation normalization (section 5.4) |
 | `TreeShape` fragment | `Tree` shape mutex | stage-B open exchange | shutdown |
 | `TxView` + `Pin` bundle fragment | `TxState` | begin exchange with master; pins at grant | end exchange with master, exactly once (section 5.2) |
 | `AuthSession` / `AuthDbSession` fragments | WAL / DB wrapper mutexes | stage-B open exchange, re-based at open only | `close_files` final exchange |
@@ -1161,7 +1283,9 @@ the exchange edges Tier B adds:
   state mutex is held across commit flush as today),
   → master (end exchange, after stripe releases),
     → registry through the stripe edge below (learn/marks)
-  and through the leaf write latch (writer tie).
+  and through the leaf write latch (writer tie; leaf split
+  activation continues stripe → registry → master,
+  Critical 1).
 - Leaf read latch → stripe (scan visitor grant/validate),
   → registry (guard snapshot after latch acquisition;
   validate-learn exchange, then → master), → frame latch
@@ -1173,24 +1297,82 @@ the exchange edges Tier B adds:
   → pool state (fetch-new claim), → victim frame read
   latch (eviction write-back of the claimed victim while
   the split latch is held; victim is pinned by the claim
-  and is never a page the holder has latched), → stripe → registry (writer tie, K2), → registry
-  (page assertion exchanges), → master only through the
-  registry edge below (activation/orphan creation). Write-back under a frame read latch
+  and is never a page the holder has latched), → stripe →
+  registry (writer tie, K2), → stripe → registry → master
+  (transactional **leaf** split activation, Critical 1;
+  `TxState` is already held outside the latch, so the full
+  order is `TxState` → leaf write latch → stripe →
+  registry → master), → registry → master (orphan
+  creation, **internal** split activation, recovery leaf
+  activation under `auth_keys = ∅` — no stripe is taken on
+  these paths). Write-back under a frame read latch
   → log flush → WAL wrapper, → DB wrapper, → pool state
   (dirty clear, F3 order preserved).
+- **Prepared root write latch** (Critical 2): the new
+  root's frame write latch, acquired at `fetch_new`
+  construction, is held continuously through the durable
+  flush, the root-latch swap and the publication exchange,
+  and released only after publication or after a
+  flush/swap failure decides the page is an orphan. Its
+  outgoing edges, each audited against the graph: →
+  pool agree source (write-back scratch split, a leaf
+  lock), → log flush → WAL wrapper and → DB wrapper and
+  → pool state (dirty clear) for the flush, which uses a
+  write-back-under-write-guard variant that copies the
+  image from the held guard and **never re-latches the
+  frame** (`flush_page` as landed re-latches read-side and
+  would self-deadlock under the held write latch; it is
+  not used on this path, section 5.4), → root latch write
+  → meta allocator → DB wrapper (swap), and → registry →
+  shape → master (publication exchange, root latch already
+  released). No cycle: descent copies the root id under
+  the root latch read side and releases it before latching
+  the root frame, so there is no root-latch → frame-latch
+  edge to close a cycle with the installer's
+  frame-latch → root-latch edge; a contender's swap holds
+  the root latch only for meta/DB work and acquires no
+  frame latch, registry, shape or master; flush, pool
+  state, meta, registry, shape and master holders acquire
+  no frame latch while holding those locks (pool state and
+  registry/master are exchange- or table-only, above and
+  below). The cost is waiting, not deadlock: after the
+  swap, descenders copying the new root id block on the
+  prepared root's latch until publication completes, which
+  is exactly the serialization Critical 2 requires — no
+  split of the new root, hence no second swap or shape
+  publication, can interleave — and flush-all write-back
+  of the prepared page waits for the same latch while the
+  installer makes progress through locks shutdown does not
+  hold during flush-all. Before the swap the prepared page
+  is unreachable, so the held latch contends with nothing
+  but flush-all.
 - Root latch write → meta allocator → DB wrapper (swap).
   Root latch read is held only to copy the id; no edge out
-  of the read side. Shape mutex is taken after the swap
-  returns, never under the root latch:
-  registry → shape → master (orphan activation joined
-  with shape publication, J1).
+  of the read side, and in particular no root-latch →
+  frame-latch edge (descent releases the read side before
+  fetching the root frame). Shape mutex is taken after the
+  swap returns, never under the root latch, but — on the
+  root-installation path — still under the prepared root's
+  frame write latch (Critical 2):
+  prepared root write latch → registry → shape → master
+  (orphan activation joined with shape publication).
 - Pool state mutex: held only for table/meta work and
   condvar waits; no latch, registry, master or wrapper
   acquisition while holding it. Fetch pins under pool
   state, latches after releasing it; lazy page-assertion
   creation (registry → master) happens after load with
   pool state released, before the loading flag is cleared
-  under pool state again.
+  under pool state again. The claim-time tied reset of a
+  known page (section 5.4) follows the same discipline:
+  the claim (loading flag, pin, target page id) is taken
+  under pool state, **pool state is released before
+  registry → master are taken** for the reset exchange,
+  and pool state is re-taken afterwards to proceed with
+  the load; the loading claim and pin are held across the
+  release, so no second fetch can load, evict or latch the
+  page meanwhile, and registry/master holders never take
+  pool state, so the release introduces no cycle. There is
+  no pool-state → registry or pool-state → master edge.
 - `flush_mutex` → append mutex; append mutex released
   before WAL wrapper write/sync; spill/direct write takes
   WAL wrapper with append mutex released, re-takes append
@@ -1202,7 +1384,8 @@ the exchange edges Tier B adds:
   frame read latch → pool agree source (write-back
   scratch), including eviction write-back under a split
   write latch (split latch → victim frame read latch →
-  pool agree source); append/flush scratch fragments are
+  pool agree source) and the prepared-root flush under its
+  held write latch (Critical 2); append/flush scratch fragments are
   split from the log source **before** taking the append
   or flush mutex, so there is no append → source or
   flush → source edge. A source mutex is held only to
@@ -1217,14 +1400,22 @@ the exchange edges Tier B adds:
   `TxState` → leaf/internal write latch → stripe →
   registry (writer tie; the bundle is already held via
   `TxState`, and no master is taken);
+  `TxState` → leaf write latch → stripe → registry →
+  master (transactional leaf split activation, Critical 1;
+  bundle and stripe joined, not merely held);
   leaf read latch → stripe → registry → master (scan
   validate-learn; first grant is stripe → master);
   leaf/internal latch → registry → master (orphan
-  creation, split activation);
+  creation, internal split activation, recovery leaf
+  activation under `auth_keys = ∅`);
   registry → master (lazy page creation, load transition,
+  claim-time tied reset with pool state released,
   recovery redo/undo tie);
-  registry → shape → master (root publication and the
-  reservoir shape adjustment, in that order);
+  prepared root write latch → registry → shape → master
+  (root publication, Critical 2; root latch released
+  before registry is taken);
+  registry → shape → master (reservoir shape adjustment,
+  inside the combined reservoir exchange of section 5.7);
   `TxState` → master (end). **Master is always last**:
   no path acquires any other lock while holding master,
   and master is held only for the exchange itself, never
@@ -1239,7 +1430,7 @@ the exchange edges Tier B adds:
 
 Deadlock freedom remains a design property audited
 against this graph plus stress tests, not a contract
-theorem (section 6.3). The two edges that deserve explicit
+theorem (section 6.3). The edges that deserve explicit
 phase-gate attention are eviction write-back under a split
 write latch (victim latch acquisition order is not
 left-to-right in general; the existing protocol's safety
@@ -1255,6 +1446,19 @@ write latch; a scan holding that stripe under a different
 leaf's read latch can still complete its learn exchange,
 because the writer has not yet taken registry or master,
 and no path holds a stripe while acquiring a leaf latch).
+Leaf split activation's `TxState` → leaf write latch →
+stripe → registry → master nesting has the same shape one
+lock deeper: a scan holding the triggering key's stripe
+under another leaf's read latch can complete its learn
+exchange while activation waits on the stripe, because
+activation has taken neither registry nor master yet; and
+no path holding a stripe acquires a leaf write latch, so
+activation cannot be waited on in a cycle through the
+stripe. Root publication's prepared-latch edges are
+audited in the graph above; the phase-5 gate re-audits
+them against the implemented flush-under-guard variant
+and stress-tests root split against concurrent descent,
+flush-all and a competing root installation.
 
 ## 4. Ghost state definitions and the phase-0 specs delta
 
@@ -1311,7 +1515,11 @@ changes. The delta:
    (bundle+stripe+registry+master joined, K2), validate
    compare, mark, commit/undo/poisoned/duplicate marks
    (same join as learn), writer tie
-   (bundle+stripe+registry), release-one (class to `None`
+   (bundle+stripe+registry, with Major-1 normalization of
+   the tied key out of every other leaf in the same
+   exchange), transactional leaf split activation
+   (bundle+stripe+registry+master joined, Critical 1),
+   release-one (class to `None`
    at empty). Helper statements name the joined fragments
    explicitly; a helper proved against a narrower whole
    does not discharge the call site.
@@ -1323,21 +1531,50 @@ changes. The delta:
    absence as the tied pairwise rule; range disjointness
    and leaf/leaf tied agreement for `range_known`
    assertions only, `FullRange` absence versus tied
-   presence included (J5); helpers for lazy creation,
+   presence included (J5); the two Major-1 normalization
+   functions as specs definitions over the assertion list
+   — tie normalization (remove `k` from every non-target
+   leaf's tied set, `FullRange` containing `k` downgraded
+   to `Keys(deposit cell keys \ {k})`) and range
+   normalization (clear `range_known`/`header_tied` on
+   non-group assertions overlapping a group range,
+   `FullRange` downgraded to `Keys(deposit keys)`) — with
+   relaxation lemmas (`MaySplit` against any `others` the
+   old whole admitted); helpers for lazy creation,
    load transition from any variant to the loaded variant
-   with tied state empty (J2), writer tie, split
-   activation (registry+master joined, J1; parent tied
+   with tied state empty (J2), writer tie and recovery tie
+   (both tie-normalizing), split activation in its three
+   join forms — transactional leaf
+   (bundle+stripe+registry+master, Critical 1), recovery
+   leaf (registry+master under the precondition
+   `auth_keys = ∅`), internal (registry+master, separator
+   only, unchanged) — each with parent tied
    set partitioned by group range, absence ties included,
-   only the triggering key added, `FullRange` groups only
-   from a `FullRange` parent, K1; chain form included),
+   only the triggering key/separator added, `FullRange`
+   groups only from a `FullRange` parent (K1), chain form
+   included, and tie+range normalization of non-group
+   assertions in the same exchange with **no**
+   registry-disjointness precondition;
    separator tie with the in-range precondition
    (section 3.3), orphan creation/activation, recovery
-   redo/undo tie (registry+master joined, J2).
+   redo/undo tie (registry+master joined, J2,
+   tie-normalizing).
 3. `tree_shape root level epoch`: separators and leaf
    chain deleted (C1); validity only against master
-   bound; helper for root publication and reservoir shape
-   adjustment joined registry+shape+master in that order
-   with orphan activation (J1).
+   bound; helper for root publication joined
+   registry+shape+master with orphan activation, stated
+   against the predecessor shape (`TreeShape(split_page,
+   level, epoch)` → `TreeShape(new_root, level + 1,
+   epoch + 1)`) — the helper is deliberately **not**
+   idempotent or stale-tolerant, because serialization is
+   provided by the prepared root's held write latch at the
+   call site (Critical 2, sections 3.4/5.3), and a helper
+   that silently absorbed a stale publication would mask
+   exactly the interleaving the latch excludes; reservoir
+   shape adjustment helper joined the same way inside the
+   combined reservoir exchange, including `AuthKey`
+   deposit reset and `page_bound` raised to at least
+   `new_root + 1` (section 5.7).
 4. `auth_tx_id` replaced by
    `auth_master next_tx active_set auth_keys known_pages
    page_bound` (C3/C4/M4): master validity ties per
@@ -1347,8 +1584,12 @@ changes. The delta:
    duplicate-preserving `ws`, J4; pin exclusion by the
    one-way pin/view rule against the empty pinned list,
    write-set entries historical), first-grant key
-   creation, page creation (orphan and lazy), monotone
-   `page_bound` update (never decreased, J2).
+   creation, page creation (orphan and lazy; plumbed in
+   phase 5 only, with `known_pages = ∅` and no page
+   assertions as the phases 1–4 interim invariant,
+   Major 2), monotone
+   `page_bound` update (never decreased, J2; seeded and
+   reservoir-raised to at least `root + 1`).
 5. `agree_synced s` replaced by `agree_session covered
    synced` with separate write/sync/learn advance helpers
    and scratch issuance at `(0, 0)` (M5).
@@ -1361,10 +1602,15 @@ changes. The delta:
    AgreeSession(0, 0), AgreeSession(0, 0)]`
    (master, both auth sessions, shape, and the two agree
    sources; the create path's root leaf assertion is
-   created at wiring by exchange against `known_pages`,
-   section 5.7). Stage-B open exchange helper: from
+   created at wiring by exchange against `known_pages`
+   **in phase 5 only** — in phases 1–4 `known_pages`
+   stays empty and no root assertion is created,
+   Major 2; section 5.7). Stage-B open exchange helper: from
    `initial_part` to any base part satisfying the
-   section 5.7 shape, `MaySplit` against `others` excluded
+   section 5.7 shape — including
+   `page_bound = max(effective page count, root + 1)` and
+   `known_pages = auth_keys = ∅` — `MaySplit` against
+   `others` excluded
    by capacity and master ties. The `open` requires over
    the supplied element (part exactly `initial_part`, name
    exactly `B::element_name`) is stated in section 7.1
@@ -1395,7 +1641,33 @@ nonzero agree fragment by split (must be unprovable);
 split activation tying a previously untied cell — a
 `Keys(S)` parent yielding a `FullRange` sibling, or a
 group tied set larger than the partitioned parent set
-plus the triggering key — must be refused (K1);
+plus the triggering key — must be refused (K1), with the
+mutation witness stated exactly: the untied key `k` is
+**in `auth_keys`** in the master assertion of the whole
+and `others` contains
+`AuthKey(k, Committed(v'), None, 0)` with `v'` differing
+from the deposit cell (or `Some v'` against a tied
+absence), which composes with the old whole precisely
+because `k` was untied and conflicts with the mutated
+new whole; a witness with `k ∉ auth_keys` is excluded by
+the master tie and proves nothing, so the check is void
+without the membership. Leaf activation stated against
+registry+master only must likewise be unprovable
+(Critical 1), witness `others` =
+`AuthKey(k, Committed(before), Exclusive, 1)` plus the
+writer's exclusive `Pin(tx, k, Exclusive, Known(before))`
+with `k ∈ auth_keys` and `tx ∈ active_set`, composing
+with the old whole and conflicting with the newly tied
+`new` cell; the same helper with the recovery
+precondition `auth_keys = ∅` and no bundle/stripe must
+prove, and the internal separator-only helper against
+registry+master must prove unchanged. Tie and activation
+helpers with normalization omitted must fail their
+ensures: a stale other leaf tying `k` (writer/recovery
+tie) or a non-group `range_known` assertion overlapping
+a group range (activation) is in the registry whole, so
+the un-normalized helper leaves duplicate tied keys or
+overlapping known ranges in its own output (Major 1);
 `AuthKey` mode-class mutations must be refused: drop
 pin-by-class agreement (a shared pin against class
 `Exclusive`, or any pin against `None`, becomes provable
@@ -1585,6 +1857,15 @@ shape mutex. The root latch remains `RwLock<PageId>` for
 the runtime id only (C1): read side copies the id, write
 side in `swap_root_page_id` holds across the meta
 `set_root` write, and no ghost state is guarded by it.
+Everything in this section that creates or transitions a
+page assertion — orphan creation, split activation,
+separator tie, root publication — is **phase-5 plumbing**
+(Major 2): in phases 1–4 `known_pages = ∅`, the registry
+fragment is empty, and allocation, split, posting and root
+installation run exactly as today with no page assertion
+created and no activation exchange. The root-installation
+latch hold below is likewise a phase-5 change, landed with
+the publication exchange it serializes.
 
 `locate` ensures the returned page's image range contains
 the key — `low ≤ key < high` where `low` is the previous
@@ -1620,7 +1901,10 @@ the runtime publication points, never ahead of them:
    Only after it returns `Ok(id)` does the orphan-creation
    exchange run (registry + master: `id` added to
    `known_pages`, `OrphanPage(id)` asserted,
-   `page_bound` updated). A failed allocation reuses the
+   `page_bound` raised to `max(page_bound, id + 1)`).
+   Orphan creation is phase-5 only (Major 2); before phase
+   5 allocation creates no assertion and `known_pages`
+   stays empty. A failed allocation reuses the
    id later with no ghost trace, exactly as the allocator
    intends. Concurrent allocations exchange in any order;
    `known_pages` membership, not counter order, is the
@@ -1640,9 +1924,26 @@ the runtime publication points, never ahead of them:
    right link naming the sibling (chain form: every
    sibling built first, then the parent rewritten naming
    the first sibling), and in the same latch hold the
-   joined registry+master exchange (J1) transitions the
+   joined activation exchange transitions the
    parent assertion to its shrunken half and each sibling
-   `OrphanPage → LeafContent` (or `InternalContent`).
+   `OrphanPage → LeafContent` (or `InternalContent`). The
+   join is by split kind (Critical 1): a transactional
+   **leaf** activation joins **bundle+stripe+registry+
+   master**, mutexes taken in the order `TxState` (already
+   held) → leaf write latch (already held) → stripe →
+   registry → master, because activation newly ties the
+   triggering key and its `AuthKey`/`Pin` must be in the
+   exchanging whole — against registry+master alone the
+   exchange is not `MaySplit`, witness in section 4. A
+   **recovery** leaf activation joins registry+master
+   under the precondition `auth_keys = ∅` (section 5.7:
+   no bundle or stripe exists, and the master tie excludes
+   every hypothetical `AuthKey`/`Pin`). An **internal**
+   activation joins registry+master unchanged: only a
+   separator is newly tied and no provenance assertion
+   interacts with it; the caller's `TxState` mutex may be
+   held, but the bundle fragment is not joined into the
+   exchange whole and no stripe is taken.
    Sibling ranges are exact (`[split_key, old_high)`,
    chain groups likewise). Tied state is **partitioned,
    not constructed** (K1): each group's tied set is the
@@ -1675,7 +1976,22 @@ the runtime publication points, never ahead of them:
    satisfied by the sibling assertion from activation
    onward, before any separator is posted; absence for
    untied upper keys is not claimed until validate
-   compare/learn or a writer tie.
+   compare/learn or a writer tie. The same activation
+   exchange runs the Major-1 normalizations over the rest
+   of the registry, with no disjointness precondition
+   assumed or checked against a shadow: group tied keys
+   (partitioned keys and the triggering key) are removed
+   from every non-group leaf's tied set, `FullRange`
+   non-group leaves containing such a key downgrading to
+   `Keys(deposit cell keys \ {k})`; and any non-group
+   assertion whose `range_known` range overlaps a group
+   range — leaf, or internal at the groups' level — has
+   `range_known` and `header_tied` cleared with
+   `FullRange` downgraded to `Keys(deposit keys)`. Both
+   normalizations only relax the non-group assertions, so
+   activation remains `MaySplit` against any `others` the
+   old whole admitted, and the registry disjointness
+   invariants hold of the output by construction.
 4. Post: both pages unlatched, separator posted by
    re-descent to the parent internal node (write latch on
    that node only), or root installation if the split
@@ -1692,32 +2008,70 @@ the runtime publication points, never ahead of them:
 
 Internal split is the same protocol at its level: sibling
 orphan at allocation, exact separator construction,
-activation joined with the node assertion, moved-up
-separator posted by re-descent. Chain forms allocate every
-sibling id first (orphan exchange per id as each
-allocation succeeds), build one guard at a time, activate
-all groups in one joined registry+master exchange at
-parent rewrite, tied sets partitioned as above.
+activation joined with the node assertion at
+registry+master (separator-only, Critical 1 unchanged),
+moved-up separator posted by re-descent. Chain forms
+allocate every sibling id first (orphan exchange per id as
+each allocation succeeds), build one guard at a time, and
+activate all groups in one joined exchange at parent
+rewrite — bundle+stripe+registry+master for a
+transactional leaf chain (one triggering key, one stripe),
+registry+master under `auth_keys = ∅` for a recovery leaf
+chain, registry+master for an internal chain — tied sets
+partitioned and non-group assertions normalized as above.
 
-**Root installation.** Prepare the new root as an orphan
-(allocation exchange), build exact internal image,
-`flush_page` + `sync_db` as today (C1 ordering: root page
-durable before meta names it), then `swap_root_page_id`
-under the root latch write side. On swap success, the
+**Root installation (Critical 2: latch-serialized
+publication).** Prepare the new root as an orphan
+(allocation exchange), and **hold the prepared root's
+frame write latch continuously from `fetch_new`
+construction through the durable flush, the swap, and the
+publication exchange**; it is released only after
+publication completes, or after a flush/sync/swap failure
+decides the page is an orphan. The split parent's latch is
+already dropped before posting, so the prepared latch is
+the only frame latch held. Concretely, replacing today's
+drop-guard-then-`flush_page` sequence: build the exact
+internal image under the write guard; flush it with the
+write-back-under-write-guard variant (section 5.4: image
+copied from the held guard, WAL flush, DB write, dirty
+clear under pool state briefly, **no frame re-latch** —
+landed `flush_page` re-latches read-side and must not be
+called under the held write latch) plus `sync_db` as today
+(C1 ordering: root page durable before meta names it);
+then `swap_root_page_id` under the root latch write side,
+prepared latch still held; on swap success, with the root
+latch released and the prepared latch still held, the
 joined registry+shape+master exchange, mutexes taken in
-that order (J1), activates
+that order, activates
 `OrphanPage → InternalContent` full-range tied (the new
 root image is constructed exact from known separators,
 so this whole-page tie is by construction, K1) and
-publishes `TreeShape(new_root, level + 1, epoch + 1)`,
-with `new_root ∈ known_pages` and `new_root < page_bound`
+publishes `TreeShape(new_root, level + 1, epoch + 1)`
+against the predecessor shape, with
+`new_root ∈ known_pages` and `new_root < page_bound`
 decided against the actual master assertion in the
-whole.
-Between the runtime swap and the ghost exchange, descent
-from the new root routes by image headers and the orphan
-assertion claims nothing; locate ensures are unaffected.
-On swap failure (root changed meanwhile) or flush/sync
-failure, the prepared page stays `OrphanPage` forever —
+whole; only then is the prepared latch released.
+Serialization argument: a descent that copies the new root
+id after the swap blocks on the prepared root's write
+latch, so it cannot latch, split or re-install above the
+new root before publication; a contender prepared above
+the old root fails the swap's expected-root check and
+publishes nothing. Shape publications therefore occur in
+swap order, each against its predecessor shape, and the
+publication helper needs no idempotent/stale-tolerant form
+(section 4). Between the runtime swap and the ghost
+exchange no descent can observe the new root image at all
+(it waits on the latch), so locate ensures are unaffected
+and the orphan assertion's silence in that window is
+unobservable. The observable cost is bounded waiting:
+descents to the new root and flush-all write-back of the
+prepared page wait across the flush/sync/swap/publication
+sequence; before the swap the page is unreachable and the
+held latch contends with nothing but flush-all. Lock
+edges are audited in section 3.4. On swap failure (root
+changed meanwhile) or flush/sync failure, the prepared
+latch is released with no publication exchange and the
+page stays `OrphanPage` forever —
 excluded from range disjointness against the winning
 root, from map assembly, and from recovery (never
 fetched). This is the orphan exclusion C3/C4 require, in
@@ -1726,7 +2080,12 @@ operation and at open alike.
 ### 5.4 `buffer_pool.rt`: registry fragment, load transition, write-back
 
 The pool holds the page registry fragment under its
-registry mutex, plus runtime mirrors the exchanges need:
+registry mutex — **parked empty through phases 1–4**,
+with `known_pages = ∅` and no page assertion created by
+fetch, allocation, create/rebuild wiring or recovery
+(Major 2); every mechanism in this section that creates or
+transitions a page assertion is phase-5 plumbing — plus
+runtime mirrors the exchanges need:
 per-page tied sets and deposit cells/separators are
 reconstructed from the assertion at exchange time where
 the specs encoding allows, or mirrored in runtime maps
@@ -1737,12 +2096,25 @@ page id, mode, and a snapshot model of the page assertion
 taken under the registry mutex after the latch is acquired
 (frame latch → registry edge, section 3.4; a snapshot
 taken before latching could predate a writer's tie
-exchange). A read guard's snapshot is stable for the guard's life
-because every assertion transition for a page requires
-either its write latch held (writer tie, split
-activation, separator tie) or its pin count zero under
-pool state (load transition, orphan activation of an
-unreachable page), and a guard pins the frame. A **write
+exchange). A read guard's snapshot is the assertion model
+**as of latch acquisition**, and its stability is stated
+exactly: every transition that strengthens or rewrites a
+page's own assertion requires either its write latch held
+(writer tie, split activation, separator tie) or its pin
+count zero under pool state (load transition, orphan
+activation of an unreachable page), and a guard pins the
+frame — but Major-1 normalization is a relaxing transition
+performed by *another* leaf's tie or activation exchange,
+and it can remove a key from this page's tied set,
+downgrade its `FullRange`, or clear its `range_known`
+while a read guard is held. A read snapshot therefore
+never claims currency of the tied set or known range;
+ensures quantify over it as a historical model, and any
+tied claim an operation relies on is re-established at its
+own validate compare/learn or tie exchange, not read off
+the snapshot. Normalization only relaxes, so no snapshot
+claim becomes false of the image under the latch; it can
+only become stronger than the current assertion. A **write
 guard's snapshot is refreshed after every registry
 exchange the guard performs** — writer tie, split
 activation (parent guard refreshed to the shrunken
@@ -1757,23 +2129,33 @@ across an exchange for later comparison. Read guards
 expose the snapshot for ensures; write guards exchange
 through the pool registry method while holding the write
 latch. The registry owner invariant states completeness
-(exactly one page assertion per `known_pages` id) and
+(exactly one page assertion per `known_pages` id; vacuous
+while `known_pages = ∅` in phases 1–4) and
 leaf tied-set disjointness (distinct leaf assertions'
 tied key sets are disjoint, a `FullRange` range counting
-as its tied set), maintained by activation partition,
-writer tie under the owning leaf's write latch, load
-transition to tied-empty, and orphan exclusion; learn
+as its tied set), maintained **by construction** —
+activation partition plus tie/activation normalization of
+non-group and non-target leaves in the same exchange
+(Major 1), writer/recovery tie normalization, load
+transition to tied-empty, and orphan exclusion — never
+assumed against a stale duplicate tie or an overlapping
+known range; learn
 and mark exchanges rely on it together with the master
 join (K2/J5).
 
 `fetch` on a hit: pin under pool state, latch after
-releasing it, snapshot from the registry. `fetch` on a
+releasing it, snapshot from the registry (phase 5; in
+phases 1–4 there is no assertion and no snapshot claim).
+`fetch` on a
 miss: claim and victim reservation as today (F1/F3
 protocol unchanged), victim write-back, remap, load and
 validate image, then — before clearing the loading flag —
-the registry exchange, joined with master: if the page
+the registry exchange, joined with master (phase 5 only;
+phases 1–4 create no assertion here and `known_pages`
+stays empty): if the page
 is unknown, lazy creation (`known_pages` insertion,
-`page_bound` raised monotonically to cover the id;
+`page_bound` raised monotonically to `max(page_bound,
+id + 1)`;
 assertion is leaf or internal by the loaded image's
 type/level, tied state empty, header untied, range
 unknown, deposit cells/separators from the loaded image
@@ -1788,10 +2170,23 @@ read) creates no assertion and adds nothing to
 claim time, before the load attempt, so a failed load
 cannot leave stale tied claims for the next successful
 load to inherit, and the variant transition then happens
-at the successful load exchange. `fetch_new` for an allocated id requires the
+at the successful load exchange. The claim-time reset
+ordering is exact: the claim — loading flag set, frame
+pinned, target page id identified — is taken under the
+pool state mutex, then **pool state is released before
+registry → master are taken** for the reset exchange
+(tied state emptied, header untied, range unknown, variant
+unchanged), then pool state is re-taken to proceed with
+victim write-back/remap/load under the still-held claim.
+No registry or master acquisition happens while pool state
+is held (section 3.4: there is no pool-state → registry
+edge), and the loading claim held across the release
+excludes any second fetch, eviction or latch of the page
+meanwhile. `fetch_new` for an allocated id requires the
 orphan assertion to exist (allocation exchange precedes
-it, section 5.3) and changes no assertion; the caller
-builds the image and activation follows. Eviction
+it, section 5.3; phase 5 only — in phases 1–4 no orphan
+assertion exists or is required) and changes no assertion;
+the caller builds the image and activation follows. Eviction
 deposits nothing new: the assertion stays in the registry
 fragment, tied state intact, until a later load
 transition resets it (any variant to the loaded variant,
@@ -1823,6 +2218,20 @@ from the assertion; the choice is recorded, not assumed).
 Clock eviction, pin counts and latch modes are unchanged;
 `pick_victim_locked` ensures gain "victim unpinned" in
 fragment terms, closing the existing `TODO(proof)` there.
+One write-back variant is added in phase 5 for root
+installation (Critical 2): write-back under a held frame
+**write** guard, used only for the prepared root. It
+copies the image from the guard, splits its scratch agree
+fragment from the pool source, runs `flush_exact(page_lsn)`
+and the DB write exchange exactly as ordinary write-back,
+and clears dirty under pool state briefly — all without
+re-latching the frame, which landed `flush_page` does
+read-side and which would self-deadlock under the held
+write latch. Its ensures are the same ordered conjunction;
+its lock edges (prepared write latch → pool agree source /
+log flush / DB wrapper / pool state) are audited in
+section 3.4. Ordinary write-back under a read latch is
+unchanged.
 
 ### 5.5 `log_manager.rt` / `disk.rt`
 
@@ -1879,7 +2288,12 @@ this order:
    fragment, whose part is exactly `initial_part`
    (section 7.1 requires), is exchanged to the base part:
    `AuthMaster(next_tx = seed, active = ∅, auth_keys = ∅,
-   known_pages = ∅, page_bound = effective page_count)`,
+   known_pages = ∅,
+   page_bound = max(effective page_count, root + 1))` —
+   the `root + 1` term makes shape validity
+   `root < page_bound` hold in the base part even when the
+   effective page count does not cover the root id read
+   from the meta page,
    `AuthSession(base = covered = synced = valid_log_end)`
    (0 for a fresh database), `AuthDbSession(∅)`,
    `TreeShape(root = meta.root_page_id, level = root
@@ -1895,25 +2309,44 @@ this order:
    initial auth sessions. No key or page enumeration
    happens here.
 2. **Wiring.** Fragments split to their owners
-   (section 3.4). Create path: root leaf page 1 is
-   constructed exact by the create code, so its assertion
-   is created tied `FullRange` with empty cells by a
-   registry+master exchange against `known_pages` at
-   wiring (constructed exact, K1 exception). Rebuild
-   path: same for the fresh root leaf. Existing path: no
-   page assertion yet, root included.
+   (section 3.4). **Phase 5 only** (Major 2): create path
+   root leaf page 1 is constructed exact by the create
+   code, so its assertion is created tied `FullRange` with
+   empty cells by a registry+master exchange against
+   `known_pages` at wiring (constructed exact, K1
+   exception), `page_bound` already covering `root + 1`
+   from the base exchange; rebuild path, same for the
+   fresh root leaf; existing path, no page assertion yet,
+   root included. In **phases 1–4** none of these
+   assertions is created on any path: the registry
+   fragment is parked empty, `known_pages = ∅` throughout
+   wiring, recovery and publication, and the interim
+   invariant of section 3.3 holds.
 3. **Redo/undo.** `run_recovery` / `replay_committed`
-   apply images through the tree as today. Routed fetches
+   apply images through the tree as today. In phases 1–4
+   this creates no page assertion at all (Major 2:
+   `known_pages = ∅`, recovery-lazy creation is phase-5
+   plumbing, and no recovery claim wording attaches until
+   then). From phase 5: routed fetches
    lazily create untied page assertions (section 5.4);
    applied put/erase ties the applied key by a
-   registry+master exchange (J2: recovery has no bundle
+   registry+master exchange with Major-1 tie normalization
+   (J2: recovery has no bundle
    or stripe fragment to join — no transaction is active
    and no `AuthKey` deposit is created — so master is
    what excludes a hypothetical page assertion at the
    tie, as at learn); splits activate with partitioned
    tied sets (K1: a recovery split of a loaded-stale
    parent ties no more than the parent had tied plus the
-   applied key); separator posting ties posted
+   applied key), a recovery **leaf** activation joining
+   registry+master under the explicit precondition
+   `auth_keys = ∅` (Critical 1: the master tie then
+   excludes every hypothetical `AuthKey`/`Pin`, which is
+   what the transactional bundle+stripe join provides in
+   operation) and an internal activation joining
+   registry+master unchanged, both with tie+range
+   normalization of non-group assertions; separator
+   posting ties posted
    separators under the in-range precondition. No `AuthKey` deposits are created for
    touched keys: provenance for every key starts
    `Unknown`-on-first-grant, and the first validate learns
@@ -1924,10 +2357,14 @@ this order:
 4. **Publication.** `Db::open` ensures: fragments carry
    `B::element_name` from the supplied element; the
    abstract map is the fold statement below; `auth_keys`
-   is empty and `known_pages` is the pages routed to
+   is empty — deposits are reset between attempts, below,
+   so the final attempt starts and, absent the phase-6
+   deposit option, publishes with `auth_keys = ∅` — and,
+   from phase 5, `known_pages` is the pages routed to
    during recovery across attempts (plus create/rebuild
-   root); no fragment from a previous instance can meet it
-   (brand lifetime, section 7.1).
+   root), while in phases 1–4 `known_pages = ∅` at
+   publication as throughout; no fragment from a previous
+   instance can meet it (brand lifetime, section 7.1).
 
 **Multiple inner instances inside one open.** The existing
 open path constructs up to three `DbInner` instances under
@@ -1953,21 +2390,45 @@ made valid, and is not needed: auth base is
 `written_pages` are monotone facts about the same WAL and
 page ids, `known_pages` and orphan assertions carry over
 (allocated ids stay allocated), and `page_bound`/`next_tx`
-only grow. What must not carry over is tied content: the
-rebuild replaces the DB file, so before a subsequent
-attempt every page assertion's tied state is reset
-(tied empty, header untied, range unknown) and
-`TreeShape` is exchanged to the next attempt's root and
-level by the joined registry+shape+master exchange in
-that order (J1), the same join as root publication.
+only grow — `page_bound` raised at each adjustment to at
+least `next_root + 1` as well as never decreased, so the
+exchanged shape satisfies `root < page_bound`. What must
+not carry over is tied content **or `AuthKey` deposits**:
+the rebuild replaces the DB file, so before a subsequent
+attempt — the final attempt included — the combined
+reservoir exchange resets every page assertion's tied
+state (tied empty, header untied, range unknown), removes
+every `AuthKey` deposit from the stripe fragments and
+clears `auth_keys` to `∅` in the master, and exchanges
+`TreeShape` to the next attempt's root and level. A
+deposit learned or deposited against a replaced DB file
+must not survive into the final attempt as known
+provenance, and the final attempt's recovery leaf
+activations rely on the resulting `auth_keys = ∅`
+precondition (Critical 1). The reset is `MaySplit`: tied
+reset only relaxes validity; deposit removal is decided
+against the actual stripe fragments in the combined
+reservoir whole (capacity excludes a duplicate `AuthKey`
+in `others`), a hypothetical pin/view is excluded by
+`active = ∅`, and clearing `auth_keys` only makes
+hypothetical key assertions invalid against the new
+master. Segment-key deposits or open-scan deposits, if
+the phase-6 options are taken, are therefore created in
+the **final attempt only**, after the last reset.
 Base exchange and this reservoir discipline are phase-1
 scope and gate, not phase 6 (J3, section 9): phase 1
 parks fragments at wiring, so the reservoir, reclaim and
 fragment-absent owner states must exist and be tested
-there, before any exchange call site depends on them. Tied reset only relaxes validity, so its exchange
-is `MaySplit` against the remaining `others`. The final
+there, before any exchange call site depends on them —
+with the Major-2 staging that in phases 1–4 the reservoir
+contains no page assertions and recovery creates no
+deposits, so tied/deposit reset is vacuous there and its
+**retest is a phase-5 gate item**, when page assertions
+and deposits can actually exist in the reservoir across a
+rebuild attempt. The final
 attempt's publication ensures above are stated over the
-carried reservoir state, with tied claims arising only
+carried reservoir state, with tied claims and deposits
+arising only
 from that attempt's own applications and constructions.
 
 The fold theorem, stated with its base honestly:
@@ -1995,7 +2456,9 @@ lock, their provenance is still `Unknown` (no deposit was
 created), so the same learn boundary applies — creating
 deposits for segment-touched keys at publication would
 close that sub-case and is listed as a phase-6 option,
-not assumed. Costing note: the deposits are
+not assumed; if taken, the deposits are created in the
+final attempt only, after the reservoir deposit reset
+above. Costing note: the deposits are
 `AuthKey(k, Committed(v), None, 0)` assertions plus
 `auth_keys` membership for every distinct key the
 segment touched, retained for the life of the `Db` like
@@ -2017,7 +2480,8 @@ every leaf, optionally traversing internal nodes for
 `InternalContent`, deposits and tied assertions created
 together from the same observed cells in the joined
 reservoir exchange (registry+master+stripes) before
-publication — the K1 whole-page-tie exception, sound
+publication, in the final attempt only after the deposit
+reset above — the K1 whole-page-tie exception, sound
 because provenance is learned from the observed cells in
 the same exchange, not asserted over a stale deposit. Following the chain (not page-id
 order) excludes orphan pages by construction and asserts
@@ -2110,7 +2574,18 @@ joins, not compose validity); master membership ties;
 agree watermarks at most auth watermarks. These hold of
 every composition of fragments split from the one element,
 at every intermediate state the proof can observe,
-including unposted-sibling and pending-undo states.
+including unposted-sibling and pending-undo states. Two
+registry invariants are maintained by construction rather
+than by compose validity and are stated with the operation
+ensures below: leaf tied key sets are pairwise disjoint,
+and no non-group `range_known` range overlaps a freshly
+activated group range — both because tie and activation
+exchanges normalize the rest of the registry in the same
+exchange (Major 1), not because a stale duplicate was
+assumed absent. In phases 1–4 the page-assertion part of
+this surface is vacuous: `known_pages = ∅` and no page
+assertion exists (Major 2), and no wording from this
+section attaches to those phases.
 
 **Operation ensures**, over named fragments and shadows:
 
@@ -2128,7 +2603,11 @@ including unposted-sibling and pending-undo states.
 - Put/delete: before-image obs, WAL append, mark exchange
   to `Uncommitted(tx, new, before)` with pin obs
   `Known(new)` and write-set entry appended, registry
-  exchange tying the applied key; result ensures pin obs
+  exchange tying the applied key and normalizing that key
+  out of every other leaf's tied set in the same exchange
+  (Major 1: after the exchange no other leaf ties the key,
+  a `FullRange` other leaf having downgraded to
+  `Keys(deposit cell keys \ {k})`); result ensures pin obs
   `Known(new)` and shadow transition as Tier A.
 - Get: result equals the validated observed value; pin
   obs `Known(result)` on success, `Known(None)` on
@@ -2163,18 +2642,41 @@ including unposted-sibling and pending-undo states.
   Current-content claims run through tied state and
   validate compare/learn only.
 - Fetch: guard names the page id and mode, and carries
-  the page assertion snapshot model (write guards:
-  refreshed after each registry exchange, section 5.4);
+  the page assertion snapshot model as of latch
+  acquisition (write guards:
+  refreshed after each registry exchange, section 5.4;
+  a read snapshot claims no currency of tied set or known
+  range, which another leaf's normalization may relax
+  while the guard is held);
   load ensures the loaded variant with tied state empty
   in the snapshot, whatever variant the page was asserted
-  as before (J2); split activation ensures sibling exact
+  as before (J2), the claim-time reset having run with
+  pool state released before registry+master (section
+  5.4); split activation ensures sibling exact
   range with tied set equal to the parent's previously
   tied set partitioned by group range plus the triggering
   key — `FullRange` only from a `FullRange` parent —
   and the parent's partitioned tied set and shrunken high
-  key, in the registry+master fragment transition (K1/J1).
+  key, in the activation fragment transition joined
+  bundle+stripe+registry+master for a transactional leaf
+  split, registry+master under `auth_keys = ∅` for a
+  recovery leaf split, and registry+master for an internal
+  split (K1, Critical 1), with non-group assertions
+  tie- and range-normalized in the same exchange
+  (Major 1).
   No split ensures claims presence, absence or value for
   a previously untied cell copied into a sibling.
+- Root installation: on success the shape transition is
+  `TreeShape(split_page, level, epoch)` →
+  `TreeShape(new_root, level + 1, epoch + 1)` with the
+  prepared root activated full-range tied, and the call
+  site ensures the prepared root's write latch was held
+  from construction through flush, swap and publication
+  exchange, so no second root publication interleaves and
+  publications occur in swap order against predecessor
+  shapes (Critical 2); on swap/flush failure no shape
+  transition occurs and the prepared page remains
+  `OrphanPage`.
 - Open: section 5.7 publication ensures, including the
   fold statement with its base status.
 
@@ -2209,7 +2711,11 @@ each condition in observable terms):
   the map at the key and frame other keys' provenance;
   split preserves the map as defined from provenance and
   tied cells, tying no previously untied cell and
-  claiming no new absence (K1); locate returns a page whose
+  claiming no new absence (K1), with the leaf activation
+  join and registry normalization above; root publication
+  preserves the map and advances the shape epoch exactly
+  once per successful swap, in swap order (Critical 2);
+  locate returns a page whose
   image range contains the key; scan is ascending,
   in-range, duplicate-free with per-entry map value at
   pin moment. For keys with known provenance these are
@@ -2546,7 +3052,11 @@ phase 5, that validate-learn and the marks gain their
 registry join when page assertions enter the algebra
 (master join already in phase 4, K2); base exchange and
 reservoir land in phase 1 with the wiring that parks the
-fragments (J3); page/tree before
+fragments (J3), under the interim invariant that phases
+1–4 keep `known_pages = ∅` with no page assertions —
+create/rebuild-root, recovery-lazy and orphan assertions
+and reservoir tied-reset are phase-5 mechanisms
+(Major 2); page/tree before
 recovery, because the fold theorem's redo/undo exchanges
 are page exchanges. Each phase: behaviour and file format
 preserved unless listed as a decision in section 14; gate
@@ -2566,13 +3076,26 @@ existing ensures to make room.
   `AgreeSession`, `Unknown` provenance, duplicate-preserving
   write set, `initial_part` and the stage-B base exchange
   helper, `AuthKey` mode class (K3), split-activation
-  tied-set partition (K1) and the K2 join-set helper
-  statements. Specs/proofs only, no runtime code. Gate:
+  tied-set partition (K1), the K2 join-set helper
+  statements, the three activation join forms
+  (transactional leaf bundle+stripe+registry+master,
+  recovery leaf registry+master under `auth_keys = ∅`,
+  internal registry+master; Critical 1), tie+range
+  normalization definitions and relaxation lemmas
+  (Major 1), and the non-idempotent predecessor-shape
+  root-publication helper (Critical 2). Specs/proofs only,
+  no runtime code. Gate:
   helpers proved and the section 4 mutation checks behave
   as stated, including tying an untied cell at activation
-  refused, mode-class mutations refused, and learn/mark
+  refused **with the witness key in `auth_keys`**,
+  leaf activation against registry+master only refused
+  with the section-4 `AuthKey`/`Pin` witness while the
+  recovery (`auth_keys = ∅`) and internal forms prove,
+  normalization omitted from tie/activation helpers
+  refused by their own ensures,
+  mode-class mutations refused, and learn/mark
   helpers against narrower joins unprovable. **Entry
-  gate: re-review of this revision passes.** Both
+  gate: re-review of this revision passes.** All
   previous verdicts were not-ready-for-phase-0;
   implementing phase 0 against an unreviewed revision
   repeats the error the reviews caught.
@@ -2585,21 +3108,34 @@ existing ensures to make room.
   phase 6): element exchanged once to the base part,
   owner fragments split at each `build_inner` wiring and
   reclaimed by join into the reservoir on a failed
-  attempt, tied state reset and registry+shape+master
-  shape adjustment between attempts, fragments parked in
+  attempt, and the combined reservoir adjustment between
+  attempts (shape exchanged, `page_bound` raised to at
+  least `root + 1`, `AuthKey` deposits and `auth_keys`
+  reset, tied state reset — the last two vacuous in this
+  phase, see gate), fragments parked in
   their owners (master, shape, auth sessions, agree
   sources, registry, stripes) with **fragment-absent
   owner invariants** named for every owner (section 3.4)
-  but no exchange call sites yet beyond open/shutdown;
+  but no exchange call sites yet beyond open/shutdown.
+  **Interim invariant (Major 2), phases 1–4:**
+  `known_pages = ∅`, the registry fragment is parked
+  empty, and no create/rebuild-root, recovery-lazy or
+  orphan page assertion is created at wiring, allocation,
+  routing or recovery; those are phase-5 mechanisms.
   sealing per section 7.3 including the test-mechanism
   spike, inject-method removal, export list and the
   sealing audit gate; CLI defines its brand and passes
   one element; test suites get per-instance brand types.
   Gate: build + run-all green at unchanged check count;
   sealing audit script green; reservoir reclaim across
-  attempt/rebuild/reopen tested with tied reset between
-  attempts and no fragment dropped or recreated per
-  attempt; fragment-absent states exercised on failed
+  attempt/rebuild/reopen tested with the empty-registry
+  interim invariant (`known_pages = ∅`, no page assertion
+  created on any open path) and shape adjustment between
+  attempts, and no fragment dropped or recreated per
+  attempt — reservoir tied-reset and deposit-reset
+  **retest is deferred to the phase-5 gate** (Major 2),
+  when page assertions and deposits can exist in the
+  reservoir; fragment-absent states exercised on failed
   wiring; no claim wording change (Tier A wording still
   exact); mutation checks: second instance under one
   brand type refused in scratch, and retry of a failed
@@ -2626,7 +3162,9 @@ existing ensures to make room.
   already-flushed group-commit interleavings under stress;
   mutation checks: sync meeting removed (commit ensures
   refused), learn meeting skipped when agree already
-  covers target (commit ensures refused).
+  covers target (commit ensures refused). Interim
+  invariant held: `known_pages = ∅`, no page assertions
+  (Major 2).
 - **Phase 3 — `AuthMaster` begin/end + `TxState` bundle
   skeleton.** Master state with runtime mirror sets,
   begin under lifecycle with master as id source
@@ -2640,7 +3178,9 @@ existing ensures to make room.
   live idle handle, writing-drop pending undo and retry
   covered by tests plus bundle-completion ensures; failed
   begin consumes no id, tested; mutation check:
-  active-set removal omitted, end ensures refused.
+  active-set removal omitted, end ensures refused. Interim
+  invariant held: `known_pages = ∅`, no page assertions
+  (Major 2).
 - **Phase 4 — lock fragments.** Stripe fragments with
   `AuthKey` assertions (mode class included, K3)
   replacing entry halves, first-grant creation via
@@ -2649,8 +3189,10 @@ existing ensures to make room.
   (section 3.1 table), two shared holders, validate
   learn/compare and every mark (uncommitted, commit,
   undo, poisoned-commit, duplicate) joining
-  bundle+stripe+**master** in this phase (K2: page
-  assertions do not exist yet, so there is no tied cell
+  bundle+stripe+**master** in this phase (K2, under the
+  Major-2 interim invariant `known_pages = ∅` with no
+  page assertions, so the master tie excludes every
+  hypothetical page assertion and there is no tied cell
   in `others` for the registry join to decide; the
   registry join is added to learn and marks in phase 5,
   and no phase-4 wording may claim the registry-inclusive
@@ -2667,15 +3209,29 @@ existing ensures to make room.
 - **Phase 5 — page/tree fragments + tied residency.**
   Registry fragment in the pool with completeness and
   leaf tied-disjointness invariants, leaf/internal/orphan
-  assertions, lazy creation on routed fetch, load
+  assertions — this phase ends the Major-2 interim
+  invariant and is where create/rebuild-root assertions
+  at wiring, recovery-lazy creation and orphan creation
+  on allocation first exist — lazy creation on routed
+  fetch, load
   transition from any variant to the loaded variant
-  tied-empty (J2), writer tie joining
-  bundle+stripe+registry under the leaf write latch,
-  split activation joining registry+master with tied-set
-  partition (K1/J1; two-way and chain, leaf and
-  internal), separator tie under the in-range
-  precondition, root publication joining
-  registry+shape+master with orphan exclusion, shape
+  tied-empty (J2) with claim-time reset releasing pool
+  state before registry+master, writer tie joining
+  bundle+stripe+registry under the leaf write latch and
+  normalizing the key out of every other leaf (Major 1),
+  split activation with tied-set
+  partition (K1; two-way and chain) joining
+  bundle+stripe+registry+master for a transactional leaf
+  split in `TxState` → leaf write latch → stripe →
+  registry → master order, registry+master under
+  `auth_keys = ∅` for a recovery leaf split, and
+  registry+master for an internal split (Critical 1),
+  with tie+range normalization of non-group assertions in
+  the same exchange, separator tie under the in-range
+  precondition, root installation holding the prepared
+  root's write latch from construction through
+  flush-under-guard, swap and registry+shape+master
+  publication (Critical 2) with orphan exclusion, shape
   fragment exchanges, guard snapshot with write-guard
   refresh after each registry exchange, **registry join
   added to learn and every mark** (completing the K2
@@ -2683,12 +3239,26 @@ existing ensures to make room.
   erase/scan ensures of section 6.2. Gate: abstract-map
   theorems proved in the section 6.2 form;
   split/evict/load/unposted-sibling under stress +
-  compat; load/learn wording explicit in
+  compat; root split against concurrent descent, flush-all
+  and a competing root installation under stress, with the
+  section-3.4 prepared-latch edges re-audited against the
+  implemented flush-under-guard variant;
+  **reservoir tied-reset and `AuthKey`-deposit-reset
+  retested** across a rebuild attempt now that page
+  assertions and deposits exist in the reservoir, final
+  attempt starting with `auth_keys = ∅` (Major 2, minor);
+  load/learn wording explicit in
   README/VERIFICATION; mutation checks per
   capacity/mode/class/tied rule and: tied state not reset
   on load (get ensures refused), activation tying a
   previously untied cell or yielding `FullRange` from a
-  `Keys` parent (activation exchange refused, K1),
+  `Keys` parent (activation exchange refused, K1, witness
+  key in `auth_keys`), leaf activation joined
+  registry+master only (refused, Critical-1 witness),
+  tie/activation normalization omitted (ensures refused,
+  Major 1), prepared root latch dropped before publication
+  in a scratch variant (publication ensures refused /
+  stale-shape interleaving exhibited, Critical 2),
   sibling activated before parent shrink in a scratch
   variant (activation exchange refused), learn/mark
   without the registry join refused, shape chain
@@ -2696,8 +3266,14 @@ existing ensures to make room.
   refused — the C1 regression check).
 - **Phase 6 — recovery fold on real code.** Fold theorem
   on the phase-1 base exchange/reservoir (J3: base
-  construction is not phase-6 scope), redo/undo tied
-  application joining registry+master (J2), fold theorem
+  construction is not phase-6 scope; page assertions and
+  reservoir tied/deposit reset landed in phase 5,
+  Major 2), redo/undo tied
+  application joining registry+master with tie
+  normalization (J2), recovery leaf split activation
+  joining registry+master under `auth_keys = ∅` and
+  internal activation registry+master (Critical 1), fold
+  theorem
   (complete for rebuild, base-relative otherwise),
   publication ensures. Owner decision on open scan taken
   before this phase starts; if chosen, it lands as a
@@ -2705,7 +3281,8 @@ existing ensures to make room.
   otherwise the learn boundary wording is final. Optional
   segment-key deposits decided here with the costing note
   of section 5.7 (memory proportional to distinct segment
-  keys for the life of the `Db`). Gate: crash harness
+  keys for the life of the `Db`; created in the final
+  attempt only, after the reservoir deposit reset). Gate: crash harness
   green; recovered-map ensures proved for both open
   paths; orphan/internal exclusion tested (prepared root
   losing the swap, split crash leaving unposted sibling
@@ -2728,17 +3305,17 @@ existing ensures to make room.
 
 | Module | New obligations |
 |---|---|
-| `specs/` | Map algebra lemmas; prov/session predicates; counted-multiset `IsAlgebra` + `MaySplit` helpers against the phase-0 assertion set; ownership-range/tied assembly lemmas; `initial_part` and base-exchange helper |
+| `specs/` | Map algebra lemmas; prov/session predicates; counted-multiset `IsAlgebra` + `MaySplit` helpers against the phase-0 assertion set, including the three activation join forms and tie+range normalization definitions/relaxation lemmas; ownership-range/tied assembly lemmas; `initial_part` and base-exchange helper (`page_bound ≥ root + 1`) |
 | `page.rt` | Validated image ⇒ abstract page invariant; cell insert/delete/split content transitions; meta round-trip |
 | `log_record.rt` | Encode/decode round-trip for legal records; field truncation exactness |
 | `disk.rt` | Wrapper invariant assertion↔shadows; every file method exchanges, per-path ensures; close final exchange; `wal_set_len` restriction; brand name invariants |
 | `log_manager.rt` | Flush path table meetings tie auth assertion to watermarks; spill/direct scratch meetings; exact bound and clamp ensures; sticky-error paths preserve invariants |
-| `buffer_pool.rt` | Registry fragment ownership, completeness and leaf tied-disjointness invariants; fetch/fetch-new guard snapshot ensures with write-guard refresh; lazy creation and load transition (any variant to loaded variant, tied empty) exchanges; victim unpinned; write-back exact-flush bound + DB exchange; orphan retention |
+| `buffer_pool.rt` | Registry fragment ownership (parked empty, `known_pages = ∅`, phases 1–4; page assertions phase 5), completeness and leaf tied-disjointness invariants maintained by normalization; fetch/fetch-new guard snapshot ensures with write-guard refresh and read-snapshot non-currency; lazy/create-root/orphan creation and load transition (any variant to loaded variant, tied empty) exchanges, claim-time reset with pool state released before registry+master; victim unpinned; write-back exact-flush bound + DB exchange, including write-back under a held write guard for the prepared root; orphan retention |
 | `lock_manager.rt` | Pin issuance/return counting with mode/obs and `AuthKey` mode-class transitions; denial no-exchange; upgrade; release-one-of-many; validate learn and marks (bundle+stripe+registry+master joined; master in phase 4, registry in phase 5) and compare; deposit retention |
-| `tree.rt` | Locate range from headers; get/put/erase ensures; split activation with tied-set partition (registry+master) and map preservation, chain forms; separator tie under in-range precondition; root publication (registry+shape+master) and orphan exclusion; scan ascending/in-range/per-entry |
+| `tree.rt` | Locate range from headers; get/put/erase ensures; split activation with tied-set partition and map preservation, chain forms, joined bundle+stripe+registry+master (transactional leaf), registry+master under `auth_keys = ∅` (recovery leaf) or registry+master (internal), with tie+range normalization; separator tie under in-range precondition; root installation holding the prepared root write latch construction-through-publication, publication exchange registry+shape+master against predecessor shape, orphan exclusion; scan ascending/in-range/per-entry |
 | `tx.rt` | Bundle in `TxState`: pin/view transitions per method; shadow transition ensures + correspondence check; finishing-path completion per table; drop/pending-undo retention; error paths leave bundle/shadow as stated |
-| `db.rt` | Begin under lifecycle with master id allocation; shutdown force-abort bundle completion for live and dropped handles; generation invalidation; stage-B base exchange, fragment reservoir and fragment-absent owner invariants (phase 1); recovered-map ensures; brand wiring, failed-open brand burn |
-| `recovery.rt` | Analysis bounds (existing) + fold construction; redo/undo tied application joining registry+master; rebuild vs normal base distinction; orphan/internal exclusion |
+| `db.rt` | Begin under lifecycle with master id allocation; shutdown force-abort bundle completion for live and dropped handles; generation invalidation; stage-B base exchange (`page_bound = max(effective, root + 1)`), fragment reservoir with tied/deposit reset between attempts and fragment-absent owner invariants (phase 1; tied/deposit-reset retest phase 5), interim `known_pages = ∅` invariant phases 1–4; recovered-map ensures; brand wiring, failed-open brand burn |
+| `recovery.rt` | Analysis bounds (existing) + fold construction; redo/undo tied application joining registry+master with tie normalization, recovery leaf activation under `auth_keys = ∅` (final attempt after deposit reset); rebuild vs normal base distinction; orphan/internal exclusion; no page assertion created before phase 5 |
 | CLI | Brand definition, element creation with `initial_part`, ghost instantiation in its `Invariants.antt`; sealed imports only |
 
 ## 11. Risks and alternatives
