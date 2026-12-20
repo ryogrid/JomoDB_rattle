@@ -1,6 +1,6 @@
 // jomodb-test-helper — unit/integration harness driver
 // (design/05-build-and-test.md section 3.1, decision D9).
-// Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|all]
+// Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|all]
 // Exit code 0 iff every check passes.
 
 #![targets("x86_64-linux")]
@@ -982,6 +982,510 @@ fn test_tree(c: &mut Checks) {
     }
 }
 
+
+// ---- Phase 4 suites: log, lock, tx, db ----
+
+fn phase4_db_path(tag: &str) -> String {
+    let dir = env::temp_dir();
+    let base = format!(
+        "{}/jomodb-rattle-p4-{}-{}",
+        dir.display(),
+        process::id(),
+        tag
+    );
+    let db_path = format!("{base}.db");
+    let _ = fs::remove_file(&db_path[..]);
+    let _ = fs::remove_file(&wal_path_for(&db_path[..])[..]);
+    db_path
+}
+
+fn phase4_cleanup(db_path: &str) {
+    let _ = fs::remove_file(db_path);
+    let _ = fs::remove_file(&wal_path_for(db_path)[..]);
+}
+
+fn wal_file_len(db_path: &str) -> u64 {
+    match fs::metadata(&wal_path_for(db_path)[..]) {
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    }
+}
+
+fn test_log(c: &mut Checks) {
+    use jomodb::log_manager::LogManager;
+    use jomodb::log_record::{
+        decode_log_record, encode_log_record, LogRecord, LogRecordType,
+        CHECKPOINT_RECORD_SIZE, LOG_RECORD_MIN_SIZE,
+    };
+
+    // Record round-trips.
+    let rec = LogRecord::update(
+        7,
+        100,
+        b"key".to_vec(),
+        Some(b"old".to_vec()),
+        Some(b"new".to_vec()),
+    );
+    let encoded = encode_log_record(&rec);
+    match decode_log_record(&encoded[..]) {
+        Ok(d) => c.check(
+            "log update round-trip",
+            d.record == rec
+                && (d.total_length as usize) == encoded.len(),
+        ),
+        Err(_) => c.check("log update round-trip", false),
+    }
+    let del = LogRecord::update(8, 0, b"k".to_vec(), Some(b"v".to_vec()), None);
+    match decode_log_record(&encode_log_record(&del)[..]) {
+        Ok(d) => c.check("log delete round-trip", d.record == del),
+        Err(_) => c.check("log delete round-trip", false),
+    }
+    let commit = LogRecord::commit(7, 100);
+    let commit_bytes = encode_log_record(&commit);
+    c.check("log commit size", commit_bytes.len() == LOG_RECORD_MIN_SIZE);
+    match decode_log_record(&commit_bytes[..]) {
+        Ok(d) => c.check(
+            "log commit round-trip",
+            d.record.record_type == LogRecordType::Commit
+                && d.record.tx_id == 7
+                && d.record.prev_lsn == 100,
+        ),
+        Err(_) => c.check("log commit round-trip", false),
+    }
+    let ckpt = LogRecord::checkpoint(4096);
+    let ckpt_bytes = encode_log_record(&ckpt);
+    c.check("log checkpoint size",
+        ckpt_bytes.len() == CHECKPOINT_RECORD_SIZE);
+    match decode_log_record(&ckpt_bytes[..]) {
+        Ok(d) => c.check(
+            "log checkpoint round-trip",
+            d.record.checkpoint_lsn == 4096 && d.record.tx_id == 0,
+        ),
+        Err(_) => c.check("log checkpoint round-trip", false),
+    }
+    // Corruption / truncation detection (torn tail).
+    let mut bad = encoded.clone();
+    bad[30] ^= 0xFF;
+    c.check("log crc mismatch corrupt",
+        decode_log_record(&bad[..]).is_err());
+    c.check("log truncated corrupt",
+        decode_log_record(&encoded[..encoded.len() - 1]).is_err());
+    c.check("log short span corrupt",
+        decode_log_record(&encoded[..10]).is_err());
+    // Concatenated records decode sequentially by total_length.
+    let mut stream = encoded.clone();
+    stream.extend_from_slice(&commit_bytes[..]);
+    let first = decode_log_record(&stream[..]).unwrap();
+    let second =
+        decode_log_record(&stream[(first.total_length as usize)..])
+            .unwrap();
+    c.check("log stream stepping",
+        second.record.record_type == LogRecordType::Commit);
+
+    // Log manager: spill, oversized, watermarks, sticky error.
+    let db_path = phase4_db_path("log");
+    let opened = open_or_create_files(&db_path[..], 1).unwrap();
+    let disk = Arc::new(opened.disk);
+    let log = LogManager::new_with_capacity(disk.clone(), 0, 64);
+    let r1 = vec![1u8; 40];
+    let r2 = vec![2u8; 40];
+    let lsn1 = log.append(&r1[..]).unwrap();
+    let lsn2 = log.append(&r2[..]).unwrap(); // spills first 40
+    c.check("log append lsns", lsn1 == 0 && lsn2 == 40);
+    let wm = log.watermarks();
+    c.check("log watermarks after spill",
+        wm.next == 80 && wm.written == 40 && wm.flushed == 0);
+    log.flush_up_to(80).unwrap();
+    let wm = log.watermarks();
+    c.check("log flush watermark",
+        wm.flushed == 80 && wm.written == 80 && wm.next == 80);
+    // Flush past next_lsn clamps to next_lsn.
+    log.flush_up_to(1_000_000).unwrap();
+    c.check("log flush clamps", log.flushed_lsn() == 80);
+    // Oversized record (larger than capacity) written directly.
+    let big = vec![3u8; 200];
+    let lsn3 = log.append(&big[..]).unwrap();
+    let wm = log.watermarks();
+    c.check("log oversized direct write",
+        lsn3 == 80 && wm.next == 280 && wm.written == 280);
+    log.flush_up_to(280).unwrap();
+    c.check("log oversized flush", log.flushed_lsn() == 280);
+    // Sticky error: injected WAL flush failure poisons the log.
+    disk.inject_wal_flush_failure(true);
+    let _ = log.append(&r1[..]).unwrap();
+    match log.flush_up_to(log.next_lsn()) {
+        Err(e) => c.check("log flush failure Io", e.error == Error::Io),
+        Ok(()) => c.check("log flush failure Io", false),
+    }
+    c.check("log sticky latched", log.sticky_error().is_some());
+    match log.append(&r1[..]) {
+        Err(e) => c.check("log append after sticky Io",
+            e.error == Error::Io),
+        Ok(_) => c.check("log append after sticky Io", false),
+    }
+    disk.inject_wal_flush_failure(false);
+    disk.close_files();
+    phase4_cleanup(&db_path[..]);
+}
+
+fn test_lock(c: &mut Checks) {
+    use jomodb::lock_manager::{stripe_index, LockManager, LockMode};
+    let locks = LockManager::new();
+    c.check("lock stripe in range", stripe_index("anything") < 64);
+    c.check("lock stripe deterministic",
+        stripe_index("key") == stripe_index("key"));
+    // S/S compatible.
+    c.check("lock S grant", locks.try_acquire(1, "a", LockMode::Shared));
+    c.check("lock S/S grant", locks.try_acquire(2, "a", LockMode::Shared));
+    // X conflicts with other S holders; upgrade denied (not sole).
+    c.check("lock upgrade denied with other reader",
+        !locks.try_acquire(1, "a", LockMode::Exclusive));
+    c.check("lock X denied vs S",
+        !locks.try_acquire(3, "a", LockMode::Exclusive));
+    // Denied request left table unchanged: tx2 can still re-request S.
+    c.check("lock re-request S", locks.try_acquire(2, "a", LockMode::Shared));
+    locks.release_all(2, &vec![String::from("a")][..]);
+    // Now tx1 is sole holder: upgrade granted.
+    c.check("lock upgrade sole holder",
+        locks.try_acquire(1, "a", LockMode::Exclusive));
+    c.check("lock S denied vs X",
+        !locks.try_acquire(2, "a", LockMode::Shared));
+    c.check("lock X re-request own",
+        locks.try_acquire(1, "a", LockMode::Exclusive));
+    c.check("lock S re-request own X (no downgrade issue)",
+        locks.try_acquire(1, "a", LockMode::Shared));
+    c.check("lock still X after S re-request",
+        !locks.try_acquire(2, "a", LockMode::Shared));
+    locks.release_all(1, &vec![String::from("a")][..]);
+    c.check("lock grant after release",
+        locks.try_acquire(2, "a", LockMode::Exclusive));
+    // Disjoint keys do not conflict.
+    c.check("lock disjoint X",
+        locks.try_acquire(3, "b", LockMode::Exclusive));
+    locks.release_all(2, &vec![String::from("a")][..]);
+    locks.release_all(3, &vec![String::from("b")][..]);
+}
+
+fn test_tx(c: &mut Checks) {
+    use jomodb::Db;
+    let db_path = phase4_db_path("tx");
+    let db = Db::open(&db_path[..]).unwrap();
+
+    // Basic put/get/commit; empty value vs NotFound.
+    let mut tx = db.begin().unwrap();
+    tx.put("apple", b"red").unwrap();
+    tx.put("empty", b"").unwrap();
+    c.check("tx own write visible", tx.get("apple").unwrap() == b"red".to_vec());
+    tx.commit().unwrap();
+    match tx.get("apple") {
+        Err(e) => c.check("tx finished TxNotActive",
+            e.error == Error::TxNotActive),
+        Ok(_) => c.check("tx finished TxNotActive", false),
+    }
+    let mut tx = db.begin().unwrap();
+    c.check("tx committed visible", tx.get("apple").unwrap() == b"red".to_vec());
+    c.check("tx empty value", tx.get("empty").unwrap().len() == 0);
+    match tx.get("missing") {
+        Err(e) => c.check("tx NotFound", e.error == Error::NotFound),
+        Ok(_) => c.check("tx NotFound", false),
+    }
+    // NotFound and validation errors leave the tx active.
+    c.check("tx alive after NotFound", tx.put("banana", b"yellow").is_ok());
+    match tx.put("", b"x") {
+        Err(e) => c.check("tx empty key InvalidArgument",
+            e.error == Error::InvalidArgument),
+        Ok(()) => c.check("tx empty key InvalidArgument", false),
+    }
+    let long_key = "k".repeat(1025);
+    match tx.put(&long_key[..], b"x") {
+        Err(e) => c.check("tx long key KeyTooLarge",
+            e.error == Error::KeyTooLarge),
+        Ok(()) => c.check("tx long key KeyTooLarge", false),
+    }
+    let big_value = vec![0u8; 4026];
+    match tx.put("big", &big_value[..]) {
+        Err(e) => c.check("tx huge value ValueTooLarge",
+            e.error == Error::ValueTooLarge),
+        Ok(()) => c.check("tx huge value ValueTooLarge", false),
+    }
+    match tx.delete_("missing") {
+        Err(e) => c.check("tx delete missing NotFound",
+            e.error == Error::NotFound),
+        Ok(()) => c.check("tx delete missing NotFound", false),
+    }
+    c.check("tx alive after validation errors",
+        tx.get("banana").unwrap() == b"yellow".to_vec());
+    // Scan bounds: start >= end empty success; over-long bound.
+    c.check("tx scan start>=end empty",
+        tx.scan_range("c", "a").unwrap().len() == 0);
+    match tx.scan_range(&long_key[..], "") {
+        Err(e) => c.check("tx scan bound KeyTooLarge",
+            e.error == Error::KeyTooLarge),
+        Ok(_) => c.check("tx scan bound KeyTooLarge", false),
+    }
+    tx.commit().unwrap();
+
+    // Rollback and drop-rollback.
+    let mut tx = db.begin().unwrap();
+    tx.put("temp", b"1").unwrap();
+    tx.rollback().unwrap();
+    let mut tx = db.begin().unwrap();
+    c.check("tx rollback undoes", tx.get("temp").is_err());
+    tx.put("temp2", b"2").unwrap();
+    drop(tx);
+    let mut tx = db.begin().unwrap();
+    c.check("tx drop rolls back", tx.get("temp2").is_err());
+    tx.rollback().unwrap();
+
+    // Delete flow.
+    let mut tx = db.begin().unwrap();
+    tx.delete_("banana").unwrap();
+    tx.commit().unwrap();
+    let mut tx = db.begin().unwrap();
+    c.check("tx delete committed", tx.get("banana").is_err());
+    tx.rollback().unwrap();
+
+    // Conflict abort: tx2 writes b, then conflicts on a; both
+    // its writes are rolled back.
+    let mut tx1 = db.begin().unwrap();
+    tx1.put("hot", b"1").unwrap();
+    let mut tx2 = db.begin().unwrap();
+    tx2.put("other", b"x").unwrap();
+    match tx2.put("hot", b"2") {
+        Err(e) => c.check("tx conflict TxAborted",
+            e.error == Error::TxAborted),
+        Ok(()) => c.check("tx conflict TxAborted", false),
+    }
+    match tx2.get("other") {
+        Err(e) => c.check("tx aborted finished",
+            e.error == Error::TxNotActive),
+        Ok(_) => c.check("tx aborted finished", false),
+    }
+    tx1.commit().unwrap();
+    let mut tx = db.begin().unwrap();
+    c.check("tx conflict winner value",
+        tx.get("hot").unwrap() == b"1".to_vec());
+    c.check("tx conflict loser rolled back", tx.get("other").is_err());
+    tx.rollback().unwrap();
+
+    // S->X upgrade: sole holder ok; with another reader, abort.
+    let mut tx1 = db.begin().unwrap();
+    let _ = tx1.get("apple").unwrap();
+    c.check("tx upgrade sole holder", tx1.put("apple", b"green").is_ok());
+    tx1.commit().unwrap();
+    let mut tx1 = db.begin().unwrap();
+    let mut tx2 = db.begin().unwrap();
+    let _ = tx1.get("hot").unwrap();
+    let _ = tx2.get("hot").unwrap();
+    match tx1.put("hot", b"9") {
+        Err(e) => c.check("tx upgrade denied aborts",
+            e.error == Error::TxAborted),
+        Ok(()) => c.check("tx upgrade denied aborts", false),
+    }
+    tx2.rollback().unwrap();
+
+    // Scan locks returned keys; phantoms possible.
+    let mut seed = db.begin().unwrap();
+    seed.put("s-a", b"1").unwrap();
+    seed.put("s-b", b"2").unwrap();
+    seed.put("s-c", b"3").unwrap();
+    seed.commit().unwrap();
+    let mut scanner = db.begin().unwrap();
+    let entries = scanner.scan_range("s-", "s-z").unwrap();
+    c.check("tx scan entries", entries.len() == 3);
+    let mut writer = db.begin().unwrap();
+    match writer.put("s-b", b"X") {
+        Err(e) => c.check("tx scan lock blocks writer",
+            e.error == Error::TxAborted),
+        Ok(()) => c.check("tx scan lock blocks writer", false),
+    }
+    // Phantom: inserting a new key in the scanned range succeeds
+    // and is visible to a later scan of the same tx.
+    let mut writer = db.begin().unwrap();
+    writer.put("s-d", b"4").unwrap();
+    writer.commit().unwrap();
+    let entries = scanner.scan_range("s-", "s-z").unwrap();
+    c.check("tx scan phantom visible", entries.len() == 4);
+    scanner.commit().unwrap();
+
+    // Read-only tx writes no WAL records.
+    let wal_before = wal_file_len(&db_path[..]);
+    let mut tx = db.begin().unwrap();
+    let _ = tx.get("apple").unwrap();
+    tx.commit().unwrap();
+    c.check("tx read-only no WAL growth",
+        wal_file_len(&db_path[..]) == wal_before);
+
+    // Concurrent disjoint transactions on separate threads.
+    let mut handles = Vec::new();
+    let mut w = 0usize;
+    while w < 4 {
+        let db_clone = db.clone();
+        handles.push(thread::spawn(move || {
+            let mut i = 0usize;
+            while i < 200 {
+                let mut tx = db_clone.begin().unwrap();
+                let key = format!("conc-{w}-{i:04}");
+                tx.put(&key[..], b"v").unwrap();
+                tx.commit().unwrap();
+                i += 1;
+            }
+        }));
+        w += 1;
+    }
+    for h in handles {
+        h.join();
+    }
+    let mut tx = db.begin().unwrap();
+    let entries = tx.scan_range("conc-", "conc-z").unwrap();
+    c.check("tx concurrent disjoint commits", entries.len() == 800);
+    tx.rollback().unwrap();
+
+    db.shutdown().unwrap();
+    phase4_cleanup(&db_path[..]);
+}
+
+fn test_db(c: &mut Checks) {
+    use jomodb::log_record::{decode_log_record, LogRecordType};
+    use jomodb::{Db, Options};
+
+    // Options validation.
+    let db_path = phase4_db_path("dbopts");
+    match Db::open_with_options(&db_path[..], Options { frame_count: 0 }) {
+        Err(e) => c.check("db frame_count 0 InvalidArgument",
+            e.error == Error::InvalidArgument),
+        Ok(_) => c.check("db frame_count 0 InvalidArgument", false),
+    }
+    match Db::open_with_options(
+        &db_path[..],
+        Options { frame_count: usize::MAX },
+    ) {
+        Err(e) => c.check("db frame_count huge InvalidArgument",
+            e.error == Error::InvalidArgument),
+        Ok(_) => c.check("db frame_count huge InvalidArgument", false),
+    }
+    phase4_cleanup(&db_path[..]);
+
+    // Exactly one file exists => Corrupt.
+    let db_path = phase4_db_path("dbone");
+    fs::write(&db_path[..], b"junk").unwrap();
+    match Db::open(&db_path[..]) {
+        Err(e) => c.check("db one file Corrupt", e.error == Error::Corrupt),
+        Ok(_) => c.check("db one file Corrupt", false),
+    }
+    phase4_cleanup(&db_path[..]);
+
+    // Shutdown: checkpoint record, idempotent, DbClosed
+    // precedence, reopen sees committed data.
+    let db_path = phase4_db_path("dbshutdown");
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("k1", b"v1").unwrap();
+    tx.commit().unwrap();
+    let mut finished = db.begin().unwrap();
+    finished.commit().unwrap();
+    db.shutdown().unwrap();
+    c.check("db shutdown idempotent", db.shutdown().is_ok());
+    match db.begin() {
+        Err(e) => c.check("db begin after shutdown DbClosed",
+            e.error == Error::DbClosed),
+        Ok(_) => c.check("db begin after shutdown DbClosed", false),
+    }
+    match finished.get("k1") {
+        Err(e) => c.check("db DbClosed precedence over TxNotActive",
+            e.error == Error::DbClosed),
+        Ok(_) => c.check("db DbClosed precedence over TxNotActive", false),
+    }
+    // WAL ends with a Checkpoint record whose payload is its LSN.
+    let wal_bytes = fs::read(&wal_path_for(&db_path[..])[..]).unwrap();
+    let mut off = 0usize;
+    let mut last_type = LogRecordType::Update;
+    let mut last_ckpt_lsn = 0u64;
+    let mut last_off = 0usize;
+    let mut saw_commit = false;
+    while off < wal_bytes.len() {
+        let d = decode_log_record(&wal_bytes[off..]).unwrap();
+        last_type = d.record.record_type;
+        last_ckpt_lsn = d.record.checkpoint_lsn;
+        last_off = off;
+        if d.record.record_type == LogRecordType::Commit {
+            saw_commit = true;
+        }
+        off += d.total_length as usize;
+    }
+    c.check("db wal has commit", saw_commit);
+    c.check("db wal ends with checkpoint",
+        last_type == LogRecordType::Checkpoint
+            && last_ckpt_lsn == (last_off as u64));
+    drop(db);
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    c.check("db reopen sees committed",
+        tx.get("k1").unwrap() == b"v1".to_vec());
+    tx.rollback().unwrap();
+    db.shutdown().unwrap();
+    drop(db);
+    phase4_cleanup(&db_path[..]);
+
+    // Shutdown force-aborts an idle tx holding uncommitted writes.
+    let db_path = phase4_db_path("dbidle");
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut seed = db.begin().unwrap();
+    seed.put("keep", b"1").unwrap();
+    seed.commit().unwrap();
+    let mut idle = db.begin().unwrap();
+    idle.put("gone", b"x").unwrap();
+    db.shutdown().unwrap();
+    match idle.get("keep") {
+        Err(e) => c.check("db idle tx DbClosed after shutdown",
+            e.error == Error::DbClosed),
+        Ok(_) => c.check("db idle tx DbClosed after shutdown", false),
+    }
+    drop(idle);
+    drop(db);
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    c.check("db idle tx writes absent", tx.get("gone").is_err());
+    c.check("db committed survives", tx.get("keep").is_ok());
+    tx.rollback().unwrap();
+    db.shutdown().unwrap();
+    drop(db);
+    phase4_cleanup(&db_path[..]);
+
+    // Poisoned Db via fault injection.
+    let db_path = phase4_db_path("dbpoison");
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("a", b"1").unwrap();
+    tx.commit().unwrap();
+    let mut bystander = db.begin().unwrap();
+    db.inject_wal_flush_failure_for_test(true);
+    let mut tx = db.begin().unwrap();
+    tx.put("b", b"2").unwrap();
+    match tx.commit() {
+        Err(e) => c.check("db commit flush failure Io",
+            e.error == Error::Io),
+        Ok(()) => c.check("db commit flush failure Io", false),
+    }
+    match db.begin() {
+        Err(e) => c.check("db poisoned begin Io", e.error == Error::Io),
+        Ok(_) => c.check("db poisoned begin Io", false),
+    }
+    match bystander.get("a") {
+        Err(e) => c.check("db poisoned active tx Io",
+            e.error == Error::Io),
+        Ok(_) => c.check("db poisoned active tx Io", false),
+    }
+    // Shutdown on poisoned Db reports the error, writes no
+    // checkpoint over the failed flush.
+    c.check("db poisoned shutdown errors", db.shutdown().is_err());
+    db.inject_wal_flush_failure_for_test(false);
+    drop(bystander);
+    drop(tx);
+    drop(db);
+    phase4_cleanup(&db_path[..]);
+}
+
 #[unconfined]
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -990,7 +1494,7 @@ fn main() {
     } else if args.len() == 1 {
         String::from("all")
     } else {
-        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|tree|all]");
+        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|all]");
         process::exit(2);
     };
     let mut c = Checks { passed: 0, failed: 0 };
@@ -1009,7 +1513,19 @@ fn main() {
     if area == "tree" || area == "all" {
         test_tree(&mut c);
     }
-    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "tree" && area != "all" {
+    if area == "log" || area == "all" {
+        test_log(&mut c);
+    }
+    if area == "lock" || area == "all" {
+        test_lock(&mut c);
+    }
+    if area == "tx" || area == "all" {
+        test_tx(&mut c);
+    }
+    if area == "db" || area == "all" {
+        test_db(&mut c);
+    }
+    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "tree" && area != "log" && area != "lock" && area != "tx" && area != "db" && area != "all" {
         eprintln!("unknown area: {area}");
         process::exit(2);
     }

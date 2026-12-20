@@ -1,0 +1,537 @@
+// Transaction layer (design/03-concurrency-and-recovery.md
+// sections 1 and 3, design/04-api-and-repl.md section 1; original
+// jomodb-design/06-transactions-and-locking.md and src/tx.cpp):
+// the Tx handle, the operation protocol, and the abort procedure.
+//
+// Operation protocol for a write (design/03 section 3, in order):
+//   1. Validate arguments (failure leaves the tx active).
+//   2. Acquire the X key lock. On conflict the transaction aborts
+//      before anything is logged.
+//   3. Read the before-image through the tree (under the lock);
+//      check the per-operation value limit (failure leaves the tx
+//      active and untouched).
+//   4. Append the Update record; append the write-set entry.
+//   5. Apply through the tree, stamping dirtied pages with the
+//      record's end offset. Any failure here aborts the whole
+//      transaction; rollback undoes the write set including this
+//      operation's before-image (put atomicity, design/03 s3).
+//
+// Plain rattle with contracts (D8); proofs deferred. Contracts
+// state validation, liveness (design/04 section 1.1) and the
+// abstract-state transition; runtime checks enforce them.
+
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::db::DbInner;
+use crate::error::{Error, ErrorState, Result};
+use crate::lock_manager::LockMode;
+use crate::log_record::{
+    encode_log_record, LogRecord, LOG_RECORD_MIN_SIZE,
+};
+use crate::page::{Lsn, TxId, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
+                  LEAF_CELL_OVERHEAD, PAGE_SIZE, SLOT_SIZE};
+use crate::tree::{validate_key_arg, Entry};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxPhase {
+    Active,
+    Committed,
+    Aborted,
+}
+
+/// One write-set entry: a key this transaction wrote, with the
+/// before-image from before that operation (None = did not exist).
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct WriteEntry {
+    pub key: String,
+    pub before: Option<Vec<u8>>,
+}
+
+/// Per-transaction state, shared between the Tx handle and (weakly)
+/// the DbInner registry so shutdown can force-abort an idle Tx
+/// (design/01 section 2). Every operation takes the state mutex
+/// for its duration; force-abort serializes on the same mutex.
+#[derive(Drop)]
+pub struct TxState {
+    pub id: TxId,
+    pub phase: TxPhase,
+    pub write_set: Vec<WriteEntry>,
+    /// Keys locked, in acquisition order, each at most once.
+    pub lock_keys: Vec<String>,
+    /// Prev-LSN chain head (0 = no record yet).
+    pub last_lsn: Lsn,
+    /// End offset of the most recent record (abort-stamp fallback).
+    pub last_record_end: Lsn,
+}
+
+impl TxState {
+    #[total]
+    pub fn new(id: TxId) -> TxState
+        requires { id ≥ 1 }
+        ensures { result.phase ≡ types.TxPhase.Active }
+    {
+        TxState {
+            id: id,
+            phase: TxPhase::Active,
+            write_set: Vec::new(),
+            lock_keys: Vec::new(),
+            last_lsn: 0,
+            last_record_end: 0,
+        }
+    }
+
+    #[total]
+    pub fn is_active(&self) -> bool {
+        self.phase == TxPhase::Active
+    }
+}
+
+// Acquires the key lock under the No-Wait rule; on success records
+// the key in the lock list (first acquisition only).
+fn acquire_lock(
+    inner: &DbInner,
+    state: &mut TxState,
+    key: &str,
+    mode: LockMode,
+) -> bool {
+    if !inner.locks.try_acquire(state.id, key, mode) {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < state.lock_keys.len() {
+        if state.lock_keys[i] == key {
+            return true;
+        }
+        i += 1;
+    }
+    state.lock_keys.push(String::from(key));
+    true
+}
+
+fn release_locks(inner: &DbInner, state: &mut TxState) {
+    inner.locks.release_all(state.id, &state.lock_keys[..]);
+    state.lock_keys.clear();
+}
+
+// Appends one record for this transaction, chaining prev_lsn, and
+// advances the chain head. Returns (record LSN, encoded length);
+// the page stamp is their sum (the record's end offset).
+fn append_record(
+    inner: &DbInner,
+    state: &mut TxState,
+    record: &mut LogRecord,
+) -> Result<(Lsn, usize)> {
+    record.tx_id = state.id;
+    record.prev_lsn = state.last_lsn;
+    let encoded = encode_log_record(record);
+    let size = encoded.len();
+    let lsn = inner.wal.append(&encoded[..])?;
+    state.last_lsn = lsn;
+    state.last_record_end = lsn + (size as u64);
+    Ok((lsn, size))
+}
+
+/// The checks every Tx method starts with: closing/closed Db
+/// answers DbClosed (precedence over TxNotActive), a finished tx
+/// answers TxNotActive, and a poisoned Db (sticky WAL error)
+/// answers Error::Io so no applied-but-undecided state is ever
+/// observed in-process (design/03 section 6).
+pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()> {
+    if inner.is_closing() || inner.is_closed() {
+        return Err(ErrorState::new(Error::DbClosed));
+    }
+    if state.phase != TxPhase::Active {
+        return Err(ErrorState::new(Error::TxNotActive));
+    }
+    if let Some(sticky) = inner.wal.sticky_error() {
+        return Err(sticky);
+    }
+    Ok(())
+}
+
+/// The abort procedure (design/03 section 3): append the Abort
+/// record first (only if the write set is non-empty; a read-only
+/// tx wrote no records and needs none), undo the write set in
+/// reverse order stamping undo-dirtied pages with the Abort
+/// record's end offset (fallback: the tx's last record end, if
+/// the Abort append itself failed), retry BufferFull undo steps,
+/// release locks last, mark aborted. Best-effort: returns the
+/// first error encountered; the tx is finished regardless.
+#[unconfined]
+pub fn abort_transaction(
+    inner: &DbInner,
+    state: &mut TxState,
+) -> Result<()>
+    ensures { state.new.phase ≡ types.TxPhase.Aborted }
+{
+    let mut first_error: Option<ErrorState> = None;
+    let mut abort_stamp = state.last_record_end;
+    if state.write_set.len() > 0 {
+        let mut record = LogRecord::abort(state.id, state.last_lsn);
+        match append_record(inner, state, &mut record) {
+            Ok((lsn, _size)) => {
+                abort_stamp = lsn + (LOG_RECORD_MIN_SIZE as u64);
+            }
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+    }
+    // Undo in reverse order through raw tree operations (no lock
+    // acquisition: this tx still holds all its locks). No new
+    // Update records; the Abort record covers recovery.
+    let mut idx = state.write_set.len();
+    while idx > 0 {
+        idx -= 1;
+        let key = state.write_set[idx].key.clone();
+        let before = state.write_set[idx].before.clone();
+        // BufferFull is transient (other txs hold the frames) and
+        // is retried with backoff, bounded by a 10 s wall-clock
+        // budget per step (original defect F2): giving up would
+        // leave this tx's writes visible in-process. Other errors
+        // are final; recovery finishes any incomplete undo.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut backoff_us = 100u64;
+        loop {
+            let applied = match &before {
+                Some(value) => {
+                    inner.tree.put(&key[..], &value[..], abort_stamp)
+                }
+                None => match inner.tree.erase(&key[..], abort_stamp) {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        if e.error == Error::NotFound {
+                            // Insert never landed; desired end
+                            // state already holds.
+                            Ok(())
+                        } else {
+                            Err(e)
+                        }
+                    }
+                },
+            };
+            match applied {
+                Ok(()) => break,
+                Err(e) => {
+                    if e.error != Error::BufferFull
+                        || Instant::now() >= deadline
+                    {
+                        if first_error.is_none() {
+                            first_error = Some(e);
+                        }
+                        break;
+                    }
+                    thread::sleep(Duration::from_micros(backoff_us));
+                    backoff_us = if backoff_us * 2 > 2000 {
+                        2000
+                    } else {
+                        backoff_us * 2
+                    };
+                }
+            }
+        }
+    }
+    release_locks(inner, state);
+    state.phase = TxPhase::Aborted;
+    match first_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// A transaction handle: move-only, Send, not Sync (one thread
+/// drives it at a time; design/04 section 1). Dropping a
+/// still-active Tx rolls it back.
+pub struct Tx {
+    inner: Arc<DbInner>,
+    state: Arc<Mutex<TxState>>,
+    _not_sync: PhantomData<*mut ()>,
+}
+
+impl Tx {
+    pub fn from_parts(
+        inner: Arc<DbInner>,
+        state: Arc<Mutex<TxState>>,
+    ) -> Tx {
+        Tx {
+            inner: inner,
+            state: state,
+            _not_sync: PhantomData,
+        }
+    }
+
+    pub fn id(&self) -> TxId {
+        self.state.lock().id
+    }
+
+    /// Insert or overwrite. Validation errors and the
+    /// per-operation ValueTooLarge leave the tx active; lock
+    /// conflict and any post-append failure abort it
+    /// (design/04 section 1.1).
+    // TODO(proof): ensures Ok implies the abstract map maps key
+    // to value for this tx and no other tx observes it pre-commit.
+    #[unconfined]
+    pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+        requires { length value.now ≤ 4025 }
+    {
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
+        check_usable(&inner, state)?;
+        validate_key_arg(key, false)?;
+        if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
+            return Err(ErrorState::new(Error::ValueTooLarge));
+        }
+        if !acquire_lock(&inner, state, key, LockMode::Exclusive) {
+            let _ = abort_transaction(&inner, state);
+            return Err(ErrorState::new(Error::TxAborted));
+        }
+        let lookup = match inner.tree.lookup(key) {
+            Ok(l) => l,
+            Err(e) => {
+                let _ = abort_transaction(&inner, state);
+                return Err(e);
+            }
+        };
+        // Per-operation limit V <= 4026 - K - HK, after the lock,
+        // before any WAL append or tree change: tx stays active.
+        let limit = PAGE_SIZE - HEADER_SIZE - SLOT_SIZE
+            - LEAF_CELL_OVERHEAD - key.len() - lookup.high_key_length;
+        if value.len() > limit {
+            return Err(ErrorState::new(Error::ValueTooLarge));
+        }
+        let mut record = LogRecord::update(
+            state.id,
+            state.last_lsn,
+            key.as_bytes().to_vec(),
+            lookup.value.clone(),
+            Some(value.to_vec()),
+        );
+        let (lsn, size) = match append_record(&inner, state, &mut record) {
+            Ok(pair) => pair,
+            Err(e) => {
+                let _ = abort_transaction(&inner, state);
+                return Err(e);
+            }
+        };
+        state.write_set.push(WriteEntry {
+            key: String::from(key),
+            before: lookup.value,
+        });
+        match inner.tree.put(key, value, lsn + (size as u64)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                // Put atomicity: the Update is appended, so any
+                // apply failure aborts the whole tx; undo covers
+                // this operation's before-image.
+                let _ = abort_transaction(&inner, state);
+                Err(e)
+            }
+        }
+    }
+
+    /// The value for `key` (owned copy), or Error::NotFound (tx
+    /// continues). An empty value is success with length 0.
+    #[unconfined]
+    pub fn get(&mut self, key: &str) -> Result<Vec<u8>>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+    {
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
+        check_usable(&inner, state)?;
+        validate_key_arg(key, false)?;
+        if !acquire_lock(&inner, state, key, LockMode::Shared) {
+            let _ = abort_transaction(&inner, state);
+            return Err(ErrorState::new(Error::TxAborted));
+        }
+        match inner.tree.get(key) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if e.error != Error::NotFound {
+                    let _ = abort_transaction(&inner, state);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Delete `key`. Missing key is Error::NotFound and the tx
+    /// continues; nothing is logged in that case.
+    #[unconfined]
+    pub fn delete_(&mut self, key: &str) -> Result<()>
+        requires { length key.now ≥ 1 }
+        requires { length key.now ≤ 1024 }
+    {
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
+        check_usable(&inner, state)?;
+        validate_key_arg(key, false)?;
+        if !acquire_lock(&inner, state, key, LockMode::Exclusive) {
+            let _ = abort_transaction(&inner, state);
+            return Err(ErrorState::new(Error::TxAborted));
+        }
+        let lookup = match inner.tree.lookup(key) {
+            Ok(l) => l,
+            Err(e) => {
+                let _ = abort_transaction(&inner, state);
+                return Err(e);
+            }
+        };
+        if lookup.value.is_none() {
+            return Err(ErrorState::new(Error::NotFound));
+        }
+        let mut record = LogRecord::update(
+            state.id,
+            state.last_lsn,
+            key.as_bytes().to_vec(),
+            lookup.value.clone(),
+            None,
+        );
+        let (lsn, size) = match append_record(&inner, state, &mut record) {
+            Ok(pair) => pair,
+            Err(e) => {
+                let _ = abort_transaction(&inner, state);
+                return Err(e);
+            }
+        };
+        state.write_set.push(WriteEntry {
+            key: String::from(key),
+            before: lookup.value,
+        });
+        match inner.tree.erase(key, lsn + (size as u64)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let _ = abort_transaction(&inner, state);
+                Err(e)
+            }
+        }
+    }
+
+    /// Entries with start <= key < end, ascending, owned copies.
+    /// Empty start = from first key; empty end = unbounded;
+    /// start >= end (both non-empty) is empty success. Every
+    /// returned key is S-locked under the leaf read latch via the
+    /// tree visitor; phantoms are possible (design/03 section 1).
+    /// Mid-scan conflict discards the partial result and aborts.
+    #[unconfined]
+    pub fn scan_range(
+        &mut self,
+        start: &str,
+        end: &str,
+    ) -> Result<Vec<Entry>>
+        requires { length start.now ≤ 1024 }
+        requires { length end.now ≤ 1024 }
+    {
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
+        check_usable(&inner, state)?;
+        validate_key_arg(start, true)?;
+        validate_key_arg(end, true)?;
+        let mut out: Vec<Entry> = Vec::new();
+        let mut denied = false;
+        let scanned = {
+            let inner_ref = &*inner;
+            let mut visit = |key: &str, value: &[u8]| -> Result<bool> {
+                if !acquire_lock(inner_ref, state, key, LockMode::Shared)
+                {
+                    denied = true;
+                    return Ok(false);
+                }
+                out.push(Entry {
+                    key: String::from(key),
+                    value: value.to_vec(),
+                });
+                Ok(true)
+            };
+            inner.tree.scan_range_visit(start, end, &mut visit)
+        };
+        match scanned {
+            Ok(_complete) => {
+                if denied {
+                    let _ = abort_transaction(&inner, state);
+                    Err(ErrorState::new(Error::TxAborted))
+                } else {
+                    Ok(out)
+                }
+            }
+            Err(e) => {
+                let _ = abort_transaction(&inner, state);
+                Err(e)
+            }
+        }
+    }
+
+    /// Commit: append the Commit record and flush the WAL past
+    /// its end (the durability point), then release locks. A
+    /// read-only commit appends nothing. Append/flush failure:
+    /// tx aborted, no runtime rollback, Db poisoned; the WAL at
+    /// next recovery decides the outcome.
+    // TODO(proof): ensures Ok implies the Commit record is
+    // durable (flushed_lsn >= commit record end).
+    #[unconfined]
+    pub fn commit(&mut self) -> Result<()> {
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
+        check_usable(&inner, state)?;
+        if state.write_set.len() > 0 {
+            let mut record = LogRecord::commit(state.id, state.last_lsn);
+            let (lsn, size) =
+                match append_record(&inner, state, &mut record) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        release_locks(&inner, state);
+                        state.phase = TxPhase::Aborted;
+                        return Err(e);
+                    }
+                };
+            match inner.wal.flush_up_to(lsn + (size as u64)) {
+                Ok(()) => {}
+                Err(e) => {
+                    release_locks(&inner, state);
+                    state.phase = TxPhase::Aborted;
+                    return Err(e);
+                }
+            }
+        }
+        release_locks(&inner, state);
+        state.phase = TxPhase::Committed;
+        Ok(())
+    }
+
+    /// Roll back via the abort procedure. On a finished tx:
+    /// TxNotActive (DbClosed takes precedence after shutdown).
+    #[unconfined]
+    pub fn rollback(&mut self) -> Result<()> {
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        let state = &mut *guard;
+        check_usable(&inner, state)?;
+        abort_transaction(&inner, state)
+    }
+}
+
+impl Drop for Tx {
+    fn drop(&mut self) {
+        // Best-effort rollback of a still-active tx; errors are
+        // discarded, recovery finishes any incomplete undo.
+        // Serializes with shutdown force-abort on the state mutex:
+        // whichever runs second observes the finished phase.
+        let inner = self.inner.clone();
+        let mut guard = self.state.lock();
+        if guard.phase == TxPhase::Active {
+            let _ = abort_transaction(&inner, &mut *guard);
+        }
+    }
+}

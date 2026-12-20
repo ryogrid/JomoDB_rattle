@@ -83,17 +83,17 @@ Working rules:
 
 ## Phase 4 — WAL, locking, transaction API
 
-- [ ] `wal.rt`: record encode/decode, log manager (append/flush
+- [x] `log_record.rt` + `log_manager.rt`: record encode/decode, log manager (append/flush
       mutexes, claim protocol, watermarks, `flush_up_to` target
       `min(lsn, next_lsn)`, oversized-record path, sticky I/O error
       as kind + raw_os_error); watermark/WAL-rule contracts
-- [ ] Fault-injection test hook (default-off, test-only surface)
+- [x] Fault-injection test hook (default-off, test-only surface)
       in disk/WAL layer for poisoned-Db tests
-- [ ] Page-LSN stamping (record end offset); WAL rule wired into
+- [x] Page-LSN stamping (record end offset); WAL rule wired into
       buffer-pool write-back
-- [ ] `lock_manager.rt`: striped per-key S/X table, No-Wait grant,
+- [x] `lock_manager.rt`: striped per-key S/X table, No-Wait grant,
       upgrade rule
-- [ ] `Db::open` (create path; `frame_count == 0` ⇒
+- [x] `Db::open` (create path; `frame_count == 0` ⇒
       `InvalidArgument`), `begin`, `Tx::put/get/delete_/
       scan_range/commit/rollback` with contracts, shared
       `Arc<Mutex<TxState>>` + registry weak refs, `Tx` not-Sync,
@@ -101,9 +101,10 @@ Working rules:
       abort-append-failure stamp fallback, no Abort record for
       read-only tx), put atomicity after WAL append, error
       liveness table, drop-rolls-back, `DbClosed` precedence
-- [ ] Poisoned-Db behaviour on WAL failure
-- [ ] Unit/integration tests: lock matrix, abort semantics, commit
-      durability ordering (as observable without crash harness)
+- [x] Poisoned-Db behaviour on WAL failure
+- [x] Unit/integration tests: lock, log, tx, db suites
+      (76 new checks; 189 total) incl. conflict abort, upgrade,
+      scan phantom, shutdown abort of idle tx, poison via fault hook
 - [ ] Agent review, commit, push
 
 ## Phase 5 — Recovery, rebuild, shutdown
@@ -115,10 +116,10 @@ Working rules:
 - [ ] Torn-page rebuild: triggers, WAL-valid-prefix gate,
       `.rebuild` file, full-log replay, atomic rename + dir sync,
       one attempt per open
-- [ ] `Db::shutdown` protocol (closing state, registry
+- [x] `Db::shutdown` protocol (closing state, registry
       force-abort incl. idle Tx, drain, flush + sync, Checkpoint
       only after successful sync, close); idempotent/retryable,
-      poisoned-Db behaviour
+      poisoned-Db behaviour (landed in Phase 4)
 - [ ] Internal close protocol on last-handle drop (write-back +
       sync + WAL flush, no Checkpoint; failed-open rebuild path)
 - [ ] Tests: torn WAL tail at every truncation offset, checkpoint

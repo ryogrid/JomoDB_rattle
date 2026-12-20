@@ -18,7 +18,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::error::{Error, ErrorState, Result};
@@ -87,6 +87,12 @@ pub struct DiskManager {
     // Tracked WAL end. Atomic because the log manager's positioned
     // writes run concurrently by design (claim write vs flush).
     wal_end: AtomicU64,
+    // Fault-injection hooks (Phase 4, design/05 section 3.1):
+    // default off; when set, WAL writes / WAL syncs fail with a
+    // synthetic Error::Io so poisoned-Db behaviour is testable
+    // without chmod games on an open fd. Test-only surface.
+    fail_wal_writes: AtomicBool,
+    fail_wal_flush: AtomicBool,
     pub db_path: String,
     pub wal_path: String,
 }
@@ -102,6 +108,8 @@ impl DiskManager {
             db_file: Mutex::new(Some(db_file)),
             wal_file: Mutex::new(Some(wal_file)),
             wal_end: AtomicU64::new(wal_end),
+            fail_wal_writes: AtomicBool::new(false),
+            fail_wal_flush: AtomicBool::new(false),
             db_path: String::from(db_path),
             wal_path: wal_path_for(db_path),
         }
@@ -175,11 +183,31 @@ impl DiskManager {
         Ok(offset)
     }
 
+    /// Test-only fault injection: make subsequent WAL writes fail
+    /// with Error::Io (sticky-error / poisoned-Db tests).
+    pub fn inject_wal_write_failure(&self, fail: bool) {
+        self.fail_wal_writes.store(fail, Ordering::SeqCst);
+    }
+
+    /// Test-only fault injection: make subsequent WAL syncs fail.
+    pub fn inject_wal_flush_failure(&self, fail: bool) {
+        self.fail_wal_flush.store(fail, Ordering::SeqCst);
+    }
+
     /// Positioned WAL write at an explicit offset (the log
     /// manager's claim / flush / direct writes). Advances the
     /// tracked end if the write extends the file.
     #[unconfined]
     pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+        if self.fail_wal_writes.load(Ordering::SeqCst) {
+            return Err(ErrorState {
+                error: Error::Io,
+                os_error: Some(crate::error::OsError {
+                    kind: io::ErrorKind::Other,
+                    raw: None,
+                }),
+            });
+        }
         let end = match offset.checked_add(data.len() as u64) {
             Some(e) => e,
             None => return Err(ErrorState::new(Error::InvalidArgument)),
@@ -226,6 +254,15 @@ impl DiskManager {
 
     #[unconfined]
     pub fn wal_flush(&self) -> Result<()> {
+        if self.fail_wal_flush.load(Ordering::SeqCst) {
+            return Err(ErrorState {
+                error: Error::Io,
+                os_error: Some(crate::error::OsError {
+                    kind: io::ErrorKind::Other,
+                    raw: None,
+                }),
+            });
+        }
         let mut guard = self.wal_file.lock();
         match &mut *guard {
             Some(file) => {

@@ -1,0 +1,462 @@
+// Db handle and DbInner (design/01-architecture.md sections 2
+// and 5, design/04-api-and-repl.md section 1; original
+// src/db_inner.cpp): open/create, begin, shutdown, internal
+// close. Recovery and torn-page rebuild are Phase 5; the open
+// path is structured around a recovery hook that currently
+// reports the WAL size as the append point and the meta counter
+// as the tx-ID seed (see recover_placeholder).
+//
+// Plain rattle with contracts (D8); proofs deferred.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+
+use crate::buffer_pool::{BufferPool, WalFlusher};
+use crate::disk::{open_or_create_files, DiskManager, MetaAllocator};
+use crate::error::{Error, ErrorState, Result};
+use crate::lock_manager::LockManager;
+use crate::log_manager::LogManager;
+use crate::log_record::{encode_log_record, LogRecord};
+use crate::page::{Lsn, MetaPage, PAGE_SIZE};
+use crate::tree::Tree;
+use crate::tx::{abort_transaction, Tx, TxPhase, TxState};
+
+/// Open options (design/04 section 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub frame_count: usize,
+}
+
+impl Default for Options {
+    #[total]
+    fn default() -> Options {
+        Options { frame_count: crate::DEFAULT_FRAME_COUNT }
+    }
+}
+
+/// Documented ceiling for Options::frame_count: absurd values are
+/// rejected with InvalidArgument before allocation, because in
+/// plain rattle an allocation failure aborts the process.
+pub const MAX_FRAME_COUNT: usize = 1_048_576;
+
+fn check_options(options: &Options) -> Result<()> {
+    if options.frame_count == 0 || options.frame_count > MAX_FRAME_COUNT {
+        return Err(ErrorState::new(Error::InvalidArgument));
+    }
+    Ok(())
+}
+
+// Lifecycle + transaction registry (design/01 section 2). The
+// registry holds weak refs to every live TxState; shutdown
+// snapshots it and force-aborts still-active transactions, even
+// ones idle in another thread's hands.
+#[derive(Drop)]
+struct Lifecycle {
+    closing: bool,
+    closed: bool,
+    close_attempted: bool,
+    shutdown_done: bool,
+    registry: Vec<Weak<Mutex<TxState>>>,
+}
+
+/// Shared internal state behind every Db/Tx handle.
+pub struct DbInner {
+    pub disk: Arc<DiskManager>,
+    pub meta: Arc<MetaAllocator>,
+    pub wal: Arc<LogManager>,
+    pub pool: Arc<BufferPool>,
+    pub tree: Arc<Tree>,
+    pub locks: LockManager,
+    lifecycle: Mutex<Lifecycle>,
+    // Serializes shutdown vs internal close.
+    close_mutex: Mutex<()>,
+    closing_flag: AtomicBool,
+    closed_flag: AtomicBool,
+    next_tx_id: AtomicU64,
+    pub path: String,
+}
+
+impl DbInner {
+    #[total]
+    pub fn is_closing(&self) -> bool {
+        self.closing_flag.load(Ordering::SeqCst)
+    }
+
+    #[total]
+    pub fn is_closed(&self) -> bool {
+        self.closed_flag.load(Ordering::SeqCst)
+    }
+
+    fn set_closing(&self) {
+        self.closing_flag.store(true, Ordering::SeqCst);
+        self.lifecycle.lock().closing = true;
+    }
+
+    fn set_closed(&self) {
+        self.closed_flag.store(true, Ordering::SeqCst);
+        self.lifecycle.lock().closed = true;
+        self.tree.set_closed();
+    }
+
+    // Registration re-checks closing under the lifecycle mutex:
+    // shutdown sets closing before snapshotting the registry
+    // under the same mutex, so a registration either lands in
+    // that snapshot or observes closing and fails. No tx can
+    // slip in behind the abort pass.
+    fn try_register_tx(&self, state: &Arc<Mutex<TxState>>) -> bool {
+        let mut life = self.lifecycle.lock();
+        if life.closing || life.closed {
+            return false;
+        }
+        // Prune dead weak refs opportunistically.
+        let mut kept: Vec<Weak<Mutex<TxState>>> = Vec::new();
+        let mut i = 0usize;
+        while i < life.registry.len() {
+            if life.registry[i].upgrade().is_some() {
+                kept.push(life.registry[i].clone());
+            }
+            i += 1;
+        }
+        kept.push(Arc::downgrade(state));
+        life.registry = kept;
+        true
+    }
+
+    fn registry_snapshot(&self) -> Vec<Arc<Mutex<TxState>>> {
+        let life = self.lifecycle.lock();
+        let mut out: Vec<Arc<Mutex<TxState>>> = Vec::new();
+        let mut i = 0usize;
+        while i < life.registry.len() {
+            if let Some(state) = life.registry[i].upgrade() {
+                out.push(state);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn active_tx_count(&self) -> usize {
+        let snapshot = self.registry_snapshot();
+        let mut count = 0usize;
+        let mut i = 0usize;
+        while i < snapshot.len() {
+            if snapshot[i].lock().phase == TxPhase::Active {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    // Force-abort every still-active registered tx; returns the
+    // first error. Each abort serializes with the owning thread's
+    // operations on the TxState mutex.
+    fn force_abort_all(&self) -> Option<ErrorState> {
+        let snapshot = self.registry_snapshot();
+        let mut first_error: Option<ErrorState> = None;
+        let mut i = 0usize;
+        while i < snapshot.len() {
+            let mut guard = snapshot[i].lock();
+            if guard.phase == TxPhase::Active {
+                match abort_transaction(self, &mut *guard) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        if first_error.is_none() {
+                            first_error = Some(e);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        first_error
+    }
+
+    /// Graceful shutdown (design/01 section 5, design/03
+    /// section 3): closing first, force-abort, verify zero
+    /// active, write back + sync DB, only then append Checkpoint
+    /// and flush WAL, close files. Idempotent on success;
+    /// retryable on failure (files left open, no Checkpoint
+    /// unless write-back + sync succeeded). On a poisoned Db the
+    /// steps that can run still run and the error is returned.
+    #[unconfined]
+    pub fn shutdown(&self) -> Result<()> {
+        let _close_guard = self.close_mutex.lock();
+        {
+            let life = self.lifecycle.lock();
+            if life.shutdown_done {
+                return Ok(());
+            }
+            if life.close_attempted {
+                // Internal close already ran; the verified
+                // protocol (and its Checkpoint) can no longer
+                // be performed.
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+        }
+        self.set_closing();
+        let mut first_error = self.force_abort_all();
+        if self.active_tx_count() != 0 {
+            // Unreachable by construction (registrations refused
+            // once closing; abort marks every touched state).
+            return Err(ErrorState::corrupt());
+        }
+        self.set_closed();
+        let flushed = self.pool.flush_all_dirty();
+        if let Err(e) = flushed {
+            if first_error.is_none() {
+                first_error = Some(e);
+            }
+        }
+        let synced = self.disk.sync_db();
+        if let Err(e) = synced {
+            if first_error.is_none() {
+                first_error = Some(e);
+            }
+        }
+        if flushed.is_ok() && synced.is_ok() {
+            // The Checkpoint certifies the flush that precedes
+            // it; its payload is its own LSN (nothing can append
+            // after closing + abort pass).
+            let checkpoint_lsn = self.wal.next_lsn();
+            let record = LogRecord::checkpoint(checkpoint_lsn);
+            let encoded = encode_log_record(&record);
+            match self.wal.append(&encoded[..]) {
+                Ok(lsn) => {
+                    match self.wal.flush_up_to(lsn + (encoded.len() as u64))
+                    {
+                        Ok(()) => {}
+                        Err(e) => {
+                            if first_error.is_none() {
+                                first_error = Some(e);
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    if first_error.is_none() {
+                        first_error = Some(e);
+                    }
+                }
+            }
+        }
+        match first_error {
+            Some(e) => Err(e),
+            None => {
+                self.disk.close_files();
+                let mut life = self.lifecycle.lock();
+                life.close_attempted = true;
+                life.shutdown_done = true;
+                Ok(())
+            }
+        }
+    }
+
+    // Internal close protocol (last-handle drop): force-rollback,
+    // write-back, sync DB, flush WAL, close files, NO Checkpoint.
+    // Idempotent; best-effort.
+    #[unconfined]
+    fn internal_close(&self) -> Result<()> {
+        let _close_guard = self.close_mutex.lock();
+        {
+            let mut life = self.lifecycle.lock();
+            if life.close_attempted {
+                return Ok(());
+            }
+            life.close_attempted = true;
+        }
+        self.set_closing();
+        let mut first_error = self.force_abort_all();
+        self.set_closed();
+        match self.pool.flush_all_dirty() {
+            Ok(()) => {}
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+        match self.disk.sync_db() {
+            Ok(()) => {}
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+        match self.wal.flush_up_to(self.wal.next_lsn()) {
+            Ok(()) => {}
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+        self.disk.close_files();
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for DbInner {
+    fn drop(&mut self) {
+        // Best-effort internal close; errors discarded. Runs on
+        // whichever thread drops the last Arc.
+        let _ = self.internal_close();
+    }
+}
+
+// Phase 5 recovery hook. Until recovery lands, reopening trusts
+// the DB file as written back and appends at the current WAL
+// end; committed-but-not-written-back state in the WAL is NOT
+// replayed yet, and torn tails are not detected. Returns
+// (log_start_lsn, next_tx_id_seed).
+// TODO(phase5): streaming analysis, redo from last checkpoint,
+// per-key undo, valid_log_end append point, seed past WAL max.
+fn recover_placeholder(
+    disk: &DiskManager,
+    meta: &MetaPage,
+    created: bool,
+) -> Result<(Lsn, u64)> {
+    if created {
+        return Ok((0, 1));
+    }
+    // Sync the WAL once so the prefix claimed as flushed by the
+    // log manager's starting watermarks is durable.
+    disk.wal_flush()?;
+    let seed = if meta.next_tx_id < 1 { 1 } else { meta.next_tx_id };
+    Ok((disk.wal_size(), seed))
+}
+
+/// A database handle: cheap to clone (Arc), Send + Sync, all
+/// methods take &self.
+#[derive(Clone, Drop)]
+pub struct Db {
+    inner: Arc<DbInner>,
+}
+
+impl Db {
+    /// Open or create the database at `filepath` (WAL at
+    /// filepath + ".wal"). Neither file exists: create. Both
+    /// exist: open (recovery Phase 5). Exactly one: Corrupt.
+    #[unconfined]
+    pub fn open(filepath: &str) -> Result<Db> {
+        Db::open_with_options(filepath, Options::default())
+    }
+
+    #[unconfined]
+    pub fn open_with_options(
+        filepath: &str,
+        options: Options,
+    ) -> Result<Db>
+        requires { options.frame_count ≥ 1 }
+    {
+        check_options(&options)?;
+        let opened =
+            open_or_create_files(filepath, crate::CREATED_WITH_VERSION)?;
+        let meta = opened.meta;
+        if !opened.created {
+            // Structural checks on a checksum-valid meta page:
+            // geometry and root range are Corrupt, not rebuild
+            // triggers (rebuild is Phase 5).
+            let file_size = opened.disk.db_file_size()?;
+            if file_size < (PAGE_SIZE as u64)
+                || meta.root_page_id == 0
+                || meta.root_page_id >= meta.page_count
+            {
+                opened.disk.close_files();
+                return Err(ErrorState::corrupt());
+            }
+        }
+        let disk = Arc::new(opened.disk);
+        let (log_start, tx_seed) =
+            match recover_placeholder(&disk, &meta, opened.created) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    disk.close_files();
+                    return Err(e);
+                }
+            };
+        let meta_alloc = Arc::new(MetaAllocator::new(meta));
+        let wal = Arc::new(LogManager::new(disk.clone(), log_start));
+        let wal_flusher: Arc<dyn WalFlusher + Send + Sync + Drop> =
+            wal.clone();
+        let pool = match BufferPool::new(
+            disk.clone(),
+            options.frame_count,
+            wal_flusher,
+        ) {
+            Ok(p) => Arc::new(p),
+            Err(e) => {
+                disk.close_files();
+                return Err(e);
+            }
+        };
+        let tree = Arc::new(Tree::new(
+            pool.clone(),
+            disk.clone(),
+            meta_alloc.clone(),
+            meta.root_page_id,
+        ));
+        let inner = Arc::new(DbInner {
+            disk: disk,
+            meta: meta_alloc,
+            wal: wal,
+            pool: pool,
+            tree: tree,
+            locks: LockManager::new(),
+            lifecycle: Mutex::new(Lifecycle {
+                closing: false,
+                closed: false,
+                close_attempted: false,
+                shutdown_done: false,
+                registry: Vec::new(),
+            }),
+            close_mutex: Mutex::new(()),
+            closing_flag: AtomicBool::new(false),
+            closed_flag: AtomicBool::new(false),
+            next_tx_id: AtomicU64::new(tx_seed),
+            path: String::from(filepath),
+        });
+        Ok(Db { inner: inner })
+    }
+
+    /// Begin a transaction. Always succeeds on an open, healthy
+    /// Db; DbClosed after shutdown begins; Error::Io once
+    /// poisoned.
+    #[unconfined]
+    pub fn begin(&self) -> Result<Tx> {
+        if self.inner.is_closing() || self.inner.is_closed() {
+            return Err(ErrorState::new(Error::DbClosed));
+        }
+        if let Some(sticky) = self.inner.wal.sticky_error() {
+            return Err(sticky);
+        }
+        let id = self.inner.next_tx_id.fetch_add(1, Ordering::SeqCst);
+        let state = Arc::new(Mutex::new(TxState::new(id)));
+        if !self.inner.try_register_tx(&state) {
+            return Err(ErrorState::new(Error::DbClosed));
+        }
+        Ok(Tx::from_parts(self.inner.clone(), state))
+    }
+
+    /// Graceful shutdown; see DbInner::shutdown. The only public
+    /// termination operation.
+    #[unconfined]
+    pub fn shutdown(&self) -> Result<()> {
+        self.inner.shutdown()
+    }
+
+    /// Test-only fault injection (design/05 section 3.1): make
+    /// WAL writes fail, to exercise poisoned-Db behaviour.
+    pub fn inject_wal_write_failure_for_test(&self, fail: bool) {
+        self.inner.disk.inject_wal_write_failure(fail);
+    }
+
+    /// Test-only fault injection: make WAL syncs fail.
+    pub fn inject_wal_flush_failure_for_test(&self, fail: bool) {
+        self.inner.disk.inject_wal_flush_failure(fail);
+    }
+}

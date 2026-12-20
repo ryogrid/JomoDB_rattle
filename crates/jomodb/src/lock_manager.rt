@@ -1,0 +1,210 @@
+// Transaction key locking (design/03-concurrency-and-recovery.md
+// section 1): strict two-phase locking with the No-Wait grant
+// rule. `get`/`scan_range` take shared (S) locks, `put`/`delete_`
+// take exclusive (X) locks, and every lock is held until commit
+// or rollback completes. A request that conflicts with another
+// transaction's lock is denied immediately — the caller aborts
+// the requester (Error::TxAborted); there is no waiting, hence
+// no deadlock and no deadlock detector.
+//
+// The table is striped (stripe count and key hash as in the
+// original): each stripe is a Mutex<HashMap<String, LockEntry>>,
+// so unrelated keys rarely contend. A stripe mutex is held only
+// for table manipulation, never across tree operations or I/O,
+// and `release_all` takes one stripe at a time. Keys that do
+// not exist can still be locked by name only via a returned
+// scan key — phantoms are possible and not prevented
+// (design/03 section 1); this module makes no such claim.
+//
+// Plain rattle with contracts (D8); proofs deferred, so the
+// grant rule is stated as TODO(proof) contracts for the future
+// proof phase.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use crate::page::TxId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockMode {
+    Shared,
+    Exclusive,
+}
+
+/// Number of lock-table stripes, as in the original.
+pub const LOCK_STRIPES: usize = 64;
+
+// FNV-1a 64 parameters (the original's key hash).
+const FNV_OFFSET_BASIS: u64 = 14695981039346656037;
+const FNV_PRIME: u64 = 1099511628211;
+
+/// The stripe owning `key`: FNV-1a 64 over the key bytes
+/// (xor, then wrapping multiply, per byte), modulo the stripe
+/// count. Deterministic across runs and implementations, so a
+/// key always lands in the same stripe.
+pub fn stripe_index(key: &str) -> usize
+    ensures { result ≤ 63 }
+{
+    let bytes = key.as_bytes();
+    let mut hash: u64 = FNV_OFFSET_BASIS;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(FNV_PRIME);
+        i += 1;
+    }
+    (hash % (LOCK_STRIPES as u64)) as usize
+}
+
+/// Holders of one key: at most one entry per transaction, with
+/// the strongest mode that transaction holds (an S→X upgrade
+/// rewrites the mode in place). Invariant maintained by
+/// `try_acquire`: if any holder is Exclusive it is the only
+/// holder. Entries with no holders are removed, never stored.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+struct LockEntry {
+    holders: Vec<(TxId, LockMode)>,
+}
+
+#[derive(Drop)]
+pub struct LockManager {
+    stripes: Vec<Mutex<HashMap<String, LockEntry>>>,
+}
+
+impl LockManager {
+    pub fn new() -> LockManager
+        ensures { length result.stripes ≡ 64 }
+    {
+        let mut stripes: Vec<Mutex<HashMap<String, LockEntry>>> = Vec::new();
+        let mut i = 0usize;
+        while i < LOCK_STRIPES {
+            stripes.push(Mutex::new(HashMap::new()));
+            i += 1;
+        }
+        LockManager { stripes: stripes }
+    }
+
+    /// No-Wait acquisition. Grants (returns true) iff no *other*
+    /// transaction holds a conflicting lock: S vs S is
+    /// compatible; S vs X, X vs S and X vs X conflict. A
+    /// transaction re-locking its own key always succeeds — in
+    /// particular an S→X upgrade is granted iff it is the sole
+    /// holder, and the recorded mode is upgraded (a later S
+    /// re-request never downgrades an X holding). On denial
+    /// (false) the table is unchanged; the caller aborts the
+    /// requester and releases its locks. Never blocks beyond
+    /// the stripe mutex, which is held only for the table
+    /// manipulation itself.
+    // TODO(proof): grant rule — result ≡ true iff every other
+    // holder of key holds Shared and mode ≡ Shared, or there is
+    // no other holder; on true, tx is a holder of key afterwards
+    // with mode the stronger of its previous mode and `mode`,
+    // other keys/holders untouched; on false the whole table is
+    // unchanged. Plus the LockEntry invariant above (an
+    // Exclusive holder is sole) as a type invariant.
+    pub fn try_acquire(&self, tx: TxId, key: &str, mode: LockMode) -> bool {
+        let mut table = self.stripes[stripe_index(key)].lock();
+        // Clone the holder list so the decision below runs
+        // without holding a borrow into the map; the map is
+        // written back only on grant.
+        let holders: Vec<(TxId, LockMode)> = match table.get(key) {
+            Some(entry) => entry.holders.clone(),
+            None => Vec::new(),
+        };
+        let mut i = 0usize;
+        while i < holders.len() {
+            let (holder, held_mode) = holders[i];
+            if holder != tx
+                && (mode == LockMode::Exclusive
+                    || held_mode == LockMode::Exclusive)
+            {
+                // Conflict: denied, table untouched.
+                return false;
+            }
+            i += 1;
+        }
+        // Granted. Record tx once, at the stronger of its
+        // previous mode and the requested mode (upgrade in
+        // place, never downgrade); other holders carry over.
+        let mut new_holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut found = false;
+        let mut i = 0usize;
+        while i < holders.len() {
+            let (holder, held_mode) = holders[i];
+            if holder == tx {
+                found = true;
+                let merged = if mode == LockMode::Exclusive
+                    || held_mode == LockMode::Exclusive
+                {
+                    LockMode::Exclusive
+                } else {
+                    LockMode::Shared
+                };
+                new_holders.push((tx, merged));
+            } else {
+                new_holders.push((holder, held_mode));
+            }
+            i += 1;
+        }
+        if !found {
+            new_holders.push((tx, mode));
+        }
+        table.insert(
+            String::from(key),
+            LockEntry { holders: new_holders },
+        );
+        true
+    }
+
+    /// Releases `tx`'s locks on `keys` (the transaction's locked
+    /// key set, at commit/rollback completion — strict 2PL, so
+    /// this is the only release path). Keys the transaction does
+    /// not hold, and duplicate keys, are no-ops. Entries left
+    /// with no holders are removed. One stripe mutex is held at
+    /// a time: each key's stripe is locked, updated and released
+    /// before the next key is touched, so release cannot
+    /// deadlock against a concurrent `try_acquire` or another
+    /// `release_all` regardless of key order.
+    // TODO(proof): afterwards tx holds none of `keys`; every
+    // other transaction's holdings are unchanged; no stored
+    // entry has an empty holder list.
+    pub fn release_all(&self, tx: TxId, keys: &[String]) {
+        let mut i = 0usize;
+        while i < keys.len() {
+            let key: &str = &keys[i][..];
+            {
+                let mut table = self.stripes[stripe_index(key)].lock();
+                let existing: Option<Vec<(TxId, LockMode)>> =
+                    match table.get(key) {
+                        Some(entry) => Some(entry.holders.clone()),
+                        None => None,
+                    };
+                match existing {
+                    None => {}
+                    Some(holders) => {
+                        let mut remaining: Vec<(TxId, LockMode)> =
+                            Vec::new();
+                        let mut j = 0usize;
+                        while j < holders.len() {
+                            let (holder, held_mode) = holders[j];
+                            if holder != tx {
+                                remaining.push((holder, held_mode));
+                            }
+                            j += 1;
+                        }
+                        if remaining.len() == 0 {
+                            table.remove(key);
+                        } else {
+                            table.insert(
+                                String::from(key),
+                                LockEntry { holders: remaining },
+                            );
+                        }
+                    }
+                }
+                // Stripe guard dropped here, before the next key.
+            }
+            i += 1;
+        }
+    }
+}

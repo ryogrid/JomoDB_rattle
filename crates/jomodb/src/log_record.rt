@@ -1,0 +1,403 @@
+// WAL record codec (design/02-storage-format.md section 8):
+// encode/decode of one log record, byte-compatible with the
+// original (decision D1). This module knows the record byte
+// format only — appending, LSN assignment, flushing and recovery
+// scanning are the log manager's job (Phase 4,
+// design/03-concurrency-and-recovery.md sections 3-4).
+//
+// Record layout (all integers little-endian):
+//   u32 total length (whole record, incl. this field and CRC)
+//   u8  record type (1 = Update, 2 = Commit, 3 = Abort,
+//                    4 = Checkpoint)
+//   u64 transaction ID (0 for Checkpoint)
+//   u64 prev LSN (this tx's previous record LSN; 0 = none)
+//   body (below)
+//   u32 CRC-32C over all preceding bytes of the record
+// Update body: u16 key length, key bytes, before-image
+// (u8 kind 0 = did not exist / 1 = existed, then u16 length +
+// bytes iff kind = 1), after-image (u8 kind 0 = deleted /
+// 1 = set, then u16 length + bytes iff kind = 1).
+// Checkpoint body: one u64, the recovery-point LSN. Commit and
+// Abort bodies are empty.
+//
+// Plain rattle arithmetic/indexing is unchecked at runtime, so
+// decoding is defensive: every length read from the span is
+// bounds-checked (checked arithmetic only) before use, and any
+// inconsistency is Error::Corrupt — the recovery scanner treats
+// that as the torn tail (design/02 section 8). Contracts compile
+// under --unproved (D8); the round-trip property is stated as a
+// TODO(proof) for the future proof phase.
+
+use crate::crc32c::crc32c;
+use crate::error::{ErrorState, Result};
+use crate::page::{
+    load_u16, load_u32, load_u64, store_u16, store_u32, store_u64, Lsn, TxId,
+    ABSOLUTE_MAX_VALUE_SIZE, MAX_KEY_SIZE,
+};
+
+/// Header size: total length (4) + type (1) + tx ID (8) +
+/// prev LSN (8). The body starts at this offset.
+pub const LOG_RECORD_HEADER_SIZE: usize = 21;
+/// Smallest legal record: header + empty body + CRC (4), i.e. a
+/// Commit or Abort record.
+pub const LOG_RECORD_MIN_SIZE: usize = 25;
+/// Checkpoint record size: header + u64 body + CRC.
+pub const CHECKPOINT_RECORD_SIZE: usize = 33;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogRecordType {
+    Update,
+    Commit,
+    Abort,
+    Checkpoint,
+}
+
+impl LogRecordType {
+    #[total]
+    pub fn to_byte(self) -> u8
+        ensures { result ≥ 1 × result ≤ 4 }
+    {
+        match self {
+            LogRecordType::Update => 1,
+            LogRecordType::Commit => 2,
+            LogRecordType::Abort => 3,
+            LogRecordType::Checkpoint => 4,
+        }
+    }
+
+    /// Inverse of `to_byte`; any other byte is not a record type
+    /// (the decoder reports it as Error::Corrupt).
+    #[total]
+    pub fn from_byte(b: u8) -> Option<LogRecordType>
+        ensures { result ≡ None → b ≡ 0 ∨ b ≥ 5 }
+    {
+        match b {
+            1 => Some(LogRecordType::Update),
+            2 => Some(LogRecordType::Commit),
+            3 => Some(LogRecordType::Abort),
+            4 => Some(LogRecordType::Checkpoint),
+            _ => None,
+        }
+    }
+}
+
+/// One WAL record, owned. Fields not used by a record type are
+/// inert: Commit/Abort carry an empty key and no images;
+/// Checkpoint carries tx ID 0, prev LSN 0, an empty key, no
+/// images, and the recovery-point LSN in `checkpoint_lsn`
+/// (0 for every other type). The constructors establish this;
+/// direct struct construction must maintain it for the encoding
+/// to round-trip.
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct LogRecord {
+    pub record_type: LogRecordType,
+    pub tx_id: TxId,
+    pub prev_lsn: Lsn,
+    pub key: Vec<u8>,
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+    pub checkpoint_lsn: Lsn,
+}
+
+impl LogRecord {
+    /// One key operation: `before` is the old state (`None` = did
+    /// not exist), `after` the new state (`None` = deleted).
+    #[total]
+    pub fn update(
+        tx_id: TxId,
+        prev_lsn: Lsn,
+        key: Vec<u8>,
+        before: Option<Vec<u8>>,
+        after: Option<Vec<u8>>,
+    ) -> LogRecord
+        ensures { result.record_type ≡ types.LogRecordType.Update }
+        ensures { result.tx_id ≡ tx_id }
+        ensures { result.prev_lsn ≡ prev_lsn }
+        ensures { result.checkpoint_lsn ≡ 0 }
+    {
+        LogRecord {
+            record_type: LogRecordType::Update,
+            tx_id: tx_id,
+            prev_lsn: prev_lsn,
+            key: key,
+            before: before,
+            after: after,
+            checkpoint_lsn: 0,
+        }
+    }
+
+    #[total]
+    pub fn commit(tx_id: TxId, prev_lsn: Lsn) -> LogRecord
+        ensures { result.record_type ≡ types.LogRecordType.Commit }
+        ensures { result.tx_id ≡ tx_id }
+        ensures { result.prev_lsn ≡ prev_lsn }
+        ensures { length result.key ≡ 0 }
+    {
+        LogRecord {
+            record_type: LogRecordType::Commit,
+            tx_id: tx_id,
+            prev_lsn: prev_lsn,
+            key: Vec::new(),
+            before: None,
+            after: None,
+            checkpoint_lsn: 0,
+        }
+    }
+
+    #[total]
+    pub fn abort(tx_id: TxId, prev_lsn: Lsn) -> LogRecord
+        ensures { result.record_type ≡ types.LogRecordType.Abort }
+        ensures { result.tx_id ≡ tx_id }
+        ensures { result.prev_lsn ≡ prev_lsn }
+        ensures { length result.key ≡ 0 }
+    {
+        LogRecord {
+            record_type: LogRecordType::Abort,
+            tx_id: tx_id,
+            prev_lsn: prev_lsn,
+            key: Vec::new(),
+            before: None,
+            after: None,
+            checkpoint_lsn: 0,
+        }
+    }
+
+    /// Written only by shutdown, after the flush it certifies;
+    /// `checkpoint_lsn` is the recovery-point LSN, equal to the
+    /// Checkpoint record's own LSN (design/02 section 8).
+    #[total]
+    pub fn checkpoint(checkpoint_lsn: Lsn) -> LogRecord
+        ensures { result.record_type ≡ types.LogRecordType.Checkpoint }
+        ensures { result.tx_id ≡ 0 }
+        ensures { result.prev_lsn ≡ 0 }
+        ensures { result.checkpoint_lsn ≡ checkpoint_lsn }
+        ensures { length result.key ≡ 0 }
+    {
+        LogRecord {
+            record_type: LogRecordType::Checkpoint,
+            tx_id: 0,
+            prev_lsn: 0,
+            key: Vec::new(),
+            before: None,
+            after: None,
+            checkpoint_lsn: checkpoint_lsn,
+        }
+    }
+}
+
+fn encode_image(out: &mut Vec<u8>, image: &Option<Vec<u8>>) {
+    match image {
+        None => out.push(0),
+        Some(value) => {
+            out.push(1);
+            let mut len = [0u8; 2];
+            store_u16(&mut len[..], 0, value.len() as u16);
+            out.extend_from_slice(&len[..]);
+            out.extend_from_slice(&value[..]);
+        }
+    }
+}
+
+/// Encodes one record exactly as design/02 section 8 lays out,
+/// CRC included. The caller supplies a legal record (key
+/// 1..=1024 bytes and images of at most 4,025 bytes for Update,
+/// as the constructors' callers maintain); the maximum legal
+/// record is 9,107 bytes.
+// TODO(proof): round-trip — for a legal record r,
+// decode_log_record(encode_log_record(r)) is Ok with
+// record ≡ r and total_length ≡ length (encode_log_record r);
+// and the first four bytes decode (load_u32) to that length.
+pub fn encode_log_record(record: &LogRecord) -> Vec<u8>
+    ensures { length result ≥ 25 }
+{
+    let mut out: Vec<u8> = Vec::new();
+    // Total-length placeholder, patched once the body is known.
+    let zero4 = [0u8; 4];
+    out.extend_from_slice(&zero4[..]);
+    out.push(record.record_type.to_byte());
+    let mut buf8 = [0u8; 8];
+    store_u64(&mut buf8[..], 0, record.tx_id);
+    out.extend_from_slice(&buf8[..]);
+    store_u64(&mut buf8[..], 0, record.prev_lsn);
+    out.extend_from_slice(&buf8[..]);
+    match record.record_type {
+        LogRecordType::Update => {
+            let mut len = [0u8; 2];
+            store_u16(&mut len[..], 0, record.key.len() as u16);
+            out.extend_from_slice(&len[..]);
+            out.extend_from_slice(&record.key[..]);
+            encode_image(&mut out, &record.before);
+            encode_image(&mut out, &record.after);
+        }
+        LogRecordType::Checkpoint => {
+            store_u64(&mut buf8[..], 0, record.checkpoint_lsn);
+            out.extend_from_slice(&buf8[..]);
+        }
+        LogRecordType::Commit => {}
+        LogRecordType::Abort => {}
+    }
+    // Total length covers header + body + the CRC appended below.
+    let total = out.len() + 4;
+    store_u32(&mut out[..], 0, total as u32);
+    let crc = crc32c(&out[..]);
+    let mut buf4 = [0u8; 4];
+    store_u32(&mut buf4[..], 0, crc);
+    out.extend_from_slice(&buf4[..]);
+    out
+}
+
+/// A successfully decoded record plus its total encoded length,
+/// so the recovery scanner can advance to the next record (the
+/// span handed to `decode_log_record` may be longer).
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct DecodedRecord {
+    pub record: LogRecord,
+    pub total_length: u32,
+}
+
+// Body readers. `end` is the exclusive body end (the CRC offset);
+// every read is checked against it with subtraction on already
+// ordered values, so no offset arithmetic can wrap. Any overrun
+// is Error::Corrupt.
+
+fn read_u16_body(bytes: &[u8], pos: usize, end: usize) -> Result<u16> {
+    if pos > end || end - pos < 2 {
+        return Err(ErrorState::corrupt());
+    }
+    Ok(load_u16(bytes, pos))
+}
+
+fn read_bytes_body(
+    bytes: &[u8],
+    pos: usize,
+    end: usize,
+    len: usize,
+) -> Result<Vec<u8>> {
+    if pos > end || end - pos < len {
+        return Err(ErrorState::corrupt());
+    }
+    // pos + len <= end <= bytes.len(), so the slice is in bounds.
+    Ok(bytes[pos..pos + len].to_vec())
+}
+
+/// Reads one before/after image at `pos`; returns the image and
+/// the position just past it. Kind bytes other than 0/1 and
+/// value lengths over the absolute ceiling (4,025) are corrupt.
+fn read_image_body(
+    bytes: &[u8],
+    pos: usize,
+    end: usize,
+) -> Result<(Option<Vec<u8>>, usize)> {
+    if pos >= end {
+        return Err(ErrorState::corrupt());
+    }
+    match bytes[pos] {
+        0 => Ok((None, pos + 1)),
+        1 => {
+            let len = read_u16_body(bytes, pos + 1, end)? as usize;
+            if len > ABSOLUTE_MAX_VALUE_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            let value = read_bytes_body(bytes, pos + 3, end, len)?;
+            Ok((Some(value), pos + 3 + len))
+        }
+        _ => Err(ErrorState::corrupt()),
+    }
+}
+
+/// Decodes the record at the start of `bytes`. The span may
+/// extend past the record (the scanner's buffer); the record's
+/// own total-length field delimits it. Defensive throughout:
+/// a span shorter than the minimum record, a total length below
+/// the minimum or running past the span, a CRC mismatch, an
+/// unknown type byte, a body that overruns or underruns its
+/// exact expected consumption, an Update key length of 0 or over
+/// 1,024, a value length over 4,025, an image kind byte other
+/// than 0/1, a non-empty Commit/Abort body, or a Checkpoint
+/// body other than 8 bytes are all Error::Corrupt (the torn
+/// tail, design/02 section 8) — never a panic, never garbage.
+// TODO(proof): round-trip (see encode_log_record); and Ok
+// implies 25 <= total_length <= length bytes, with the CRC over
+// bytes[0..total_length-4] matching the stored CRC.
+pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord>
+    ensures { result ≡ Ok _ → true }
+{
+    if bytes.len() < LOG_RECORD_MIN_SIZE {
+        return Err(ErrorState::corrupt());
+    }
+    let total = load_u32(bytes, 0);
+    if (total as usize) < LOG_RECORD_MIN_SIZE
+        || (total as usize) > bytes.len()
+    {
+        return Err(ErrorState::corrupt());
+    }
+    let total_len = total as usize;
+    // total_len >= 25, so the CRC offset total_len - 4 >= 21 and
+    // the header fields below are all inside the record.
+    let body_end = total_len - 4;
+    let stored_crc = load_u32(bytes, body_end);
+    if stored_crc != crc32c(&bytes[0..body_end]) {
+        return Err(ErrorState::corrupt());
+    }
+    let record_type = match LogRecordType::from_byte(bytes[4]) {
+        Some(t) => t,
+        None => return Err(ErrorState::corrupt()),
+    };
+    let tx_id = load_u64(bytes, 5);
+    let prev_lsn = load_u64(bytes, 13);
+    match record_type {
+        LogRecordType::Commit => {
+            if body_end != LOG_RECORD_HEADER_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            Ok(DecodedRecord {
+                record: LogRecord::commit(tx_id, prev_lsn),
+                total_length: total,
+            })
+        }
+        LogRecordType::Abort => {
+            if body_end != LOG_RECORD_HEADER_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            Ok(DecodedRecord {
+                record: LogRecord::abort(tx_id, prev_lsn),
+                total_length: total,
+            })
+        }
+        LogRecordType::Checkpoint => {
+            if body_end - LOG_RECORD_HEADER_SIZE != 8 {
+                return Err(ErrorState::corrupt());
+            }
+            let mut record =
+                LogRecord::checkpoint(load_u64(bytes, LOG_RECORD_HEADER_SIZE));
+            // Preserve the header fields as encoded (the
+            // constructor zeroes them; a well-formed Checkpoint
+            // already carries 0/0, design/02 section 8).
+            record.tx_id = tx_id;
+            record.prev_lsn = prev_lsn;
+            Ok(DecodedRecord { record: record, total_length: total })
+        }
+        LogRecordType::Update => {
+            let mut pos = LOG_RECORD_HEADER_SIZE;
+            let key_len = read_u16_body(bytes, pos, body_end)? as usize;
+            if key_len == 0 || key_len > MAX_KEY_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            pos += 2;
+            let key = read_bytes_body(bytes, pos, body_end, key_len)?;
+            pos += key_len;
+            let (before, next) = read_image_body(bytes, pos, body_end)?;
+            pos = next;
+            let (after, next) = read_image_body(bytes, pos, body_end)?;
+            pos = next;
+            // Exact consumption: trailing body bytes are corrupt.
+            if pos != body_end {
+                return Err(ErrorState::corrupt());
+            }
+            Ok(DecodedRecord {
+                record: LogRecord::update(tx_id, prev_lsn, key, before, after),
+                total_length: total,
+            })
+        }
+    }
+}

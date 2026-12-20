@@ -1,0 +1,499 @@
+// WAL log manager (design/03-concurrency-and-recovery.md
+// section 3): owns the in-memory append buffer and the LSN
+// watermarks. Records arrive already encoded (including CRC) by
+// the caller; this layer reserves LSNs, buffers bytes, and drives
+// positioned WAL writes + syncs through the disk manager. An LSN
+// is a byte offset in the WAL file; `append` returns the record's
+// start offset, and callers stamp page LSNs with the record's end
+// offset (returned LSN + record length).
+//
+// Two mutexes with disjoint roles, so a sync never blocks an
+// append:
+//   - `state` (the append mutex) guards the buffer and position
+//     state. Held only for in-memory work, never across a file
+//     write or sync.
+//   - `flush_mutex` serializes flushers; it may be held across
+//     write+sync (and across the condvar wait below, which
+//     releases only `state`). Appends never take it.
+// Lock order is flush_mutex -> state; no path takes them in the
+// reverse order.
+//
+// Watermark invariant, under `state` at all times:
+//   flushed_lsn <= written_lsn <= next_lsn
+// `written_lsn` is the contiguous prefix known written to the
+// file (not necessarily synced); `flushed_lsn` is the prefix
+// known synced. At most one out-of-buffer write is in flight — a
+// buffer spill claim or an oversized record's direct write — and
+// its range is tracked in `in_flight_begin..in_flight_end` so
+// flushers can wait for exactly the writes intersecting their
+// target. A claim write and a flush write may write the same
+// bytes twice; that overlap is benign (identical bytes at
+// identical offsets) and is part of the original protocol.
+//
+// Buffer geometry: normally `buffer` holds the bytes
+// [buffer_base_lsn, next_lsn). Two transient exceptions, both
+// while a write is in flight: after a spill claim the buffer is
+// the fresh [claim_end, next_lsn) while the claimed prefix is
+// still being written; during an oversized direct write the
+// buffer may already hold records appended after the oversized
+// record while `buffer_base_lsn` still names the oversized
+// record's begin — completion jumps it to the record's end,
+// realigning the buffer, and any flush whose target reaches into
+// the buffer first waits on the intersecting in-flight write, so
+// the misalignment is never observed by a flush copy.
+//
+// Write failure is sticky: a failed out-of-buffer write or
+// flush is recorded in `sticky`, waiters wake and fail with it, and
+// from then on appends and flushes fail fast with it (the Db is
+// poisoned until reopened). There is no retry: once the log has
+// a hole, no later byte can join the contiguous written prefix.
+//
+// Plain rattle with contracts (D8); proofs deferred, so contracts
+// compile under --unproved and insert no runtime checks.
+
+use std::sync::{Arc, Condvar, Mutex};
+
+use crate::buffer_pool::WalFlusher;
+use crate::disk::DiskManager;
+use crate::error::{Error, ErrorState, Result};
+use crate::page::Lsn;
+
+/// Default append buffer capacity: 256 KiB (design/03 section 3).
+pub const DEFAULT_LOG_BUFFER_SIZE: usize = 256 * 1024;
+
+/// A consistent snapshot of the log manager's position state,
+/// taken under the append mutex. Invariant:
+/// `flushed <= written <= next`. `buffer_base` is where the
+/// in-memory buffer starts; `in_flight_begin..in_flight_end` is
+/// the range of the single out-of-buffer write in progress and
+/// is meaningful only when `write_in_flight` is true.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Watermarks {
+    pub flushed: Lsn,
+    pub written: Lsn,
+    pub next: Lsn,
+    pub buffer_base: Lsn,
+    pub write_in_flight: bool,
+    pub in_flight_begin: Lsn,
+    pub in_flight_end: Lsn,
+}
+
+// Position state under the append mutex. `buffer.len()` never
+// exceeds the manager's capacity: records are copied in only
+// when they fit, and the buffer only shrinks otherwise.
+#[derive(Drop)]
+struct LogState {
+    buffer: Vec<u8>,
+    buffer_base_lsn: Lsn,
+    next_lsn: Lsn,
+    written_lsn: Lsn,
+    flushed_lsn: Lsn,
+    write_in_flight: bool,
+    in_flight_begin: Lsn,
+    in_flight_end: Lsn,
+    sticky: Option<ErrorState>,
+}
+
+#[derive(Drop)]
+pub struct LogManager {
+    disk: Arc<DiskManager>,
+    capacity: usize,
+    state: Mutex<LogState>,
+    flush_mutex: Mutex<()>,
+    cv: Condvar,
+}
+
+#[total]
+fn max_lsn(a: Lsn, b: Lsn) -> Lsn
+    ensures { result ≥ a }
+    ensures { result ≥ b }
+{
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+#[total]
+fn min_lsn(a: Lsn, b: Lsn) -> Lsn
+    ensures { result ≤ a }
+    ensures { result ≤ b }
+{
+    if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+// Drops the flushed prefix from the buffer, by offset: after a
+// flush, bytes below `flushed_lsn` need not stay in memory.
+// Drops at most the whole buffer and advances `buffer_base_lsn`
+// only by the bytes actually dropped, so the base never jumps
+// past bytes the buffer still holds (it can lag `flushed_lsn`
+// when the flushed range was written out-of-buffer). Caller
+// holds the append mutex.
+fn drop_flushed_prefix(state: &mut LogState)
+    ensures { state.new.flushed_lsn ≡ state.old.flushed_lsn }
+    ensures { state.new.buffer_base_lsn ≥ state.old.buffer_base_lsn }
+{
+    if state.flushed_lsn <= state.buffer_base_lsn {
+        return;
+    }
+    // Clamp before casting: the flushed range can extend past
+    // the buffer (out-of-buffer writes), the drop cannot.
+    let diff = state.flushed_lsn - state.buffer_base_lsn;
+    let buffered = state.buffer.len() as u64;
+    let drop_len = if diff > buffered {
+        state.buffer.len()
+    } else {
+        diff as usize
+    };
+    if drop_len > 0 {
+        // Manual rebuild: no Vec::drain in the crate's std usage.
+        state.buffer = state.buffer[drop_len..].to_vec();
+        // drop_len <= flushed_lsn - buffer_base_lsn, so this
+        // lands at or below flushed_lsn and cannot overflow.
+        state.buffer_base_lsn += drop_len as u64;
+    }
+}
+
+impl LogManager {
+    /// A log manager with the default 256 KiB append buffer,
+    /// appending from `start_lsn` (0 for a fresh database, the
+    /// recovery scan's valid log end when reopening). All
+    /// watermarks start at `start_lsn`: the caller guarantees
+    /// the prefix below it is already written and durable.
+    #[unconfined]
+    pub fn new(disk: Arc<DiskManager>, start_lsn: Lsn) -> LogManager {
+        LogManager::new_with_capacity(disk, start_lsn, DEFAULT_LOG_BUFFER_SIZE)
+    }
+
+    /// Like `new`, with an explicit append buffer capacity.
+    /// `capacity == 0` is treated as 1, so the buffer can always
+    /// make progress; small capacities exist for tests, to force
+    /// spill and oversized-record paths with short records. A
+    /// record longer than the capacity is oversized and is
+    /// written directly, bypassing the buffer.
+    #[unconfined]
+    pub fn new_with_capacity(
+        disk: Arc<DiskManager>,
+        start_lsn: Lsn,
+        capacity: usize,
+    ) -> LogManager {
+        LogManager {
+            disk: disk,
+            capacity: if capacity == 0 { 1 } else { capacity },
+            state: Mutex::new(LogState {
+                buffer: Vec::new(),
+                buffer_base_lsn: start_lsn,
+                next_lsn: start_lsn,
+                written_lsn: start_lsn,
+                flushed_lsn: start_lsn,
+                write_in_flight: false,
+                in_flight_begin: start_lsn,
+                in_flight_end: start_lsn,
+                sticky: None,
+            }),
+            flush_mutex: Mutex::new(()),
+            cv: Condvar::new(),
+        }
+    }
+
+    /// Reserves the record's LSN and copies its bytes into the
+    /// append buffer atomically under the append mutex, returning
+    /// the start offset. If the record does not fit, the appender
+    /// first claims and writes out the whole buffer (no sync),
+    /// waiting for any out-of-buffer write already in flight,
+    /// then retries; an oversized record (longer than the buffer)
+    /// is written directly once the buffer is empty. Appends
+    /// never sync: durability is `flush_up_to`'s job. An empty
+    /// record reserves nothing and returns the current next LSN.
+    /// Fails fast with the sticky error once the log is poisoned;
+    /// `Error::InvalidArgument` if the record would overflow the
+    /// LSN space.
+    // TODO(proof): Ok(lsn) implies the record occupies
+    // [lsn, lsn + record.len()) and next_lsn advanced past it
+    // (ghost buffer contents under the mutex).
+    #[unconfined]
+    pub fn append(&self, record: &[u8]) -> Result<Lsn>
+        ensures { result ≡ Ok _ → true }
+    {
+        let mut state = self.state.lock();
+        loop {
+            if let Some(e) = state.sticky {
+                return Err(e);
+            }
+            if state.buffer.len() <= self.capacity
+                && record.len() <= self.capacity - state.buffer.len()
+            {
+                // Fits: reserve and copy in under the mutex.
+                let lsn = state.next_lsn;
+                let end = match lsn.checked_add(record.len() as u64) {
+                    Some(e) => e,
+                    None => {
+                        return Err(ErrorState::new(Error::InvalidArgument));
+                    }
+                };
+                state.buffer.extend_from_slice(record);
+                state.next_lsn = end;
+                return Ok(lsn);
+            }
+            if state.write_in_flight {
+                // Another appender's claim/direct write is out;
+                // wait for it (releasing the append mutex), then
+                // retry from the sticky check. Fitting records
+                // above never wait: they copy into the fresh
+                // buffer while a spill is in flight.
+                state = self.cv.wait(state);
+                continue;
+            }
+            if state.buffer.len() == 0 {
+                // Oversized record, buffer already drained:
+                // reserve its range and write it directly as the
+                // single in-flight write. `buffer_base_lsn` stays
+                // at the record's begin until the write lands
+                // (see the geometry note at the top of the file).
+                let lsn = state.next_lsn;
+                let end = match lsn.checked_add(record.len() as u64) {
+                    Some(e) => e,
+                    None => {
+                        return Err(ErrorState::new(Error::InvalidArgument));
+                    }
+                };
+                state.next_lsn = end;
+                state.write_in_flight = true;
+                state.in_flight_begin = lsn;
+                state.in_flight_end = end;
+                drop(state);
+                let result = self.disk.wal_write_at(lsn, record);
+                state = self.state.lock();
+                state.write_in_flight = false;
+                match result {
+                    Ok(()) => {
+                        state.written_lsn = max_lsn(state.written_lsn, end);
+                        state.buffer_base_lsn = end;
+                        self.cv.notify_all();
+                        return Ok(lsn);
+                    }
+                    Err(e) => {
+                        state.sticky = Some(e);
+                        self.cv.notify_all();
+                        return Err(e);
+                    }
+                }
+            }
+            // Spill: claim the whole buffer, write it outside the
+            // mutex (no sync), then retry the append. The claim
+            // is swapped out under the mutex and `buffer_base_lsn`
+            // advances to the claim end immediately, so fitting
+            // appends proceed into the fresh buffer meanwhile.
+            let claim_begin = state.buffer_base_lsn;
+            let claim_end = match claim_begin
+                .checked_add(state.buffer.len() as u64)
+            {
+                Some(e) => e,
+                None => {
+                    return Err(ErrorState::new(Error::InvalidArgument));
+                }
+            };
+            // Copy out + fresh buffer, in place of a swap: no
+            // mem::take/swap in the crate's std usage.
+            let claimed = state.buffer[..].to_vec();
+            state.buffer = Vec::new();
+            state.buffer_base_lsn = claim_end;
+            state.write_in_flight = true;
+            state.in_flight_begin = claim_begin;
+            state.in_flight_end = claim_end;
+            drop(state);
+            let result = self.disk.wal_write_at(claim_begin, &claimed[..]);
+            state = self.state.lock();
+            state.write_in_flight = false;
+            match result {
+                Ok(()) => {
+                    state.written_lsn = max_lsn(state.written_lsn, claim_end);
+                    self.cv.notify_all();
+                    // Retry: the record now fits, or is oversized
+                    // against the empty buffer, or another write
+                    // has gone in flight first.
+                    continue;
+                }
+                Err(e) => {
+                    state.sticky = Some(e);
+                    self.cv.notify_all();
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    /// Writes and syncs the WAL up to `target` (clamped to what
+    /// has been appended: a caller can never flush past
+    /// `next_lsn`). Returns early if a previous flush already
+    /// covers the target — incidental group commit: one commit
+    /// flush carries every record buffered up to its Commit
+    /// record, including other transactions'. Waits for an
+    /// in-flight out-of-buffer write intersecting the target
+    /// range, then either syncs alone (the prefix is already
+    /// written) or copies out the buffered prefix, writes it, and
+    /// syncs. Fails fast with the sticky error once the log is
+    /// poisoned, including when the poison lands while waiting.
+    // TODO(proof): Ok(()) implies flushed_lsn >= min(target,
+    // next_lsn at entry) and flushed <= written <= next still
+    // holds (ghost watermarks under the mutex).
+    #[unconfined]
+    pub fn flush_up_to(&self, target: Lsn) -> Result<()>
+        ensures { result ≡ Ok _ → true }
+    {
+        // Held for the whole call, including the condvar wait
+        // (which releases only the append mutex), as in the
+        // original: flushers are fully serialized, appends are
+        // not blocked by a sync.
+        let _flush_guard = self.flush_mutex.lock();
+        let mut state = self.state.lock();
+        if let Some(e) = state.sticky {
+            return Err(e);
+        }
+        if state.flushed_lsn >= target {
+            return Ok(());
+        }
+        let goal = min_lsn(target, state.next_lsn);
+        if goal <= state.flushed_lsn {
+            return Ok(());
+        }
+        // Wait out an in-flight claim/direct write intersecting
+        // [flushed_lsn, goal): its bytes are not in the buffer
+        // (or not yet aligned with it), so neither the sync-only
+        // nor the copy-out path below can cover them until it
+        // lands and advances written_lsn.
+        while state.written_lsn < goal
+            && state.write_in_flight
+            && state.in_flight_begin < goal
+            && state.in_flight_end > state.flushed_lsn
+        {
+            state = self.cv.wait(state);
+            if let Some(e) = state.sticky {
+                return Err(e);
+            }
+        }
+        if state.written_lsn >= goal {
+            // Already written (spill/direct write, or an earlier
+            // flush's write): sync only. `written_lsn` may
+            // advance further while the sync runs; the flushed
+            // advance is capped at the goal.
+            drop(state);
+            let result = self.disk.wal_flush();
+            state = self.state.lock();
+            match result {
+                Ok(()) => {}
+                Err(e) => {
+                    state.sticky = Some(e);
+                    self.cv.notify_all();
+                    return Err(e);
+                }
+            }
+            let covered = min_lsn(goal, state.written_lsn);
+            state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
+            drop_flushed_prefix(&mut state);
+            return Ok(());
+        }
+        // Copy out the buffered prefix covering the goal, then
+        // write + sync it outside the append mutex. The wait
+        // above guarantees the goal lies within the buffer's
+        // range here; the clamp keeps the copy in bounds
+        // regardless (unchecked arithmetic in plain rattle).
+        let copy_base = state.buffer_base_lsn;
+        let copy_len = if goal <= copy_base {
+            0
+        } else {
+            let want = goal - copy_base;
+            let buffered = state.buffer.len() as u64;
+            if want > buffered {
+                state.buffer.len()
+            } else {
+                want as usize
+            }
+        };
+        let bytes = state.buffer[0..copy_len].to_vec();
+        drop(state);
+        let result = match self.disk.wal_write_at(copy_base, &bytes[..]) {
+            Ok(()) => self.disk.wal_flush(),
+            Err(e) => Err(e),
+        };
+        state = self.state.lock();
+        match result {
+            Ok(()) => {}
+            Err(e) => {
+                state.sticky = Some(e);
+                self.cv.notify_all();
+                return Err(e);
+            }
+        }
+        // copy_base + copy_len <= goal, so this cannot overflow;
+        // the fallback keeps written_lsn where it was.
+        let copy_end = match copy_base.checked_add(copy_len as u64) {
+            Some(e) => e,
+            None => copy_base,
+        };
+        state.written_lsn = max_lsn(state.written_lsn, copy_end);
+        let covered = min_lsn(goal, state.written_lsn);
+        state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
+        drop_flushed_prefix(&mut state);
+        Ok(())
+    }
+
+    /// The sticky I/O error poisoning the log, if any. The Db
+    /// layer checks this to refuse new work until reopened.
+    pub fn sticky_error(&self) -> Option<ErrorState> {
+        let state = self.state.lock();
+        state.sticky
+    }
+
+    /// The LSN the next appended record will start at.
+    pub fn next_lsn(&self) -> Lsn {
+        let state = self.state.lock();
+        state.next_lsn
+    }
+
+    /// The contiguous prefix known written to the WAL file (not
+    /// necessarily synced).
+    pub fn written_lsn(&self) -> Lsn {
+        let state = self.state.lock();
+        state.written_lsn
+    }
+
+    /// The contiguous prefix known synced to durable storage.
+    pub fn flushed_lsn(&self) -> Lsn {
+        let state = self.state.lock();
+        state.flushed_lsn
+    }
+
+    /// A consistent snapshot of all position state, under one
+    /// hold of the append mutex.
+    pub fn watermarks(&self) -> Watermarks
+        ensures { result.flushed ≤ result.written }
+        ensures { result.written ≤ result.next }
+    {
+        let state = self.state.lock();
+        Watermarks {
+            flushed: state.flushed_lsn,
+            written: state.written_lsn,
+            next: state.next_lsn,
+            buffer_base: state.buffer_base_lsn,
+            write_in_flight: state.write_in_flight,
+            in_flight_begin: state.in_flight_begin,
+            in_flight_end: state.in_flight_end,
+        }
+    }
+}
+
+/// The buffer pool's WAL rule hook (design/03 section 2): before
+/// a dirty page is written back, flush the WAL up to the page's
+/// page LSN.
+impl WalFlusher for LogManager {
+    #[unconfined]
+    fn flush_up_to(&self, lsn: Lsn) -> Result<()> {
+        LogManager::flush_up_to(self, lsn)
+    }
+}
