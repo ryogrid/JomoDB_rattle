@@ -1,15 +1,434 @@
-commit: ade2656b25d78f0cc5f5a0d2e15ed738693c3694
-date: 2026-12-20T12:37:40+09:00
+JomoDB_rattle - verified build evidence
+=======================================
+
+date: 2026-12-20T14:00:45+09:00
+commit: e6211201b772f93067d8975a1af8bf442f851f73 (master)
+rattle tree: commit 3237c1496bb7566637d2bacf51c67d8c984d4e56 (no version number)
+machine: <redacted> (x86_64 Linux); user and home paths redacted below
+
+What this shows: a clean verified build of the library and CLI
+succeeds (exit 0), which in rattle means every contract goal is
+discharged; no axiom is printed (grep count 0); run-all passes;
+and a negative control - validating a scan key as transaction 0
+instead of the scanning transaction - is rejected (exit 1),
+so the scan ensures is not vacuous.
+Claim scope and boundaries: docs/VERIFICATION.md, design/08
+section 3, design/09 sections 2.2-2.3. The test helper crate
+is proved = False and outside this evidence.
+
+----------------------------------------------------------------
+command: bazelisk clean
+----------------------------------------------------------------
+INFO: Starting clean (this may take a while). Use --async if the clean takes more than several minutes.
+exit: 0
+
+----------------------------------------------------------------
 command: bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
+----------------------------------------------------------------
 Computing main repo mapping: 
 Loading: 
 Loading: 0 packages loaded
-Analyzing: 2 targets (0 packages loaded, 0 targets configured)
-Analyzing: 2 targets (0 packages loaded, 0 targets configured)
+Analyzing: 2 targets (6 packages loaded, 6 targets configured)
+Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 
-INFO: Analyzed 2 targets (0 packages loaded, 0 targets configured).
+Analyzing: 2 targets (175 packages loaded, 8332 targets configured)
+[1 / 1] no actions running
+INFO: Analyzed 2 targets (175 packages loaded, 8332 targets configured).
+[8 / 81] Running the interface step of @rattle//library/core:core; 1s linux-sandbox ... (3 actions, 2 running)
+[34 / 81] Checking the logic of @rattle//bazel:checked_logic; 0s linux-sandbox ... (3 actions, 2 running)
+[42 / 81] Checking the logic of @rattle//bazel:checked_logic; 2s linux-sandbox
+[43 / 81] [Prepa] Checking the logic of @rattle//bazel:checked_linux_logic
+[43 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 1s linux-sandbox ... (3 actions running)
+[44 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 3s linux-sandbox ... (2 actions running)
+[45 / 81] Checking the contracts of @rattle//library/core:core; 5s linux-sandbox
+[45 / 81] Checking the contracts of @rattle//library/core:core; 15s linux-sandbox
+[46 / 81] [Prepa] Checking the theorem of @rattle//library/global:global.tests ... (4 actions, 0 running)
+[48 / 81] Checking the contracts of @rattle//library/os:os; 1s linux-sandbox ... (6 actions, 5 running)
+[52 / 81] Checking the theorem of @rattle//library/core:core; 2s linux-sandbox ... (6 actions, 3 running)
+[54 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (4 actions running)
+[55 / 81] Checking the theorem of @rattle//library/core:core; 5s linux-sandbox ... (6 actions running)
+[59 / 81] Checking the theorem of @rattle//library/core:core; 6s linux-sandbox ... (7 actions, 6 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 8s linux-sandbox ... (5 actions, 4 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 19s linux-sandbox ... (5 actions, 4 running)
+[65 / 81] Checking the theorem of @rattle//library/core:core; 21s linux-sandbox ... (4 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 22s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 33s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 35s linux-sandbox ... (3 actions running)
+[67 / 81] Checking the theorem of @rattle//library/core:core; 36s linux-sandbox ... (5 actions, 2 running)
+[69 / 81] Checking the theorem of @rattle//library/core:core; 37s linux-sandbox ... (3 actions running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 39s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 49s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 79s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 114s linux-sandbox ... (5 actions, 3 running)
+[72 / 81] Checking the theorem of @rattle//library/std:std; 77s linux-sandbox ... (4 actions, 3 running)
+[72 / 81] Checking the theorem of @rattle//library/std:std; 79s linux-sandbox ... (4 actions running)
+[73 / 81] Checking the theorem of @rattle//library/std:std; 86s linux-sandbox ... (3 actions running)
+[74 / 81] Checking the theorem of @rattle//library/std:std; 93s linux-sandbox ... (2 actions running)
+[75 / 81] Checking the theorem of @rattle//library/std:std; 99s linux-sandbox ... (2 actions, 1 running)
+[76 / 81] Checking the theorem of @rattle//library/std:std; 101s linux-sandbox
+[76 / 81] Checking the theorem of @rattle//library/std:std; 111s linux-sandbox
+[77 / 81] [Prepa] Checking the typing of @rattle//library/std:std ... (2 actions, 0 running)
+[77 / 81] Checking the verdict of //crates/jomodb-cli:jomodb_cli; 1s linux-sandbox ... (2 actions running)
+[78 / 81] Checking the typing of @rattle//library/std:std; 5s linux-sandbox ... (2 actions, 1 running)
 INFO: Found 2 targets...
-INFO: Elapsed time: 0.159s, Critical Path: 0.00s
-INFO: 1 process: 1 internal.
-INFO: Build completed successfully, 1 total action
+INFO: Elapsed time: 212.875s, Critical Path: 193.49s
+INFO: 81 processes: 12 internal, 69 linux-sandbox.
+INFO: Build completed successfully, 81 total actions
 exit: 0
+
+command: grep -ci axiom <clean+build log above, excluding this
+evidence header text>
+0
+
+----------------------------------------------------------------
+command: ls -l bazel-bin/crates/jomodb/ bazel-bin/crates/jomodb-cli/
+----------------------------------------------------------------
+bazel-bin/crates/jomodb-cli/:
+total 4700
+-r-xr-xr-x 1 <user> <user>  441704 Dec 20 14:04 jomodb_cli
+-r-xr-xr-x 1 <user> <user>       0 Dec 20 14:00 jomodb_cli.repo_mapping
+-r-xr-xr-x 1 <user> <user>   48170 Dec 20 14:00 jomodb_cli.rtb
+-r-xr-xr-x 1 <user> <user>    1882 Dec 20 14:00 jomodb_cli.rtg
+drwxrwxr-x 3 <user> <user>    4096 Dec 20 14:00 jomodb_cli.runfiles
+-r-xr-xr-x 1 <user> <user>     338 Dec 20 14:00 jomodb_cli.runfiles_manifest
+-r-xr-xr-x 1 <user> <user>       0 Dec 20 14:03 jomodb_cli.tests.theorem
+dr-xr-xr-x 2 <user> <user>    4096 Dec 20 14:03 jomodb_cli.tests.theorem.cache
+-r-xr-xr-x 1 <user> <user> 3814271 Dec 20 14:03 jomodb_cli.theorem
+dr-xr-xr-x 2 <user> <user>   20480 Dec 20 14:03 jomodb_cli.theorem.cache
+-r-xr-xr-x 1 <user> <user>  441704 Dec 20 14:04 jomodb_cli.verdict
+dr-xr-xr-x 2 <user> <user>   16384 Dec 20 14:04 jomodb_cli.verdict.cache
+
+bazel-bin/crates/jomodb/:
+total 71620
+-r-xr-xr-x 1 <user> <user> 17989457 Dec 20 14:02 jomodb.contracts
+-r-xr-xr-x 1 <user> <user>    36035 Dec 20 14:02 jomodb.contracts.below
+dr-xr-xr-x 2 <user> <user>    12288 Dec 20 14:02 jomodb.contracts.cache
+-r-xr-xr-x 1 <user> <user>    73464 Dec 20 14:02 jomodb.contracts.layouts
+-r-xr-xr-x 1 <user> <user>    47153 Dec 20 14:02 jomodb.contracts.records
+-r-xr-xr-x 1 <user> <user>   514072 Dec 20 14:00 jomodb.rtb
+-r-xr-xr-x 1 <user> <user>    29971 Dec 20 14:00 jomodb.rtc
+-r-xr-xr-x 1 <user> <user>   115383 Dec 20 14:00 jomodb.rtg
+-r-xr-xr-x 1 <user> <user>    88307 Dec 20 14:00 jomodb.rti
+-r-xr-xr-x 1 <user> <user>  1045181 Dec 20 14:00 jomodb.rto
+-r-xr-xr-x 1 <user> <user>   762272 Dec 20 14:00 jomodb.rts
+-r-xr-xr-x 1 <user> <user>        0 Dec 20 14:02 jomodb.tests.theorem
+dr-xr-xr-x 2 <user> <user>     4096 Dec 20 14:02 jomodb.tests.theorem.cache
+-r-xr-xr-x 1 <user> <user> 25781979 Dec 20 14:03 jomodb.theorem
+dr-xr-xr-x 2 <user> <user>    32768 Dec 20 14:03 jomodb.theorem.cache
+-r-xr-xr-x 1 <user> <user> 26772186 Dec 20 14:03 jomodb.typing
+dr-xr-xr-x 2 <user> <user>     4096 Dec 20 14:03 jomodb.typing.cache
+exit: 0
+
+----------------------------------------------------------------
+command: bazelisk run //crates/jomodb:jomodb.dev -- --only tx-impl-Tx-scan_range
+----------------------------------------------------------------
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 1 target configured).
+INFO: Found 1 target...
+Target //crates/jomodb:jomodb.dev up-to-date:
+  bazel-bin/crates/jomodb/jomodb.dev
+INFO: Elapsed time: 0.908s, Critical Path: 0.69s
+INFO: 6 processes: 6 internal.
+INFO: Build completed successfully, 6 total actions
+INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
+jomodb passes its trial, given --only tx-impl-Tx-scan_range. Only a build checks the rest, and gives a verdict.
+exit: 0
+
+----------------------------------------------------------------
+command: ./tests/run-all.sh
+----------------------------------------------------------------
+note: this build checks no proof, so no theorem covers it
+built target/jomodb-cli
+note: this build checks no proof, so no theorem covers it
+built target/jomodb-test-helper
+== unit ==
+ok - crc empty
+ok - crc 123456789
+ok - crc 32 zeros
+ok - crc 32 ff
+ok - crc incremental
+ok - meta round-trip
+ok - meta corrupt detected
+ok - leaf init count
+ok - leaf high key
+ok - leaf checksum verify
+ok - leaf checksum detects flip
+ok - insert b
+ok - insert a at 0
+ok - insert d
+ok - cell count 3
+ok - cell0 a=1
+ok - cell2 d empty value
+ok - validate ok
+ok - erase count
+ok - compact frees hole
+ok - after erase d at 1
+ok - page filled
+ok - full page validates
+ok - split left count
+ok - split right count
+ok - split left high key
+ok - split right high key empty
+ok - split left validates
+ok - split right validates
+ok - split separator is first right key
+ok - set leftmost
+ok - insert separator
+ok - pseudo cell
+ok - separator cell
+ok - overwrite leftmost
+ok - leftmost overwritten
+ok - max key + 1978 value + max hk fits
+ok - 1979 over limit rejected by fit
+ok - validate out-of-order corrupt
+ok - validate duplicate key corrupt
+ok - validate key >= high key corrupt
+ok - validate leaf level corrupt
+ok - validate internal level 0 corrupt
+ok - validate internal slot0 corrupt
+ok - validate overlapping cells corrupt
+ok - validate empty leaf key corrupt
+ok - free_space corrupt header saturates
+ok - bad type corrupt
+ok - created flag
+ok - meta root 1
+ok - meta page_count 2
+ok - root leaf checksum
+ok - root leaf empty
+ok - page write/read
+ok - wal offsets
+ok - wal size
+ok - wal read back
+ok - allocate id 2
+ok - meta page_count 3 after alloc
+ok - closed read DbClosed
+ok - reopen not created
+ok - reopen meta preserved
+ok - reopen wal size
+ok - one file corrupt
+ok - pool frame_count 0
+ok - fetch_new read rejected
+ok - fetch_new zero-filled
+ok - all pinned BufferFull
+ok - fetch after unpin
+ok - resident hit content
+ok - no writeback before eviction
+ok - dirty page not on disk
+ok - evict flushes wal to page lsn
+ok - evicted page on disk sealed
+ok - clock skips referenced frame
+ok - page 12 written back
+ok - wal failure surfaces Io
+ok - retry after wal failure
+ok - flush_all writes dirty
+ok - flush_all clean is no-op
+ok - corrupt load
+ok - corrupt retry consistent
+ok - other page fetchable after corrupt
+ok - fetch_new resident Corrupt
+ok - fetch_new resident data intact
+ok - structural load gate Corrupt
+ok - short page read Corrupt
+ok - concurrent same-page fetch
+ok - concurrent distinct-page fetch
+ok - tree get missing NotFound
+ok - tree get a
+ok - tree get empty value
+ok - tree overwrite
+ok - tree lookup value+hk
+ok - tree lookup missing
+ok - tree deleted gone
+ok - tree delete absent NotFound
+ok - tree scan all
+ok - tree scan half-open
+ok - tree scan open end
+ok - tree scan open start
+ok - tree scan start>=end empty
+ok - tree scan start==end empty
+ok - tree visit early stop
+ok - tree visit error propagates
+ok - tree empty key InvalidArgument
+ok - tree long key KeyTooLarge
+ok - tree long bound KeyTooLarge
+ok - validate_key_arg empty bound ok
+ok - tree closed DbClosed
+ok - tree max key + guaranteed value
+ok - tree per-op exact limit fits
+ok - tree per-op over limit ValueTooLarge
+ok - tree absolute ceiling ValueTooLarge
+ok - tree root moved after splits
+ok - tree root level >= 2
+ok - tree split point lookups
+ok - tree split scan ordered complete
+ok - tree overwrite-large + delete
+ok - tree meta root updated
+ok - tree reopened from disk
+ok - tree model randomized 6000 ops
+ok - tree model final scan
+ok - tree concurrent scans ordered
+ok - tree concurrent inserts complete
+ok - tree concurrent point lookups
+ok - log update round-trip
+ok - log delete round-trip
+ok - log commit size
+ok - log commit round-trip
+ok - log checkpoint size
+ok - log checkpoint round-trip
+ok - log crc mismatch corrupt
+ok - log truncated corrupt
+ok - log short span corrupt
+ok - log stream stepping
+ok - log append lsns
+ok - log watermarks after spill
+ok - log flush watermark
+ok - log flush clamps
+ok - log oversized direct write
+ok - log oversized flush
+ok - log flush failure Io
+ok - log sticky latched
+ok - log append after sticky Io
+ok - lock stripe in range
+ok - lock stripe deterministic
+ok - lock S grant
+ok - lock S/S grant
+ok - lock upgrade denied with other reader
+ok - lock X denied vs S
+ok - lock re-request S
+ok - lock upgrade sole holder
+ok - lock S denied vs X
+ok - lock X re-request own
+ok - lock S re-request own X (no downgrade issue)
+ok - lock still X after S re-request
+ok - lock grant after release
+ok - lock disjoint X
+ok - tx own write visible
+ok - tx finished TxNotActive
+ok - tx committed visible
+ok - tx empty value
+ok - tx NotFound
+ok - tx alive after NotFound
+ok - tx empty key InvalidArgument
+ok - tx long key KeyTooLarge
+ok - tx huge value ValueTooLarge
+ok - tx delete missing NotFound
+ok - tx alive after validation errors
+ok - tx scan start>=end empty
+ok - tx scan bound KeyTooLarge
+ok - tx rollback undoes
+ok - tx drop defers undo, key locked
+ok - tx drop read-only releases locks
+ok - tx delete committed
+ok - tx conflict TxAborted
+ok - tx aborted finished
+ok - tx conflict winner value
+ok - tx conflict loser rolled back
+ok - tx upgrade sole holder
+ok - tx upgrade denied aborts
+ok - tx scan entries
+ok - tx scan lock blocks writer
+ok - tx scan phantom visible
+ok - tx read-only no WAL growth
+ok - tx concurrent disjoint commits
+ok - db frame_count 0 InvalidArgument
+ok - db frame_count huge InvalidArgument
+ok - db one file Corrupt
+ok - db shutdown idempotent
+ok - db begin after shutdown DbClosed
+ok - db DbClosed precedence over TxNotActive
+ok - db wal has commit
+ok - db wal ends with checkpoint
+ok - db reopen sees committed
+ok - db idle tx DbClosed after shutdown
+ok - db idle tx writes absent
+ok - db committed survives
+ok - db commit flush failure Io
+ok - db poisoned begin Io
+ok - db poisoned active tx Io
+ok - db poisoned shutdown errors
+ok - pending undo rollback fails Io
+ok - pending undo keeps lock
+ok - pending undo retry succeeds
+ok - pending undo restored before-image
+ok - shutdown abort failure errors
+ok - no checkpoint after failed abort
+ok - shutdown retry succeeds
+ok - checkpoint after successful retry
+ok - shutdown retry undo visible
+ok - mixed workload 1978 placement fails
+ok - placement failure aborted tx
+ok - counterexample original intact
+ok - recovery commit survives drop
+ok - recovery uncommitted absent
+ok - recovery redo committed after checkpoint
+ok - recovery per-key undo loser-only key
+ok - recovery next_tx_id past wal max
+ok - recovery idempotent reopen a
+ok - recovery idempotent reopen b
+ok - recovery loser undo restores before
+ok - recovery loser undo erases new key
+ok - recovery torn tail ignored
+ok - recovery append overwrote torn tail
+ok - recovery torn tail every offset
+ok - rebuild root page corruption
+ok - rebuild meta page corruption
+ok - rebuild all keys present
+ok - rebuild replay corruption recovered
+ok - rebuild replay other keys intact
+ok - recovery checkpoint-start state
+ok - rebuild full-replay same state
+ok - rebuild refusal wal empty
+ok - rebuild empty wal refused
+ok - recovery geometry Corrupt no rebuild
+ok - short root rebuild recovers
+ok - short meta rebuild recovers
+239 passed, 0 failed
+== repl ==
+repl: ok
+== crash ==
+crash: write-loop kill -9 x10 ok
+crash: REPL kill -9 ok
+crash: torn data page rebuild ok
+crash: torn meta page rebuild ok
+crash: torn root page rebuild ok
+crash: rebuild gate ok
+crash: ok
+== stress ==
+stress: threads=4 ops=200 increments=800 final=800
+stress: ok
+== compat ==
+compat: C++ jomodb-cli built
+compat: create/read/write both directions ok
+compat: seeded DB both directions ok
+compat: C++ recovers rattle crash DB (51 entries, min 50)
+compat: rattle rebuilds torn C++ DB ok
+compat: ok
+all suites passed
+exit: 0
+
+----------------------------------------------------------------
+negative control: sed validate(acc.me -> validate(0 in tx.rt,
+then bazelisk run //crates/jomodb:jomodb.dev -- --only tx-impl-Tx-scan_range
+----------------------------------------------------------------
+diff --git a/crates/jomodb/src/tx.rt b/crates/jomodb/src/tx.rt
+index 61813f7..9bf6dfa 100644
+--- a/crates/jomodb/src/tx.rt
++++ b/crates/jomodb/src/tx.rt
+@@ -925,7 +925,7 @@ impl Tx {
+                 // this tx) and discards the scan like a
+                 // conflict.
+                 let observed = Some(value.to_vec());
+-                match inner_ref.locks.validate(acc.me, key, &observed) {
++                match inner_ref.locks.validate(0, key, &observed) {
+                     Some(own) => {
+                         acc.push_validated(own, Entry {
+                             key: String::from(key),
+exit: 1
+error: `tx-impl-Tx-scan_range` has goals that its tactic doesn't prove
+    goal scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires, line 942 : ⟦(state : F) (k v : List ℕ) → F-FnMut.pre state (record { now = k }, record { now = v })⟧
+found 1 error
+negative control reverted; git status:
