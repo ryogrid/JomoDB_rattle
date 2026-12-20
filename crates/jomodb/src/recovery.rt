@@ -1,0 +1,340 @@
+// Recovery (design/03-concurrency-and-recovery.md sections 4-5;
+// original src/recovery.cpp, design 05 sections 5 and 7), run
+// inside Db::open before the handle is returned. The WAL is the
+// only authority on what committed; the DB file may hold any
+// steal/no-force mix of committed, uncommitted, and partially
+// undone state.
+//
+// Phase 1 (analysis) is a pure streaming scan of the WAL and runs
+// before DbInner exists, so the torn-page rebuild decision can
+// use its facts even when the meta page is torn. Phases 2-3
+// (redo, undo) replay logical after-/before-images through the
+// tree and write no WAL records, so a crash during recovery is
+// harmless: the next open runs the same three phases over the
+// same WAL (idempotence).
+//
+// Plain rattle with contracts (D8); proofs deferred. All offset
+// arithmetic on file-derived values is checked (section 8.3
+// discipline): a length field that would wrap or run past the
+// file is the torn tail, never a huge allocation.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::disk::DiskManager;
+use crate::error::{Error, ErrorState, Result};
+use crate::log_record::{
+    decode_log_record, DecodedRecord, LogRecordType, LOG_RECORD_MIN_SIZE,
+};
+use crate::page::{load_u32, Lsn, TxId};
+use crate::tree::Tree;
+
+/// Facts from the analysis scan (original WalAnalysis).
+#[derive(Drop)]
+pub struct WalAnalysis {
+    /// Offset just past the last valid record. Scanning stops at
+    /// the first incomplete or CRC-failing record — the torn
+    /// tail; everything from there on is ignored, and new
+    /// appends start at valid_log_end, overwriting it.
+    pub valid_log_end: Lsn,
+    /// LSN of the last valid Checkpoint record in the prefix, or
+    /// 0 when there is none. Normal recovery starts its replay
+    /// here: a Checkpoint is appended only by shutdown, after
+    /// every active transaction was aborted and the DB file was
+    /// synced through the record's own LSN, so no transaction
+    /// spans one and every pre-checkpoint effect is already
+    /// durable in the DB file. The torn-page rebuild ignores
+    /// this and always replays from offset 0.
+    pub last_checkpoint_lsn: Lsn,
+    pub max_tx_id: TxId,
+    /// Transactions with a Commit record.
+    pub committed: HashSet<TxId>,
+    /// Losers: transactions with at least one Update record and
+    /// no Commit record (crashed mid-flight, or aborted at
+    /// runtime).
+    pub losers: HashSet<TxId>,
+}
+
+/// Reads and decodes the record starting at `offset`:
+/// Ok(Some(record)) for a valid record; Ok(None) when the torn
+/// tail starts here (fewer than a minimum record's bytes remain,
+/// the length field runs past the end of the file, or the record
+/// fails validation/CRC); Err only on an I/O failure. The read
+/// buffer is one record (bounded: legal records are at most
+/// 9,107 bytes, and a length field claiming more than the file
+/// holds is torn tail, not an allocation).
+#[unconfined]
+fn read_record_at(
+    disk: &DiskManager,
+    wal_size: u64,
+    offset: u64,
+) -> Result<Option<DecodedRecord>>
+    requires { offset ≤ wal_size }
+{
+    // offset <= wal_size, so the subtraction cannot wrap.
+    if wal_size - offset < LOG_RECORD_MIN_SIZE as u64 {
+        return Ok(None);
+    }
+    let mut length_bytes = [0u8; 4];
+    disk.wal_read_at(offset, &mut length_bytes[..])?;
+    let total = load_u32(&length_bytes[..], 0) as u64;
+    if total < LOG_RECORD_MIN_SIZE as u64 {
+        return Ok(None);
+    }
+    match offset.checked_add(total) {
+        Some(end) => {
+            if end > wal_size {
+                return Ok(None);
+            }
+        }
+        None => return Ok(None),
+    }
+    // total <= wal_size - offset, so the cast cannot truncate on
+    // a 64-bit target and the buffer is bounded by the file.
+    let mut bytes: Vec<u8> = vec![0u8; total as usize];
+    disk.wal_read_at(offset, &mut bytes[..])?;
+    match decode_log_record(&bytes[..]) {
+        Ok(decoded) => Ok(Some(decoded)),
+        // CRC / structure failure: torn tail starts here.
+        Err(_) => Ok(None),
+    }
+}
+
+/// Phase 1 — analysis: one forward streaming scan of the WAL
+/// from offset 0, verifying each record's CRC, stopping at the
+/// torn tail. `wal_size` is the file's current size. Bounded
+/// memory: one record at a time plus the tx-ID sets; the WAL is
+/// never read whole (it is never truncated, so it grows without
+/// bound over the database's life).
+// TODO(proof): valid_log_end is the end of the longest prefix
+// of wal[0..wal_size] that decodes as a record sequence; every
+// committed/loser tx ID is witnessed by a record in that
+// prefix; last_checkpoint_lsn is the offset of its last
+// Checkpoint record (or 0).
+#[unconfined]
+pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
+    ensures { result ≡ Ok _ → true }
+{
+    let mut analysis = WalAnalysis {
+        valid_log_end: 0,
+        last_checkpoint_lsn: 0,
+        max_tx_id: 0,
+        committed: HashSet::new(),
+        losers: HashSet::new(),
+    };
+    let mut has_update: HashSet<TxId> = HashSet::new();
+    let mut offset: u64 = 0;
+    loop {
+        let decoded = match read_record_at(disk, wal_size, offset)? {
+            Some(d) => d,
+            None => break, // torn tail: stop here
+        };
+        let record = &decoded.record;
+        if record.tx_id > analysis.max_tx_id {
+            analysis.max_tx_id = record.tx_id;
+        }
+        match record.record_type {
+            LogRecordType::Checkpoint => {
+                // The scan offset is the record's own LSN (its
+                // payload field carries the same value by
+                // construction, design/02 section 8).
+                analysis.last_checkpoint_lsn = offset;
+            }
+            LogRecordType::Commit => {
+                analysis.committed.insert(record.tx_id);
+            }
+            LogRecordType::Update => {
+                has_update.insert(record.tx_id);
+            }
+            LogRecordType::Abort => {}
+        }
+        // total_length >= 25 and offset + total_length <=
+        // wal_size (read_record_at checked), so this advances
+        // strictly and cannot wrap.
+        offset += decoded.total_length as u64;
+    }
+    analysis.valid_log_end = offset;
+    for tx in has_update.iter() {
+        if !analysis.committed.contains(tx) {
+            analysis.losers.insert(*tx);
+        }
+    }
+    Ok(analysis)
+}
+
+/// Applies one logical image through the tree (a raw internal
+/// operation: no locks, no new WAL records). A None image means
+/// "key deleted / did not exist", i.e. erase. Erasing an absent
+/// key is a no-op in effect — the desired end state already
+/// holds — so Error::NotFound is tolerated; every other error
+/// propagates (a page checksum failure surfaces as
+/// Error::Corrupt, the rebuild trigger at open). A key that is
+/// not valid UTF-8 cannot have been written by a legal
+/// transaction: Corrupt.
+#[unconfined]
+fn apply_image(
+    tree: &Tree,
+    key: &[u8],
+    image: &Option<Vec<u8>>,
+    stamp: Lsn,
+) -> Result<()> {
+    let key_str = match std::str::from_utf8(key) {
+        Ok(s) => s,
+        Err(_) => return Err(ErrorState::corrupt()),
+    };
+    match image {
+        Some(value) => tree.put(key_str, &value[..], stamp),
+        None => match tree.erase(key_str, stamp) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if e.error == Error::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            }
+        },
+    }
+}
+
+/// Undo facts the redo pass collects for phase 3: keys a
+/// committed transaction wrote (in the replayed segment), and —
+/// for keys a loser wrote — the before-image of the first
+/// update to the key (in the segment).
+#[derive(Drop)]
+struct RedoFacts {
+    committed_keys: HashSet<Vec<u8>>,
+    loser_first_before: HashMap<Vec<u8>, Option<Vec<u8>>>,
+}
+
+/// Phase 2 — redo (forward): replay committed transactions'
+/// after-images in log order, starting at `replay_start`;
+/// records before it are not read at all. After-images are
+/// absolute, so redo is idempotent over whatever page state the
+/// DB file holds, and when it finishes, every key any committed
+/// transaction wrote at or after `replay_start` holds that
+/// key's final committed value (for same-key writes, SS2PL
+/// makes log order agree with commit order). When `facts` is
+/// Some the pass also collects the undo facts; the rebuild
+/// (replay_committed) passes None — it applies redo to a fresh
+/// tree losers never touched, so it needs no undo facts.
+/// Pages are stamped with the applied record's end offset, the
+/// same convention as runtime application.
+#[unconfined]
+fn redo_pass(
+    tree: &Tree,
+    disk: &DiskManager,
+    analysis: &WalAnalysis,
+    facts: &mut Option<RedoFacts>,
+    replay_start: Lsn,
+) -> Result<()>
+    requires { replay_start ≤ analysis.valid_log_end }
+{
+    let wal_size = analysis.valid_log_end;
+    let mut offset = replay_start;
+    while offset < wal_size {
+        let decoded = match read_record_at(disk, wal_size, offset)? {
+            Some(d) => d,
+            None => {
+                // Analysis validated this prefix; a record that
+                // no longer decodes means the file changed
+                // under us.
+                return Err(ErrorState::corrupt());
+            }
+        };
+        let record = &decoded.record;
+        if record.record_type == LogRecordType::Update {
+            if analysis.committed.contains(&record.tx_id) {
+                if let Some(f) = facts {
+                    f.committed_keys.insert(record.key.clone());
+                }
+                // offset + total_length <= wal_size, checked in
+                // read_record_at.
+                let stamp = offset + decoded.total_length as u64;
+                apply_image(tree, &record.key[..], &record.after, stamp)?;
+            } else if analysis.losers.contains(&record.tx_id) {
+                if let Some(f) = facts {
+                    if !f.loser_first_before.contains_key(&record.key) {
+                        f.loser_first_before
+                            .insert(record.key.clone(), record.before.clone());
+                    }
+                }
+            }
+        }
+        offset += decoded.total_length as u64;
+    }
+    Ok(())
+}
+
+/// Phase 2 alone (redo) against a fresh DB file: the torn-page
+/// rebuild (design/03 section 5). Only committed transactions'
+/// after-images are applied, in log order, from offset 0 (the
+/// fresh file holds none of the pre-checkpoint state, so no
+/// part of the log may be skipped); losers are never applied,
+/// so no undo phase exists here — the rebuilt file's logical
+/// content is exactly the committed state of the analyzed
+/// prefix.
+#[unconfined]
+pub fn replay_committed(
+    tree: &Tree,
+    disk: &DiskManager,
+    analysis: &WalAnalysis,
+) -> Result<()> {
+    let mut no_facts: Option<RedoFacts> = None;
+    redo_pass(tree, disk, analysis, &mut no_facts, 0)
+}
+
+/// Phases 2-3 — redo from the last checkpoint, then per-key
+/// undo. Replay starts at last_checkpoint_lsn: sound because a
+/// Checkpoint certifies that no transaction spans it and every
+/// pre-checkpoint effect is already durable in the DB file.
+/// Undo facts are collected over the same post-checkpoint
+/// segment, so the per-key argument applies unchanged within
+/// the segment. The Checkpoint record itself is a no-op when
+/// the pass steps over it.
+///
+/// Undo is per key, not per transaction: for each key no
+/// committed transaction wrote (within the segment), restore
+/// the before-image of the first update to it (the key's state
+/// at the segment's start). Keys with a committed writer are
+/// already final after redo and must not be touched — a
+/// runtime-aborted loser's before-image is stale for any key a
+/// later transaction committed, so walking prev-LSN chains
+/// after redo would clobber committed values. Applied images
+/// are absolute, so undo is idempotent like redo. Undo pages
+/// are stamped with valid_log_end: every record they reflect is
+/// already durable (open synced the valid prefix before
+/// recovery ran), so the WAL rule can never demand a flush
+/// past the valid prefix before write-back.
+// TODO(proof): on Ok, the tree's logical content equals the
+// committed state of the WAL valid prefix (for keys written
+// only before the checkpoint: by the checkpoint certificate;
+// for keys written in the segment: by redo + per-key undo).
+#[unconfined]
+pub fn run_recovery(
+    tree: &Tree,
+    disk: &DiskManager,
+    analysis: &WalAnalysis,
+) -> Result<()> {
+    let mut facts = Some(RedoFacts {
+        committed_keys: HashSet::new(),
+        loser_first_before: HashMap::new(),
+    });
+    redo_pass(
+        tree,
+        disk,
+        analysis,
+        &mut facts,
+        analysis.last_checkpoint_lsn,
+    )?;
+    let facts = match facts {
+        Some(f) => f,
+        None => return Err(ErrorState::corrupt()),
+    };
+    for (key, before) in facts.loser_first_before.iter() {
+        if facts.committed_keys.contains(key) {
+            continue;
+        }
+        apply_image(tree, &key[..], before, analysis.valid_log_end)?;
+    }
+    Ok(())
+}

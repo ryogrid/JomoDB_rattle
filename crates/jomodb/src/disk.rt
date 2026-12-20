@@ -80,6 +80,43 @@ fn open_rw(path: &str, create: bool) -> Result<File> {
     Ok(file)
 }
 
+fn open_rw_truncate(path: &str) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    Ok(file)
+}
+
+/// Removes a file if it exists; a missing file is not an error
+/// (leftover `.rebuild` discard, Phase 5). Other I/O errors
+/// propagate.
+#[unconfined]
+pub fn remove_file_if_exists(path: &str) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            if e.kind() == io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(ErrorState::from(e))
+            }
+        }
+    }
+}
+
+/// The transient rebuild file path for a database path.
+#[total]
+pub fn rebuild_path_for(filepath: &str) -> String
+    ensures { length result > length filepath.now }
+{
+    let mut s = String::from(filepath);
+    s.push_str(".rebuild");
+    s
+}
+
 #[derive(Drop)]
 pub struct DiskManager {
     db_file: Mutex<Option<File>>,
@@ -294,6 +331,14 @@ impl DiskManager {
         self.wal_end.load(Ordering::SeqCst)
     }
 
+    /// Resets the tracked WAL end without touching the file:
+    /// after recovery analysis, appends resume at valid_log_end
+    /// and overwrite the torn tail in place; the file is not
+    /// truncated as an operation (design/03 section 4).
+    pub fn set_wal_end(&self, end: u64) {
+        self.wal_end.store(end, Ordering::SeqCst);
+    }
+
     /// Closes both files. Idempotent; errors are discarded (the
     /// shutdown protocol reports errors from its earlier steps).
     #[unconfined]
@@ -375,6 +420,51 @@ pub fn open_or_create_files(
         meta.page_count = file_pages;
     }
     Ok(OpenedFiles { disk: disk, meta: meta, created: false })
+}
+
+/// Opens both existing files read/write without creating or
+/// decoding anything (Phase 5 open path): recovery analysis
+/// runs before the meta page is trusted, so the caller gets the
+/// raw DiskManager first. The tracked WAL end starts at the
+/// file size; the caller resets it to valid_log_end after
+/// analysis (set_wal_end).
+#[unconfined]
+pub fn open_existing_disk(filepath: &str) -> Result<DiskManager> {
+    let wal_path = wal_path_for(filepath);
+    let db_file = open_rw(filepath, false)?;
+    let wal_file = open_rw(&wal_path[..], false)?;
+    let wal_end = wal_file.metadata()?.len();
+    Ok(DiskManager::new(filepath, db_file, wal_file, wal_end))
+}
+
+/// Creates the fresh `.rebuild` DB file for the torn-page
+/// rebuild (design/03 section 5): any leftover from an
+/// interrupted earlier attempt is discarded (it was never
+/// renamed over the original, so it is garbage by definition),
+/// then meta + empty root leaf are written and synced exactly
+/// as at creation. The returned DiskManager pairs the rebuild
+/// file (as its DB file) with the database's real WAL file,
+/// tracked end at `wal_end` (the analysis valid_log_end), so
+/// replay stamps and the WAL rule behave exactly as in
+/// recovery. `db_path` stays the database path: the rename
+/// target and WAL path derivation depend on it.
+#[unconfined]
+pub fn create_rebuild_disk(
+    filepath: &str,
+    meta: &MetaPage,
+    wal_end: u64,
+) -> Result<DiskManager> {
+    let rebuild_path = rebuild_path_for(filepath);
+    remove_file_if_exists(&rebuild_path[..])?;
+    let rebuild_file = open_rw_truncate(&rebuild_path[..])?;
+    let wal_file = open_rw(&wal_path_for(filepath)[..], false)?;
+    let disk = DiskManager::new(filepath, rebuild_file, wal_file, wal_end);
+    disk.write_page(0, &encode_meta_page(meta))?;
+    let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
+    root.seal_checksum();
+    disk.write_page(1, &root.image)?;
+    disk.sync_db()?;
+    Ok(disk)
 }
 
 /// Meta state + page allocator (design/02 section 7): PageIDs are

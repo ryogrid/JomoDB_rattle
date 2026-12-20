@@ -1,6 +1,6 @@
 // jomodb-test-helper — unit/integration harness driver
 // (design/05-build-and-test.md section 3.1, decision D9).
-// Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|all]
+// Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|recovery|all]
 // Exit code 0 iff every check passes.
 
 #![targets("x86_64-linux")]
@@ -1486,6 +1486,381 @@ fn test_db(c: &mut Checks) {
     phase4_cleanup(&db_path[..]);
 }
 
+
+// ---- Phase 5 suite: recovery + torn-page rebuild ----
+//
+// Crash states are simulated two ways: dropping the Db without
+// shutdown (internal close: write-back + sync + WAL flush, no
+// Checkpoint), and crafting WAL records / file corruption
+// directly (loser updates whose pages were stolen to disk,
+// torn tails, dd-style page corruption).
+
+fn rec_db_path(tag: &str) -> String {
+    let dir = env::temp_dir();
+    let base = format!(
+        "{}/jomodb-rattle-p5-{}-{}",
+        dir.display(),
+        process::id(),
+        tag
+    );
+    let db_path = format!("{base}.db");
+    rec_cleanup(&db_path[..]);
+    db_path
+}
+
+fn rec_cleanup(db_path: &str) {
+    let _ = fs::remove_file(db_path);
+    let _ = fs::remove_file(&wal_path_for(db_path)[..]);
+    let rebuild = format!("{db_path}.rebuild");
+    let _ = fs::remove_file(&rebuild[..]);
+}
+
+fn rec_get(db: &jomodb::Db, key: &str) -> Option<Vec<u8>> {
+    let mut tx = db.begin().unwrap();
+    let value = match tx.get(key) {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    };
+    tx.rollback().unwrap();
+    value
+}
+
+fn rec_append_wal(db_path: &str, bytes: &[u8]) {
+    use std::io::Write;
+    let wal = wal_path_for(db_path);
+    let mut f = fs::OpenOptions::new()
+        .append(true)
+        .open(&wal[..])
+        .unwrap();
+    f.write_all(bytes).unwrap();
+    f.sync_all().unwrap();
+}
+
+fn rec_corrupt_byte(path: &str, offset: usize) {
+    let mut bytes = fs::read(path).unwrap();
+    bytes[offset] = bytes[offset] ^ 0xFF;
+    fs::write(path, &bytes[..]).unwrap();
+}
+
+fn test_recovery(c: &mut Checks) {
+    use jomodb::log_record::{encode_log_record, LogRecord};
+    use jomodb::Db;
+
+    // Commit survives drop without shutdown; uncommitted absent.
+    let db_path = rec_db_path("drop");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.commit().unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("b", b"2").unwrap();
+        drop(tx); // runtime rollback
+        drop(db); // internal close, no Checkpoint
+    }
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery commit survives drop",
+            rec_get(&db, "a") == Some(b"1".to_vec()));
+        c.check("recovery uncommitted absent",
+            rec_get(&db, "b").is_none());
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Crafted segment after a checkpoint: loser writes a and b
+    // (pages stolen: DB file holds the loser values), then a
+    // committed tx rewrites a. Redo must set a=final; per-key
+    // undo must restore b but NOT clobber a with the loser's
+    // stale before-image.
+    let db_path = rec_db_path("perkey");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"loser").unwrap();
+        tx.put("b", b"loser").unwrap();
+        tx.commit().unwrap();
+        db.shutdown().unwrap(); // checkpoint; pages hold loser values
+    }
+    let loser_a = LogRecord::update(100, 0, b"a".to_vec(),
+        Some(b"1".to_vec()), Some(b"loser".to_vec()));
+    let loser_b = LogRecord::update(100, 0, b"b".to_vec(),
+        Some(b"1".to_vec()), Some(b"loser".to_vec()));
+    let winner_a = LogRecord::update(101, 0, b"a".to_vec(),
+        Some(b"1".to_vec()), Some(b"final".to_vec()));
+    rec_append_wal(&db_path[..], &encode_log_record(&loser_a)[..]);
+    rec_append_wal(&db_path[..], &encode_log_record(&loser_b)[..]);
+    rec_append_wal(&db_path[..], &encode_log_record(&winner_a)[..]);
+    rec_append_wal(&db_path[..],
+        &encode_log_record(&LogRecord::commit(101, 0))[..]);
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery redo committed after checkpoint",
+            rec_get(&db, "a") == Some(b"final".to_vec()));
+        c.check("recovery per-key undo loser-only key",
+            rec_get(&db, "b") == Some(b"1".to_vec()));
+        // next_tx_id seeded past the WAL maximum (101).
+        let tx = db.begin().unwrap();
+        c.check("recovery next_tx_id past wal max", tx.id() > 101);
+        drop(tx);
+        // Crash-during-recovery idempotence, approximated:
+        // drop without shutdown, reopen, same state.
+        drop(db);
+    }
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery idempotent reopen a",
+            rec_get(&db, "a") == Some(b"final".to_vec()));
+        c.check("recovery idempotent reopen b",
+            rec_get(&db, "b") == Some(b"1".to_vec()));
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Loser-only segment: before-image restored, deleted-key
+    // before-image (None) erases the stolen value.
+    let db_path = rec_db_path("loser");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("keep", b"stolen").unwrap();
+        tx.put("gone", b"stolen").unwrap();
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(50, 0, b"keep".to_vec(),
+            Some(b"orig".to_vec()), Some(b"stolen".to_vec())))[..]);
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(50, 0, b"gone".to_vec(),
+            None, Some(b"stolen".to_vec())))[..]);
+    rec_append_wal(&db_path[..],
+        &encode_log_record(&LogRecord::abort(50, 0))[..]);
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery loser undo restores before",
+            rec_get(&db, "keep") == Some(b"orig".to_vec()));
+        c.check("recovery loser undo erases new key",
+            rec_get(&db, "gone").is_none());
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Torn tail: garbage after the valid prefix is ignored;
+    // appends resume at valid_log_end overwriting it, and the
+    // next reopen sees the new commit.
+    let db_path = rec_db_path("torn");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+    }
+    rec_append_wal(&db_path[..], b"\x40\x00\x00\x00\x01partial-garbage");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery torn tail ignored",
+            rec_get(&db, "a") == Some(b"1".to_vec()));
+        let mut tx = db.begin().unwrap();
+        tx.put("b", b"2").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+    }
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery append overwrote torn tail",
+            rec_get(&db, "b") == Some(b"2".to_vec()));
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Torn tail at every truncation offset of the last
+    // transaction's records: the earlier commit always
+    // survives, the truncated one never appears.
+    let db_path = rec_db_path("trunc-src");
+    let wal_after_a;
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        wal_after_a = wal_file_len(&db_path[..]);
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("b", b"2").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+    }
+    let src_db = fs::read(&db_path[..]).unwrap();
+    let src_wal = fs::read(&wal_path_for(&db_path[..])[..]).unwrap();
+    let mut trunc_ok = true;
+    let mut trunc = wal_after_a;
+    while trunc < src_wal.len() as u64 {
+        let copy_path = rec_db_path("trunc-copy");
+        fs::write(&copy_path[..], &src_db[..]).unwrap();
+        fs::write(&wal_path_for(&copy_path[..])[..],
+            &src_wal[..trunc as usize]).unwrap();
+        match Db::open(&copy_path[..]) {
+            Ok(db) => {
+                if rec_get(&db, "a") != Some(b"1".to_vec())
+                    || rec_get(&db, "b").is_some()
+                {
+                    trunc_ok = false;
+                }
+                drop(db);
+            }
+            Err(_) => {
+                trunc_ok = false;
+            }
+        }
+        rec_cleanup(&copy_path[..]);
+        trunc += 1;
+    }
+    c.check("recovery torn tail every offset", trunc_ok);
+    rec_cleanup(&db_path[..]);
+
+    // Rebuild: corrupt root page, then meta page; committed
+    // data returns from the WAL.
+    let db_path = rec_db_path("rebuild");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        let mut i = 0usize;
+        while i < 200 {
+            let key = format!("key-{i:04}");
+            tx.put(&key[..], b"value").unwrap();
+            i += 1;
+        }
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    rec_corrupt_byte(&db_path[..], 4096 + 100); // root leaf page
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("rebuild root page corruption",
+            rec_get(&db, "key-0199") == Some(b"value".to_vec()));
+        db.shutdown().unwrap();
+    }
+    rec_corrupt_byte(&db_path[..], 100); // meta page
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("rebuild meta page corruption",
+            rec_get(&db, "key-0000") == Some(b"value".to_vec()));
+        let mut tx = db.begin().unwrap();
+        let entries = tx.scan_range("", "").unwrap();
+        c.check("rebuild all keys present", entries.len() == 200);
+        tx.rollback().unwrap();
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Rebuild during replay: corrupt a non-root leaf, then a
+    // crafted committed update forces redo to read it; the
+    // Corrupt from replay triggers rebuild from offset 0.
+    let db_path = rec_db_path("rebuild-replay");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        let mut i = 0usize;
+        while i < 500 {
+            let key = format!("k{i:04}");
+            let value = vec![b'v'; 100];
+            tx.put(&key[..], &value[..]).unwrap();
+            i += 1;
+        }
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    // Corrupt the last page (a leaf holding the highest keys).
+    let db_len = fs::metadata(&db_path[..]).unwrap().len() as usize;
+    rec_corrupt_byte(&db_path[..], db_len - 100);
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(900, 0, b"k0499".to_vec(),
+            Some(vec![b'v'; 100]), Some(b"new".to_vec())))[..]);
+    rec_append_wal(&db_path[..],
+        &encode_log_record(&LogRecord::commit(900, 0))[..]);
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("rebuild replay corruption recovered",
+            rec_get(&db, "k0499") == Some(b"new".to_vec()));
+        c.check("rebuild replay other keys intact",
+            rec_get(&db, "k0000") == Some(vec![b'v'; 100]));
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Checkpoint-start recovery vs full-log rebuild
+    // equivalence: same WAL, both paths yield a + b.
+    let db_path = rec_db_path("ckpt-equiv");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.commit().unwrap();
+        db.shutdown().unwrap(); // checkpoint
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("b", b"2").unwrap();
+        tx.commit().unwrap();
+        drop(db); // no checkpoint after b
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("recovery checkpoint-start state",
+            rec_get(&db, "a") == Some(b"1".to_vec())
+                && rec_get(&db, "b") == Some(b"2".to_vec()));
+        drop(db);
+    }
+    rec_corrupt_byte(&db_path[..], 4096 + 100);
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("rebuild full-replay same state",
+            rec_get(&db, "a") == Some(b"1".to_vec())
+                && rec_get(&db, "b") == Some(b"2".to_vec()));
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Empty valid WAL prefix refuses rebuild: fresh database
+    // dropped without shutdown (WAL still empty), corrupt the
+    // root; open must fail Corrupt, not fabricate an empty DB.
+    let db_path = rec_db_path("rebuild-refuse");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        drop(db);
+    }
+    c.check("rebuild refusal wal empty",
+        wal_file_len(&db_path[..]) == 0);
+    rec_corrupt_byte(&db_path[..], 4096 + 100);
+    match Db::open(&db_path[..]) {
+        Err(e) => c.check("rebuild empty wal refused",
+            e.error == Error::Corrupt),
+        Ok(_) => c.check("rebuild empty wal refused", false),
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Geometry corruption is not a rebuild trigger: DB file
+    // truncated to a non-page-multiple size.
+    let db_path = rec_db_path("geometry");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        let bytes = fs::read(&db_path[..]).unwrap();
+        fs::write(&db_path[..], &bytes[..bytes.len() - 10]).unwrap();
+    }
+    match Db::open(&db_path[..]) {
+        Err(e) => c.check("recovery geometry Corrupt no rebuild",
+            e.error == Error::Corrupt),
+        Ok(_) => c.check("recovery geometry Corrupt no rebuild", false),
+    }
+    rec_cleanup(&db_path[..]);
+}
+
 #[unconfined]
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -1494,7 +1869,7 @@ fn main() {
     } else if args.len() == 1 {
         String::from("all")
     } else {
-        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|all]");
+        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|recovery|all]");
         process::exit(2);
     };
     let mut c = Checks { passed: 0, failed: 0 };
@@ -1525,7 +1900,10 @@ fn main() {
     if area == "db" || area == "all" {
         test_db(&mut c);
     }
-    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "tree" && area != "log" && area != "lock" && area != "tx" && area != "db" && area != "all" {
+    if area == "recovery" || area == "all" {
+        test_recovery(&mut c);
+    }
+    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "tree" && area != "log" && area != "lock" && area != "tx" && area != "db" && area != "recovery" && area != "all" {
         eprintln!("unknown area: {area}");
         process::exit(2);
     }

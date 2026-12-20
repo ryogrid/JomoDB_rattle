@@ -109,22 +109,22 @@ Working rules:
 
 ## Phase 5 — Recovery, rebuild, shutdown
 
-- [ ] Recovery: streaming analysis (torn tail, bounded memory),
+- [x] Recovery: streaming analysis (torn tail, bounded memory),
       redo from last checkpoint, per-key undo (undo pages stamped
       `valid_log_end`), `next_tx_id` seeding, appends resume at
       `valid_log_end`
-- [ ] Torn-page rebuild: triggers, WAL-valid-prefix gate,
+- [x] Torn-page rebuild: triggers, WAL-valid-prefix gate,
       `.rebuild` file, full-log replay, atomic rename + dir sync,
       one attempt per open
 - [x] `Db::shutdown` protocol (closing state, registry
       force-abort incl. idle Tx, drain, flush + sync, Checkpoint
       only after successful sync, close); idempotent/retryable,
       poisoned-Db behaviour (landed in Phase 4)
-- [ ] Internal close protocol on last-handle drop (write-back +
+- [x] Internal close protocol on last-handle drop (write-back +
       sync + WAL flush, no Checkpoint; failed-open rebuild path)
-- [ ] Tests: torn WAL tail at every truncation offset, checkpoint
+- [x] Tests: torn WAL tail at every truncation offset, checkpoint
       vs full replay equivalence, per-key undo interleavings,
-      rebuild triggers and gate
+      rebuild triggers and gate (recovery suite, 22 checks; 211 total)
 - [ ] Agent review, commit, push
 
 ## Phase 6 — REPL

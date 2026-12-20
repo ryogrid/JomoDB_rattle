@@ -2,9 +2,10 @@
 // ryogrid/JomoDB (C++23) to plain rattle with contracts; proofs
 // deferred (design/00-overview.md, decision D8).
 //
-// Phase 0-4 surface: error taxonomy, CRC-32C, page format, disk
+// Phase 0-5 surface: error taxonomy, CRC-32C, page format, disk
 // manager, buffer pool, B-link tree, WAL, lock manager, Db/Tx API
-// (design/04-api-and-repl.md). Recovery/rebuild land in Phase 5.
+// (design/04-api-and-repl.md), recovery + torn-page rebuild
+// (design/03-concurrency-and-recovery.md sections 4-5).
 
 #![targets("x86_64-linux")]
 
@@ -17,6 +18,7 @@ pub mod lock_manager;
 pub mod log_manager;
 pub mod log_record;
 pub mod page;
+pub mod recovery;
 pub mod tree;
 pub mod tx;
 

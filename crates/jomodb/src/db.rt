@@ -1,10 +1,8 @@
 // Db handle and DbInner (design/01-architecture.md sections 2
-// and 5, design/04-api-and-repl.md section 1; original
-// src/db_inner.cpp): open/create, begin, shutdown, internal
-// close. Recovery and torn-page rebuild are Phase 5; the open
-// path is structured around a recovery hook that currently
-// reports the WAL size as the append point and the meta counter
-// as the tx-ID seed (see recover_placeholder).
+// and 5, design/03-concurrency-and-recovery.md sections 4-5,
+// design/04-api-and-repl.md section 1; original
+// src/db_inner.cpp): open/create with recovery and torn-page
+// rebuild, begin, shutdown, internal close.
 //
 // Plain rattle with contracts (D8); proofs deferred.
 
@@ -12,12 +10,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::buffer_pool::{BufferPool, WalFlusher};
-use crate::disk::{open_or_create_files, DiskManager, MetaAllocator};
+use crate::disk::{
+    create_rebuild_disk, file_exists, open_existing_disk,
+    open_or_create_files, rebuild_path_for, rename_file, sync_parent_dir,
+    wal_path_for, DiskManager, MetaAllocator,
+};
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockManager;
 use crate::log_manager::LogManager;
 use crate::log_record::{encode_log_record, LogRecord};
-use crate::page::{Lsn, MetaPage, PAGE_SIZE};
+use crate::page::{
+    decode_meta_page, Lsn, MetaPage, TreePage, PAGE_SIZE,
+};
+use crate::recovery::{analyze_wal, replay_committed, run_recovery, WalAnalysis};
 use crate::tree::Tree;
 use crate::tx::{abort_transaction, Tx, TxPhase, TxState};
 
@@ -308,26 +313,328 @@ impl Drop for DbInner {
     }
 }
 
-// Phase 5 recovery hook. Until recovery lands, reopening trusts
-// the DB file as written back and appends at the current WAL
-// end; committed-but-not-written-back state in the WAL is NOT
-// replayed yet, and torn tails are not detected. Returns
-// (log_start_lsn, next_tx_id_seed).
-// TODO(phase5): streaming analysis, redo from last checkpoint,
-// per-key undo, valid_log_end append point, seed past WAL max.
-fn recover_placeholder(
-    disk: &DiskManager,
-    meta: &MetaPage,
-    created: bool,
-) -> Result<(Lsn, u64)> {
-    if created {
-        return Ok((0, 1));
+// ---- Open path: create, recovery, torn-page rebuild ----
+// (design/03 sections 4-5; original DbInner::open_existing /
+// open_existing_once / rebuild_from_log.)
+
+/// Constructs DbInner over already-open files. The log manager
+/// starts at `log_start` (0 fresh, valid_log_end after
+/// analysis) with written/flushed watermarks there; the caller
+/// has synced the WAL so that claim is durable.
+#[unconfined]
+fn build_inner(
+    disk: DiskManager,
+    meta: MetaPage,
+    options: &Options,
+    log_start: Lsn,
+    tx_seed: u64,
+    filepath: &str,
+) -> Result<Arc<DbInner>> {
+    let disk = Arc::new(disk);
+    let meta_alloc = Arc::new(MetaAllocator::new(meta));
+    let wal = Arc::new(LogManager::new(disk.clone(), log_start));
+    let wal_flusher: Arc<dyn WalFlusher + Send + Sync + Drop> =
+        wal.clone();
+    let pool = match BufferPool::new(
+        disk.clone(),
+        options.frame_count,
+        wal_flusher,
+    ) {
+        Ok(p) => Arc::new(p),
+        Err(e) => {
+            disk.close_files();
+            return Err(e);
+        }
+    };
+    let tree = Arc::new(Tree::new(
+        pool.clone(),
+        disk.clone(),
+        meta_alloc.clone(),
+        meta.root_page_id,
+    ));
+    Ok(Arc::new(DbInner {
+        disk: disk,
+        meta: meta_alloc,
+        wal: wal,
+        pool: pool,
+        tree: tree,
+        locks: LockManager::new(),
+        lifecycle: Mutex::new(Lifecycle {
+            closing: false,
+            closed: false,
+            close_attempted: false,
+            shutdown_done: false,
+            registry: Vec::new(),
+        }),
+        close_mutex: Mutex::new(()),
+        closing_flag: AtomicBool::new(false),
+        closed_flag: AtomicBool::new(false),
+        next_tx_id: AtomicU64::new(tx_seed),
+        path: String::from(filepath),
+    }))
+}
+
+/// Diagnostics from one open attempt, for the rebuild decision:
+/// whether the failure was a torn DB page (rebuild trigger),
+/// and the WAL analysis facts (needed for the gate even when
+/// the meta page itself is torn).
+#[derive(Drop)]
+struct OpenDiagnostics {
+    torn_page: bool,
+    analysis: Option<WalAnalysis>,
+}
+
+/// One open attempt against existing files: geometry check,
+/// WAL analysis (before the meta page is trusted), meta decode
+/// and root checksum pre-check (torn-page triggers), structural
+/// meta checks (Corrupt, not triggers), WAL sync, then
+/// recovery phases 2-3 (a Corrupt there is also a torn page).
+/// On failure the files are closed — for a recovery failure
+/// the constructed inner is dropped, running the internal
+/// close protocol over whatever redo already dirtied, exactly
+/// as the original's shared_ptr destruction does.
+#[unconfined]
+fn open_existing_once(
+    filepath: &str,
+    options: &Options,
+    diag: &mut OpenDiagnostics,
+) -> Result<Arc<DbInner>> {
+    let disk = open_existing_disk(filepath)?;
+    let db_size = match disk.db_file_size() {
+        Ok(s) => s,
+        Err(e) => {
+            disk.close_files();
+            return Err(e);
+        }
+    };
+    if db_size < PAGE_SIZE as u64 || db_size % (PAGE_SIZE as u64) != 0 {
+        // File geometry, not a torn page: the rebuild trigger
+        // does not cover it (a page-multiple size is a
+        // precondition of the page layer itself).
+        disk.close_files();
+        return Err(ErrorState::corrupt());
     }
-    // Sync the WAL once so the prefix claimed as flushed by the
-    // log manager's starting watermarks is durable.
-    disk.wal_flush()?;
-    let seed = if meta.next_tx_id < 1 { 1 } else { meta.next_tx_id };
-    Ok((disk.wal_size(), seed))
+    // Recovery phase 1 — analysis runs before the meta page is
+    // trusted, so the diagnostics carry the WAL facts even when
+    // the meta page turns out to be torn (the rebuild decision
+    // needs them, and analysis is a pure read scan).
+    let analysis = match analyze_wal(&disk, disk.wal_size()) {
+        Ok(a) => a,
+        Err(e) => {
+            disk.close_files();
+            return Err(e);
+        }
+    };
+    let meta_image = match disk.read_page(0) {
+        Ok(image) => image,
+        Err(e) => {
+            diag.analysis = Some(analysis);
+            disk.close_files();
+            return Err(e);
+        }
+    };
+    let mut meta = match decode_meta_page(&meta_image) {
+        Ok(m) => m,
+        Err(e) => {
+            // A torn meta page (checksum/magic/version
+            // failure) — a rebuild trigger.
+            diag.torn_page = true;
+            diag.analysis = Some(analysis);
+            disk.close_files();
+            return Err(e);
+        }
+    };
+    // A crash may have lost the last meta write: the effective
+    // page count is the larger of meta and file size.
+    let file_pages = db_size / (PAGE_SIZE as u64);
+    if file_pages > meta.page_count {
+        meta.page_count = file_pages;
+    }
+    if meta.root_page_id == 0 || meta.root_page_id >= meta.page_count {
+        // Structural inconsistency in a checksum-valid meta
+        // page: not a torn page, no rebuild.
+        diag.analysis = Some(analysis);
+        disk.close_files();
+        return Err(ErrorState::corrupt());
+    }
+    // Verify the root page's checksum before trusting it; a
+    // failure here is a torn data page — a rebuild trigger.
+    let root_image = match disk.read_page(meta.root_page_id) {
+        Ok(image) => image,
+        Err(e) => {
+            diag.analysis = Some(analysis);
+            disk.close_files();
+            return Err(e);
+        }
+    };
+    if !TreePage::from_image(root_image).verify_checksum() {
+        diag.torn_page = true;
+        diag.analysis = Some(analysis);
+        disk.close_files();
+        return Err(ErrorState::corrupt());
+    }
+    // The valid prefix is about to become the log manager's
+    // starting watermark (written and flushed): sync the file
+    // once so that claim is durable before recovery trusts it.
+    if let Err(e) = disk.wal_flush() {
+        diag.analysis = Some(analysis);
+        disk.close_files();
+        return Err(e);
+    }
+    // Transaction IDs must never repeat while their records are
+    // in the never-truncated WAL: seed past both the meta
+    // counter and the largest ID the log mentions.
+    let mut tx_seed = meta.next_tx_id;
+    if analysis.max_tx_id + 1 > tx_seed {
+        tx_seed = analysis.max_tx_id + 1;
+    }
+    if tx_seed < 1 {
+        tx_seed = 1;
+    }
+    let valid_log_end = analysis.valid_log_end;
+    disk.set_wal_end(valid_log_end);
+    let inner = match build_inner(
+        disk,
+        meta,
+        options,
+        valid_log_end,
+        tx_seed,
+        filepath,
+    ) {
+        Ok(inner) => inner,
+        Err(e) => {
+            diag.analysis = Some(analysis);
+            return Err(e);
+        }
+    };
+    // Recovery phases 2-3 — redo committed after-images, undo
+    // losers. A checksum failure during replay is a torn DB
+    // page: Error::Corrupt, and a rebuild trigger.
+    match run_recovery(&inner.tree, &inner.disk, &analysis) {
+        Ok(()) => {
+            diag.analysis = Some(analysis);
+            Ok(inner)
+        }
+        Err(e) => {
+            if e.error == Error::Corrupt {
+                diag.torn_page = true;
+            }
+            diag.analysis = Some(analysis);
+            // Dropping inner runs the internal close protocol
+            // (flush of redo-dirtied pages, sync, WAL flush, no
+            // Checkpoint) before the caller decides on rebuild.
+            drop(inner);
+            Err(e)
+        }
+    }
+}
+
+/// Torn-page rebuild (design/03 section 5): build a fresh DB
+/// file at `<path>.rebuild`, replay committed after-images
+/// from offset 0, write back + sync, atomically rename over
+/// the original, sync the containing directory. The caller
+/// then reopens normally (full recovery over the rebuilt
+/// file). A crash before the rename leaves the original file
+/// untouched and the next open retries the rebuild.
+#[unconfined]
+fn rebuild_from_log(
+    filepath: &str,
+    options: &Options,
+    analysis: &WalAnalysis,
+) -> Result<()> {
+    // Initialize the fresh file exactly as the create path
+    // does. The meta's next_tx_id is seeded past the WAL's
+    // maximum: the rebuilt database's history is the WAL's, so
+    // its IDs continue from there.
+    let meta = MetaPage {
+        root_page_id: 1,
+        page_count: 2,
+        next_tx_id: analysis.max_tx_id + 1,
+        created_with_version: crate::CREATED_WITH_VERSION,
+    };
+    let disk = create_rebuild_disk(filepath, &meta, analysis.valid_log_end)?;
+    // Replay over a temporary inner whose DB file is the fresh
+    // file and whose log manager starts at valid_log_end
+    // against the SAME WAL. Replay stamps pages with the
+    // applied records' end offsets (<= valid_log_end), so
+    // every rebuilt page's LSN is already covered by the
+    // durable prefix — the WAL rule accepts the pages for
+    // write-back with no flush, and appends continue at
+    // valid_log_end into the same, never-truncated WAL.
+    let inner = build_inner(
+        disk,
+        meta,
+        options,
+        analysis.valid_log_end,
+        analysis.max_tx_id + 1,
+        filepath,
+    )?;
+    let replayed = replay_committed(&inner.tree, &inner.disk, analysis);
+    if let Err(e) = replayed {
+        // Dropping inner runs the benign internal close over
+        // the rebuild file; the original stands untouched.
+        drop(inner);
+        return Err(e);
+    }
+    if let Err(e) = inner.pool.flush_all_dirty() {
+        drop(inner);
+        return Err(e);
+    }
+    if let Err(e) = inner.disk.sync_db() {
+        drop(inner);
+        return Err(e);
+    }
+    // Release both files before the rename. Dropping the temp
+    // inner runs the close protocol over the rebuild file — a
+    // flush of an already-clean pool and a WAL flush up to
+    // valid_log_end, both no-ops in effect.
+    drop(inner);
+    // The atomic swap, then a directory sync so the swap itself
+    // is durable.
+    rename_file(&rebuild_path_for(filepath)[..], filepath)?;
+    sync_parent_dir(filepath)?;
+    Ok(())
+}
+
+/// Open existing files with the torn-page rebuild fallback:
+/// one attempt; on a torn-page Corrupt with a non-empty valid
+/// WAL prefix, rebuild and reopen once (no second rebuild).
+/// The gate: with valid_log_end == 0 the log attests no
+/// committed state at all, and a rebuild could only fabricate
+/// an empty database over a file whose corruption says it may
+/// have held data — refuse, and the original Corrupt stands.
+#[unconfined]
+fn open_existing(
+    filepath: &str,
+    options: &Options,
+) -> Result<Arc<DbInner>> {
+    let mut diag = OpenDiagnostics { torn_page: false, analysis: None };
+    match open_existing_once(filepath, options, &mut diag) {
+        Ok(inner) => Ok(inner),
+        Err(e) => {
+            if e.error != Error::Corrupt || !diag.torn_page {
+                return Err(e);
+            }
+            let analysis = match diag.analysis {
+                Some(a) => a,
+                None => return Err(e),
+            };
+            if analysis.valid_log_end == 0 {
+                return Err(e);
+            }
+            // On rebuild failure the original file stands
+            // untouched; the rebuild's own error is the more
+            // specific failure.
+            rebuild_from_log(filepath, options, &analysis)?;
+            // Open the rebuilt file normally — full recovery
+            // runs over it (idempotent redo; per-key undo is a
+            // no-op in effect on a file losers never wrote). A
+            // failure here is final: no second rebuild.
+            let mut diag2 =
+                OpenDiagnostics { torn_page: false, analysis: None };
+            open_existing_once(filepath, options, &mut diag2)
+        }
+    }
 }
 
 /// A database handle: cheap to clone (Arc), Send + Sync, all
@@ -340,7 +647,9 @@ pub struct Db {
 impl Db {
     /// Open or create the database at `filepath` (WAL at
     /// filepath + ".wal"). Neither file exists: create. Both
-    /// exist: open (recovery Phase 5). Exactly one: Corrupt.
+    /// exist: recovery (design/03 section 4), with torn-page
+    /// rebuild (section 5) when a DB page is corrupt and the
+    /// WAL valid prefix is non-empty. Exactly one: Corrupt.
     #[unconfined]
     pub fn open(filepath: &str) -> Result<Db> {
         Db::open_with_options(filepath, Options::default())
@@ -354,74 +663,28 @@ impl Db {
         requires { options.frame_count ≥ 1 }
     {
         check_options(&options)?;
+        let db_exists = file_exists(filepath);
+        let wal_exists = file_exists(&wal_path_for(filepath)[..]);
+        if db_exists != wal_exists {
+            return Err(ErrorState::corrupt());
+        }
+        if db_exists {
+            let inner = open_existing(filepath, &options)?;
+            return Ok(Db { inner: inner });
+        }
         let opened =
             open_or_create_files(filepath, crate::CREATED_WITH_VERSION)?;
-        let meta = opened.meta;
-        if !opened.created {
-            // Structural checks on a checksum-valid meta page:
-            // geometry and root range are Corrupt, not rebuild
-            // triggers (rebuild is Phase 5).
-            let file_size = opened.disk.db_file_size()?;
-            if file_size < (PAGE_SIZE as u64)
-                || meta.root_page_id == 0
-                || meta.root_page_id >= meta.page_count
-            {
-                opened.disk.close_files();
-                return Err(ErrorState::corrupt());
-            }
-        }
-        let disk = Arc::new(opened.disk);
-        let (log_start, tx_seed) =
-            match recover_placeholder(&disk, &meta, opened.created) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    disk.close_files();
-                    return Err(e);
-                }
-            };
-        let meta_alloc = Arc::new(MetaAllocator::new(meta));
-        let wal = Arc::new(LogManager::new(disk.clone(), log_start));
-        let wal_flusher: Arc<dyn WalFlusher + Send + Sync + Drop> =
-            wal.clone();
-        let pool = match BufferPool::new(
-            disk.clone(),
-            options.frame_count,
-            wal_flusher,
-        ) {
-            Ok(p) => Arc::new(p),
-            Err(e) => {
-                disk.close_files();
-                return Err(e);
-            }
-        };
-        let tree = Arc::new(Tree::new(
-            pool.clone(),
-            disk.clone(),
-            meta_alloc.clone(),
-            meta.root_page_id,
-        ));
-        let inner = Arc::new(DbInner {
-            disk: disk,
-            meta: meta_alloc,
-            wal: wal,
-            pool: pool,
-            tree: tree,
-            locks: LockManager::new(),
-            lifecycle: Mutex::new(Lifecycle {
-                closing: false,
-                closed: false,
-                close_attempted: false,
-                shutdown_done: false,
-                registry: Vec::new(),
-            }),
-            close_mutex: Mutex::new(()),
-            closing_flag: AtomicBool::new(false),
-            closed_flag: AtomicBool::new(false),
-            next_tx_id: AtomicU64::new(tx_seed),
-            path: String::from(filepath),
-        });
+        let inner = build_inner(
+            opened.disk,
+            opened.meta,
+            &options,
+            0,
+            1,
+            filepath,
+        )?;
         Ok(Db { inner: inner })
     }
+
 
     /// Begin a transaction. Always succeeds on an open, healthy
     /// Db; DbClosed after shutdown begins; Error::Io once
