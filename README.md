@@ -231,6 +231,8 @@ a minute.
   build script and test strategy
 - [`design/06-open-decisions.md`](design/06-open-decisions.md) —
   decisions D1–D9 and their outcomes
+- [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
+  formal verification proves, and what it does not
 
 The original design documents (`jomodb-design/` in the JomoDB
 repository) remain normative for behaviour.

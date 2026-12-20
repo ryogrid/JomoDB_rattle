@@ -1,0 +1,227 @@
+# What is formally verified in JomoDB_rattle
+
+This document summarises, in plain engineering terms, what the
+formal verification of this port actually establishes — and,
+equally important, what it does not. It is a simplification of
+the contracts in `crates/jomodb/src/*.rt` and
+`crates/jomodb-cli/src/main.rt`; the contracts themselves are
+the authoritative statements. Anything described here as
+"tested" is covered by the test suites, not by proof.
+
+## Reproducing the verified build
+
+```sh
+bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
+```
+
+Bazel 9.3.1 (pinned in `.bazelversion`; bazelisk fetches it)
+and a rattle tree are required; `MODULE.bazel` points at the
+tree with an absolute `local_path_override`
+(`/home/ryo/work/rattle/rattle`) — edit that path if your tree
+is elsewhere. The build succeeds only when every proof goal
+is discharged. It uses **no axioms**. The rattle source tree
+used for development and verification is commit
+`3237c1496bb7566637d2bacf51c67d8c984d4e56` ("Initial release";
+the compiler has no version number). The plain
+`./build.sh` build (`rattle build --unproved`) compiles the
+same sources without proof checking and carries no guarantee.
+
+Verification targets are the `jomodb` library crate and the
+`jomodb-cli` REPL crate, with AnTT `specs/` and `proofs/`
+beside each. `jomodb-test-helper` is deliberately
+`proved = False`: it is a test driver outside the verified
+surface.
+
+## 1. Safety: no undefined behaviour, bounded arithmetic
+
+This is the largest and most uniform part of the result.
+Plain rattle has no runtime checks: integer overflow and
+out-of-bounds indexing are proof obligations, not panics.
+In the verified build, every such obligation in the library
+and the CLI is discharged. Concretely, for all inputs —
+including corrupt on-disk pages, torn WAL tails, and
+adversarial argument lengths — the proved code never
+
+- overflows or underflows an integer operation,
+- indexes a slice, vector, page image, or slot array out of
+  bounds,
+- divides by zero, or shifts by an invalid amount,
+
+except where the code explicitly checks and returns an error
+(`Corrupt`, `ValueTooLarge`, …) instead. Several of these
+checks exist precisely because the proof demanded them:
+LSN/TxId/page-count increments are checked additions that
+fail with `Corrupt` rather than wrapping, and buffer-pool
+frame indices obtained under one lock acquisition are
+re-validated after relocking rather than trusted.
+
+Functions marked `#[total]` additionally **cannot panic and
+must terminate** (assuming no thread is starved). This
+covers the pure computation core: page header/cell accessors,
+CRC-32C, log-record encode/decode helpers, key comparison
+and split-point choice in the tree, error constructors, and
+similar. Functions without `#[total]` may still panic (which
+aborts the process) or block; in particular anything that
+waits on a lock or does I/O is not total. The one notable
+correction here: `Tree::root_page_id` is *not* total, because
+reading it takes a lock that can block.
+
+## 2. API contract: validation, errors, transaction state
+
+The public API contracts are stated as `ensures` clauses
+(what the caller may rely on), not as preconditions that
+forbid bad input. Proved statements include:
+
+- **Argument validation is total.** `Tx::put` never succeeds
+  with an empty key, a key longer than 1024 bytes, or a
+  value longer than 4025 bytes; `get`, `delete_`, and
+  `scan_range` likewise never succeed with an empty or
+  over-long key (scan bounds: over-long only, empty bounds
+  are legal). `Db::open_with_options` never succeeds with
+  `frame_count = 0`. These are proved for the entry points
+  themselves, so no caller discipline is assumed.
+- **Internal validation agrees.** The tree layer's key
+  validator succeeds only for keys of length 1..=1024
+  (empty allowed only where explicitly permitted), and
+  `Tree::lookup` succeeds only when the leaf's high-key
+  length is at most 1024 — the bound the transaction layer's
+  per-operation size arithmetic relies on.
+- **Transaction phase transitions.** A fresh transaction
+  state is `Active`. A successful abort leaves the phase
+  `Aborted` — including the pending-undo (`Aborting`) retry
+  path; aborting an already-committed transaction is an
+  error, not a silent success. (This clause was false as
+  first written and the code was fixed to match it, not the
+  other way round.)
+- **Error values are well-formed.** Error constructors
+  produce the error kind they claim, with no OS error
+  attached where none belongs, and error names are
+  non-empty.
+
+What is *not* in this group: the finer error-liveness table
+(which errors leave the transaction usable, which abort it,
+`DbClosed` precedence) is implemented and tested, but the
+corresponding `ensures` clauses are still `TODO(proof)` —
+see "Not proved" below.
+
+## 3. Structural invariants
+
+Ghost invariants and helper contracts pin down the shapes
+the algorithms rely on:
+
+- **Pages** are always 4096-byte images; header fields read
+  from an image are within their field widths (u16 fields
+  ≤ 65535), cell sizes lie in 4..=5053, live content is at
+  most 4096 bytes, and field stores preserve image length.
+  Page-type decoding yields only the two valid kinds.
+  Structural validation of a loaded page (key order, cell
+  non-overlap, keys below the high key, level/type match)
+  runs on every buffer-pool load; a page that fails it is
+  `Corrupt`, never trusted. (The validation *procedure* is
+  proved safe; that a validated page satisfies the full
+  abstract page invariant is still `TODO(proof)`.)
+- **Tree.** Split-point choice returns a position strictly
+  inside the cell/separator list; minimum cell/separator
+  sizes are bounded below (≥ 6 / ≥ 12 bytes), which is what
+  makes split accounting terminate; the root page id is
+  always ≥ 1; key comparison returns exactly −1, 0, or 1.
+- **Buffer pool.** The frame table is non-empty, the Clock
+  hand always points inside it, a successful fetch returns
+  a guard latched in exactly the mode requested (read vs.
+  write), write-mode guards keep their mode across
+  `page_mut`/`mark_dirty`, and `fetch_new` never succeeds
+  in read mode. Pin counts are incremented with an explicit
+  saturation check.
+- **Log manager.** The watermarks always satisfy
+  `flushed ≤ written ≤ next` (ghost invariant on the locked
+  state, and the same ordering is exposed in the flush
+  result). Watermark helpers (`max_lsn`/`min_lsn`) return
+  one of their arguments, at least/at most both.
+- **Lock manager.** Exactly 64 stripes, and the stripe
+  index of any key is in 0..=63.
+- **CRC-32C.** Empty input leaves the state unchanged and
+  checksums to 0; finalisation is the bitwise complement of
+  the state. (That this equals the standard CRC-32C of the
+  input is tested against known vectors and the C++
+  implementation, not proved against a specification.)
+- **Log records.** Encoding produces images of the claimed
+  length with fields truncated explicitly to their on-disk
+  widths (no silent wrap); decoding rejects spans that do
+  not fit the buffer.
+
+## 4. Durability-adjacent clauses that are proved
+
+I/O-performing functions are `#[unconfined]` (see below), so
+durability itself is not proved. A few arithmetic facts
+that the durability argument depends on are:
+
+- A successfully appended WAL record occupies
+  `[lsn, lsn + size)` with `lsn + size < 2^64` and
+  `size ≥ 25`, so commit/abort LSN arithmetic cannot wrap.
+- Recovery analysis returns `last_checkpoint_lsn ≤
+  valid_log_end ≤ wal_size`; a record read during recovery
+  lies entirely within the WAL and is at least 25 bytes, so
+  redo/undo offsets advance monotonically within the file.
+- The checkpoint LSN written at shutdown is computed with
+  checked addition.
+
+The protocol that uses these facts — WAL rule, flush before
+write-back, checkpoint only after successful force-abort,
+rebuild on torn pages — is implemented as designed and
+covered by crash tests (kill -9, torn-page rebuild, mutual
+crash recovery with the C++ implementation), but is not
+itself a proved statement.
+
+## 5. REPL / CLI
+
+The CLI crate is in the verified build, so section 1's
+safety result covers it, including the tokeniser loop
+invariants (`begin ≤ end ≤ len` throughout). Its I/O
+(printing, reading lines, calling the library) is
+`#[unconfined]`; exact output wording parity with the C++
+REPL is tested, not proved.
+
+## Not proved
+
+- **I/O content and durability.** Functions that perform
+  I/O are `#[unconfined]`: their contracts cover validation,
+  error classification, state transitions, and bounds, but
+  the proofs say nothing about what bytes reach the file,
+  whether `sync` made them durable, or what a crash leaves
+  behind. "Commit succeeded ⇒ data survives a crash" is
+  tested (crash harness), not proved. Threading std's I/O
+  claims (`Logged` trait sessions) through the storage
+  layer is the planned next step.
+- **Abstract-map equivalence.** That `get` returns the
+  value `put` stored, that scans return keys in ascending
+  order within range without repeats, that locate returns
+  the page whose range contains the key, and that recovery
+  restores exactly the committed state are all
+  `TODO(proof)` (29 such stronger claims are marked in the
+  sources). These properties are tested — unit tests,
+  concurrency stress, and byte-level cross-compatibility
+  with the C++ implementation in both directions — but no
+  abstract specification of the database contents exists in
+  `specs/` yet.
+- **Concurrency correctness.** Deadlock freedom, the
+  lock-grant rule (strict 2PL, no-wait), latch ordering,
+  and isolation (repeatable read with phantoms allowed) are
+  design properties, tested under stress, not proved.
+  Unlevelled `Mutex`/`RwLock` contracts do not even state
+  deadlock freedom.
+- **The 1978-byte value guarantee** does not hold
+  unconditionally in mixed workloads (a large value followed
+  by a maximum-length key can make a 1978-byte value
+  unplaceable); this is documented with a counterexample in
+  the design docs and README, and the failure mode
+  (`ValueTooLarge`, transaction aborted) is tested.
+- **Termination and panic-freedom** hold only where
+  `#[total]` is claimed (section 1). Elsewhere the code may
+  block on locks/condvars or abort on panic.
+- **The test helper** (`jomodb-test-helper`) is
+  `proved = False` and outside the verified surface, as is
+  everything in `tests/`.
+- **Trust base.** The result trusts the rattle compiler,
+  its standard library contracts, and AnTT, at the commit
+  above. No axioms are used; if that ever changes, the
+  build prints them and this document must be updated.
