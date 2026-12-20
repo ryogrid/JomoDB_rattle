@@ -491,36 +491,55 @@ semantics stay compatible; verified build green at each commit.
       abstract map, recovery content fold on real code,
       literal same-session WAL identity. First Tier B
       implementation design reviewed: verdict not ready
-      for phase 0 (4 Critical, 10 Major). Design revised
-      in design/10 (disposition table section 0):
-      ownership range + tied state inside leaf/internal
-      assertions, TreeShape without leaf chain tolerating
-      unposted siblings, per-key tied residency with
-      Tier A validate comparison retained (whole-page
-      writer re-tie withdrawn), two-stage lazy recovery
-      with Unknown/learn and open scan as owner decision,
-      orphan page assertions + known_pages creation
-      exclusion vs MetaAllocator, Pin mode/obs transitions
-      incl. duplicate undo, finishing-path end-exchange
-      table, master-allocated begin under lifecycle,
-      per-path flush agree exchanges (wal_set_len premise
-      corrected: WAL never truncated), full lock-order
-      graph with per-call scratch agree fragments, sealing
-      export list + inject removal + test-mechanism spike,
-      one-brand-per-instance lifetime + initial_part
-      requires, invariants/ensures/derived split in
-      section 6. Phase 0 does not start until re-review
-      of the revised design passes. Plumbing phases 0-7
-      with gates in design/10 section 9; phase-0 specs
-      delta (Pin mode/obs, Leaf/Internal/Orphan tied
-      assertions, AuthMaster, AgreeSession, absence rule,
-      initial_part) in design/10 section 4. Open owner
-      decisions before their phases: re-review verdict;
-      load re-entry confirmation (per-key tied + validate
-      compare vs runtime image comparison); recovery open
-      scan vs lazy learn boundary (before phase 6);
-      brand lifetime + sealing consequences confirmation
-      (before phase 1)
+      for phase 0 (4 Critical, 10 Major); design revised
+      in design/10 (disposition table section 0).
+      Re-review of that revision: verdict again not ready
+      for phase 0 (K1-K3, J1-J6 + minors); design amended
+      again in design/10 (re-review disposition table
+      section 0): split activation partitions the parent
+      previously-tied set by group range (absence ties
+      incl.) adding only the triggering key, FullRange
+      groups only from a FullRange parent, 6.2
+      split/absence wording weakened, phase-0 mutation
+      tying an untied cell refused (K1); learn and
+      commit/undo/poisoned/duplicate marks join
+      bundle+stripe+registry+master, writer tie joins
+      bundle+stripe+registry under the leaf write latch,
+      3.3/3.4 rewritten, false learn parenthetical deleted,
+      phase 4 learn/marks join master with registry join
+      added phase 5 (K2); AuthKey mode class
+      None|Shared|Exclusive with self-consistency,
+      pin-by-class validity, class transitions, section 4
+      delta + mutation check (K3); activation
+      registry+master, root publication/reservoir shape
+      registry+shape+master order (J1); load exchange any
+      variant to loaded variant tied-empty, page_bound
+      monotone ghost bound, recovery redo/undo tie joins
+      master (J2); base exchange + reservoir moved
+      phase 6 to phase 1 scope/gate with fragment-absent
+      owner invariants, phase-2 handle agree split from
+      log agree source (J3); end helper TxView(tx,[],ws)
+      arbitrary ws (J4); 6.2 poisoned exclusion,
+      written_pages historical, leaf/leaf tied agreement
+      incl. FullRange absence vs presence (J5); failed
+      open burns brand, no verified reopen loop, instances
+      bounded by brand types in source (J6); minors:
+      write-guard snapshot refresh, agree-source lock
+      edges, separator in-range precondition, sealing
+      audit gate in phase 1, segment-deposit costing note.
+      Phase 0 does not start until a further re-review of
+      the amended design passes. Plumbing phases 0-7 with
+      gates in design/10 section 9; phase-0 specs delta
+      (Pin mode/obs, AuthKey mode class, Leaf/Internal/
+      Orphan tied assertions, AuthMaster, AgreeSession,
+      absence rule, initial_part) in design/10 section 4.
+      Open owner decisions before their phases: further
+      re-review verdict; load re-entry confirmation
+      (per-key tied + validate compare vs runtime image
+      comparison); recovery open scan vs lazy learn
+      boundary (before phase 6); brand lifetime (incl.
+      failed-open burn / no verified reopen loop) +
+      sealing consequences confirmation (before phase 1)
 - [x] Docs: VERIFICATION/README/design10 status updated
       to the Tier A boundary; evidence re-captured in
       `docs/verification-build-output.txt` at 7f5b07b
