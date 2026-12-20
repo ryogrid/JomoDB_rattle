@@ -70,6 +70,7 @@ pub fn rename_file(from: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
+#[unconfined]
 fn open_rw(path: &str, create: bool) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -80,6 +81,7 @@ fn open_rw(path: &str, create: bool) -> Result<File> {
     Ok(file)
 }
 
+#[unconfined]
 fn open_rw_truncate(path: &str) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)

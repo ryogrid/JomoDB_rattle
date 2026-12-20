@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Test driver: deliberately unproved (design/05); the library and
+# CLI are the verification targets.
+rattle_binary(
+    name = "jomodb_test_helper",
+    proved = False,
+    o3 = True,
+    deps = [
+        "//crates/jomodb",
+        "@rattle//library/std",
+    ],
+)

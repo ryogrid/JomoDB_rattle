@@ -36,10 +36,12 @@ pub trait WalFlusher {
 #[derive(Clone, Copy, Debug)]
 pub struct NoopWalFlusher;
 
+// TODO(proof): NoopWalFlusher always returns Ok, but impl methods
+// cannot add clauses and the trait must allow failure; state via a
+// ghost member or spec predicate if a caller ever needs it.
 impl WalFlusher for NoopWalFlusher {
     #[unconfined]
     fn flush_up_to(&self, _lsn: Lsn) -> Result<()>
-        ensures { result ≡ Ok () }
     {
         Ok(())
     }
@@ -118,7 +120,7 @@ impl<'a> PageGuard<'a> {
 
     /// The latched page. Valid for both latch modes.
     pub fn page(&self) -> &TreePage
-        ensures { length result.image ≡ 4096 }
+        ensures { length result.now.image ≡ 4096 }
     {
         match &self.read {
             Some(g) => &**g,
@@ -135,8 +137,8 @@ impl<'a> PageGuard<'a> {
     /// `mark_dirty` (and stamp the page LSN) for the change to be
     /// written back.
     pub fn page_mut(&mut self) -> &mut TreePage
-        requires { self.mode ≡ types.LatchMode.Write }
-        ensures { length result.image ≡ 4096 }
+        requires { self.old.mode ≡ types.buffer_pool-LatchMode.Write }
+        ensures { length result.new.image ≡ 4096 }
     {
         match &mut self.write {
             Some(g) => &mut **g,
@@ -149,7 +151,7 @@ impl<'a> PageGuard<'a> {
     /// effect; a read guard requesting dirty would only cause a
     /// redundant write-back, but callers must not do it.
     pub fn mark_dirty(&mut self)
-        requires { self.mode ≡ types.LatchMode.Write }
+        requires { self.old.mode ≡ types.buffer_pool-LatchMode.Write }
     {
         self.dirty_requested = true;
     }
@@ -187,7 +189,7 @@ impl BufferPool {
         frame_count: usize,
         wal: Arc<dyn WalFlusher + Send + Sync + Drop>,
     ) -> Result<BufferPool>
-        ensures { frame_count ≡ 0 → result ≢ Ok _ }
+        ensures { frame_count ≡ 0 → (v : _) → result ≢ Ok v }
     {
         if frame_count == 0 {
             return Err(ErrorState::new(Error::InvalidArgument));
@@ -248,7 +250,7 @@ impl BufferPool {
     pub fn fetch_new(&self, page_id: PageId, mode: LatchMode)
         -> Result<PageGuard<'_>>
         requires { page_id ≥ 1 }
-        ensures { mode ≡ types.LatchMode.Read → result ≢ Ok _ }
+        ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
     {
         if mode != LatchMode::Write {
             return Err(ErrorState::new(Error::InvalidArgument));

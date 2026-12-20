@@ -163,3 +163,47 @@ Working rules:
       record D1–D9 outcomes in `06-open-decisions.md`; contract
       inventory checked against `01-architecture.md` section 8
 - [x] Agent review, commit, push
+
+## Verification (master; `no-verification` branch = pre-verification state)
+
+Goal: `bazel build //crates/jomodb //crates/jomodb-cli` green with
+all contracts discharged. `jomodb-test-helper` stays
+`proved = False`. Never weaken an `ensures` or strengthen a
+`requires` to dodge a goal; a false clause is fixed in code or
+restated to the true statement and noted here.
+
+### Phase A — Bazel setup + contract syntax/confinement (done 2026-12-20)
+
+- [x] `MODULE.bazel` (absolute `local_path_override` to the rattle
+      tree, documented in README), `.bazelversion` 9.3.1,
+      `.bazelrc`, per-crate `BUILD.bazel`, `specs/` + `proofs/`
+      (`default_tactic = auto`) for jomodb and jomodb-cli;
+      test-helper `proved = False`. `build.sh` unproved path kept.
+- [x] Contract syntax fixes: `Ok tt`, `(v : _) → result ≢ Ok v`,
+      `∨` → `⊎`, `types.<module>-<Enum>.<Variant>`, `.now`/`.old`
+      projections, ℤ literals as `pos n`.
+- [x] IO confinement: `#[unconfined]` on IO-performing functions
+      (disk open helpers, force-abort, WAL append, `Drop` impls,
+      REPL methods).
+- [x] Census after Phase A: library 76 functions with open goals
+      (tree 23, page 14, buffer_pool 9, tx 6, db 5, log_record 5,
+      disk 4, lock_manager 3, log_manager 3, recovery 3,
+      crc32c 1, error 0); CLI 1 (`take_token`).
+
+### Phase B — Base modules proved
+
+- [x] `error` (0 goals from the start), `crc32c` (1 goal: loop
+      invariant for empty input) — 0 open goals
+- [x] `page` (14 functions, 29 goals: helper `ensures` bounds +
+      loop invariants + corrupt-header guards) — 0 open goals
+- [x] `log_record` (5 functions, 11 goals: explicit truncating
+      casts, `encode_image` length ensures, span guards in body
+      readers) — 0 open goals
+
+### Phase C — Remaining modules (order TBD)
+
+- [ ] `disk` (4 functions), `lock_manager` (3), `log_manager` (3),
+      `recovery` (3), `buffer_pool` (9), `db` (5), `tx` (6),
+      `tree` (23), CLI `take_token` (1)
+- [ ] `bazel build //crates/jomodb //crates/jomodb-cli` green;
+      `tests/run-all.sh` still green; README status updated

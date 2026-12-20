@@ -55,20 +55,24 @@ struct Repl {
 }
 
 impl Repl {
+    #[unconfined]
     fn print_bytes(&mut self, bytes: &[u8]) {
         let _ = self.out.write_all(bytes);
     }
 
+    #[unconfined]
     fn print_line(&mut self, text: &str) {
         self.print_bytes(text.as_bytes());
         self.print_bytes(b"\n");
     }
 
+    #[unconfined]
     fn print_error(&mut self, e: Error) {
         let line = format!("[{}] {}", e.name(), error_message(e));
         self.print_line(&line[..]);
     }
 
+    #[unconfined]
     fn report_tx_error(&mut self, e: Error) {
         self.print_error(e);
         if finishes_transaction(e) {
@@ -76,6 +80,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_begin(&mut self) {
         if self.tx.is_some() {
             self.print_line("error: transaction already active");
@@ -90,6 +95,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_put(&mut self, rest: &[u8]) {
         let (key, value) = take_token(rest);
         if key.len() == 0 {
@@ -114,6 +120,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_get(&mut self, rest: &[u8]) {
         let (key, _) = take_token(rest);
         if key.len() == 0 {
@@ -146,6 +153,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_del(&mut self, rest: &[u8]) {
         let (key, _) = take_token(rest);
         if key.len() == 0 {
@@ -175,6 +183,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_scan(&mut self, rest: &[u8]) {
         let (start, rest2) = take_token(rest);
         let (end, _) = take_token(rest2);
@@ -214,6 +223,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_commit(&mut self) {
         if self.tx.is_none() {
             self.print_line("error: no active transaction (use 'begin')");
@@ -230,6 +240,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn do_rollback(&mut self) {
         if self.tx.is_none() {
             self.print_line("error: no active transaction (use 'begin')");
@@ -246,6 +257,7 @@ impl Repl {
         }
     }
 
+    #[unconfined]
     fn print_help(&mut self) {
         self.print_line("commands:");
         self.print_line("  begin              start a transaction");
@@ -268,6 +280,7 @@ impl Repl {
     }
 
     /// Returns false when the session should end (quit / exit).
+    #[unconfined]
     fn dispatch(&mut self, line: &[u8]) -> bool {
         let (cmd, rest) = take_token(line);
         if cmd.len() == 0 {
@@ -308,6 +321,7 @@ impl Repl {
         true
     }
 
+    #[unconfined]
     fn shutdown(&mut self) {
         if self.tx.is_some() {
             if let Some(tx) = self.tx.as_mut() {
@@ -318,6 +332,7 @@ impl Repl {
         let _ = self.db.shutdown();
     }
 
+    #[unconfined]
     fn run(&mut self) -> i32 {
         let stdin = io::stdin();
         let interactive = stdin.is_terminal();

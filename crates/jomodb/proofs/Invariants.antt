@@ -1,0 +1,46 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.jomodb.crate.given use
+    crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given,
+    page-impl-TreePage-erase_cell-given,
+    page-impl-TreePage-live_content_bytes-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub page-impl-TreePage-live_content_bytes {𝓁} :
+    page-impl-TreePage-live_content_bytes-given {𝓁, _}
+page-impl-TreePage-live_content_bytes = record {
+  loop-i = λ now. now.total ≤ 4096;
+}
+
+abbrev pub page-impl-TreePage-erase_cell {𝓁} :
+    page-impl-TreePage-erase_cell-given {𝓁, _}
+page-impl-TreePage-erase_cell = record {
+  loop-i = λ now. now.i ≤ now.count;
+}
+
+abbrev pub page-impl-TreePage-compact {𝓁} :
+    page-impl-TreePage-compact-given {𝓁, _}
+page-impl-TreePage-compact = record {
+  loop-i = λ now. now.write ≤ 4096 × length now.new_offsets ≡ now.i × now.i ≤ now.count;
+  loop-j = λ now. now.j ≤ now.size × now.write + now.size ≤ 4096;
+  loop-j-2 = λ now. length now.new_offsets ≡ now.count × now.write ≤ 4096 × now.j ≤ 4096;
+  loop-i-2 = λ now. now.i ≤ now.count × length now.new_offsets ≡ now.count × now.write ≤ 4096;
+}
+
+abbrev pub crc32c-impl-Crc32c-update {𝓁} : crc32c-impl-Crc32c-update-given {𝓁, _}
+crc32c-impl-Crc32c-update = record {
+  loop-i = λ now. length now.data.now ≡ 0 → now.self.old.state ≡ now.args.self.old.state;
+}

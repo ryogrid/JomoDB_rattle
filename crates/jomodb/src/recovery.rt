@@ -246,7 +246,7 @@ fn redo_pass(
     facts: &mut Option<RedoFacts>,
     replay_start: Lsn,
 ) -> Result<()>
-    requires { replay_start ≤ analysis.valid_log_end }
+    requires { replay_start ≤ analysis.now.valid_log_end }
 {
     let wal_size = analysis.valid_log_end;
     let mut offset = replay_start;

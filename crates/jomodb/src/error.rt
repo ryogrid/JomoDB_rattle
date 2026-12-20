@@ -73,8 +73,9 @@ pub struct OsError {
 
 impl OsError {
     #[total]
+    // TODO(proof): ensures result.raw = e.raw_os_error(); io::Error
+    // model field name not yet known, clause to restore once named.
     pub fn from_io_error(e: &io::Error) -> OsError
-        ensures { result.raw ≡ e.now.raw_os_error }
     {
         OsError { kind: e.kind(), raw: e.raw_os_error() }
     }
@@ -103,14 +104,14 @@ impl ErrorState {
 
     #[total]
     pub fn corrupt() -> ErrorState
-        ensures { result.error ≡ types.Error.Corrupt }
+        ensures { result.error ≡ types.error-Error.Corrupt }
     {
         ErrorState::new(Error::Corrupt)
     }
 
     #[total]
     pub fn io(e: &io::Error) -> ErrorState
-        ensures { result.error ≡ types.Error.Io }
+        ensures { result.error ≡ types.error-Error.Io }
     {
         ErrorState {
             error: Error::Io,

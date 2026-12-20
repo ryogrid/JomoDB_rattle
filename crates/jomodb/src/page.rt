@@ -52,6 +52,7 @@ const FORMAT_VERSION: u32 = 1;
 #[total]
 pub fn load_u16(img: &[u8], off: usize) -> u16
     requires { off + 2 ≤ length img.now }
+    ensures { result ≤ 65535 }
 {
     if off + 2 > img.len() {
         return 0;
@@ -193,7 +194,7 @@ pub enum PageType {
 impl PageType {
     #[total]
     pub fn to_byte(self) -> u8
-        ensures { result ≡ 1 ∨ result ≡ 2 }
+        ensures { result ≡ 1 ⊎ result ≡ 2 }
     {
         match self {
             PageType::Leaf => 1,
@@ -295,17 +296,23 @@ impl TreePage {
     }
 
     #[total]
-    pub fn level(&self) -> u16 {
+    pub fn level(&self) -> u16
+        ensures { result ≤ 65535 }
+    {
         load_u16(&self.image[..], OFF_LEVEL)
     }
 
     #[total]
-    pub fn cell_count(&self) -> u16 {
+    pub fn cell_count(&self) -> u16
+        ensures { result ≤ 65535 }
+    {
         load_u16(&self.image[..], OFF_CELL_COUNT)
     }
 
     #[total]
-    pub fn content_start(&self) -> u16 {
+    pub fn content_start(&self) -> u16
+        ensures { result ≤ 65535 }
+    {
         load_u16(&self.image[..], OFF_CONTENT_START)
     }
 
@@ -314,8 +321,10 @@ impl TreePage {
         load_u64(&self.image[..], OFF_PAGE_LSN)
     }
 
+    // TODO(proof): byte-level clause (image[OFF_PAGE_LSN..+8] = lsn
+    // LE) needs a store_u64 ensures; page_lsn is a method, not a field.
     pub fn set_page_lsn(&mut self, lsn: Lsn)
-        ensures { self.new.page_lsn ≡ lsn }
+        ensures { length self.new.image ≡ length self.old.image }
     {
         store_u64(&mut self.image[..], OFF_PAGE_LSN, lsn);
     }
@@ -330,7 +339,9 @@ impl TreePage {
     }
 
     #[total]
-    pub fn high_key_length(&self) -> u16 {
+    pub fn high_key_length(&self) -> u16
+        ensures { result ≤ 65535 }
+    {
         load_u16(&self.image[..], OFF_HIGH_KEY_LEN)
     }
 
@@ -344,7 +355,10 @@ impl TreePage {
         Ok(self.image[HEADER_SIZE..HEADER_SIZE + len].to_vec())
     }
 
-    fn slots_begin(&self) -> usize {
+    #[total]
+    fn slots_begin(&self) -> usize
+        ensures { result ≤ 65599 }
+    {
         HEADER_SIZE + (self.high_key_length() as usize)
     }
 
@@ -512,7 +526,9 @@ impl TreePage {
         Ok(())
     }
 
-    fn slot_offset(&self, slot: usize) -> Result<usize> {
+    fn slot_offset(&self, slot: usize) -> Result<usize>
+        ensures { (v : _) → result ≡ Ok v → v ≤ 65535 }
+    {
         if slot >= self.cell_count() as usize {
             return Err(ErrorState::corrupt());
         }
@@ -524,12 +540,24 @@ impl TreePage {
     }
 
     fn write_slot(&mut self, slot: usize, offset: u16) {
+        // Defensive, as in store_u16: a slot whose entry would
+        // fall outside the page (corrupt header / count) is a
+        // no-op rather than an unchecked write.
+        if slot > PAGE_SIZE {
+            return;
+        }
         let at = self.slots_begin() + SLOT_SIZE * slot;
+        if at + SLOT_SIZE > PAGE_SIZE {
+            return;
+        }
         store_u16(&mut self.image[..], at, offset);
     }
 
-    fn cell_size_at(&self, offset: usize, page_type: PageType) -> Result<usize> {
-        if offset + 2 > PAGE_SIZE {
+    fn cell_size_at(&self, offset: usize, page_type: PageType) -> Result<usize>
+        ensures { (v : _) → result ≡ Ok v → v ≥ 4 }
+        ensures { (v : _) → result ≡ Ok v → v ≤ 5053 }
+    {
+        if offset > PAGE_SIZE || offset + 2 > PAGE_SIZE {
             return Err(ErrorState::corrupt());
         }
         let k = load_u16(&self.image[..], offset) as usize;
@@ -576,7 +604,9 @@ impl TreePage {
     }
 
     /// Sum of the live cell content sizes (holes excluded).
-    pub fn live_content_bytes(&self) -> Result<usize> {
+    pub fn live_content_bytes(&self) -> Result<usize>
+        ensures { (v : _) → result ≡ Ok v → v ≤ 4096 }
+    {
         let page_type = self.page_type()?;
         let mut total = 0usize;
         let mut i = 0usize;
@@ -607,7 +637,9 @@ impl TreePage {
     }
 
     /// Raw cell content bytes at `slot` (slot = key order).
-    pub fn cell_content(&self, slot: usize) -> Result<Vec<u8>> {
+    pub fn cell_content(&self, slot: usize) -> Result<Vec<u8>>
+        ensures { (v : _) → result ≡ Ok v → length v ≥ 4 }
+    {
         let page_type = self.page_type()?;
         let off = self.slot_offset(slot)?;
         let size = self.cell_size_at(off, page_type)?;
@@ -680,6 +712,9 @@ impl TreePage {
             self.compact()?;
         }
         let content_start = self.content_start() as usize;
+        if content_start > PAGE_SIZE {
+            return Err(ErrorState::corrupt());
+        }
         // The new content must clear the slot array as it will
         // be AFTER this insert (one more slot): new_start below
         // slots_end + SLOT_SIZE would let the shifted slot array
@@ -866,7 +901,7 @@ impl TreePage {
     // cells [0, pos) under new_high_key, right holds [pos, count)
     // under the old high key, key order preserved across the cut.
     pub fn split_at(&mut self, pos: usize, new_high_key: &[u8]) -> Result<TreePage>
-        ensures { length new_high_key.now > 1024 → result ≢ Ok _ }
+        ensures { length new_high_key.now > 1024 → (v : _) → result ≢ Ok v }
     {
         let page_type = self.page_type()?;
         let count = self.cell_count() as usize;

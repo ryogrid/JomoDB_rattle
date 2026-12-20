@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "jomodb_cli",
+    deps = [
+        "//crates/jomodb",
+        "@rattle//library/std",
+    ],
+)

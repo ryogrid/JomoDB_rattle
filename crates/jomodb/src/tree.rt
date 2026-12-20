@@ -45,8 +45,8 @@ use crate::page::{
 /// reject the same arguments before taking any lock.
 #[total]
 pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
-    ensures { result ≡ Ok () → length key.now ≤ 1024 }
-    ensures { length key.now > 1024 → result ≢ Ok () }
+    ensures { result ≡ Ok tt → length key.now ≤ 1024 }
+    ensures { length key.now > 1024 → result ≢ Ok tt }
 {
     if key.len() == 0 {
         if allow_empty {
@@ -67,7 +67,7 @@ pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
 
 #[total]
 fn compare_bytes(a: &[u8], b: &[u8]) -> i32
-    ensures { result ≡ -1 ∨ result ≡ 0 ∨ result ≡ 1 }
+    ensures { result +ℤ pos 1 ≡ pos 0 ⊎ result ≡ pos 0 ⊎ result ≡ pos 1 }
 {
     let n = if a.len() < b.len() { a.len() } else { b.len() };
     let mut i = 0usize;
@@ -486,7 +486,7 @@ fn partition_internal(
 // corresponding log record. The stamp is the record's END offset;
 // the transaction-less caller passes 0.
 fn stamp_dirty(guard: &mut PageGuard<'_>, stamp: Lsn)
-    requires { guard.mode ≡ types.LatchMode.Write }
+    requires { guard.old.mode ≡ types.buffer_pool-LatchMode.Write }
 {
     if stamp > guard.page().page_lsn() {
         guard.page_mut().set_page_lsn(stamp);
@@ -681,8 +681,8 @@ impl Tree {
     // for key; NotFound iff key is absent from the map.
     #[unconfined]
     pub fn get(&self, key: &str) -> Result<Vec<u8>>
-        ensures { length key.now ≡ 0 → result ≢ Ok _ }
-        ensures { length key.now > 1024 → result ≢ Ok _ }
+        ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
+        ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -701,8 +701,8 @@ impl Tree {
     /// (or `None`) plus the target leaf's high-key length.
     #[unconfined]
     pub fn lookup(&self, key: &str) -> Result<Lookup>
-        ensures { length key.now ≡ 0 → result ≢ Ok _ }
-        ensures { length key.now > 1024 → result ≢ Ok _ }
+        ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
+        ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -738,9 +738,9 @@ impl Tree {
     // maps key to value and is otherwise unchanged.
     #[unconfined]
     pub fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
-        ensures { length key.now ≡ 0 → result ≢ Ok () }
-        ensures { length key.now > 1024 → result ≢ Ok () }
-        ensures { length value.now > 4025 → result ≢ Ok () }
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
+        ensures { length value.now > 4025 → result ≢ Ok tt }
     {
         if self.fail_next_put.swap(false, Ordering::SeqCst) {
             return Err(ErrorState::new(Error::Io));
@@ -1320,8 +1320,8 @@ impl Tree {
     // map afterwards and the map otherwise unchanged.
     #[unconfined]
     pub fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
-        ensures { length key.now ≡ 0 → result ≢ Ok () }
-        ensures { length key.now > 1024 → result ≢ Ok () }
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -1345,8 +1345,8 @@ impl Tree {
     /// exposes `Tx::delete_`).
     #[unconfined]
     pub fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
-        ensures { length key.now ≡ 0 → result ≢ Ok () }
-        ensures { length key.now > 1024 → result ≢ Ok () }
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
     {
         self.erase(key, stamp)
     }

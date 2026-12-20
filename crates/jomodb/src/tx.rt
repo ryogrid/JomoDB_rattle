@@ -88,7 +88,7 @@ impl TxState {
     #[total]
     pub fn new(id: TxId) -> TxState
         requires { id ≥ 1 }
-        ensures { result.phase ≡ types.TxPhase.Active }
+        ensures { result.phase ≡ types.tx-TxPhase.Active }
     {
         TxState {
             id: id,
@@ -139,6 +139,7 @@ fn release_locks(inner: &DbInner, state: &mut TxState) {
 // Appends one record for this transaction, chaining prev_lsn, and
 // advances the chain head. Returns (record LSN, encoded length);
 // the page stamp is their sum (the record's end offset).
+#[unconfined]
 fn append_record(
     inner: &DbInner,
     state: &mut TxState,
@@ -199,7 +200,7 @@ pub fn abort_transaction(
     inner: &DbInner,
     state: &mut TxState,
 ) -> Result<()>
-    ensures { result ≡ Ok () → state.new.phase ≡ types.TxPhase.Aborted }
+    ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
 {
     if state.phase == TxPhase::Aborted
         || state.phase == TxPhase::Committed
@@ -337,9 +338,9 @@ impl Tx {
     // (pending undo, design/04 section 1.1).
     #[unconfined]
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>
-        ensures { length key.now ≡ 0 → result ≢ Ok () }
-        ensures { length key.now > 1024 → result ≢ Ok () }
-        ensures { length value.now > 4025 → result ≢ Ok () }
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
+        ensures { length value.now > 4025 → result ≢ Ok tt }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -401,8 +402,8 @@ impl Tx {
     /// continues). An empty value is success with length 0.
     #[unconfined]
     pub fn get(&mut self, key: &str) -> Result<Vec<u8>>
-        ensures { length key.now ≡ 0 → result ≢ Ok _ }
-        ensures { length key.now > 1024 → result ≢ Ok _ }
+        ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
+        ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -428,8 +429,8 @@ impl Tx {
     /// continues; nothing is logged in that case.
     #[unconfined]
     pub fn delete_(&mut self, key: &str) -> Result<()>
-        ensures { length key.now ≡ 0 → result ≢ Ok () }
-        ensures { length key.now > 1024 → result ≢ Ok () }
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -489,8 +490,8 @@ impl Tx {
         start: &str,
         end: &str,
     ) -> Result<Vec<Entry>>
-        ensures { length start.now > 1024 → result ≢ Ok _ }
-        ensures { length end.now > 1024 → result ≢ Ok _ }
+        ensures { length start.now > 1024 → (v : _) → result ≢ Ok v }
+        ensures { length end.now > 1024 → (v : _) → result ≢ Ok v }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -595,6 +596,7 @@ impl Tx {
 }
 
 impl Drop for Tx {
+    #[unconfined]
     fn drop(&mut self) {
         // Best-effort rollback of a still-active tx; errors are
         // discarded, recovery finishes any incomplete undo.

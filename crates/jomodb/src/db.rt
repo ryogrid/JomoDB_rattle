@@ -167,6 +167,7 @@ impl DbInner {
     // Force-abort every still-active registered tx; returns the
     // first error. Each abort serializes with the owning thread's
     // operations on the TxState mutex.
+    #[unconfined]
     fn force_abort_all(&self) -> Option<ErrorState> {
         let snapshot = self.registry_snapshot();
         let mut first_error: Option<ErrorState> = None;
@@ -331,6 +332,7 @@ impl DbInner {
 }
 
 impl Drop for DbInner {
+    #[unconfined]
     fn drop(&mut self) {
         // Best-effort internal close; errors discarded. Runs on
         // whichever thread drops the last Arc.
@@ -722,7 +724,7 @@ impl Db {
         filepath: &str,
         options: Options,
     ) -> Result<Db>
-        ensures { options.frame_count ≡ 0 → result ≢ Ok _ }
+        ensures { options.frame_count ≡ 0 → (v : _) → result ≢ Ok v }
     {
         check_options(&options)?;
         let db_exists = file_exists(filepath);

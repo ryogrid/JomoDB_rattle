@@ -17,11 +17,14 @@ file and its append-only WAL file (`<dbfile>.wal`, never truncated).
 The port is complete: all phases in [`TODO.md`](TODO.md) are
 implemented and the full test suite passes (see Tests below).
 
-- **Plain rattle with contracts, no proofs.** The code is written
-  in plain (non-dialect) rattle with `requires`/`ensures`
-  contracts on the public API and internal components, written so
-  they can be discharged by formal verification later. Proofs are
-  not discharged in this repository; the build is `--unproved`.
+- **Plain rattle with contracts; verification in progress.** The
+  code is written in plain (non-dialect) rattle with
+  `requires`/`ensures` contracts on the public API and internal
+  components. Formal verification via Bazel (see "Verified build"
+  below) is being discharged module by module; `TODO.md` tracks
+  which modules are fully proved. The `no-verification` branch
+  preserves the pre-verification state. `build.sh` remains an
+  `--unproved` build.
   Contracts insert no runtime checks, so the implementation
   performs every check the contracts name (explicit bounds-checking
   discipline, `design/01-architecture.md` section 8).
@@ -61,6 +64,28 @@ library crate in, with `rattle build --unproved -O3`:
 
 - `target/jomodb-cli` — the REPL
 - `target/jomodb-test-helper` — test driver
+
+### Verified build (Bazel)
+
+The Bazel build discharges the contracts: `bazel build` succeeds
+only when every goal is proved. It needs Bazel 9.3.1 (see
+`.bazelversion`; use bazelisk) and a rattle tree. `MODULE.bazel`
+points at the tree with an **absolute** `local_path_override`
+(`/home/ryo/work/rattle/rattle`); edit that path if your tree is
+elsewhere.
+
+```sh
+bazel build //crates/jomodb //crates/jomodb-cli
+bazel run //crates/jomodb:jomodb.dev -- --only page-   # open goals
+```
+
+`crates/jomodb` (library) and `crates/jomodb-cli` are the
+verification targets, with `specs/` and `proofs/` (AnTT) beside
+each crate. `crates/jomodb-test-helper` is deliberately
+`proved = False`: it is a test driver, not part of the verified
+surface. Until every module is proved, `bazel build` fails with
+the remaining open goals; `TODO.md` records the per-module
+status.
 
 ## REPL
 
