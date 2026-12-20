@@ -545,10 +545,13 @@ semantics stay compatible; verified build green at each commit.
       edges audited in 3.4, idempotent helper rejected
       (Critical 2); tie helpers normalize the registry in
       the same exchange (key removed from other leaves'
-      tied sets, FullRange downgraded to deposit keys),
+      tied sets, FullRange downgraded to
+      Keys((deposit ∩ old_range) \ {k})),
       activation range-normalizes overlapping non-group
       assertions (range_known/header_tied cleared,
-      FullRange downgraded) with no disjointness
+      FullRange downgraded to Keys(deposit ∩ old_range),
+      composing to Keys((deposit ∩ old_range) \
+      group_tied_keys)) with no disjointness
       precondition (Major 1); interim invariant phases 1-4
       known_pages empty and no page assertions,
       create-root/recovery-lazy/orphan assertions phase 5
@@ -566,14 +569,14 @@ semantics stay compatible; verified build green at each commit.
       range-normalizes non-group internal assertions at
       the new root level in the publication exchange
       (range_known/header_tied cleared, FullRange
-      downgraded to Keys(deposit separator keys);
+      downgraded to Keys(deposit separators ∩ old_range);
       sections 3.3/4/5.3/6.2, phase-5 gate mutation)
       (Major A); writer/recovery tie normalizes its own
       target (range_known cleared, FullRange downgraded
-      to Keys(deposit cell keys + {k}), if k outside the
+      to Keys((deposit ∩ old_range) ∪ {k}), if k outside the
       known range or the copied header disagrees)
       (Major B); minors: activation normalization
-      composition Keys(deposit keys - group_tied_keys),
+      composition Keys((deposit ∩ old_range) \ group_tied_keys),
       separator posting joins registry+master stated,
       bundle+stripe activation-context signature shape
       for split_leaf/split_leaf_chain, activation range
@@ -583,6 +586,33 @@ semantics stay compatible; verified build green at each commit.
       success, claim point named evicting+table-claim+pin,
       normalization runtime reverse indexes with
       complexity bound.
+      Latest re-review of that revision: verdict again
+      not ready for phase 0 (Major 1/2 + minors, distinct
+      from the focused re-review's Major 1/2); design
+      amended again in design/10 (latest re-review
+      disposition table section 0): every FullRange
+      downgrade formula intersects deposit keys with the
+      old known range -- tie Keys((deposit ∩ old_range)
+      \ {k}), activation Keys(deposit ∩ old_range)
+      composing to Keys((deposit ∩ old_range) \
+      group_tied_keys), root Keys(deposit separators ∩
+      old_range), own-target Keys((deposit ∩ old_range)
+      ∪ {k}) -- so no stale out-of-range deposit key is
+      newly tied, propagated through design/10 sections
+      3.3/4/5.3/5.7/6.2/9 with phase-0/5 mutation checks
+      against an out-of-range deposit witness (Major 1);
+      separator posting does NOT copy/update the header
+      and does NOT set header_tied, only adds the
+      separator tie (Keys(S) -> Keys(S ∪ {key}),
+      FullRange stays FullRange, header fields/
+      header_tied/range_known unchanged), phase-0/5
+      mutation check against a header_tied=false witness
+      (Major 2); minors: writer/recovery target
+      Keys(S) -> Keys(S ∪ {k}) explicit, section-5.4
+      index bound carries per-assertion and
+      per-downgraded-key log factors, reservoir
+      reverse-index clear/rebuild cost stated as the
+      open-path exception.
       Phase 0 does not start until a further re-review of
       the amended design passes. Plumbing phases 0-7 with
       gates in design/10 section 9; phase-0 specs delta

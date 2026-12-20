@@ -17,9 +17,13 @@ section 0). A focused re-review of that revision then found
 two Critical, two Major and four minor findings, also
 dispositioned in section 0. A further re-review of that
 revision then found two Major findings (Major A/B below)
-and eight minors, also dispositioned in section 0. This
-revision is the response to the further re-review. It is not a patch list over the old
-text; where a finding showed a mechanism unsound or
+and eight minors, also dispositioned in section 0. A
+latest re-review of that revision then found two Major
+findings (Major 1/2 in the latest disposition below,
+distinct from the focused re-review's Major 1/2) and
+minors, also dispositioned in section 0. This
+revision is the response to the latest re-review. It
+is not a patch list over the old text; where a finding showed a mechanism unsound or
 unprovable as placed, the mechanism is redesigned below and
 the old form is withdrawn. Phase 0 starts only after a
 further re-review of this revision passes. Do not implement
@@ -175,7 +179,7 @@ phase-1 tied-reset), this table and the sections it cites win:
 |---|---|
 | Critical 1. Leaf split activation joined only registry+master, although activation newly ties the triggering key: a hypothetical `AuthKey`/`Pin` for that key in `others` (the key is in `auth_keys`, so the master tie does not exclude it) composes with the old whole and conflicts with the newly tied cell, so the activation exchange is not `MaySplit` as joined | A transactional **leaf** split activation joins bundle+stripe+registry+master, in the lock order `TxState` → leaf write latch → stripe → registry → master, so the writer's exclusive pin and already-marked uncommitted provenance decide the new tie (sections 3.3, 3.4, 4, 5.3). **Recovery** leaf activation joins registry+master only, under the explicit helper precondition `auth_keys = ∅` (no bundle or stripe exists and the master tie then excludes every hypothetical `AuthKey`/`Pin`). **Internal** split activation is unchanged: it ties only a separator, no provenance assertion interacts with a separator tie, and registry+master remains its join. Phase-0/5 mutation check with an explicit `others` witness: the leaf activation helper stated against registry+master only must be unprovable (sections 4, 9). |
 | Critical 2. Root publication was not serialized: the shape exchange ran after the root-latch swap returned and after the prepared root's write latch was dropped, so a second root installation (splitting the new root) could swap and publish before the first publication exchange, leaving `TreeShape` naming a stale root at a regressed epoch | The latch form is chosen over an idempotent publication helper. The prepared root's **frame write latch is held from construction through the durable flush, the swap, and the registry+shape+master publication exchange**, and released only after publication (or after a swap/flush failure decides the page is an orphan). A descent that copies the new root id then blocks on that latch, so no split of the new root — hence no second swap or publication — can interleave; a contender prepared above the old root fails the swap's expected-root check. The flush under the held latch uses a write-back variant that does not re-latch the frame. Every new lock edge is audited in section 3.4 (sections 3.4, 5.3, 5.4). The shape exchange still never runs under the root latch itself. |
-| Major 1. Tie helpers assumed no other leaf tied the key and activation assumed range disjointness against the rest of the registry; neither is compose validity against a `range_known`-clear stale leaf, so the registry disjointness invariant was assumed where it had to be maintained | Tie helpers **normalize the registry in the same exchange**: tying key `k` in a leaf removes `k` from every other leaf's tied set (`Keys(S)` → `Keys(S \ {k})`; a `FullRange` leaf whose range contains `k` downgrades to `Keys(deposit cell keys \ {k})`, retaining presence ties and dropping absence ties). Activation likewise normalizes instead of assuming a disjointness precondition: any non-group assertion whose `range_known` range overlaps a group range (leaf, or internal at the same level) has `range_known` cleared and `header_tied` cleared, with `FullRange` downgraded to `Keys(deposit keys)`, and group tied keys are removed from non-group leaves as above. No registry-shadow disjointness precondition is needed or stated (sections 3.3, 4, 5.3, 5.4). |
+| Major 1. Tie helpers assumed no other leaf tied the key and activation assumed range disjointness against the rest of the registry; neither is compose validity against a `range_known`-clear stale leaf, so the registry disjointness invariant was assumed where it had to be maintained | Tie helpers **normalize the registry in the same exchange**: tying key `k` in a leaf removes `k` from every other leaf's tied set (`Keys(S)` → `Keys(S \ {k})`; a `FullRange` leaf whose range contains `k` downgrades to `Keys((deposit ∩ old_range) \ {k})`, retaining in-range presence ties and dropping absence ties). Activation likewise normalizes instead of assuming a disjointness precondition: any non-group assertion whose `range_known` range overlaps a group range (leaf, or internal at the same level) has `range_known` cleared and `header_tied` cleared, with `FullRange` downgraded to `Keys(deposit ∩ old_range)`, and group tied keys are removed from non-group leaves as above. No registry-shadow disjointness precondition is needed or stated (sections 3.3, 4, 5.3, 5.4). |
 | Major 2. Interim phases contradicted themselves: create-root, recovery-lazy and orphan page assertions were described at wiring/recovery although the registry fragment only enters in phase 5, and reservoir tied-reset was gated in phase 1 before any page assertion exists | Interim invariant for **phases 1–4: `known_pages = ∅` and the registry fragment contains no page assertions at all.** Create/rebuild-root assertions, recovery-lazy creation and orphan creation are all **phase-5** mechanisms; in phases 1–4 allocation, routing and recovery run exactly as today with no page assertion created. Reservoir tied-reset is correspondingly a phase-5 mechanism with its retest in the phase-5 gate; the phase-1 reservoir gate tests the empty-registry reservoir and shape adjustment only (sections 3.3, 3.4, 5.3, 5.4, 5.7, 9). |
 | Minors | Claim-time tied reset releases the pool state mutex before taking registry → master, with the loading claim held across the release (sections 3.4, 5.4). The K1 mutation witness puts the untied key in `auth_keys`, without which the master tie excludes the witness `AuthKey` and the mutation proves nothing (section 4). Reservoir adjustment between open attempts resets `AuthKey` deposits and `auth_keys` together with tied state, so the final attempt starts with `auth_keys = ∅` and no deposit learned against a replaced DB file (section 5.7). `page_bound` is seeded and raised to at least `root + 1`, so shape validity `root < page_bound` holds at the base exchange even if the effective page count does not cover the root id (sections 3.3, 4, 5.7). |
 
@@ -188,9 +192,26 @@ above, this table and the sections it cites win:
 
 | Finding | Disposition |
 |---|---|
-| Major A. Root publication activated the new root `FullRange` at level + 1 with no range normalization, so a stale non-group internal assertion at the new root level with `range_known` set overlapped the new root's whole range and broke same-level range disjointness in the publication exchange's own output | Root publication range-normalizes in the same registry+shape+master exchange, exactly as activation does: every non-group internal assertion at the new root level whose `range_known` range overlaps the new root range (the whole range, so every such assertion) has `range_known` and `header_tied` cleared, with `FullRange` downgraded to `Keys(deposit separator keys)`, retaining presence ties and dropping absence ties. Leaves and internal assertions at other levels are untouched. Sections 3.3, 4, 5.3, 6.2; phase-5 gate in section 9. |
-| Major B. Writer/recovery tie normalized only the rest of the registry, not its own target: tying `k` in a leaf whose `range_known` range excludes `k` broke tied-in-range validity, and a copied header disagreeing with the assertion left a known range the image no longer matched | The writer tie and the recovery application tie normalize their own target in the same exchange: if `range_known` is set and either `k` lies outside the known `[low, high)` or the copied image header (`high`/`right`) disagrees with the assertion's header fields, `range_known` is cleared (a `FullRange` target downgrading to `Keys(deposit cell keys ∪ {k})`, since `FullRange` requires `range_known`); otherwise a known range is retained. Sections 3.3, 4, 5.7, 6.2. |
-| Minors | Activation tie+range normalization composition is stated as one function: a non-group `FullRange` assertion hit by both normalizations ends at `Keys(deposit keys \ group_tied_keys)`, never resurrecting a group tied key (sections 3.3, 4, 5.3). Separator posting joins registry+master, stated at the tie, the helper and the call site (sections 3.3, 3.4, 4, 5.3, 5.7). The bundle+stripe plumbing into `split_leaf`/`split_leaf_chain` is given a signature shape (section 5.3). Activation range normalization is same-kind and, for internal groups, same-level only (sections 3.3, 4, 5.3). `tied_seps` absence semantics are defined (section 3.3). Flush-under-guard clears the guard's `dirty_requested` on success (sections 5.3, 5.4). The claim point is named exactly: victim `evicting` flag, page-table claim and pin under pool state, not the later `loading` flag (sections 3.4, 5.4). Normalization runtime cost is bounded by registry reverse indexes, not a whole-registry scan (section 5.4). |
+| Major A. Root publication activated the new root `FullRange` at level + 1 with no range normalization, so a stale non-group internal assertion at the new root level with `range_known` set overlapped the new root's whole range and broke same-level range disjointness in the publication exchange's own output | Root publication range-normalizes in the same registry+shape+master exchange, exactly as activation does: every non-group internal assertion at the new root level whose `range_known` range overlaps the new root range (the whole range, so every such assertion) has `range_known` and `header_tied` cleared, with `FullRange` downgraded to `Keys(deposit separators ∩ old_range)`, retaining in-range presence ties and dropping absence ties. Leaves and internal assertions at other levels are untouched. Sections 3.3, 4, 5.3, 6.2; phase-5 gate in section 9. |
+| Major B. Writer/recovery tie normalized only the rest of the registry, not its own target: tying `k` in a leaf whose `range_known` range excludes `k` broke tied-in-range validity, and a copied header disagreeing with the assertion left a known range the image no longer matched | The writer tie and the recovery application tie normalize their own target in the same exchange: if `range_known` is set and either `k` lies outside the known `[low, high)` or the copied image header (`high`/`right`) disagrees with the assertion's header fields, `range_known` is cleared (a `FullRange` target downgrading to `Keys((deposit ∩ old_range) ∪ {k})`, since `FullRange` requires `range_known`); otherwise a known range is retained. Sections 3.3, 4, 5.7, 6.2. |
+| Minors | Activation tie+range normalization composition is stated as one function: a non-group `FullRange` assertion hit by both normalizations ends at `Keys((deposit ∩ old_range) \ group_tied_keys)`, never resurrecting a group tied key (sections 3.3, 4, 5.3). Separator posting joins registry+master, stated at the tie, the helper and the call site (sections 3.3, 3.4, 4, 5.3, 5.7). The bundle+stripe plumbing into `split_leaf`/`split_leaf_chain` is given a signature shape (section 5.3). Activation range normalization is same-kind and, for internal groups, same-level only (sections 3.3, 4, 5.3). `tied_seps` absence semantics are defined (section 3.3). Flush-under-guard clears the guard's `dirty_requested` on success (sections 5.3, 5.4). The claim point is named exactly: victim `evicting` flag, page-table claim and pin under pool state, not the later `loading` flag (sections 3.4, 5.4). Normalization runtime cost is bounded by registry reverse indexes, not a whole-registry scan (section 5.4). |
+
+### Latest re-review disposition (downgrade intersection, separator header)
+
+The latest re-review verdict was again "not ready for
+phase 0". Each finding and its disposition in this
+revision; where a disposition below contradicts a table
+above, this table and the sections it cites win. In
+every downgrade formula, `deposit` is the assertion's
+pre-exchange deposit cell/separator key set and
+`old_range` is its pre-exchange known `[low, high)`
+range, captured before `range_known` is cleared.
+
+| Finding | Disposition |
+|---|---|
+| Major 1. Every `FullRange` downgrade materialized `Keys` from all deposit keys, but a deposit may hold stale keys outside the assertion's known range: `FullRange` tied only in-range presence/absence, so the downgrade newly tied out-of-range deposit cells/separators that were never tied, against provenance and duplicate-tie exclusion | Every downgrade formula intersects the deposit keys with the old known range: tie normalization of another leaf `Keys((deposit ∩ old_range) \ {k})`; activation range normalization `Keys(deposit ∩ old_range)`, composing with tie normalization to `Keys((deposit ∩ old_range) \ group_tied_keys)`; root publication `Keys(deposit separators ∩ old_range)`; writer/recovery own-target `Keys((deposit ∩ old_range) ∪ {k})`. Only in-range presence ties are retained, absence ties are dropped, and no out-of-range deposit key is newly tied. Propagated through sections 3.3, 4, 5.3, 5.7, 6.2 and 9, with phase-0/5 mutation checks (a downgrade omitting the intersection must fail against an out-of-range deposit key). |
+| Major 2. Separator posting was stated to tie the copied header as well as the separator, with no own-target normalization for a copied header disagreeing with the assertion (the Major-B problem on internal pages) and no statement of what happens to `header_tied`/`range_known` | Chosen form: separator posting does **not** copy or update the header and does **not** set `header_tied`. It only adds the separator tie: the deposit entry for the posted key becomes the posted child and `tied_seps = Keys(S)` becomes `Keys(S ∪ {key})` (`FullRange` stays `FullRange` under the in-range precondition); header fields, `header_tied` and `range_known` are unchanged, a previously false `header_tied` staying false. Sections 3.3, 4, 5.3, 5.7, 6.2, 9; phase-0/5 mutation check: a helper mutated to copy the header or set `header_tied` must fail the header-unchanged ensures. |
+| Minors | The `Keys(S)` → `Keys(S ∪ {k})` transition is stated explicitly for the writer/recovery tie target and for separator posting (sections 3.3, 4, 5.7, 6.2). The section-5.4 normalization bound carries the per-assertion and per-downgraded-key index-update log factors, and the reservoir adjustment's reverse-index clear/rebuild cost is stated as an open-path exception to that bound (sections 5.4, 5.7, 9). |
 
 Recommendation: re-review this revision, then phase 0
 (specs delta, section 4) with its mutation checks. A failed
@@ -836,9 +857,33 @@ Field meanings that the review forced to be explicit:
   claims nothing about the key's presence in the tree, a
   child page, or routing — only that this page's image
   carries no separator for it. Downgrading `FullRange`
-  to `Keys(deposit separator keys)` therefore retains
-  exactly the presence ties and drops the absence ties.
+  to `Keys(deposit separators ∩ old_range)` therefore retains
+  exactly the in-range presence ties and drops the
+  absence ties (and ties no out-of-range deposit
+  separator; latest Major 1, defined below).
   Internal assertions never enter abstract-map assembly.
+- **`FullRange` downgrade, defined once (latest Major 1).**
+  Every transition that downgrades a `FullRange` assertion
+  to `Keys(…)` intersects the deposit keys with the old
+  known range: `deposit` is the assertion's pre-exchange
+  deposit cell/separator key set and `old_range` its
+  pre-exchange known `[low, high)`, captured before
+  `range_known` is cleared. A deposit may hold stale keys
+  outside `old_range`; `FullRange` never tied them, so no
+  downgrade may newly tie them. The forms are: another
+  leaf under tie normalization,
+  `Keys((deposit ∩ old_range) \ {k})`; a non-group
+  assertion under activation range normalization,
+  `Keys(deposit ∩ old_range)`, composing with tie
+  normalization to
+  `Keys((deposit ∩ old_range) \ group_tied_keys)`; a
+  non-group internal assertion under root-publication
+  range normalization, `Keys(deposit separators ∩
+  old_range)`; and the writer/recovery tie's own target,
+  `Keys((deposit ∩ old_range) ∪ {k})`. In each form only
+  in-range presence ties are retained and absence ties
+  are dropped (the own-target form additionally ties the
+  applied key `k`, presence or absence as applied).
 - `OrphanPage(page)` is an allocated page excluded from
   every content claim: prepared root that lost the swap,
   split sibling built but never published, allocated id
@@ -970,8 +1015,10 @@ assertion is self-consistent and every pair agrees:
   internal groups, at the **same level** — whose
   `range_known` range overlaps a group range, by clearing
   `range_known` and `header_tied` and downgrading
-  `FullRange` to `Keys(deposit cell/separator keys)`,
-  retaining presence ties and dropping absence ties.
+  `FullRange` to `Keys(deposit ∩ old_range)`,
+  retaining in-range presence ties and dropping absence
+  ties (latest Major 1: no out-of-range deposit key is
+  newly tied).
   Assertions of the other kind, and internal assertions
   at other levels, are not range-normalized by an
   activation: no range-disjointness rule relates them to
@@ -981,13 +1028,14 @@ assertion is self-consistent and every pair agrees:
   `group_tied_keys` the union of the groups' tied keys,
   a non-group `FullRange` leaf hit by
   both the tie normalization and the range normalization
-  ends at `Keys(deposit keys \ group_tied_keys)` —
-  presence ties retained, absence ties dropped, and no
+  ends at `Keys((deposit ∩ old_range) \ group_tied_keys)` —
+  in-range presence ties retained, absence ties dropped,
+  no out-of-range deposit key newly tied, and no
   group tied key resurrected by the range downgrade.
   Internal activation has no tie-normalization component
   (there is no tied-separator disjointness invariant to
   maintain), so its range downgrade is simply
-  `Keys(deposit separator keys)`.
+  `Keys(deposit separators ∩ old_range)`.
   Root publication is the same discipline at the new
   root level (Major A): the publication exchange
   activates the new root internal assertion `FullRange`
@@ -998,7 +1046,7 @@ assertion is self-consistent and every pair agrees:
   every `range_known` internal assertion at the new root
   level other than the new root itself — clearing
   `range_known` and `header_tied` and downgrading
-  `FullRange` to `Keys(deposit separator keys)`. Leaves
+  `FullRange` to `Keys(deposit separators ∩ old_range)`. Leaves
   and internal assertions at other levels are untouched,
   for the same-kind/same-level reason above. Clearing
   and downgrading only relax validity, so both
@@ -1030,7 +1078,7 @@ assertion is self-consistent and every pair agrees:
   rather than assume (Major 1, below): every exchange that
   newly ties a key in a leaf removes that key from every
   other leaf's tied set, downgrading a `FullRange` other
-  leaf to `Keys(deposit cell keys \ {k})`. Hypothetical
+  leaf to `Keys((deposit ∩ old_range) \ {k})`. Hypothetical
   page assertions are excluded at learn/mark by the
   registry+master joins and at leaf activation by the
   bundle+stripe+registry+master join (K2, Critical 1),
@@ -1061,7 +1109,26 @@ assertion is self-consistent and every pair agrees:
   against the assertion range when `range_known` — and
   is not already a tied separator with a different child;
   a separator outside the range is never tied, however
-  the runtime posting path reached the page.
+  the runtime posting path reached the page. The
+  exchange's effect is exactly the separator tie and
+  nothing else (latest Major 2, chosen form): the
+  deposit entry for the posted key becomes the posted
+  child, `tied_seps = Keys(S)` becomes `Keys(S ∪ {key})`
+  explicitly, and `tied_seps = FullRange` stays
+  `FullRange` (the in-range precondition keeps the tied
+  separator in range, and the updated deposit entry
+  replaces the absence tie for that key). It does
+  **not** copy or update the header and does **not**
+  set `header_tied`: the assertion's header fields
+  (`level`/`low`/`high`/`right`/`leftmost`),
+  `header_tied` and `range_known` are unchanged by
+  posting, so a previously false `header_tied` stays
+  false however exactly the image header was observed
+  under the write latch, and no Major-B-style own-target
+  header normalization is needed or performed. Header
+  exactness for an internal page comes only from
+  construction/activation or load-time validation of
+  the image header, never from posting.
 - Master ties and session agree rules: above and
   section 3.2.
 
@@ -1100,7 +1167,15 @@ ghost state only where a later operation ties it:
   `before` or `new` remains valid against it) to tie `k`
   with the applied presence/value and copies the current
   header into the assertion (`header_tied = true` at that
-  moment). The same exchange **normalizes its own target**
+  moment). The target's tied transition is explicit: the
+  deposit entry for `k` becomes the applied
+  presence/value (an erase removes the deposit cell and
+  ties the absence), `tied = Keys(S)` becomes
+  `Keys(S ∪ {k})`, and `tied = FullRange` stays
+  `FullRange` unless the own-target normalization below
+  clears `range_known`, in which case it downgrades to
+  `Keys((deposit ∩ old_range) ∪ {k})`. The same
+  exchange **normalizes its own target**
   (Major B): a known range is retained only if it still
   describes the page being tied — if `range_known` is set
   and either `k` lies outside the known `[low, high)`
@@ -1111,9 +1186,10 @@ ghost state only where a later operation ties it:
   describe the same page, and the low bound is not
   revalidated by the copy), then `range_known` is cleared
   in the same exchange, a `FullRange` target downgrading
-  to `Keys(deposit cell keys ∪ {k})` — presence ties plus
-  the newly tied key, whose absence tie an erase must
-  keep, with the remaining absence ties dropped — since
+  to `Keys((deposit ∩ old_range) ∪ {k})` — in-range
+  presence ties plus the newly tied key, whose absence
+  tie an erase must keep, with the remaining absence
+  ties dropped — since
   `FullRange` requires `range_known`. If `k` lies in the
   known range and the copied header agrees, `range_known`
   is retained; if it was already clear it stays clear,
@@ -1125,8 +1201,9 @@ ghost state only where a later operation ties it:
   loses `k` from its tied set — `Keys(S)` becomes
   `Keys(S \ {k})`, and a `FullRange` leaf whose range
   contains `k` downgrades to
-  `Keys(deposit cell keys \ {k})` with `range_known`
-  retained, dropping its absence ties. A stale duplicate
+  `Keys((deposit ∩ old_range) \ {k})` with `range_known`
+  retained, dropping its absence ties and tying no
+  out-of-range deposit cell (latest Major 1). A stale duplicate
   tie on a `range_known`-clear leaf is thereby retired by
   the tie that supersedes it, in the same exchange, instead
   of the registry disjointness invariant being assumed
@@ -1136,7 +1213,9 @@ ghost state only where a later operation ties it:
   as tied or untied as they were. There is no whole-page
   re-tie. The recovery application tie (registry+master,
   section 5.7) normalizes identically, own target
-  included: it copies the header and clears the target's
+  included — `Keys(S)` becoming `Keys(S ∪ {k})`
+  explicitly, `FullRange` downgrading only as above:
+  it copies the header and clears the target's
   `range_known` (downgrading `FullRange` as above) when
   the applied key lies outside the known range or the
   copied header disagrees with the assertion.
@@ -1192,13 +1271,19 @@ ghost state only where a later operation ties it:
   internal groups, the same level) whose `range_known`
   range overlaps a group range are cleared with
   `FullRange` downgraded as above, the two composing to
-  `Keys(deposit keys \ group_tied_keys)` on an assertion
+  `Keys((deposit ∩ old_range) \ group_tied_keys)` on an assertion
   hit by both.
-- separator posting into an internal page ties that
-  separator and the copied header by an exchange joining
+- separator posting into an internal page ties only
+  that separator, by an exchange joining
   **registry+master** under the node's write latch
-  (in-range precondition above); other separators stay
-  as they were.
+  (in-range precondition above): deposit entry for the
+  posted key becomes the posted child,
+  `tied_seps = Keys(S)` becomes `Keys(S ∪ {key})`,
+  `FullRange` stays `FullRange`, and other separators
+  stay as they were. It does **not** copy or update
+  the header and does **not** set `header_tied`
+  (latest Major 2): header fields, `header_tied` and
+  `range_known` are unchanged by the exchange.
 - a reader ties nothing. Its exactness comes from the
   validate comparison against known provenance, or from
   learn against `Unknown` with registry+master joined. A reader of a key whose provenance is known is
@@ -1262,11 +1347,17 @@ derived statement of section 6.3 quantifies over.
    activation range-normalizes overlapping same-kind
    (internal: same-level) non-group assertions in the
    same exchange, composing to
-   `Keys(deposit keys \ group_tied_keys)` where both
+   `Keys((deposit ∩ old_range) \ group_tied_keys)` where both
    normalizations land; writer and recovery ties
    normalize their own target's known range in the same
-   exchange (Major B); separator posting joins
-   registry+master; root
+   exchange (Major B); every `FullRange` downgrade in
+   these normalizations intersects the deposit keys
+   with the assertion's old known range, so no
+   out-of-range deposit key is newly tied (latest
+   Major 1); separator posting joins registry+master
+   and ties only the separator (`Keys(S)` →
+   `Keys(S ∪ {key})`), copying no header and setting
+   no `header_tied` (latest Major 2); root
    publication joins registry+shape+master under the
    prepared root's held write latch (Critical 2) and
    range-normalizes non-group internal assertions at
@@ -1631,7 +1722,10 @@ changes. The delta:
    (bundle+stripe+registry, with Major-1 normalization of
    the tied key out of every other leaf and Major-B
    own-target range normalization in the same
-   exchange), transactional leaf split activation
+   exchange; target `Keys(S)` → `Keys(S ∪ {k})`
+   explicitly, `FullRange` downgrading only to
+   `Keys((deposit ∩ old_range) ∪ {k})`),
+   transactional leaf split activation
    (bundle+stripe+registry+master joined, Critical 1),
    release-one (class to `None`
    at empty). Helper statements name the joined fragments
@@ -1647,23 +1741,28 @@ changes. The delta:
    assertions only, `FullRange` absence versus tied
    presence included (J5), `tied_seps` absence as defined
    in section 3.3; the normalization
-   functions as specs definitions over the assertion list
+   functions as specs definitions over the assertion list,
+   every `FullRange` downgrade intersecting the deposit
+   keys with the assertion's pre-exchange known range
+   `old_range` (latest Major 1; `deposit` is the
+   pre-exchange deposit key set, so no stale
+   out-of-range deposit key is newly tied)
    — tie normalization (remove `k` from every non-target
    leaf's tied set, `FullRange` containing `k` downgraded
-   to `Keys(deposit cell keys \ {k})`), range
+   to `Keys((deposit ∩ old_range) \ {k})`), range
    normalization (clear `range_known`/`header_tied` on
    non-group assertions of the same kind, and for
    internal assertions the same level, overlapping a
    group range, `FullRange` downgraded to
-   `Keys(deposit keys)`), their leaf-activation
+   `Keys(deposit ∩ old_range)`), their leaf-activation
    composition
-   (`Keys(deposit keys \ group_tied_keys)` on a leaf hit
+   (`Keys((deposit ∩ old_range) \ group_tied_keys)` on a leaf hit
    by both), the root-publication form of
    range normalization (non-group internal assertions at
    the new root level, Major A), and own-target range
    normalization for the writer/recovery tie (clear the
    target's `range_known`, downgrading `FullRange` to
-   `Keys(deposit cell keys ∪ {k})`, when `k` lies outside
+   `Keys((deposit ∩ old_range) ∪ {k})`, when `k` lies outside
    the known range or the copied header disagrees,
    Major B) — with
    relaxation lemmas (`MaySplit` against any `others` the
@@ -1685,10 +1784,18 @@ changes. The delta:
    assertions in the same exchange with **no**
    registry-disjointness precondition;
    separator tie joined registry+master with the in-range
-   precondition
-   (section 3.3), orphan creation/activation, recovery
+   precondition (section 3.3) and the exact effect of
+   latest Major 2 — deposit entry for the posted key
+   becomes the posted child, `Keys(S)` → `Keys(S ∪
+   {key})` explicitly, `FullRange` stays `FullRange`,
+   and the helper does **not** copy or update the
+   header and does **not** set `header_tied`, its
+   ensures stating header fields, `header_tied` and
+   `range_known` unchanged — orphan
+   creation/activation, recovery
    redo/undo tie (registry+master joined, J2,
-   tie-normalizing and own-target-normalizing).
+   tie-normalizing and own-target-normalizing, target
+   `Keys(S)` → `Keys(S ∪ {k})` explicitly).
 3. `tree_shape root level epoch`: separators and leaf
    chain deleted (C1); validity only against master
    bound; helper for root publication joined
@@ -1696,7 +1803,7 @@ changes. The delta:
    Major-A range normalization of non-group internal
    assertions at the new root level (`range_known`/
    `header_tied` cleared, `FullRange` downgraded to
-   `Keys(deposit separator keys)`) in the same exchange,
+   `Keys(deposit separators ∩ old_range)`) in the same exchange,
    stated
    against the predecessor shape (`TreeShape(split_page,
    level, epoch)` → `TreeShape(new_root, level + 1,
@@ -1805,7 +1912,7 @@ a group range (activation) is in the registry whole, so
 the un-normalized helper leaves duplicate tied keys or
 overlapping known ranges in its own output (Major 1);
 the activation composition mutated to
-`Keys(deposit keys)` on an assertion hit by both
+`Keys(deposit ∩ old_range)` on an assertion hit by both
 normalizations must likewise fail, resurrecting a group
 tied key in a non-group leaf; a root-publication helper
 with the Major-A normalization omitted must fail its
@@ -1817,7 +1924,27 @@ Major-B own-target normalization omitted must fail
 against a target whose known range excludes `k` (tied
 key outside its known range in the output) or whose
 copied header disagrees with the assertion (known range
-retained over a mismatched header);
+retained over a mismatched header); every downgrade
+mutated to omit the `old_range` intersection must fail
+(latest Major 1): tie normalization mutated to
+`Keys(deposit \ {k})`, activation composition mutated
+to `Keys(deposit \ group_tied_keys)`, root-publication
+range normalization mutated to `Keys(deposit
+separators)`, and own-target downgrade mutated to
+`Keys(deposit ∪ {k})`, each against a witness assertion
+whose deposit holds a stale key outside its old known
+range — the mutated helper newly ties that key, which
+`FullRange` never tied, and its ensures (tied set
+exactly the intersected formula) refuse it; and a
+separator-tie helper mutated to copy/update the header
+or to set `header_tied = true` must fail (latest
+Major 2) against a witness internal assertion with
+`header_tied = false` and deposit header fields
+differing from the image header, the mutated output
+violating the header-fields/`header_tied`/`range_known`
+unchanged ensures, while the unmutated helper proves
+with `Keys(S)` → `Keys(S ∪ {key})` and header state
+untouched;
 `AuthKey` mode-class mutations must be refused: drop
 pin-by-class agreement (a shared pin against class
 `Exclusive`, or any pin against `None`, becomes provable
@@ -2031,10 +2158,14 @@ fragment passed from `TxState`; exactness against
 provenance is established at the subsequent validate
 (compare or learn), and the composed ensures are section
 6.2's. `put`/`erase` ensure the registry-fragment
-transition tying the applied key — including Major-B
+transition tying the applied key — target `Keys(S)`
+becoming `Keys(S ∪ {k})` explicitly, tie normalization
+of other leaves downgrading `FullRange` to
+`Keys((deposit ∩ old_range) \ {k})`, and Major-B
 own-target range normalization of the leaf tied in
-(section 3.3) — and split
-activation below. Scan ensures are per-entry exact
+(downgrading `FullRange` to
+`Keys((deposit ∩ old_range) ∪ {k})`; section 3.3) —
+and split activation below. Scan ensures are per-entry exact
 `ObservedOk`, strictly ascending keys, no duplicates,
 every key in range, every value validated at its pin
 moment under the leaf read latch. A snapshot-equality
@@ -2131,20 +2262,24 @@ the runtime publication points, never ahead of them:
    compare/learn or a writer tie. The same activation
    exchange runs the Major-1 normalizations over the rest
    of the registry, with no disjointness precondition
-   assumed or checked against a shadow: group tied keys
+   assumed or checked against a shadow, and every
+   `FullRange` downgrade intersecting the deposit keys
+   with the assertion's old known range (latest
+   Major 1): group tied keys
    (partitioned keys and the triggering key) are removed
-   from every non-group leaf's tied set, `FullRange`
-   non-group leaves containing such a key downgrading to
-   `Keys(deposit cell keys \ {k})`; and any non-group
+   from every non-group leaf's tied set, a `FullRange`
+   non-group leaf containing such a key downgrading to
+   `Keys((deposit ∩ old_range) \ group_tied_keys)`; and
+   any non-group
    assertion of the same kind as the groups — internal
    groups: at the groups' level — whose `range_known`
    range overlaps a group
    range has
    `range_known` and `header_tied` cleared with
-   `FullRange` downgraded to `Keys(deposit keys)`. The
+   `FullRange` downgraded to `Keys(deposit ∩ old_range)`. The
    two compose as one function on a leaf activation: a
    leaf hit by both
-   ends at `Keys(deposit keys \ group_tied_keys)`, with
+   ends at `Keys((deposit ∩ old_range) \ group_tied_keys)`, with
    `group_tied_keys` the union of the groups' tied keys,
    so the range downgrade never resurrects a group tied
    key the tie normalization removed. Both
@@ -2161,8 +2296,16 @@ the runtime publication points, never ahead of them:
    the node's write latch, under the in-range
    precondition (separator key in the node's image range
    under the write latch, and in the assertion range when
-   `range_known`; section 3.3); it changes no leaf
-   assertion and no shape assertion. Posting failure (duplicate
+   `range_known`; section 3.3), and ties only the
+   separator (latest Major 2): the deposit entry for
+   the posted key becomes the posted child,
+   `tied_seps = Keys(S)` becomes `Keys(S ∪ {key})`
+   explicitly (`FullRange` stays `FullRange`), and the
+   exchange does **not** copy or update the header and
+   does **not** set `header_tied` — header fields,
+   `header_tied` and `range_known` are unchanged, a
+   previously false `header_tied` staying false; it
+   changes no leaf assertion and no shape assertion. Posting failure (duplicate
    separator `Corrupt`, split of the parent recursing
    through the same activation protocol) leaves the
    sibling reachable by right link and tied; the tree
@@ -2237,8 +2380,10 @@ overlaps the new root's whole range — that is, every
 `range_known` internal assertion at that level other
 than the new root — has `range_known` and `header_tied`
 cleared, with `FullRange` downgraded to
-`Keys(deposit separator keys)`, retaining presence ties
-and dropping absence ties; leaves and internal
+`Keys(deposit separators ∩ old_range)`, retaining in-range
+presence ties and dropping absence ties, tying no
+out-of-range deposit separator (latest Major 1);
+leaves and internal
 assertions at other levels are untouched, and the
 normalization only relaxes, so publication remains
 `MaySplit` against any `others` the old whole admitted),
@@ -2296,17 +2441,42 @@ index keyed by kind and, for internal assertions, level
 is how a `FullRange` leaf containing `k` is found) — so
 the assertions a tie, activation or root-publication
 normalization must touch are looked up, not searched
-for. The bound, with `P` known pages and `a` assertions
-actually normalized: a writer/recovery tie costs
-`O(log P + a)` plus the deposit size of any `FullRange`
-assertion downgraded (materializing its `Keys` set);
-an activation costs `O((|group_tied_keys| + 1) log P + a)`
-plus downgrade deposit sizes; root publication costs
-`O(log P + a)` plus downgrade deposit sizes, `a` there
-being the `range_known` internal assertions at the new
-root level. No normalization holds the registry mutex
-for work proportional to `P` or to the total tied keys
-of unaffected pages. The indexes are runtime mirrors
+for. The bound, with `P` known pages, `a` assertions
+actually normalized and `D` the total deposit size of
+the `FullRange` assertions downgraded (materializing
+each intersected `Keys` set and inserting its keys
+into the tied-key index): every index lookup, removal
+and insertion is a `log P`-factor operation (the
+tied-key index is keyed by key, so read `log P` as
+logarithmic in the index size, bounded by total tied
+keys plus known pages), and no term below drops that
+factor. A writer/recovery tie costs
+`O((a + D + 1) log P)`: one tied-key/range lookup for
+`k`, one index update per normalized assertion, and
+one insertion per key of each downgraded intersected
+set. An activation with `g` groups costs
+`O((|group_tied_keys| + g + a + D + 1) log P)`: one
+lookup per group tied key, one range-index lookup per
+group range, one update per normalized assertion,
+insertions as above. Root publication costs
+`O((a + D + 1) log P)`, `a` there being the
+`range_known` internal assertions at the new root
+level: one range-index lookup enumerating them, then
+one update per assertion and insertions as above. No
+normalization holds the registry mutex for work
+proportional to `P` or to the total tied keys of
+unaffected pages. The one exception is not a
+normalization: the reservoir adjustment between open
+attempts (section 5.7) resets every page assertion's
+tied state and clears `range_known`, so the reverse
+indexes are rebuilt empty for the next attempt (the
+failed attempt's pool mirror is dropped with its inner
+and the next attempt's pool starts with both indexes
+empty, reflecting the reset assertions exactly), at
+cost proportional to `P` plus the total tied keys
+being dropped — open-path, single-threaded, once per
+attempt, and stated here so the bound above is never
+read as covering it. The indexes are runtime mirrors
 only, never ghost state: the registry invariant states
 they reflect exactly the assertions' tied sets and
 `range_known` ranges by kind/level, every exchange that
@@ -2579,10 +2749,14 @@ this order:
    then). From phase 5: routed fetches
    lazily create untied page assertions (section 5.4);
    applied put/erase ties the applied key by a
-   registry+master exchange with Major-1 tie normalization
-   and Major-B own-target range normalization (the
-   target's `range_known` cleared, `FullRange` downgraded
-   to `Keys(deposit cell keys ∪ {k})`, when the applied
+   registry+master exchange with Major-1 tie
+   normalization (another leaf's `FullRange` downgrading
+   to `Keys((deposit ∩ old_range) \ {k})`, latest
+   Major 1) and Major-B own-target range normalization
+   (target `Keys(S)` becoming `Keys(S ∪ {k})`
+   explicitly; the target's `range_known` cleared,
+   `FullRange` downgraded to
+   `Keys((deposit ∩ old_range) ∪ {k})`, when the applied
    key lies outside its known range or the copied header
    disagrees with the assertion; section 3.3)
    (J2: recovery has no bundle
@@ -2600,10 +2774,18 @@ this order:
    operation) and an internal activation joining
    registry+master unchanged, both with tie+range
    normalization of same-kind (internal: same-level)
-   non-group assertions; separator
-   posting ties posted
-   separators by a registry+master exchange under the
-   in-range precondition. No `AuthKey` deposits are created for
+   non-group assertions (activation downgrades
+   intersecting deposit keys with `old_range`, latest
+   Major 1, composing to
+   `Keys((deposit ∩ old_range) \ group_tied_keys)`);
+   separator posting ties posted separators by a
+   registry+master exchange under the in-range
+   precondition, tying only the separator
+   (`Keys(S)` → `Keys(S ∪ {key})`, `FullRange` staying
+   `FullRange`) and neither copying/updating the
+   header nor setting `header_tied` (latest Major 2:
+   header fields, `header_tied` and `range_known`
+   unchanged). No `AuthKey` deposits are created for
    touched keys: provenance for every key starts
    `Unknown`-on-first-grant, and the first validate learns
    the recovered value. This is sound for the observation
@@ -2661,7 +2843,13 @@ deposit learned or deposited against a replaced DB file
 must not survive into the final attempt as known
 provenance, and the final attempt's recovery leaf
 activations rely on the resulting `auth_keys = ∅`
-precondition (Critical 1). The reset is `MaySplit`: tied
+precondition (Critical 1). The registry reverse
+indexes follow the reset assertions: they are rebuilt
+empty for the next attempt (failed attempt's pool
+mirror dropped with its inner, next pool starting with
+both indexes empty), at open-path cost proportional to
+known pages plus total tied keys dropped, outside the
+section-5.4 normalization bound. The reset is `MaySplit`: tied
 reset only relaxes validity; deposit removal is decided
 against the actual stripe fragments in the combined
 reservoir whole (capacity excludes a duplicate `AuthKey`
@@ -2842,7 +3030,11 @@ assertion at a freshly published root's level retains a
 range — all because tie, activation and root-publication
 exchanges normalize the rest of the registry in the same
 exchange (Major 1, Major A), not because a stale duplicate was
-assumed absent. In phases 1–4 the page-assertion part of
+assumed absent; and every `FullRange` downgrade in those
+exchanges intersects the deposit keys with the
+assertion's old known range, so no stale out-of-range
+deposit key is newly tied by a normalization (latest
+Major 1). In phases 1–4 the page-assertion part of
 this surface is vacuous: `known_pages = ∅` and no page
 assertion exists (Major 2), and no wording from this
 section attaches to those phases.
@@ -2863,21 +3055,28 @@ section attaches to those phases.
 - Put/delete: before-image obs, WAL append, mark exchange
   to `Uncommitted(tx, new, before)` with pin obs
   `Known(new)` and write-set entry appended, registry
-  exchange tying the applied key, normalizing that key
+  exchange tying the applied key — target
+  `Keys(S)` becoming `Keys(S ∪ {k})` explicitly,
+  `FullRange` staying `FullRange` unless downgraded
+  below — normalizing that key
   out of every other leaf's tied set in the same exchange
   (Major 1: after the exchange no other leaf ties the key,
   a `FullRange` other leaf having downgraded to
-  `Keys(deposit cell keys \ {k})`), and normalizing the
-  target leaf's own known range in the same exchange
+  `Keys((deposit ∩ old_range) \ {k})`, latest Major 1:
+  no out-of-range deposit cell newly tied), and
+  normalizing the target leaf's own known range in the
+  same exchange
   (Major B: after the exchange the target's `range_known`
   is retained only if the applied key lies in its known
   range and the copied header agrees with the assertion;
   otherwise it is clear, a `FullRange` target having
-  downgraded to `Keys(deposit cell keys ∪ {k})`); result
-  ensures pin obs
+  downgraded to `Keys((deposit ∩ old_range) ∪ {k})`);
+  result ensures pin obs
   `Known(new)` and shadow transition as Tier A. The
-  recovery application tie ensures the same own-target
-  postcondition over its registry+master exchange.
+  recovery application tie ensures the same target
+  transition (`Keys(S)` → `Keys(S ∪ {k})` explicitly)
+  and own-target postcondition over its
+  registry+master exchange.
 - Get: result equals the validated observed value; pin
   obs `Known(result)` on success, `Known(None)` on
   `NotFound`; successive successful calls compose by
@@ -2934,9 +3133,22 @@ section attaches to those phases.
   same-level) non-group assertions
   tie- and range-normalized in the same exchange
   (Major 1), a leaf hit by both ending at
-  `Keys(deposit keys \ group_tied_keys)`.
+  `Keys((deposit ∩ old_range) \ group_tied_keys)`.
   No split ensures claims presence, absence or value for
-  a previously untied cell copied into a sibling.
+  a previously untied cell copied into a sibling, and
+  no activation downgrade newly ties an out-of-range
+  deposit key (latest Major 1).
+- Separator posting: the registry+master exchange
+  under the internal node's write latch, under the
+  in-range precondition, ensures exactly the separator
+  tie — deposit entry for the posted key is the posted
+  child, `tied_seps = Keys(S)` becomes
+  `Keys(S ∪ {key})` explicitly, `FullRange` stays
+  `FullRange` — and ensures header fields,
+  `header_tied` and `range_known` **unchanged**
+  (latest Major 2): posting copies/updates no header
+  and sets no `header_tied`, so no ensures may claim
+  header exactness from a posting.
 - Root installation: on success the shape transition is
   `TreeShape(split_page, level, epoch)` →
   `TreeShape(new_root, level + 1, epoch + 1)` with the
@@ -2945,7 +3157,9 @@ section attaches to those phases.
   assertion at the new root level range-normalized
   (Major A: `range_known` and `header_tied` cleared,
   `FullRange` downgraded to
-  `Keys(deposit separator keys)`; after the exchange no
+  `Keys(deposit separators ∩ old_range)`, latest Major 1:
+  no out-of-range deposit separator newly tied; after
+  the exchange no
   internal assertion at that level other than the new
   root retains a known range overlapping the root's
   whole range, and leaves and other levels are
@@ -3365,11 +3579,22 @@ existing ensures to make room.
   internal registry+master; Critical 1), tie+range
   normalization definitions and relaxation lemmas
   (Major 1) including the activation composition
-  `Keys(deposit keys \ group_tied_keys)`, same-kind/
+  `Keys((deposit ∩ old_range) \ group_tied_keys)`, same-kind/
   same-level range normalization, own-target range
   normalization (Major B) and the root-publication form
-  at the new root level (Major A), the separator-tie
-  helper joined registry+master, and the non-idempotent
+  at the new root level (Major A), every `FullRange`
+  downgrade intersecting deposit keys with the old
+  known range — tie `Keys((deposit ∩ old_range) \
+  {k})`, activation `Keys(deposit ∩ old_range)`
+  composing to `Keys((deposit ∩ old_range) \
+  group_tied_keys)`, root `Keys(deposit separators ∩
+  old_range)`, own-target `Keys((deposit ∩ old_range)
+  ∪ {k})` (latest Major 1) — writer/recovery target
+  and separator `Keys(S)` → `Keys(S ∪ {k})` explicit,
+  the separator-tie helper joined registry+master
+  tying only the separator, copying/updating no header
+  and setting no `header_tied` (latest Major 2), and
+  the non-idempotent
   predecessor-shape
   root-publication helper (Critical 2). Specs/proofs only,
   no runtime code. Gate:
@@ -3381,12 +3606,18 @@ existing ensures to make room.
   recovery (`auth_keys = ∅`) and internal forms prove,
   normalization omitted from tie/activation helpers
   refused by their own ensures, activation composition
-  mutated to `Keys(deposit keys)` refused, root-
+  mutated to `Keys(deposit ∩ old_range)` refused, root-
   publication normalization omitted against a stale
   same-level internal assertion refused (Major A),
   own-target normalization omitted against a known range
   excluding `k` or a disagreeing copied header refused
-  (Major B),
+  (Major B), any downgrade omitting the `old_range`
+  intersection refused against an out-of-range deposit
+  witness (latest Major 1, section 4), separator-tie
+  helper mutated to copy/update the header or set
+  `header_tied` refused against a `header_tied = false`
+  witness with differing deposit header (latest
+  Major 2, section 4),
   mode-class mutations refused, and learn/mark
   helpers against narrower joins unprovable. **Entry
   gate: re-review of this revision passes.** All
@@ -3514,10 +3745,15 @@ existing ensures to make room.
   releasing pool
   state before registry+master, writer tie joining
   bundle+stripe+registry under the leaf write latch,
-  normalizing the key out of every other leaf (Major 1)
-  and its own target's known range (Major B), registry
-  reverse indexes bounding normalization cost to the
-  assertions actually normalized (section 5.4),
+  normalizing the key out of every other leaf (Major 1,
+  downgrade `Keys((deposit ∩ old_range) \ {k})`),
+  target `Keys(S)` → `Keys(S ∪ {k})` explicit, and its
+  own target's known range (Major B, downgrade
+  `Keys((deposit ∩ old_range) ∪ {k})`), registry
+  reverse indexes bounding normalization cost with the
+  per-assertion/per-downgraded-key log factors of
+  section 5.4 (reservoir index clear/rebuild stated
+  there as the open-path exception),
   split activation with tied-set
   partition (K1; two-way and chain) joining
   bundle+stripe+registry+master for a transactional leaf
@@ -3528,18 +3764,23 @@ existing ensures to make room.
   with tie+range normalization of same-kind (internal:
   same-level) non-group assertions in
   the same exchange composing to
-  `Keys(deposit keys \ group_tied_keys)`, the
+  `Keys((deposit ∩ old_range) \ group_tied_keys)`, the
   bundle+stripe activation context threaded through
   `Tree::put` into `split_leaf`/`split_leaf_chain`
   (section 5.3 signature shape), separator tie joining
-  registry+master under the in-range
-  precondition, root installation holding the prepared
+  registry+master under the in-range precondition,
+  tying only the separator (`Keys(S)` →
+  `Keys(S ∪ {key})`) and neither copying/updating the
+  header nor setting `header_tied` (latest Major 2),
+  root installation holding the prepared
   root's write latch from construction through
   flush-under-guard (guard `dirty_requested` cleared on
   success), swap and registry+shape+master
   publication (Critical 2) with Major-A range
   normalization of non-group internal assertions at the
-  new root level in the publication exchange and orphan
+  new root level in the publication exchange
+  (downgrade `Keys(deposit separators ∩ old_range)`,
+  latest Major 1) and orphan
   exclusion, shape
   fragment exchanges, guard snapshot with write-guard
   refresh after each registry exchange, **registry join
@@ -3555,7 +3796,9 @@ existing ensures to make room.
   **reservoir tied-reset and `AuthKey`-deposit-reset
   retested** across a rebuild attempt now that page
   assertions and deposits exist in the reservoir, final
-  attempt starting with `auth_keys = ∅` (Major 2, minor);
+  attempt starting with `auth_keys = ∅` (Major 2,
+  minor), reverse indexes rebuilt empty for the final
+  attempt at the stated open-path cost (section 5.4);
   load/learn wording explicit in
   README/VERIFICATION; mutation checks per
   capacity/mode/class/tied rule and: tied state not reset
@@ -3572,8 +3815,15 @@ existing ensures to make room.
   refused, Major B), root-publication normalization
   omitted against a stale `range_known` internal
   assertion at the new root level (publication ensures
-  refused, Major A), separator tie joined registry only
-  (refused against a hypothetical page assertion),
+  refused, Major A), any `FullRange` downgrade
+  omitting the `old_range` intersection — tie,
+  activation, root-publication or own-target form —
+  against an out-of-range deposit witness (ensures
+  refused, latest Major 1), separator tie joined
+  registry only (refused against a hypothetical page
+  assertion), separator posting mutated to copy/update
+  the header or set `header_tied` (header-unchanged
+  ensures refused, latest Major 2),
   flush-under-guard leaving `dirty_requested` set
   (flushed prepared root re-marked dirty on guard drop,
   exhibited in scratch), prepared root latch dropped
@@ -3591,7 +3841,11 @@ existing ensures to make room.
   Major 2), redo/undo tied
   application joining registry+master with tie
   normalization and own-target range normalization
-  (J2, Major B), recovery leaf split activation
+  (J2, Major B; downgrades intersecting `old_range`,
+  latest Major 1; target `Keys(S)` → `Keys(S ∪ {k})`
+  explicit; separator posting tying only the
+  separator, no header copy/update, no `header_tied`
+  set, latest Major 2), recovery leaf split activation
   joining registry+master under `auth_keys = ∅` and
   internal activation registry+master (Critical 1), fold
   theorem
@@ -3626,17 +3880,17 @@ existing ensures to make room.
 
 | Module | New obligations |
 |---|---|
-| `specs/` | Map algebra lemmas; prov/session predicates; counted-multiset `IsAlgebra` + `MaySplit` helpers against the phase-0 assertion set, including the three activation join forms, tie+range normalization definitions/relaxation lemmas with activation composition, own-target (Major B) and root-publication (Major A) forms, and the registry+master separator-tie helper; ownership-range/tied assembly lemmas; `initial_part` and base-exchange helper (`page_bound ≥ root + 1`) |
+| `specs/` | Map algebra lemmas; prov/session predicates; counted-multiset `IsAlgebra` + `MaySplit` helpers against the phase-0 assertion set, including the three activation join forms, tie+range normalization definitions/relaxation lemmas with activation composition, own-target (Major B) and root-publication (Major A) forms, every downgrade intersecting deposit keys with `old_range` (latest Major 1), and the registry+master separator-tie helper tying only the separator with header/`header_tied`/`range_known` unchanged (latest Major 2); ownership-range/tied assembly lemmas; `initial_part` and base-exchange helper (`page_bound ≥ root + 1`) |
 | `page.rt` | Validated image ⇒ abstract page invariant; cell insert/delete/split content transitions; meta round-trip |
 | `log_record.rt` | Encode/decode round-trip for legal records; field truncation exactness |
 | `disk.rt` | Wrapper invariant assertion↔shadows; every file method exchanges, per-path ensures; close final exchange; `wal_set_len` restriction; brand name invariants |
 | `log_manager.rt` | Flush path table meetings tie auth assertion to watermarks; spill/direct scratch meetings; exact bound and clamp ensures; sticky-error paths preserve invariants |
-| `buffer_pool.rt` | Registry fragment ownership (parked empty, `known_pages = ∅`, phases 1–4; page assertions phase 5), completeness and leaf tied-disjointness invariants maintained by normalization, reverse indexes reflecting tied sets/known ranges with the section-5.4 complexity bound; fetch/fetch-new guard snapshot ensures with write-guard refresh and read-snapshot non-currency; lazy/create-root/orphan creation and load transition (any variant to loaded variant, tied empty) exchanges, claim-time reset at the `evicting`+table-claim+pin point with pool state released before registry+master; victim unpinned; write-back exact-flush bound + DB exchange, including write-back under a held write guard for the prepared root with `dirty_requested` cleared on success; orphan retention |
+| `buffer_pool.rt` | Registry fragment ownership (parked empty, `known_pages = ∅`, phases 1–4; page assertions phase 5), completeness and leaf tied-disjointness invariants maintained by normalization, reverse indexes reflecting tied sets/known ranges with the section-5.4 complexity bound (per-assertion/per-downgraded-key log factors; reservoir clear/rebuild as the stated open-path exception); fetch/fetch-new guard snapshot ensures with write-guard refresh and read-snapshot non-currency; lazy/create-root/orphan creation and load transition (any variant to loaded variant, tied empty) exchanges, claim-time reset at the `evicting`+table-claim+pin point with pool state released before registry+master; victim unpinned; write-back exact-flush bound + DB exchange, including write-back under a held write guard for the prepared root with `dirty_requested` cleared on success; orphan retention |
 | `lock_manager.rt` | Pin issuance/return counting with mode/obs and `AuthKey` mode-class transitions; denial no-exchange; upgrade; release-one-of-many; validate learn and marks (bundle+stripe+registry+master joined; master in phase 4, registry in phase 5) and compare; deposit retention |
-| `tree.rt` | Locate range from headers; get/put/erase ensures; split activation with tied-set partition and map preservation, chain forms, joined bundle+stripe+registry+master (transactional leaf), registry+master under `auth_keys = ∅` (recovery leaf) or registry+master (internal), with tie+range normalization composing to `Keys(deposit keys \ group_tied_keys)`, bundle+stripe activation context in the `split_leaf` signature shape, writer-tie own-target range normalization (Major B); separator tie joining registry+master under in-range precondition; root installation holding the prepared root write latch construction-through-publication, publication exchange registry+shape+master against predecessor shape with Major-A range normalization at the new root level, orphan exclusion; scan ascending/in-range/per-entry |
+| `tree.rt` | Locate range from headers; get/put/erase ensures; split activation with tied-set partition and map preservation, chain forms, joined bundle+stripe+registry+master (transactional leaf), registry+master under `auth_keys = ∅` (recovery leaf) or registry+master (internal), with tie+range normalization composing to `Keys((deposit ∩ old_range) \ group_tied_keys)`, bundle+stripe activation context in the `split_leaf` signature shape, writer-tie own-target range normalization (Major B), target `Keys(S)` → `Keys(S ∪ {k})` explicit, downgrades intersecting `old_range` (latest Major 1); separator tie joining registry+master under in-range precondition, tying only the separator (`Keys(S)` → `Keys(S ∪ {key})`), no header copy/update and no `header_tied` set (latest Major 2); root installation holding the prepared root write latch construction-through-publication, publication exchange registry+shape+master against predecessor shape with Major-A range normalization at the new root level, orphan exclusion; scan ascending/in-range/per-entry |
 | `tx.rt` | Bundle in `TxState`: pin/view transitions per method; shadow transition ensures + correspondence check; finishing-path completion per table; drop/pending-undo retention; error paths leave bundle/shadow as stated |
 | `db.rt` | Begin under lifecycle with master id allocation; shutdown force-abort bundle completion for live and dropped handles; generation invalidation; stage-B base exchange (`page_bound = max(effective, root + 1)`), fragment reservoir with tied/deposit reset between attempts and fragment-absent owner invariants (phase 1; tied/deposit-reset retest phase 5), interim `known_pages = ∅` invariant phases 1–4; recovered-map ensures; brand wiring, failed-open brand burn |
-| `recovery.rt` | Analysis bounds (existing) + fold construction; redo/undo tied application joining registry+master with tie and own-target range normalization, recovery leaf activation under `auth_keys = ∅` (final attempt after deposit reset); rebuild vs normal base distinction; orphan/internal exclusion; no page assertion created before phase 5 |
+| `recovery.rt` | Analysis bounds (existing) + fold construction; redo/undo tied application joining registry+master with tie and own-target range normalization (downgrades intersecting `old_range`; separator posting header-untouched), recovery leaf activation under `auth_keys = ∅` (final attempt after deposit reset); rebuild vs normal base distinction; orphan/internal exclusion; no page assertion created before phase 5 |
 | CLI | Brand definition, element creation with `initial_part`, ghost instantiation in its `Invariants.antt`; sealed imports only |
 
 ## 11. Risks and alternatives
