@@ -1,0 +1,884 @@
+from RattleGenerated.Prelude use ThisTarget
+mod RepeatableRead ⦃this_target : ThisTarget⦄ where
+
+-- Lemmas for the repeatable-read compositional core
+-- (design/08-repeatable-read.md section 2): list membership,
+-- the No-Wait grant predicate, and the exclusion facts the
+-- temporal claim rests on. These are theorems about the spec
+-- predicates in specs/Lib.antt; the code-side connection is
+-- the ensures clauses of grantable / merged_holders /
+-- without_holder / acquire_lock, which are stated in terms
+-- of the same predicates.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.specs use Elem, HoldersOk, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv, Xsole
+
+-- ---- Membership ----
+
+pub elem_of_get : {A : Type 0} → (xs : List A) (i : ℕ) (x : A)
+    → get_elem? xs i ≡ Some x → Elem x xs
+elem_of_get [] _ _ eq = grind (eq)
+elem_of_get (y ∷ rest) zero _ eq = inl (grind (eq))
+elem_of_get (_ ∷ rest) (suc i) x eq = inr (elem_of_get rest i x eq)
+
+pub elem_append_left : {A : Type 0} → (x : A) (xs ys : List A)
+    → Elem x xs → Elem x (xs ++ ys)
+elem_append_left _ [] _ found = grind (found)
+elem_append_left x (y ∷ rest) ys found =
+    elim found
+      [ inl eq ↦ inl eq
+      | inr rest-found ↦ inr (elem_append_left x rest ys rest-found) ]
+
+pub elem_append_right : {A : Type 0} → (x : A) (xs ys : List A)
+    → Elem x ys → Elem x (xs ++ ys)
+elem_append_right _ [] _ found = found
+elem_append_right x (_ ∷ rest) ys found =
+    inr (elem_append_right x rest ys found)
+
+pub elem_append_cases : {A : Type 0} → (x : A) (xs ys : List A)
+    → Elem x (xs ++ ys) → Elem x xs ⊎ Elem x ys
+elem_append_cases _ [] _ found = inr found
+elem_append_cases x (y ∷ rest) ys found =
+    elim found
+      [ inl eq ↦ inl (inl eq)
+      | inr rest-found ↦
+          elim (elem_append_cases x rest ys rest-found)
+            [ inl in-rest ↦ inl (inr in-rest)
+            | inr in-ys ↦ inr in-ys ] ]
+
+pub elem_take : {A : Type 0} → (x : A) (xs : List A) (i : ℕ)
+    → Elem x (take i xs) → Elem x xs
+elem_take _ [] _ found = grind (found)
+elem_take _ (_ ∷ _) zero found = grind (found)
+elem_take x (y ∷ rest) (suc i) found =
+    elim found
+      [ inl eq ↦ inl eq
+      | inr rest-found ↦ inr (elem_take x rest i rest-found) ]
+
+pub elem_take_succ : {A : Type 0} → (xs : List A) (i : ℕ) (x y : A)
+    → get_elem? xs i ≡ Some x → Elem y (take (suc i) xs)
+    → Elem y (take i xs) ⊎ y ≡ x
+elem_take_succ [] _ _ _ eq _ = grind (eq)
+elem_take_succ (z ∷ rest) zero _ _ eq found =
+    elim found
+      [ inl eq2 ↦ inr (grind (eq, eq2))
+      | inr rest-found ↦ grind (rest-found) ]
+elem_take_succ (_ ∷ rest) (suc i) x y eq found =
+    elim found
+      [ inl eq2 ↦ inl (inl eq2)
+      | inr rest-found ↦
+          elim (elem_take_succ rest i x y eq rest-found)
+            [ inl in-take ↦ inl (inr in-take)
+            | inr eq2 ↦ inr eq2 ] ]
+
+pub take_all : {A : Type 0} → (xs : List A) (i : ℕ)
+    → length xs ≤ i → take i xs ≡ xs
+take_all [] zero _ = refl
+take_all [] (suc _) _ = refl
+take_all (_ ∷ _) zero bound = grind (bound)
+take_all (y ∷ rest) (suc i) bound =
+    grind (take_all rest i (grind (bound)))
+
+pub elem_length : {A : Type 0} → (x : A) (xs : List A)
+    → Elem x xs → 1 ≤ length xs
+elem_length _ [] found = grind (found)
+elem_length _ (_ ∷ _) _ = grind
+
+pub nodup_append_single : {A : Type 0} → (xs : List A) (x : A)
+    → NoDup xs → ¬ Elem x xs → NoDup (xs ++ [ x ])
+nodup_append_single [] _ _ _ = grind
+nodup_append_single (y ∷ rest) x ok absent =
+    (λ found. elim (elem_append_cases y rest [ x ] found)
+        [ inl in-rest ↦ ok.0 in-rest
+        | inr in-single ↦
+            elim in-single
+              [ inl eq ↦ absent (inl (sym eq))
+              | inr bot ↦ grind (bot) ] ]
+    , nodup_append_single rest x ok.1 (λ found. absent (inr found)))
+
+-- ---- The grant predicate ----
+
+-- Extending the scanned prefix by one non-conflicting holder
+-- keeps NoConflict: the loop step of grantable.
+pub no_conflict_succ : {M : Type 0} → (s : M)
+    (holders : List (ℕ × M)) (i tx : ℕ) (mode : M) (h : ℕ) (m : M)
+    → NoConflict s (take i holders) tx mode
+    → get_elem? holders i ≡ Some (h, m)
+    → (h ≡ tx ⊎ (mode ≡ s × m ≡ s))
+    → NoConflict s (take (i + 1) holders) tx mode
+no_conflict_succ {M = M} s holders i tx mode h m before at-i ok h2 m2 found ne =
+    let found2 : Elem (h2, m2) (take (suc i) holders) =
+        grind (found) in
+    elim (elem_take_succ holders i (h, m) (h2, m2) at-i found2)
+      [ inl in-take ↦ before h2 m2 in-take ne
+      | inr eq ↦
+          elim ok
+            [ inl same ↦ grind (eq, same, ne)
+            | inr both ↦ grind (eq, both) ] ]
+
+-- A conflicting holder contradicts NoConflict (s ≠ x): the
+-- denial side of grantable.
+pub no_conflict_contra : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx h : ℕ) (mode m : M)
+    → NoConflict s holders tx mode → Elem (h, m) holders
+    → h ≢ tx → (mode ≡ x ⊎ m ≡ x) → ⊥
+no_conflict_contra {M = M} s x distinct holders tx h mode m
+    no-conflict found ne either =
+    let both = no-conflict h m found ne in
+    elim either
+      [ inl mode-x ↦ distinct (grind (both.0, mode-x))
+      | inr m-x ↦ distinct (grind (both.1, m-x)) ]
+
+-- ---- Exclusion: the per-step facts behind design/08 s1.2 ----
+
+-- While tx holds any lock on a key, no other transaction is
+-- grantable Exclusive on it: a writer attempting the key
+-- conflicts and (No-Wait) aborts instead of writing.
+pub held_excludes_writer : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx tx2 : ℕ) (m : M)
+    → Elem (tx, m) holders → NoConflict s holders tx2 x
+    → tx2 ≡ tx
+held_excludes_writer {M = M} s x distinct holders tx tx2 m held grantable-x =
+    let cases : (tx2 ≡ tx) ⊎ (tx2 ≢ tx) = omega in
+    elim cases
+      [ inl same ↦ same
+      | inr ne ↦
+          let both = grantable-x tx m held (λ eq. ne (sym eq)) in
+          grind (distinct, both.0) ]
+
+-- A grantable Shared request implies no other transaction
+-- holds Exclusive: a successful read never observes another
+-- active transaction's uncommitted write (no dirty read).
+pub shared_grant_no_other_x : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx h : ℕ)
+    → NoConflict s holders tx s → Elem (h, x) holders
+    → h ≡ tx
+shared_grant_no_other_x {M = M} s x distinct holders tx h grantable-s held-x =
+    let cases : (h ≡ tx) ⊎ (h ≢ tx) = omega in
+    elim cases
+      [ inl same ↦ same
+      | inr ne ↦
+          let both = grantable-s h x held-x ne in
+          grind (distinct, both.1) ]
+
+-- A grantable Exclusive request implies no other holder at
+-- all: a successful write is the sole holder afterwards.
+pub exclusive_grant_no_other : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx h : ℕ) (m : M)
+    → NoConflict s holders tx x → Elem (h, m) holders
+    → h ≡ tx
+exclusive_grant_no_other {M = M} s x distinct holders tx h m grantable-x held =
+    sym (held_excludes_writer s x distinct holders h tx m held
+      grantable-x)
+
+-- ---- Holder-list transitions ----
+
+-- No earlier entry for the same transaction: the step fact
+-- behind NoDupTx preservation when scanning a holder list.
+pub nodup_tx_at : {M : Type 0} → (holders : List (ℕ × M))
+    (i h : ℕ) (m m2 : M)
+    → NoDupTx holders → get_elem? holders i ≡ Some (h, m)
+    → ¬ Elem (h, m2) (take i holders)
+nodup_tx_at {M = M} [] _ _ _ _ _ at-i _ = grind (at-i)
+nodup_tx_at {M = M} (holder ∷ rest) zero h m m2 ok at-i found =
+    grind (found)
+nodup_tx_at {M = M} (holder ∷ rest) (suc i) h m m2 ok at-i found =
+    elim found
+      [ inl eq ↦ ok.0 m2 (grind (eq, elem_of_get rest i (h, m) at-i))
+      | inr rest-found ↦
+          nodup_tx_at rest i h m m2 ok.1 at-i rest-found ]
+
+pub nodup_tx_push : {M : Type 0} → (holders : List (ℕ × M))
+    (h : ℕ) (m : M)
+    → NoDupTx holders → ((m2 : M) → ¬ Elem (h, m2) holders)
+    → NoDupTx (holders ++ [ (h, m) ])
+nodup_tx_push {M = M} [] _ _ _ _ = grind
+nodup_tx_push {M = M} (holder ∷ rest) h m ok absent =
+    (λ m2 found. elim (elem_append_cases (holder.0, m2) rest
+          [ (h, m) ] found)
+        [ inl in-rest ↦ ok.0 m2 in-rest
+        | inr in-single ↦
+            elim in-single
+              [ inl eq ↦ absent holder.1 (inl (grind (eq)))
+              | inr bot ↦ grind (bot) ] ]
+    , nodup_tx_push rest h m ok.1
+        (λ m2 found. absent m2 (inr found)))
+
+pub nodup_tx_unique : {M : Type 0} → (holders : List (ℕ × M))
+    (h : ℕ) (m1 m2 : M)
+    → NoDupTx holders → Elem (h, m1) holders
+    → Elem (h, m2) holders → m1 ≡ m2
+nodup_tx_unique {M = M} [] _ _ _ _ found _ = grind (found)
+nodup_tx_unique {M = M} (holder ∷ rest) h m1 m2 ok found1 found2 =
+    elim found1
+      [ inl eq1 ↦
+          elim found2
+            [ inl eq2 ↦ grind (eq1, eq2)
+            | inr in-rest ↦ grind (ok.0 m2
+                (let e : Elem (holder.0, m2) rest =
+                    grind (in-rest, eq1) in e), eq1) ]
+      | inr in-rest1 ↦
+          elim found2
+            [ inl eq2 ↦ grind (ok.0 m1
+                (let e : Elem (holder.0, m1) rest =
+                    grind (in-rest1, eq2) in e), eq2)
+            | inr in-rest2 ↦
+                nodup_tx_unique rest h m1 m2 ok.1 in-rest1
+                  in-rest2 ] ]
+
+-- The merged list (grant recorded) still satisfies Xsole,
+-- given the old invariant, the grant rule, other holders
+-- preserved exactly, and the requester's recorded mode being
+-- the stronger of its previous and requested modes. This is
+-- the "an Exclusive holder is sole" half of HoldersOk for
+-- merged_holders; NoDupTx is maintained as a loop invariant.
+pub xsole_of_merged : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders result : List (ℕ × M)) (tx : ℕ) (mode : M)
+    → HoldersOk x holders → NoConflict s holders tx mode
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) result → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) result))
+    → ((m : M) → Elem (tx, m) result
+       → (m ≡ x × (mode ≡ x ⊎ Elem (tx, x) holders))
+         ⊎ (m ≡ s × mode ≡ s × ¬ Elem (tx, x) holders))
+    → Xsole x result
+xsole_of_merged {M = M} s x distinct holders result tx mode ok no-conflict
+    others tx-only h h2 m2 held-x held2 =
+    let cases-h : (h ≡ tx) ⊎ (h ≢ tx) = omega in
+    let cases-h2 : (h2 ≡ tx) ⊎ (h2 ≢ tx) = omega in
+    elim cases-h
+      [ inl h-tx ↦
+          elim cases-h2
+            [ inl h2-tx ↦ grind (h-tx, h2-tx)
+            | inr h2-ne ↦
+                let in-holders = (others h2 m2 h2-ne).0 held2 in
+                elim (tx-only x (grind (held-x, h-tx)))
+                  [ inl was-x ↦
+                      elim was-x.1
+                        [ inl mode-x ↦
+                            let both = no-conflict h2 m2 in-holders
+                              h2-ne in
+                            grind (distinct, both.0, mode-x)
+                        | inr tx-x ↦
+                            grind (ok.1 tx h2 m2 tx-x in-holders,
+                              h2-ne) ]
+                  | inr was-s ↦ grind (distinct, was-s.0) ] ]
+      | inr h-ne ↦
+          let h-in-holders = (others h x h-ne).0 held-x in
+          elim cases-h2
+            [ inl h2-tx ↦
+                elim (tx-only x (grind (held2, h2-tx)))
+                  [ inl was-x ↦
+                      elim was-x.1
+                        [ inl mode-x ↦
+                            let both = no-conflict h x h-in-holders
+                              h-ne in
+                            grind (distinct, both.0, mode-x)
+                        | inr tx-x ↦
+                            grind (ok.1 tx h x tx-x h-in-holders,
+                              h-ne) ]
+                  | inr was-s ↦ grind (distinct, was-s.0) ]
+            | inr h2-ne ↦
+                ok.1 h h2 m2 h-in-holders
+                  ((others h2 m2 h2-ne).0 held2) ] ]
+
+-- Removing one transaction's entry keeps Xsole: every holder
+-- left was already there, and the removed transaction is gone.
+pub xsole_of_without : {M : Type 0} → (x : M)
+    → (holders result : List (ℕ × M)) (tx : ℕ)
+    → Xsole x holders
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) result → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) result))
+    → ((m : M) → ¬ Elem (tx, m) result)
+    → Xsole x result
+xsole_of_without {M = M} x holders result tx sole others absent h h2 m2
+    held-x held2 =
+    let cases-h : (h ≡ tx) ⊎ (h ≢ tx) = omega in
+    let cases-h2 : (h2 ≡ tx) ⊎ (h2 ≢ tx) = omega in
+    elim cases-h
+      [ inl h-tx ↦ grind (absent x, held-x, h-tx)
+      | inr h-ne ↦
+          elim cases-h2
+            [ inl h2-tx ↦ grind (absent m2, held2, h2-tx)
+            | inr h2-ne ↦
+                sole h h2 m2 ((others h x h-ne).0 held-x)
+                  ((others h2 m2 h2-ne).0 held2) ] ]
+
+-- ---- Step and final lemmas for the transitions ----
+
+pub elem_take_succ_intro : {A : Type 0} → (xs : List A) (i : ℕ)
+    (x y : A)
+    → get_elem? xs i ≡ Some x
+    → Elem y (take i xs) ⊎ y ≡ x
+    → Elem y (take (i + 1) xs)
+elem_take_succ_intro [] _ _ _ at-i _ = grind (at-i)
+elem_take_succ_intro (z ∷ rest) zero x y at-i either =
+    elim either
+      [ inl in-take ↦ grind (in-take)
+      | inr eq ↦ inl (grind (eq, at-i)) ]
+elem_take_succ_intro (z ∷ rest) (suc i) x y at-i either =
+    let inner : Elem y (z ∷ take (i + 1) rest) =
+        elim either
+          [ inl in-take ↦
+              elim in-take
+                [ inl eq ↦ inl eq
+                | inr rest-found ↦
+                    inr (elem_take_succ_intro rest i x y at-i
+                      (inl rest-found)) ]
+          | inr eq ↦
+              inr (elem_take_succ_intro rest i x y at-i
+                (inr eq)) ] in
+    grind (inner)
+
+pub elem_singleton : {A : Type 0} → (x y : A)
+    → Elem y [ x ] → y ≡ x
+elem_singleton _ _ found =
+    elim found
+      [ inl eq ↦ eq
+      | inr bot ↦ grind (bot) ]
+
+pub get_length : {A : Type 0} → (xs : List A) (i : ℕ) (x : A)
+    → get_elem? xs i ≡ Some x → i < length xs
+get_length [] _ _ at-i = grind (at-i)
+get_length (_ ∷ _) zero _ _ = grind
+get_length (_ ∷ rest) (suc i) x at-i =
+    grind (get_length rest i x at-i)
+
+pub merged_step_tx : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new : List (ℕ × M)) (found : Bool) (held merged : M)
+    → HoldersOk x holders
+    → MergedInv s x holders tx mode i new found
+    → get_elem? holders i ≡ Some (tx, held)
+    → (merged ≡ x ⊎ merged ≡ s)
+    → (merged ≡ x → mode ≡ x ⊎ held ≡ x)
+    → (mode ≡ x ⊎ held ≡ x → merged ≡ x)
+    → (merged ≡ s → mode ≡ s × held ≡ s)
+    → (mode ≡ s → held ≡ s → merged ≡ s)
+    → MergedInv s x holders tx mode (i + 1)
+        (new ++ [ (tx, merged) ]) true
+merged_step_tx {M = M} s x distinct holders tx mode i new found held merged
+    ok inv at-i merged-cases merged-x merged-of-x merged-s
+    merged-of-s =
+    let absent : (m2 : M) → ¬ Elem (tx, m2) new =
+        λ m2 in-new.
+          let was-found = inv.7 m2 in-new in
+          let seen = inv.3.0 was-found in
+          nodup_tx_at holders i tx held seen.0 ok.0 at-i seen.1 in
+    let others : (h : ℕ) (m : M) → h ≢ tx
+          → (Elem (h, m) (new ++ [ (tx, merged) ])
+             → Elem (h, m) (take (i + 1) holders))
+            × (Elem (h, m) (take (i + 1) holders)
+               → Elem (h, m) (new ++ [ (tx, merged) ])) =
+        λ h m ne.
+          (λ in-new. elim (elem_append_cases (h, m) new
+                [ (tx, merged) ] in-new)
+              [ inl in-old ↦ elem_take_succ_intro holders i
+                  (tx, held) (h, m) at-i
+                  (inl ((inv.4 h m ne).0 in-old))
+              | inr in-single ↦
+                  grind (elem_singleton (tx, merged) (h, m)
+                    in-single, ne) ]
+          , λ in-take. elim (elem_take_succ holders i (tx, held)
+                (h, m) at-i
+                (let in-take2 : Elem (h, m) (take (suc i) holders) =
+                    grind (in-take) in in-take2))
+              [ inl in-old ↦ elem_append_left (h, m) new
+                  [ (tx, merged) ]
+                  ((inv.4 h m ne).1 in-old)
+              | inr eq ↦ grind (eq, ne) ]) in
+    let txmode : (m : M)
+          → Elem (tx, m) (new ++ [ (tx, merged) ])
+          → (m ≡ x × (mode ≡ x
+                       ⊎ Elem (tx, x) (take (i + 1) holders)))
+            ⊎ (m ≡ s × mode ≡ s
+               × Elem (tx, s) (take (i + 1) holders)) =
+        λ m in-new. elim (elem_append_cases (tx, m) new
+              [ (tx, merged) ] in-new)
+            [ inl in-old ↦
+                elim (inv.5 m in-old)
+                  [ inl was-x ↦ inl (was-x.0, elim was-x.1
+                      [ inl mode-x ↦ inl mode-x
+                      | inr in-take ↦ inr
+                          (elem_take_succ_intro holders i
+                            (tx, held) (tx, x) at-i (inl in-take)) ])
+                  | inr was-s ↦ inr (was-s.0, was-s.1,
+                      elem_take_succ_intro holders i (tx, held)
+                        (tx, s) at-i (inl was-s.2)) ]
+            | inr in-single ↦
+                let m-merged : m ≡ merged =
+                    grind (elem_singleton (tx, merged) (tx, m)
+                      in-single) in
+                elim merged-cases
+                  [ inl is-x ↦ inl (grind (m-merged, is-x),
+                      elim (merged-x is-x)
+                        [ inl mode-x ↦ inl mode-x
+                        | inr held-x ↦ inr
+                            (elem_take_succ_intro holders i
+                              (tx, held) (tx, x) at-i
+                              (inr (grind (held-x)))) ])
+                  | inr is-s ↦ inr (grind (m-merged, is-s),
+                      (merged-s is-s).0,
+                      elem_take_succ_intro holders i (tx, held)
+                        (tx, s) at-i
+                        (inr (grind ((merged-s is-s).1)))) ] ] in
+    let present-x : mode ≡ x
+          ⊎ Elem (tx, x) (take (i + 1) holders)
+          → true ≡ true
+          → Elem (tx, x) (new ++ [ (tx, merged) ]) =
+        λ either _. elim either
+            [ inl mode-x ↦
+                let merged-is-x = merged-of-x (inl mode-x) in
+                grind (elem_append_right (tx, x) new
+                  [ (tx, merged) ]
+                  (inl (grind (merged-is-x))))
+            | inr in-take ↦
+                elim (elem_take_succ holders i (tx, held) (tx, x)
+                    at-i (let in-take2
+                      : Elem (tx, x) (take (suc i) holders) =
+                        grind (in-take) in in-take2))
+                  [ inl in-old ↦ elem_append_left (tx, x) new
+                      [ (tx, merged) ]
+                      (inv.6.0 (inr in-old)
+                        (inv.3.1 x in-old))
+                  | inr eq ↦
+                      let merged-is-x = merged-of-x
+                          (inr (grind (eq))) in
+                      grind (elem_append_right (tx, x) new
+                        [ (tx, merged) ]
+                        (inl (grind (merged-is-x)))) ] ] in
+    let present-s : mode ≡ s
+          → Elem (tx, s) (take (i + 1) holders)
+          → ¬ Elem (tx, x) (take (i + 1) holders)
+          → Elem (tx, s) (new ++ [ (tx, merged) ]) =
+        λ mode-s in-take not-x.
+          elim (elem_take_succ holders i (tx, held) (tx, s) at-i
+              (let in-take2 : Elem (tx, s) (take (suc i) holders) =
+                  grind (in-take) in in-take2))
+            [ inl in-old ↦ elem_append_left (tx, s) new
+                [ (tx, merged) ]
+                (inv.6.1 mode-s in-old
+                  (λ in-x-old. not-x
+                    (elem_take_succ_intro holders i (tx, held)
+                      (tx, x) at-i (inl in-x-old))))
+            | inr eq ↦
+                let merged-is-s = merged-of-s mode-s
+                    (grind (eq)) in
+                grind (elem_append_right (tx, s) new
+                  [ (tx, merged) ] (inl (grind (merged-is-s)))) ] in
+    (grind (get_length holders i (tx, held) at-i)
+    , grind (inv.1, lengths)
+    , nodup_tx_push new tx merged inv.2 absent
+    , (λ _. (held, elem_take_succ_intro holders i (tx, held)
+          (tx, held) at-i (inr refl))
+      , λ m _. refl)
+    , others
+    , txmode
+    , (present-x, present-s)
+    , λ m _. refl
+    , λ _. grind (lengths))
+
+pub merged_step_other : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new : List (ℕ × M)) (found : Bool) (h0 : ℕ) (held : M)
+    → HoldersOk x holders
+    → MergedInv s x holders tx mode i new found
+    → get_elem? holders i ≡ Some (h0, held)
+    → h0 ≢ tx
+    → MergedInv s x holders tx mode (i + 1)
+        (new ++ [ (h0, held) ]) found
+merged_step_other {M = M} s x distinct holders tx mode i new found h0 held
+    ok inv at-i h0-ne =
+    let absent : (m2 : M) → ¬ Elem (h0, m2) new =
+        λ m2 in-new.
+          nodup_tx_at holders i h0 held m2 ok.0 at-i
+            ((inv.4 h0 m2 h0-ne).0 in-new) in
+    let others : (h : ℕ) (m : M) → h ≢ tx
+          → (Elem (h, m) (new ++ [ (h0, held) ])
+             → Elem (h, m) (take (i + 1) holders))
+            × (Elem (h, m) (take (i + 1) holders)
+               → Elem (h, m) (new ++ [ (h0, held) ])) =
+        λ h m ne.
+          (λ in-new. elim (elem_append_cases (h, m) new
+                [ (h0, held) ] in-new)
+              [ inl in-old ↦ elem_take_succ_intro holders i
+                  (h0, held) (h, m) at-i
+                  (inl ((inv.4 h m ne).0 in-old))
+              | inr in-single ↦ elem_take_succ_intro holders i
+                  (h0, held) (h, m) at-i
+                  (inr (elem_singleton (h0, held) (h, m)
+                    in-single)) ]
+          , λ in-take. elim (elem_take_succ holders i (h0, held)
+                (h, m) at-i
+                (let in-take2 : Elem (h, m) (take (suc i) holders) =
+                    grind (in-take) in in-take2))
+              [ inl in-old ↦ elem_append_left (h, m) new
+                  [ (h0, held) ]
+                  ((inv.4 h m ne).1 in-old)
+              | inr eq ↦ grind (elem_append_right (h, m) new
+                  [ (h0, held) ] (inl eq)) ]) in
+    (grind (get_length holders i (h0, held) at-i)
+    , grind (inv.1, lengths)
+    , nodup_tx_push new h0 held inv.2 absent
+    , (λ was-found.
+          let seen = inv.3.0 was-found in
+          (seen.0, elem_take_succ_intro holders i (h0, held)
+            (tx, seen.0) at-i (inl seen.1))
+      , λ m in-take.
+          elim (elem_take_succ holders i (h0, held) (tx, m) at-i
+              (let in-take2 : Elem (tx, m) (take (suc i) holders) =
+                  grind (in-take) in in-take2))
+            [ inl in-old ↦ inv.3.1 m in-old
+            | inr eq ↦ grind (eq, h0-ne) ])
+    , others
+    , λ m in-new. elim (elem_append_cases (tx, m) new
+          [ (h0, held) ] in-new)
+        [ inl in-old ↦
+            elim (inv.5 m in-old)
+              [ inl was-x ↦ inl (was-x.0, elim was-x.1
+                  [ inl mode-x ↦ inl mode-x
+                  | inr in-take ↦ inr
+                      (elem_take_succ_intro holders i (h0, held)
+                        (tx, x) at-i (inl in-take)) ])
+              | inr was-s ↦ inr (was-s.0, was-s.1,
+                  elem_take_succ_intro holders i (h0, held)
+                    (tx, s) at-i (inl was-s.2)) ]
+        | inr in-single ↦
+            grind (elem_singleton (h0, held) (tx, m) in-single,
+              h0-ne) ]
+    , (λ either was-found. elem_append_left (tx, x) new
+          [ (h0, held) ]
+          (inv.6.0
+            (elim either
+              [ inl mode-x ↦ inl mode-x
+              | inr in-take ↦
+                  elim (elem_take_succ holders i (h0, held)
+                      (tx, x) at-i
+                      (let in-take2
+                        : Elem (tx, x) (take (suc i) holders) =
+                          grind (in-take) in in-take2))
+                    [ inl in-old ↦ inr in-old
+                    | inr eq ↦ grind (eq, h0-ne) ] ])
+            was-found)
+      , λ mode-s in-take not-x. elem_append_left (tx, s) new
+          [ (h0, held) ]
+          (inv.6.1 mode-s
+            (elim (elem_take_succ holders i (h0, held) (tx, s)
+                at-i (let in-take2
+                  : Elem (tx, s) (take (suc i) holders) =
+                    grind (in-take) in in-take2))
+              [ inl in-old ↦ in-old
+              | inr eq ↦ grind (eq, h0-ne) ])
+            (λ in-x-old. not-x
+              (elem_take_succ_intro holders i (h0, held) (tx, x)
+                at-i (inl in-x-old)))))
+    , λ m in-new. elim (elem_append_cases (tx, m) new
+          [ (h0, held) ] in-new)
+        [ inl in-old ↦ inv.7 m in-old
+        | inr in-single ↦
+            grind (elem_singleton (h0, held) (tx, m) in-single,
+              h0-ne) ]
+    , λ was-found. grind (inv.8 was-found,
+        lengths))
+
+pub without_step_other : {M : Type 0}
+    → (holders : List (ℕ × M)) (tx : ℕ) (i : ℕ)
+      (new : List (ℕ × M)) (h0 : ℕ) (held : M)
+    → NoDupTx holders
+    → WithoutInv holders tx i new
+    → get_elem? holders i ≡ Some (h0, held)
+    → h0 ≢ tx
+    → WithoutInv holders tx (i + 1) (new ++ [ (h0, held) ])
+without_step_other {M = M} holders tx i new h0 held ok inv at-i h0-ne =
+    let absent : (m2 : M) → ¬ Elem (h0, m2) new =
+        λ m2 in-new.
+          nodup_tx_at holders i h0 held m2 ok at-i
+            ((inv.4 h0 m2 h0-ne).0 in-new) in
+    (grind (get_length holders i (h0, held) at-i)
+    , grind (inv.1, lengths)
+    , nodup_tx_push new h0 held inv.2 absent
+    , λ m in-new. elim (elem_append_cases (tx, m) new
+          [ (h0, held) ] in-new)
+        [ inl in-old ↦ inv.3 m in-old
+        | inr in-single ↦
+            grind (elem_singleton (h0, held) (tx, m) in-single,
+              h0-ne) ]
+    , λ h m ne.
+        (λ in-new. elim (elem_append_cases (h, m) new
+              [ (h0, held) ] in-new)
+            [ inl in-old ↦ elem_take_succ_intro holders i
+                (h0, held) (h, m) at-i
+                (inl ((inv.4 h m ne).0 in-old))
+            | inr in-single ↦ elem_take_succ_intro holders i
+                (h0, held) (h, m) at-i
+                (inr (elem_singleton (h0, held) (h, m)
+                  in-single)) ]
+        , λ in-take. elim (elem_take_succ holders i (h0, held)
+              (h, m) at-i
+              (let in-take2 : Elem (h, m) (take (suc i) holders) =
+                  grind (in-take) in in-take2))
+            [ inl in-old ↦ elem_append_left (h, m) new
+                [ (h0, held) ] ((inv.4 h m ne).1 in-old)
+            | inr eq ↦ grind (elem_append_right (h, m) new
+                [ (h0, held) ] (inl eq)) ]))
+
+pub without_step_tx : {M : Type 0}
+    → (holders : List (ℕ × M)) (tx : ℕ) (i : ℕ)
+      (new : List (ℕ × M)) (held : M)
+    → WithoutInv holders tx i new
+    → get_elem? holders i ≡ Some (tx, held)
+    → WithoutInv holders tx (i + 1) new
+without_step_tx {M = M} holders tx i new held inv at-i =
+    (grind (get_length holders i (tx, held) at-i)
+    , grind (inv.1)
+    , inv.2
+    , inv.3
+    , λ h m ne.
+        (λ in-new. elem_take_succ_intro holders i (tx, held)
+            (h, m) at-i (inl ((inv.4 h m ne).0 in-new))
+        , λ in-take. elim (elem_take_succ holders i (tx, held)
+              (h, m) at-i
+              (let in-take2 : Elem (h, m) (take (suc i) holders) =
+                  grind (in-take) in in-take2))
+            [ inl in-old ↦ (inv.4 h m ne).1 in-old
+            | inr eq ↦ grind (eq, ne) ]))
+
+-- Final lemmas: at loop exit i has reached the end of the
+-- holder list, so take i holders is holders itself. The
+-- result form is tied to `found` exactly as the code does it:
+-- found means the merged list is the loop output, not found
+-- means tx is appended in the requested mode.
+pub merged_final_others : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new result : List (ℕ × M)) (found : Bool)
+    → MergedInv s x holders tx mode i new found
+    → length holders ≤ i
+    → (found ≡ true × result ≡ new)
+      ⊎ (found ≡ false × result ≡ new ++ [ (tx, mode) ])
+    → (h : ℕ) (m : M) → h ≢ tx
+      → (Elem (h, m) result → Elem (h, m) holders)
+        × (Elem (h, m) holders → Elem (h, m) result)
+merged_final_others {M = M} s x holders tx mode i new result found inv
+    at-end form h m ne =
+    let take-is : take i holders ≡ holders =
+        take_all holders i at-end in
+    elim form
+      [ inl was-found ↦ grind (inv.4 h m ne, take-is,
+          was-found.1)
+      | inr was-absent ↦
+          (λ in-result. grind (elem_append_cases (h, m) new
+                [ (tx, mode) ]
+                (let in-append : Elem (h, m)
+                      (new ++ [ (tx, mode) ]) =
+                    grind (in-result, was-absent.1) in in-append),
+              inv.4 h m ne, take-is, ne,
+              elem_singleton {A = ℕ × M} (tx, mode) (h, m))
+          , λ in-holders. grind (elem_append_left (h, m) new
+                [ (tx, mode) ]
+                ((inv.4 h m ne).1
+                  (let in-take : Elem (h, m) (take i holders) =
+                      grind (in-holders, take-is) in in-take)),
+              was-absent.1)) ]
+
+pub merged_final_tx_x : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new result : List (ℕ × M)) (found : Bool)
+    → MergedInv s x holders tx mode i new found
+    → length holders ≤ i
+    → (found ≡ true × result ≡ new)
+      ⊎ (found ≡ false × result ≡ new ++ [ (tx, mode) ])
+    → mode ≡ x ⊎ Elem (tx, x) holders
+    → Elem (tx, x) result
+merged_final_tx_x {M = M} s x holders tx mode i new result found inv
+    at-end form either =
+    let take-is : take i holders ≡ holders =
+        take_all holders i at-end in
+    elim form
+      [ inl was-found ↦ grind (inv.6.0
+            (elim either
+              [ inl mode-x ↦ inl mode-x
+              | inr in-holders ↦ inr
+                  (let in-take : Elem (tx, x) (take i holders) =
+                      grind (in-holders, take-is) in in-take) ])
+            was-found.0, was-found.1)
+      | inr was-absent ↦
+          elim either
+            [ inl mode-x ↦ grind (elem_append_right (tx, x) new
+                  [ (tx, mode) ] (inl (grind (mode-x))),
+                was-absent.1)
+            | inr in-holders ↦
+                grind (inv.3.1 x
+                    (let in-take : Elem (tx, x) (take i holders) =
+                        grind (in-holders, take-is) in in-take),
+                  was-absent.0) ] ]
+
+pub merged_final_tx_s : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new result : List (ℕ × M)) (found : Bool)
+    → MergedInv s x holders tx mode i new found
+    → length holders ≤ i
+    → (found ≡ true × result ≡ new)
+      ⊎ (found ≡ false × result ≡ new ++ [ (tx, mode) ])
+    → mode ≡ s
+    → ¬ Elem (tx, x) holders
+    → ((m : M) → Elem (tx, m) holders → m ≡ s ⊎ m ≡ x)
+    → Elem (tx, s) result
+merged_final_tx_s {M = M} s x holders tx mode i new result found inv
+    at-end form mode-s not-x holder-cases =
+    let take-is : take i holders ≡ holders =
+        take_all holders i at-end in
+    elim form
+      [ inl was-found ↦
+          let seen = inv.3.0 was-found.0 in
+          grind (inv.6.1 mode-s
+              (let in-take : Elem (tx, s) (take i holders) =
+                  grind (seen, holder-cases seen.0
+                      (let in-holders : Elem (tx, seen.0) holders =
+                          grind (seen.1, take-is) in in-holders),
+                    not-x, take-is) in in-take)
+              (λ in-x-take. not-x
+                (let in-holders : Elem (tx, x) holders =
+                    grind (in-x-take, take-is) in in-holders)),
+            was-found.1)
+      | inr was-absent ↦ grind (elem_append_right (tx, s) new
+            [ (tx, mode) ] (inl (grind (mode-s))),
+          was-absent.1) ]
+
+pub merged_final_tx_only : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new result : List (ℕ × M)) (found : Bool)
+    → HoldersOk x holders
+    → MergedInv s x holders tx mode i new found
+    → length holders ≤ i
+    → (found ≡ true × result ≡ new)
+      ⊎ (found ≡ false × result ≡ new ++ [ (tx, mode) ])
+    → (mode ≡ x ⊎ mode ≡ s)
+    → (m : M) → Elem (tx, m) result
+      → (m ≡ x × (mode ≡ x ⊎ Elem (tx, x) holders))
+        ⊎ (m ≡ s × mode ≡ s × ¬ Elem (tx, x) holders)
+merged_final_tx_only {M = M} s x distinct holders tx mode i new result
+    found ok inv at-end form mode-cases m in-result =
+    let take-is : take i holders ≡ holders =
+        take_all holders i at-end in
+    let from-new : Elem (tx, m) new
+          → (m ≡ x × (mode ≡ x ⊎ Elem (tx, x) holders))
+            ⊎ (m ≡ s × mode ≡ s × ¬ Elem (tx, x) holders) =
+        λ in-new. elim (inv.5 m in-new)
+            [ inl was-x ↦ inl (was-x.0, elim was-x.1
+                [ inl mode-x ↦ inl mode-x
+                | inr in-take ↦ inr
+                    (let in-holders : Elem (tx, x) holders =
+                        grind (in-take, take-is) in in-holders) ])
+            | inr was-s ↦ inr (was-s.0, was-s.1,
+                λ in-x-holders.
+                  let in-s-holders : Elem (tx, s) holders =
+                      grind (elem_take (tx, s) holders i was-s.2)
+                      in
+                  grind (nodup_tx_unique holders tx s x ok.0
+                    in-s-holders in-x-holders, distinct)) ] in
+    elim form
+      [ inl was-found ↦ from-new
+          (let in-new : Elem (tx, m) new =
+              grind (in-result, was-found.1) in in-new)
+      | inr was-absent ↦
+          elim (elem_append_cases (tx, m) new [ (tx, mode) ]
+              (let in-append : Elem (tx, m)
+                    (new ++ [ (tx, mode) ]) =
+                  grind (in-result, was-absent.1) in in-append))
+            [ inl in-new ↦ from-new in-new
+            | inr in-single ↦
+                let m-mode : m ≡ mode =
+                    grind (elem_singleton (tx, mode) (tx, m)
+                      in-single) in
+                elim mode-cases
+                  [ inl mode-x ↦ inl (grind (m-mode, mode-x),
+                      inl mode-x)
+                  | inr mode-s ↦ inr (grind (m-mode, mode-s),
+                      mode-s,
+                      λ in-x-holders. grind
+                        (inv.3.1 x
+                          (let in-take
+                            : Elem (tx, x) (take i holders) =
+                              grind (in-x-holders, take-is) in
+                            in-take), was-absent.0)) ] ] ]
+
+pub merged_final_ok : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new result : List (ℕ × M)) (found : Bool)
+    → HoldersOk x holders → NoConflict s holders tx mode
+    → MergedInv s x holders tx mode i new found
+    → length holders ≤ i
+    → (found ≡ true × result ≡ new)
+      ⊎ (found ≡ false × result ≡ new ++ [ (tx, mode) ])
+    → (mode ≡ x ⊎ mode ≡ s)
+    → HoldersOk x result
+merged_final_ok {M = M} s x distinct holders tx mode i new result found
+    ok no-conflict inv at-end form mode-cases =
+    (elim form
+      [ inl was-found ↦ grind (inv.2, was-found.1)
+      | inr was-absent ↦ grind (nodup_tx_push new tx mode
+            inv.2
+            (λ m2 in-new. grind
+              (inv.7 m2 in-new, was-absent.0)),
+          was-absent.1) ]
+    , xsole_of_merged s x distinct holders result tx mode ok
+        no-conflict
+        (merged_final_others s x holders tx mode i new result
+          found inv at-end form)
+        (merged_final_tx_only s x distinct holders tx mode
+          i new result found ok inv at-end form mode-cases))
+
+pub merged_final_length : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M) (i : ℕ)
+      (new result : List (ℕ × M)) (found : Bool)
+    → MergedInv s x holders tx mode i new found
+    → length holders ≤ i
+    → (found ≡ true × result ≡ new)
+      ⊎ (found ≡ false × result ≡ new ++ [ (tx, mode) ])
+    → (1 ≤ length result)
+      × (length result ≤ length holders + 1)
+merged_final_length {M = M} s x holders tx mode i new result found inv
+    at-end form =
+    elim form
+      [ inl was-found ↦ grind (inv.8 was-found.0,
+          inv.1, inv.0, was-found.1)
+      | inr was-absent ↦ grind (inv.1, inv.0, was-absent.1,
+          lengths) ]
+
+pub without_final : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (i : ℕ)
+      (new : List (ℕ × M))
+    → HoldersOk x holders
+    → WithoutInv holders tx i new
+    → length holders ≤ i
+    → ((m : M) → ¬ Elem (tx, m) new)
+      × ((h : ℕ) (m : M) → h ≢ tx
+         → (Elem (h, m) new → Elem (h, m) holders)
+           × (Elem (h, m) holders → Elem (h, m) new))
+      × HoldersOk x new
+      × (length new ≤ length holders)
+without_final {M = M} x holders tx i new ok inv at-end =
+    let take-is : take i holders ≡ holders =
+        take_all holders i at-end in
+    let others : (h : ℕ) (m : M) → h ≢ tx
+          → (Elem (h, m) new → Elem (h, m) holders)
+            × (Elem (h, m) holders → Elem (h, m) new) =
+        λ h m ne. grind (inv.4 h m ne, take-is) in
+    (inv.3
+    , others
+    , (inv.2, xsole_of_without x holders new tx ok.1 others
+        inv.3)
+    , grind (inv.1, inv.0))

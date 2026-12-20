@@ -223,10 +223,35 @@ restated to the true statement and noted here.
 Verification is complete for the library and CLI.
 `jomodb-test-helper` remains `proved = False`. Remaining
 `TODO(proof)` items in the sources are stronger functional
-claims not yet stated (abstract-map semantics, lock grant rule,
-WAL round-trip, pin lifetime, …), not open goals. See README
+claims not yet stated (abstract-map semantics, WAL
+round-trip, pin lifetime, …), not open goals. See README
 "Verified build" for exactly what the proofs do and do not
 cover.
+
+### Repeatable read (`design/08-repeatable-read.md`)
+
+- [x] Claim formulated precisely: pinned-key reread
+      stability, read-your-writes, commit invisibility
+      scoped to pinned keys (no snapshot), phantoms
+      explicit, termination conditions
+- [x] Lock grant rule proved exactly over holder lists
+      (`grantable` iff `NoConflict`, denial names a
+      conflicting holder); holder transitions proved
+      (`merged_holders` upgrade/preserve, `without_holder`
+      remove/preserve); `LockEntry` ghost invariant;
+      exclusion lemmas in `proofs/RepeatableRead.antt`
+- [x] Transaction lock bookkeeping proved:
+      `acquire_lock`/`release_locks` ensures, `TxState`
+      ghost invariant (duplicate-free `lock_keys`, write-set
+      keys locked while Active/Aborting), abort Ok leaves
+      phase `Aborted` with `lock_keys` empty
+- [ ] Temporal repeatable-read statement (successive reads
+      same value across concurrent commits) and tree
+      abstract-map ensures: inexpressible on the current
+      API (state behind `Arc<Mutex<..>>` / `RwLock`, model
+      `Unit`; no interleaving vocabulary). Boundary and
+      ghost-token redesign route in `design/08` section 3;
+      not attempted, behaviour unchanged
 
 ### IO claim (`design/07-io-claims.md`, Tier 1 + Tier 2)
 

@@ -3,9 +3,17 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Disk
 pub mod ErrCrc
+pub mod LockManager
 pub mod LogManager
 pub mod Page
+pub mod RepeatableRead
 pub mod Tier2
 pub mod Tree
+pub mod Tx
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.jomodb.crate.proofs.RepeatableRead use
+    elem_of_get, no_conflict_contra, no_conflict_succ, take_all
+
+pub ruleset default_tactic =
+    (auto, elem_of_get, no_conflict_contra, no_conflict_succ, take_all)

@@ -1,0 +1,416 @@
+from RattleGenerated.Prelude use ThisTarget
+mod LockManager ⦃this_target : ThisTarget⦄ where
+
+-- Manual answers for the grant-rule goals the default tactic
+-- leaves (design/08 section 2). The lemmas are in
+-- RepeatableRead.antt.
+
+from Rattle.jomodb.crate.needs use
+    lock_manager-grantable-loop-i-preserved-goal,
+    lock_manager-grantable-returns-goal,
+    lock_manager-grantable-returns-then-held_x-clause-unnamed-2-goal,
+    lock_manager-grantable-returns-then-held_x-clause-unnamed-3-goal,
+    lock_manager-merged_holders-loop-i-preserved-goal,
+    lock_manager-merged_holders-returns-clause-others-goal,
+    lock_manager-merged_holders-returns-clause-tx_only-goal,
+    lock_manager-merged_holders-returns-clause-tx_s-goal,
+    lock_manager-merged_holders-returns-clause-tx_x-goal,
+    lock_manager-merged_holders-returns-goal,
+    lock_manager-without_holder-loop-i-preserved-goal,
+    lock_manager-without_holder-returns-clause-others-goal,
+    lock_manager-without_holder-returns-clause-unnamed-3-goal,
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.proofs.RepeatableRead use
+    elem_of_get, merged_final_ok, merged_final_others,
+    merged_final_tx_only, merged_final_tx_s, merged_final_tx_x,
+    merged_step_other, merged_step_tx, no_conflict_contra,
+    no_conflict_succ, take_all, without_final, without_step_other,
+    without_step_tx
+from Rattle.jomodb.specs use Elem, Xsole
+from Rattle.core.specs.Lemmas.Traits.Clone use
+    equal_clones, exact_clones, exact_copies
+from Rattle.jomodb.types use Exclusive, Shared
+
+pub lock_manager-grantable-returns-then-held_x-clause-unnamed-2 {𝓁} :
+    lock_manager-grantable-returns-then-held_x-clause-unnamed-2-goal {𝓁}
+lock_manager-grantable-returns-then-held_x-clause-unnamed-2 known =
+  λ no-conflict.
+    let found : Elem
+          (known.element-holders.value.0,
+           known.element-holders.value.1)
+          known.args.holders.now =
+        grind (elem_of_get known.args.holders.now known.loop-i.i
+          known.element-holders.value known.element-holders.is) in
+    elim known.after-if-mode_x.branch
+      [ inl way ↦
+          elim known.match-mode.branch
+            [ inl way2 ↦ grind (no_conflict_contra Shared Exclusive
+                (λ eq. grind (eq)) known.args.holders.now
+                known.args.tx known.element-holders.value.0
+                known.args.mode known.element-holders.value.1
+                no-conflict found known.if-holder-tx.is
+                (inl way2.in-Exclusive.is))
+            | inr way2 ↦ grind (way.if-mode_x.is, way2.mode_x-is) ]
+      | inr way ↦
+          elim known.match-held_mode.branch
+            [ inl way2 ↦ grind (no_conflict_contra Shared Exclusive
+                (λ eq. grind (eq)) known.args.holders.now
+                known.args.tx known.element-holders.value.0
+                known.args.mode known.element-holders.value.1
+                no-conflict found known.if-holder-tx.is
+                (inr way2.in-Exclusive-held_mode.is))
+            | inr way2 ↦ grind (way.if-held_x.is, way2.held_x-is) ] ]
+
+pub lock_manager-grantable-returns-then-held_x-clause-unnamed-3 {𝓁} :
+    lock_manager-grantable-returns-then-held_x-clause-unnamed-3-goal {𝓁}
+lock_manager-grantable-returns-then-held_x-clause-unnamed-3 known =
+  λ _.
+    elim known.after-if-mode_x.branch
+      [ inl way ↦
+          elim known.match-mode.branch
+            [ inl way2 ↦ grind (elem_of_get,
+                known.element-holders.is, known.if-holder-tx.is,
+                way2.in-Exclusive.is)
+            | inr way2 ↦ grind (way.if-mode_x.is, way2.mode_x-is) ]
+      | inr way ↦
+          elim known.match-held_mode.branch
+            [ inl way2 ↦ grind (elem_of_get,
+                known.element-holders.is, known.if-holder-tx.is,
+                way2.in-Exclusive-held_mode.is)
+            | inr way2 ↦ grind (way.if-held_x.is, way2.held_x-is) ] ]
+
+pub lock_manager-grantable-loop-i-preserved {𝓁} :
+    lock_manager-grantable-loop-i-preserved-goal {𝓁}
+lock_manager-grantable-loop-i-preserved known =
+  let at-i : get_elem? known.args.holders.now known.loop-i.i
+        ≡ Some (known.element-holders.value.0,
+                known.element-holders.value.1) =
+      grind (known.element-holders.is) in
+  elim known.not-then-holder-tx.branch
+    [ inl way ↦
+        (grind (known.loop-i.invariant.0, known.loop-i-test.is,
+           known.len.ensures.value, known.i.is)
+        , grind (no_conflict_succ Shared known.args.holders.now
+            known.loop-i.i known.args.tx known.args.mode
+            known.element-holders.value.0
+            known.element-holders.value.1
+            known.loop-i.invariant.1 at-i
+            (inl way.if-holder-tx.is), known.i.is))
+    | inr way ↦
+        elim known.match-mode.branch
+          [ inl way2 ↦ grind (way.if-mode_x.is, way2.mode_x-is)
+          | inr way2 ↦
+              elim known.match-held_mode.branch
+                [ inl way3 ↦ grind (way.if-held_x.is, way3.held_x-is)
+                | inr way3 ↦
+                    (grind (known.loop-i.invariant.0,
+                       known.loop-i-test.is, known.len.ensures.value,
+                       known.i.is)
+                    , grind (no_conflict_succ Shared
+                        known.args.holders.now known.loop-i.i
+                        known.args.tx known.args.mode
+                        known.element-holders.value.0
+                        known.element-holders.value.1
+                        known.loop-i.invariant.1 at-i
+                        (inr (way2.in-Shared.is,
+                              way3.in-Shared-held_mode.is)),
+                        known.i.is)) ] ] ]
+
+pub lock_manager-grantable-returns {𝓁} :
+    lock_manager-grantable-returns-goal {𝓁}
+lock_manager-grantable-returns known =
+  λ _. grind (known.loop-i.invariant.1,
+    take_all known.args.holders.now known.loop-i.i
+      (grind (known.loop-i-test.is, known.len.ensures.value)))
+
+pub lock_manager-merged_holders-loop-i-preserved {𝓁} :
+    lock_manager-merged_holders-loop-i-preserved-goal {𝓁}
+lock_manager-merged_holders-loop-i-preserved known =
+  elim known.if-holder-tx.branch
+    [ inl way ↦
+        let at-i : get_elem? known.args.holders.now known.loop-i.i
+              ≡ Some (known.args.tx,
+                      known.element-holders.value.1) =
+            grind (known.element-holders.is,
+              way.if-holder-tx.is) in
+        let merged-cases
+              : way.after-if-mode_x.merged ≡ Exclusive
+                ⊎ way.after-if-mode_x.merged ≡ Shared =
+            elim way.after-if-mode_x.branch
+              [ inl w ↦ inl w.merged-is
+              | inr w ↦ inr w.merged-is ] in
+        let char1 : way.after-if-mode_x.merged ≡ Exclusive
+              → known.args.mode ≡ Exclusive
+                ⊎ known.element-holders.value.1 ≡ Exclusive =
+            λ eq. elim way.after-if-mode_x.branch
+              [ inl w ↦
+                  elim w.after-if-mode_x-then-holder-tx.branch
+                    [ inl w2 ↦
+                        elim known.match-mode.branch
+                          [ inl w3 ↦ inl w3.in-Exclusive.is
+                          | inr w3 ↦ grind (w2.if-mode_x.is,
+                              w3.mode_x-is) ]
+                    | inr w2 ↦
+                        elim way.match-held_mode.branch
+                          [ inl w3 ↦
+                              inr w3.in-Exclusive-held_mode.is
+                          | inr w3 ↦ grind (w2.if-held_x.is,
+                              w3.held_x-is) ] ]
+              | inr w ↦ grind (eq, w.merged-is) ] in
+        let char2 : known.args.mode ≡ Exclusive
+              ⊎ known.element-holders.value.1 ≡ Exclusive
+              → way.after-if-mode_x.merged ≡ Exclusive =
+            λ either. elim either
+              [ inl mode-x ↦
+                  elim way.after-if-mode_x.branch
+                    [ inl w ↦ w.merged-is
+                    | inr w ↦
+                        elim known.match-mode.branch
+                          [ inl w2 ↦ grind (w.if-mode_x.is,
+                              w2.mode_x-is)
+                          | inr w2 ↦ grind (mode-x,
+                              w2.in-Shared.is) ] ]
+              | inr held-x ↦
+                  elim way.after-if-mode_x.branch
+                    [ inl w ↦ w.merged-is
+                    | inr w ↦
+                        elim way.match-held_mode.branch
+                          [ inl w2 ↦ grind (w.if-held_x.is,
+                              w2.held_x-is)
+                          | inr w2 ↦ grind (held-x,
+                              w2.in-Shared-held_mode.is) ] ] ] in
+        let char3 : way.after-if-mode_x.merged ≡ Shared
+              → known.args.mode ≡ Shared
+                × known.element-holders.value.1 ≡ Shared =
+            λ eq. elim way.after-if-mode_x.branch
+              [ inl w ↦ grind (eq, w.merged-is)
+              | inr w ↦
+                  (elim known.match-mode.branch
+                    [ inl w2 ↦ grind (w.if-mode_x.is,
+                        w2.mode_x-is)
+                    | inr w2 ↦ w2.in-Shared.is ]
+                  , elim way.match-held_mode.branch
+                    [ inl w2 ↦ grind (w.if-held_x.is,
+                        w2.held_x-is)
+                    | inr w2 ↦ w2.in-Shared-held_mode.is ]) ] in
+        let char4 : known.args.mode ≡ Shared
+              → known.element-holders.value.1 ≡ Shared
+              → way.after-if-mode_x.merged ≡ Shared =
+            λ mode-s held-s. elim way.after-if-mode_x.branch
+              [ inl w ↦
+                  elim w.after-if-mode_x-then-holder-tx.branch
+                    [ inl w2 ↦
+                        elim known.match-mode.branch
+                          [ inl w3 ↦ grind (mode-s,
+                              w3.in-Exclusive.is)
+                          | inr w3 ↦ grind (w2.if-mode_x.is,
+                              w3.mode_x-is) ]
+                    | inr w2 ↦
+                        elim way.match-held_mode.branch
+                          [ inl w3 ↦ grind (held-s,
+                              w3.in-Exclusive-held_mode.is)
+                          | inr w3 ↦ grind (w2.if-held_x.is,
+                              w3.held_x-is) ] ]
+              | inr w ↦ w.merged-is ] in
+        grind (merged_step_tx Shared Exclusive
+            (λ eq. grind (eq)) known.args.holders.now
+            known.args.tx known.args.mode known.loop-i.i
+            known.loop-i.new_holders known.loop-i.found
+            known.element-holders.value.1
+            way.after-if-mode_x.merged known.requires.unnamed-1
+            known.loop-i.invariant at-i merged-cases char1 char2
+            char3 char4,
+          way.push.ensures.value, way.new_holders-is,
+          way.found-is, known.i.is)
+    | inr way ↦
+        grind (merged_step_other Shared Exclusive
+            (λ eq. grind (eq)) known.args.holders.now
+            known.args.tx known.args.mode known.loop-i.i
+            known.loop-i.new_holders known.loop-i.found
+            known.element-holders.value.0
+            known.element-holders.value.1 known.requires.unnamed-1
+            known.loop-i.invariant
+            (let at-i : get_elem? known.args.holders.now
+                  known.loop-i.i
+                  ≡ Some (known.element-holders.value.0,
+                          known.element-holders.value.1) =
+                grind (known.element-holders.is) in at-i)
+            way.if-holder-tx.is,
+          way.push-else-holder-tx.ensures.value,
+          way.new_holders-is, way.found-is, known.i.is) ]
+
+pub lock_manager-merged_holders-returns {𝓁} :
+    lock_manager-merged_holders-returns-goal {𝓁}
+lock_manager-merged_holders-returns known =
+  elim known.if-not-found.branch
+    [ inl way ↦ grind (merged_final_ok Shared Exclusive
+          (λ eq. grind (eq)) known.args.holders.now known.args.tx
+          known.args.mode known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.requires.unnamed-1 known.requires.unnamed-2
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inr (way.if-not-found.is,
+            grind (way.new_holders-is,
+              way.push-then-not-found.ensures.value)))
+          (elim known.match-mode.branch
+            [ inl w ↦ inl w.in-Exclusive.is
+            | inr w ↦ inr w.in-Shared.is ]))
+    | inr way ↦ grind (merged_final_ok Shared Exclusive
+          (λ eq. grind (eq)) known.args.holders.now known.args.tx
+          known.args.mode known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.requires.unnamed-1 known.requires.unnamed-2
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inl (way.if-not-found.is, way.new_holders-is))
+          (elim known.match-mode.branch
+            [ inl w ↦ inl w.in-Exclusive.is
+            | inr w ↦ inr w.in-Shared.is ])) ]
+
+pub lock_manager-merged_holders-returns-clause-others {𝓁} :
+    lock_manager-merged_holders-returns-clause-others-goal {𝓁}
+lock_manager-merged_holders-returns-clause-others known =
+  elim known.if-not-found.branch
+    [ inl way ↦ merged_final_others Shared Exclusive
+          known.args.holders.now known.args.tx known.args.mode
+          known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inr (way.if-not-found.is,
+            grind (way.new_holders-is,
+              way.push-then-not-found.ensures.value)))
+    | inr way ↦ merged_final_others Shared Exclusive
+          known.args.holders.now known.args.tx known.args.mode
+          known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inl (way.if-not-found.is, way.new_holders-is)) ]
+
+pub lock_manager-merged_holders-returns-clause-tx_x {𝓁} :
+    lock_manager-merged_holders-returns-clause-tx_x-goal {𝓁}
+lock_manager-merged_holders-returns-clause-tx_x known =
+  elim known.if-not-found.branch
+    [ inl way ↦ merged_final_tx_x Shared Exclusive
+          known.args.holders.now known.args.tx known.args.mode
+          known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inr (way.if-not-found.is,
+            grind (way.new_holders-is,
+              way.push-then-not-found.ensures.value)))
+    | inr way ↦ merged_final_tx_x Shared Exclusive
+          known.args.holders.now known.args.tx known.args.mode
+          known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inl (way.if-not-found.is, way.new_holders-is)) ]
+
+pub lock_manager-merged_holders-returns-clause-tx_s {𝓁} :
+    lock_manager-merged_holders-returns-clause-tx_s-goal {𝓁}
+lock_manager-merged_holders-returns-clause-tx_s known =
+  λ mode-s not-x.
+  elim known.if-not-found.branch
+    [ inl way ↦ merged_final_tx_s Shared Exclusive
+          known.args.holders.now known.args.tx known.args.mode
+          known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inr (way.if-not-found.is,
+            grind (way.new_holders-is,
+              way.push-then-not-found.ensures.value)))
+          mode-s not-x (λ m _. grind)
+    | inr way ↦ merged_final_tx_s Shared Exclusive
+          known.args.holders.now known.args.tx known.args.mode
+          known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inl (way.if-not-found.is, way.new_holders-is))
+          mode-s not-x (λ m _. grind) ]
+
+pub lock_manager-merged_holders-returns-clause-tx_only {𝓁} :
+    lock_manager-merged_holders-returns-clause-tx_only-goal {𝓁}
+lock_manager-merged_holders-returns-clause-tx_only known =
+  elim known.if-not-found.branch
+    [ inl way ↦ merged_final_tx_only Shared Exclusive
+          (λ eq. grind (eq)) known.args.holders.now known.args.tx
+          known.args.mode known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.requires.unnamed-1 known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inr (way.if-not-found.is,
+            grind (way.new_holders-is,
+              way.push-then-not-found.ensures.value)))
+          (elim known.match-mode.branch
+            [ inl w ↦ inl w.in-Exclusive.is
+            | inr w ↦ inr w.in-Shared.is ])
+    | inr way ↦ merged_final_tx_only Shared Exclusive
+          (λ eq. grind (eq)) known.args.holders.now known.args.tx
+          known.args.mode known.loop-i.i known.loop-i.new_holders
+          known.if-not-found.new_holders known.loop-i.found
+          known.requires.unnamed-1 known.loop-i.invariant
+          (grind (known.loop-i-test.is, known.len.ensures.value))
+          (inl (way.if-not-found.is, way.new_holders-is))
+          (elim known.match-mode.branch
+            [ inl w ↦ inl w.in-Exclusive.is
+            | inr w ↦ inr w.in-Shared.is ]) ]
+
+pub lock_manager-without_holder-loop-i-preserved {𝓁} :
+    lock_manager-without_holder-loop-i-preserved-goal {𝓁}
+lock_manager-without_holder-loop-i-preserved known =
+  elim known.if-holder-tx.branch
+    [ inl way ↦
+        grind (without_step_other known.args.holders.now
+            known.args.tx known.loop-i.i known.loop-i.remaining
+            known.element-holders.value.0
+            known.element-holders.value.1 known.requires.0
+            known.loop-i.invariant
+            (let at-i : get_elem? known.args.holders.now
+                  known.loop-i.i
+                  ≡ Some (known.element-holders.value.0,
+                          known.element-holders.value.1) =
+                grind (known.element-holders.is) in at-i)
+            way.if-holder-tx.is,
+          way.push.ensures.value, way.remaining-is, known.i.is)
+    | inr way ↦
+        grind (without_step_tx known.args.holders.now
+            known.args.tx known.loop-i.i known.loop-i.remaining
+            known.element-holders.value.1
+            known.loop-i.invariant
+            (let at-i : get_elem? known.args.holders.now
+                  known.loop-i.i
+                  ≡ Some (known.args.tx,
+                          known.element-holders.value.1) =
+                grind (known.element-holders.is,
+                  way.if-holder-tx.is) in at-i),
+          way.remaining-is, known.i.is) ]
+
+pub lock_manager-without_holder-returns-clause-others {𝓁} :
+    lock_manager-without_holder-returns-clause-others-goal {𝓁}
+lock_manager-without_holder-returns-clause-others known =
+  (without_final Exclusive known.args.holders.now known.args.tx
+    known.loop-i.i known.loop-i.remaining known.requires
+    known.loop-i.invariant
+    (grind (known.loop-i-test.is, known.len.ensures.value))).1
+
+pub lock_manager-without_holder-returns-clause-unnamed-3 {𝓁} :
+    lock_manager-without_holder-returns-clause-unnamed-3-goal {𝓁}
+lock_manager-without_holder-returns-clause-unnamed-3 known =
+  (without_final Exclusive known.args.holders.now known.args.tx
+    known.loop-i.i known.loop-i.remaining known.requires
+    known.loop-i.invariant
+    (grind (known.loop-i-test.is, known.len.ensures.value))).2
+
+

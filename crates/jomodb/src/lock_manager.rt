@@ -16,9 +16,16 @@
 // scan key — phantoms are possible and not prevented
 // (design/03 section 1); this module makes no such claim.
 //
-// Plain rattle with contracts (D8); proofs deferred, so the
-// grant rule is stated as TODO(proof) contracts for the future
-// proof phase.
+// Plain rattle with contracts (D8). The grant rule and the
+// holder-list transitions are proved as pure functions over a
+// key's holder list (grantable / merged_holders /
+// without_holder below), and LockEntry carries the holder
+// invariant as a ghost field. What cannot be stated is the
+// table transition itself: the stripes are plain Mutexes,
+// whose contract model is Unit, so try_acquire's contract
+// cannot name the table contents before/after. That boundary,
+// and how it limits the repeatable-read claim, is
+// design/08-repeatable-read.md sections 2-3.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -58,12 +65,200 @@ pub fn stripe_index(key: &str) -> usize
 
 /// Holders of one key: at most one entry per transaction, with
 /// the strongest mode that transaction holds (an S→X upgrade
-/// rewrites the mode in place). Invariant maintained by
-/// `try_acquire`: if any holder is Exclusive it is the only
-/// holder. Entries with no holders are removed, never stored.
-#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+/// rewrites the mode in place). Entries with no holders are
+/// removed, never stored. Both facts are the ghost invariant:
+/// every entry in the table, and every entry read back out of
+/// it, satisfies HoldersOk (no transaction twice; an Exclusive
+/// holder is sole) and is non-empty (design/08 section 2).
+#[derive(Drop, Debug, PartialEq, Eq)]
 struct LockEntry {
     holders: Vec<(TxId, LockMode)>,
+    ghost ok: {
+        specs.HoldersOk types.lock_manager-LockMode.Exclusive holders
+        × length holders ≥ 1
+    },
+}
+
+/// The No-Wait grant decision over one key's holder list:
+/// true iff no *other* transaction holds a conflicting lock
+/// (specs.NoConflict — S vs S compatible; S vs X, X vs S and
+/// X vs X conflict; re-locking one's own key never conflicts,
+/// so an S→X upgrade is granted iff the requester is the sole
+/// holder). False comes with a named conflicting holder.
+/// This is the exact decision `try_acquire` applies to the
+/// holder list cloned out of the stripe table.
+#[total]
+pub fn grantable(
+    holders: &[(TxId, LockMode)],
+    tx: TxId,
+    mode: LockMode,
+) -> bool
+    ensures {
+        result ≡ true
+        → specs.NoConflict types.lock_manager-LockMode.Shared
+            holders.now tx mode
+    }
+    ensures {
+        specs.NoConflict types.lock_manager-LockMode.Shared
+            holders.now tx mode
+        → result ≡ true
+    }
+    ensures {
+        result ≡ false
+        → (h : _) × (m : _)
+          × specs.Elem (h, m) holders.now × h ≢ tx
+          × (mode ≡ types.lock_manager-LockMode.Exclusive
+             ⊎ m ≡ types.lock_manager-LockMode.Exclusive)
+    }
+{
+    let mode_x = match mode {
+        LockMode::Exclusive => true,
+        LockMode::Shared => false,
+    };
+    let mut i = 0usize;
+    while i < holders.len() {
+        let (holder, held_mode) = holders[i];
+        let held_x = match held_mode {
+            LockMode::Exclusive => true,
+            LockMode::Shared => false,
+        };
+        if holder != tx && (mode_x || held_x) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The holder list after granting `tx` a lock in `mode`:
+/// `tx` recorded once, at the stronger of its previous mode
+/// and `mode` (upgrade in place, never downgrade), every
+/// other holder preserved exactly, and the holder invariant
+/// maintained. Called by `try_acquire` only on grant, which
+/// is the `NoConflict` precondition.
+#[total]
+pub fn merged_holders(
+    holders: &[(TxId, LockMode)],
+    tx: TxId,
+    mode: LockMode,
+) -> Vec<(TxId, LockMode)>
+    requires {
+        specs.HoldersOk types.lock_manager-LockMode.Exclusive
+            holders.now
+    }
+    requires {
+        specs.NoConflict types.lock_manager-LockMode.Shared
+            holders.now tx mode
+    }
+    ensures {
+        specs.HoldersOk types.lock_manager-LockMode.Exclusive result
+    }
+    ensures { length result ≥ 1 }
+    ensures { length result ≤ length holders.now + 1 }
+    ensures others {
+        (h : _) (m : _) → h ≢ tx
+        → (specs.Elem (h, m) result
+           → specs.Elem (h, m) holders.now)
+          × (specs.Elem (h, m) holders.now
+             → specs.Elem (h, m) result)
+    }
+    ensures tx_x {
+        mode ≡ types.lock_manager-LockMode.Exclusive
+        ⊎ specs.Elem (tx, types.lock_manager-LockMode.Exclusive)
+            holders.now
+        → specs.Elem (tx, types.lock_manager-LockMode.Exclusive)
+            result
+    }
+    ensures tx_s {
+        mode ≡ types.lock_manager-LockMode.Shared
+        → ¬ specs.Elem (tx, types.lock_manager-LockMode.Exclusive)
+            holders.now
+        → specs.Elem (tx, types.lock_manager-LockMode.Shared)
+            result
+    }
+    ensures tx_only {
+        (m : _) → specs.Elem (tx, m) result
+        → (m ≡ types.lock_manager-LockMode.Exclusive
+           × (mode ≡ types.lock_manager-LockMode.Exclusive
+              ⊎ specs.Elem
+                  (tx, types.lock_manager-LockMode.Exclusive)
+                  holders.now))
+          ⊎ (m ≡ types.lock_manager-LockMode.Shared
+             × mode ≡ types.lock_manager-LockMode.Shared
+             × ¬ specs.Elem
+                   (tx, types.lock_manager-LockMode.Exclusive)
+                   holders.now)
+    }
+{
+    let mode_x = match mode {
+        LockMode::Exclusive => true,
+        LockMode::Shared => false,
+    };
+    let mut new_holders: Vec<(TxId, LockMode)> = Vec::new();
+    let mut found = false;
+    let mut i = 0usize;
+    while i < holders.len() {
+        let (holder, held_mode) = holders[i];
+        if holder == tx {
+            found = true;
+            let held_x = match held_mode {
+                LockMode::Exclusive => true,
+                LockMode::Shared => false,
+            };
+            let merged = if mode_x || held_x {
+                LockMode::Exclusive
+            } else {
+                LockMode::Shared
+            };
+            new_holders.push((tx, merged));
+        } else {
+            new_holders.push((holder, held_mode));
+        }
+        i += 1;
+    }
+    if !found {
+        new_holders.push((tx, mode));
+    }
+    new_holders
+}
+
+/// The holder list after releasing `tx`'s lock: exactly
+/// `tx`'s entry removed, every other holder preserved, the
+/// holder invariant maintained. The result may be empty;
+/// `release_all` removes the table entry in that case rather
+/// than storing it.
+#[total]
+pub fn without_holder(
+    holders: &[(TxId, LockMode)],
+    tx: TxId,
+) -> Vec<(TxId, LockMode)>
+    requires {
+        specs.HoldersOk types.lock_manager-LockMode.Exclusive
+            holders.now
+    }
+    ensures { (m : _) → ¬ specs.Elem (tx, m) result }
+    ensures others {
+        (h : _) (m : _) → h ≢ tx
+        → (specs.Elem (h, m) result
+           → specs.Elem (h, m) holders.now)
+          × (specs.Elem (h, m) holders.now
+             → specs.Elem (h, m) result)
+    }
+    ensures {
+        specs.HoldersOk types.lock_manager-LockMode.Exclusive result
+    }
+    ensures { length result ≤ length holders.now }
+{
+    let mut remaining: Vec<(TxId, LockMode)> = Vec::new();
+    let mut i = 0usize;
+    while i < holders.len() {
+        let (holder, held_mode) = holders[i];
+        if holder != tx {
+            remaining.push((holder, held_mode));
+        }
+        i += 1;
+    }
+    remaining
 }
 
 #[derive(Drop)]
@@ -98,65 +293,42 @@ impl LockManager {
     /// requester and releases its locks. Never blocks beyond
     /// the stripe mutex, which is held only for the table
     /// manipulation itself.
-    // TODO(proof): grant rule — result ≡ true iff every other
-    // holder of key holds Shared and mode ≡ Shared, or there is
-    // no other holder; on true, tx is a holder of key afterwards
-    // with mode the stronger of its previous mode and `mode`,
-    // other keys/holders untouched; on false the whole table is
-    // unchanged. Plus the LockEntry invariant above (an
-    // Exclusive holder is sole) as a type invariant.
+    // The grant rule is proved in `grantable` and the merged
+    // holder list in `merged_holders`; the table transition
+    // itself has no contract (Mutex model is Unit —
+    // design/08 section 3). On denial the map is not written.
     pub fn try_acquire(&self, tx: TxId, key: &str, mode: LockMode) -> bool {
         let mut table = self.stripes[stripe_index(key)].lock();
-        // Clone the holder list so the decision below runs
-        // without holding a borrow into the map; the map is
-        // written back only on grant.
-        let holders: Vec<(TxId, LockMode)> = match table.get(key) {
-            Some(entry) => entry.holders.clone(),
-            None => Vec::new(),
-        };
-        let mut i = 0usize;
-        while i < holders.len() {
-            let (holder, held_mode) = holders[i];
-            if holder != tx
-                && (mode == LockMode::Exclusive
-                    || held_mode == LockMode::Exclusive)
-            {
-                // Conflict: denied, table untouched.
-                return false;
+        // Decide on the entry's holder list in place; the map
+        // is written back only on grant. merged_holders'
+        // preconditions are the LockEntry invariant (or the
+        // empty list) and grantable's NoConflict ensures.
+        let granted: Option<Vec<(TxId, LockMode)>> =
+            match table.get(key) {
+                Some(entry) => {
+                    if grantable(&entry.holders[..], tx, mode) {
+                        Some(merged_holders(
+                            &entry.holders[..],
+                            tx,
+                            mode,
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                None => Some(merged_holders(&[], tx, mode)),
+            };
+        match granted {
+            // Conflict: denied, table untouched.
+            None => false,
+            Some(new_holders) => {
+                table.insert(
+                    String::from(key),
+                    LockEntry { holders: new_holders },
+                );
+                true
             }
-            i += 1;
         }
-        // Granted. Record tx once, at the stronger of its
-        // previous mode and the requested mode (upgrade in
-        // place, never downgrade); other holders carry over.
-        let mut new_holders: Vec<(TxId, LockMode)> = Vec::new();
-        let mut found = false;
-        let mut i = 0usize;
-        while i < holders.len() {
-            let (holder, held_mode) = holders[i];
-            if holder == tx {
-                found = true;
-                let merged = if mode == LockMode::Exclusive
-                    || held_mode == LockMode::Exclusive
-                {
-                    LockMode::Exclusive
-                } else {
-                    LockMode::Shared
-                };
-                new_holders.push((tx, merged));
-            } else {
-                new_holders.push((holder, held_mode));
-            }
-            i += 1;
-        }
-        if !found {
-            new_holders.push((tx, mode));
-        }
-        table.insert(
-            String::from(key),
-            LockEntry { holders: new_holders },
-        );
-        true
     }
 
     /// Releases `tx`'s locks on `keys` (the transaction's locked
@@ -168,33 +340,28 @@ impl LockManager {
     /// before the next key is touched, so release cannot
     /// deadlock against a concurrent `try_acquire` or another
     /// `release_all` regardless of key order.
-    // TODO(proof): afterwards tx holds none of `keys`; every
-    // other transaction's holdings are unchanged; no stored
-    // entry has an empty holder list.
+    // The per-key transition is proved in `without_holder`
+    // (tx removed, others preserved, invariant maintained,
+    // empty remainder removes the entry); the table-level
+    // statement has no contract (Mutex model is Unit —
+    // design/08 section 3).
     pub fn release_all(&self, tx: TxId, keys: &[String]) {
         let mut i = 0usize;
         while i < keys.len() {
             let key: &str = &keys[i][..];
             {
                 let mut table = self.stripes[stripe_index(key)].lock();
-                let existing: Option<Vec<(TxId, LockMode)>> =
+                let remaining: Option<Vec<(TxId, LockMode)>> =
                     match table.get(key) {
-                        Some(entry) => Some(entry.holders.clone()),
+                        Some(entry) => Some(without_holder(
+                            &entry.holders[..],
+                            tx,
+                        )),
                         None => None,
                     };
-                match existing {
+                match remaining {
                     None => {}
-                    Some(holders) => {
-                        let mut remaining: Vec<(TxId, LockMode)> =
-                            Vec::new();
-                        let mut j = 0usize;
-                        while j < holders.len() {
-                            let (holder, held_mode) = holders[j];
-                            if holder != tx {
-                                remaining.push((holder, held_mode));
-                            }
-                            j += 1;
-                        }
+                    Some(remaining) => {
                         if remaining.len() == 0 {
                             table.remove(key);
                         } else {

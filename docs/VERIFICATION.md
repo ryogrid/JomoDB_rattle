@@ -138,7 +138,30 @@ the algorithms rely on:
   result). Watermark helpers (`max_lsn`/`min_lsn`) return
   one of their arguments, at least/at most both.
 - **Lock manager.** Exactly 64 stripes, and the stripe
-  index of any key is in 0..=63.
+  index of any key is in 0..=63. The No-Wait grant rule
+  and the holder-list transitions are proved exactly over
+  holder lists (`design/08-repeatable-read.md` section 2):
+  `grantable` returns `true` iff no other holder conflicts
+  (both Shared) and `false` only with a named conflicting
+  holder; a grant records the requester once at the
+  stronger of its previous and requested modes and
+  preserves every other holder; release removes exactly
+  the requester. Every stored lock entry satisfies the
+  holder invariant (no transaction twice, an Exclusive
+  holder sole, list non-empty) as a ghost invariant.
+  Exclusion lemmas follow: while a transaction holds a
+  key no other is grantable Exclusive on it, a grantable
+  Shared request implies no other Exclusive holder, and a
+  grantable Exclusive request implies no other holder.
+- **Transaction lock bookkeeping.** A granted
+  `acquire_lock` records the key in the transaction's
+  `lock_keys` and never drops a recorded key; a denied
+  one leaves the list unchanged; `release_locks` empties
+  it. `TxState`'s ghost invariant keeps `lock_keys`
+  duplicate-free and every Active/Aborting write-set key
+  in `lock_keys`; a successful abort leaves the phase
+  `Aborted` with `lock_keys` empty (`design/08` section
+  2).
 - **CRC-32C.** Empty input leaves the state unchanged and
   checksums to 0; finalisation is the bitwise complement of
   the state. (That this equals the standard CRC-32C of the
@@ -256,18 +279,33 @@ parity with the C++ REPL is otherwise tested, not proved.
   order within range without repeats, that locate returns
   the page whose range contains the key, and that recovery
   restores exactly the committed state are all
-  `TODO(proof)` (26 such stronger claims are marked in the
+  `TODO(proof)` (23 such stronger claims are marked in the
   sources). These properties are tested — unit tests,
   concurrency stress, and byte-level cross-compatibility
   with the C++ implementation in both directions — but no
   abstract specification of the database contents exists in
-  `specs/` yet.
-- **Concurrency correctness.** Deadlock freedom, the
-  lock-grant rule (strict 2PL, no-wait), latch ordering,
-  and isolation (repeatable read with phantoms allowed) are
-  design properties, tested under stress, not proved.
-  Unlevelled `Mutex`/`RwLock` contracts do not even state
-  deadlock freedom.
+  `specs/` yet: the tree takes `&self` with pages behind
+  `RwLock`s whose model is `Unit`, so there is no
+  contract-visible value to state an abstract map over
+  (`design/08-repeatable-read.md` section 3).
+- **Concurrency correctness.** The lock-grant rule, the
+  holder-list transitions, the lock-entry invariant, the
+  exclusion lemmas and the transaction lock bookkeeping
+  are proved (section 3; `design/08-repeatable-read.md`
+  section 2). What is not proved is the temporal
+  repeatable-read statement itself — successive reads on
+  one transaction returning the same value despite
+  concurrent commits — together with the lock-table
+  plumbing under the stripe mutexes, latch ordering, and
+  deadlock freedom. The temporal statement is
+  inexpressible as a contract on the current API
+  (transaction state behind `Arc<Mutex<..>>`, whose model
+  is `Unit`; no vocabulary over other threads'
+  interleavings), so repeatable read as a whole remains a
+  design property, tested under stress; `design/08`
+  section 3 states the boundary and the redesign that
+  could close it. Unlevelled `Mutex`/`RwLock` contracts
+  do not even state deadlock freedom.
 - **The 1978-byte value guarantee** does not hold
   unconditionally in mixed workloads (a large value followed
   by a maximum-length key can make a 1978-byte value

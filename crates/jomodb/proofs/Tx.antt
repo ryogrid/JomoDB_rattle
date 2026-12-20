@@ -1,0 +1,395 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tx ⦃this_target : ThisTarget⦄ where
+
+-- Manual answers for the transaction lock-bookkeeping goals
+-- (design/08 section 2).
+
+from Rattle.jomodb.crate.needs use
+    tx-abort_transaction-loop-state-preserved-goal,
+    tx-acquire_lock-invariant_of-state-goal,
+    tx-impl-Tx-delete_-invariant_of-state-goal,
+    tx-impl-Tx-delete_-invariant_of-state-in-Err-goal,
+    tx-impl-Tx-put-invariant_of-state-goal,
+    tx-impl-Tx-put-invariant_of-state-in-Err-goal,
+    tx-acquire_lock-loop-i-preserved-goal,
+    tx-acquire_lock-returns-clause-unnamed-3-goal,
+    tx-acquire_lock-returns-goal,
+    tx-acquire_lock-returns-then-eq-goal
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-read-Hidden,
+    string-String-read-Hidden, sync-arc-object-ArcDyn-read-Hidden
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?, lengths
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.proofs.RepeatableRead use
+    elem_append_cases, elem_append_left, elem_append_right,
+    elem_of_get, elem_take, elem_take_succ,
+    nodup_append_single, take_all
+from Rattle.jomodb.specs use Elem, NoDup
+from Rattle.jomodb.types use tx-TxPhase
+from Rattle.core.specs.Lemmas.Traits.CmpLists use
+    list_cmp_itself, same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use nat_cmp
+
+pub tx-acquire_lock-returns-then-eq {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-returns-then-eq-goal {𝓁}
+tx-acquire_lock-returns-then-eq generics known =
+  λ _. let text-eq : known.element-value.value
+          ≡ known.args.key.now =
+        grind (same_if_list_cmp nat_cmp
+            known.deref-2.result.now known.args.key.now
+            (grind (known.eq.ensures.value, known.if-eq.is))
+            (λ x y e. grind (e)),
+          known.deref-2.ensures.value) in
+      grind (elem_of_get known.args.state.old.lock_keys
+          known.loop-i.i known.element-value.value
+          (let at-i : get_elem?
+                known.args.state.old.lock_keys known.loop-i.i
+                ≡ Some known.element-value.value =
+              grind (known.element-value.is,
+                known.deref.ensures.value) in at-i),
+        text-eq, known.end-state)
+
+pub tx-acquire_lock-loop-i-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-loop-i-preserved-goal {𝓁}
+tx-acquire_lock-loop-i-preserved generics known =
+  (grind (known.loop-i.invariant.0, known.loop-i-test.is,
+     known.len.ensures.value, known.i.is)
+  , λ k in-take.
+      elim (elem_take_succ known.args.state.old.lock_keys
+          known.loop-i.i known.element-value.value k
+          (let at-i : get_elem? known.args.state.old.lock_keys
+                known.loop-i.i
+                ≡ Some known.element-value.value =
+              grind (known.element-value.is,
+                known.deref.ensures.value) in at-i)
+          (let in-take2 : Elem k
+                (take (suc known.loop-i.i)
+                  known.args.state.old.lock_keys) =
+              grind (in-take, known.i.is) in in-take2))
+        [ inl in-old ↦ known.loop-i.invariant.1 k in-old
+        | inr eq ↦ λ same. grind (eq, same,
+            known.deref-2.ensures.value,
+            known.eq.ensures.value, known.if-eq.is,
+            list_cmp_itself nat_cmp known.args.key.now
+              (λ x. grind)) ])
+
+pub tx-acquire_lock-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-invariant_of-state-goal {𝓁}
+tx-acquire_lock-invariant_of-state generics known =
+  let nodup-old : NoDup known.args.state.old.lock_keys =
+      grind (known.ranges.state-invariant) in
+  let subset-old : known.args.state.old.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.args.state.old.phase ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e known.args.state.old.write_set
+        → Elem e.key known.args.state.old.lock_keys =
+      grind (known.ranges.state-invariant) in
+  let id-old : known.args.state.old.id ≥ 1 =
+      grind (known.ranges.state-invariant) in
+  let absent : ¬ Elem known.args.key.now
+        known.args.state.old.lock_keys =
+      λ in-lock. known.loop-i.invariant.1 known.args.key.now
+        (let in-take : Elem known.args.key.now
+              (take known.loop-i.i
+                known.args.state.old.lock_keys) =
+            grind (in-lock,
+              take_all known.args.state.old.lock_keys
+                known.loop-i.i
+                (grind (known.loop-i-test.is,
+                  known.len.ensures.value))) in in-take)
+        refl in
+  grind (nodup_append_single known.args.state.old.lock_keys
+      known.args.key.now nodup-old absent,
+    (λ (phase : known.args.state.old.phase
+          ≡ tx-TxPhase.Active
+          ⊎ known.args.state.old.phase
+            ≡ tx-TxPhase.Aborting)
+        (e : _) (in-write : Elem e
+          known.args.state.old.write_set).
+        elem_append_left e.key
+        known.args.state.old.lock_keys [ known.args.key.now ]
+        (subset-old phase e in-write)),
+    id-old, known.push.ensures.value,
+    known.from.ensures.value)
+
+pub tx-acquire_lock-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-returns-goal {𝓁}
+tx-acquire_lock-returns generics known =
+  λ _. grind (elem_append_right known.args.key.now
+      known.args.state.old.lock_keys [ known.args.key.now ]
+      (inl refl),
+    known.push.ensures.value, known.from.ensures.value,
+    known.end-state)
+
+pub tx-acquire_lock-returns-clause-unnamed-3 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-returns-clause-unnamed-3-goal {𝓁}
+tx-acquire_lock-returns-clause-unnamed-3 generics known =
+  λ k in-old. grind (elem_append_left k
+      known.args.state.old.lock_keys [ known.args.key.now ]
+      in-old,
+    known.push.ensures.value, known.from.ensures.value,
+    known.end-state)
+
+pub tx-abort_transaction-loop-state-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-abort_transaction-loop-state-preserved-goal {𝓁}
+tx-abort_transaction-loop-state-preserved generics known =
+  (known.loop-state.invariant.0
+  , λ e in-pop. known.loop-state.invariant.1 e
+      (elem_take e known.loop-state.state-write_set
+        (length known.loop-state.state-write_set - 1)
+        (let in-take : Elem e
+              (take (length known.loop-state.state-write_set - 1)
+                known.loop-state.state-write_set) =
+            grind (in-pop, known.pop.ensures.rest) in in-take))
+  , known.loop-state.invariant.2)
+
+-- put and delete_ share one shape: the pushed write entry's
+-- key was just granted (acquire_lock ensures) and
+-- append_record preserved the lock list, so the write-set
+-- component of the TxState invariant survives the push.
+pub tx-impl-Tx-put-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-impl-Tx-put-invariant_of-state-goal {𝓁}
+tx-impl-Tx-put-invariant_of-state generics known =
+  let nodup : NoDup known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let subset-old : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e
+            known.borrow-append_record-2.new.write_set
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let id-ok : known.borrow-append_record-2.new.id ≥ 1 =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let key-locked : Elem known.args.key.now
+        known.borrow-append_record-2.new.lock_keys =
+      grind (known.acquire_lock.ensures.value,
+        known.if-not-acquire_lock.is,
+        known.append_record.ensures.value) in
+  let subset-new : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e known.borrow-push.new
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      λ (phase : known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Active
+          ⊎ known.borrow-append_record-2.new.phase
+            ≡ tx-TxPhase.Aborting)
+        (e : _) (in-write : Elem e known.borrow-push.new).
+        elim (elem_append_cases e
+            known.borrow-append_record-2.new.write_set
+            [ record { key = known.from.result;
+                before = known.in-Ok.field-0.value } ]
+            (let in-append : Elem e
+                  (known.borrow-append_record-2.new.write_set
+                   ++ [ record { key = known.from.result;
+                          before = known.in-Ok.field-0.value } ]) =
+                grind (in-write,
+                  known.push.ensures.value) in in-append))
+          [ inl in-old ↦ subset-old phase e in-old
+          | inr eq ↦ grind (eq, key-locked,
+              known.from.ensures.value) ] in
+  grind (nodup, subset-new, id-ok)
+
+pub tx-impl-Tx-put-invariant_of-state-in-Err {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-impl-Tx-put-invariant_of-state-in-Err-goal {𝓁}
+tx-impl-Tx-put-invariant_of-state-in-Err generics known =
+  let nodup : NoDup known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let subset-old : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e
+            known.borrow-append_record-2.new.write_set
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let id-ok : known.borrow-append_record-2.new.id ≥ 1 =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let key-locked : Elem known.args.key.now
+        known.borrow-append_record-2.new.lock_keys =
+      grind (known.acquire_lock.ensures.value,
+        known.if-not-acquire_lock.is,
+        known.append_record.ensures.value) in
+  let subset-new : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e known.borrow-push.new
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      λ (phase : known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Active
+          ⊎ known.borrow-append_record-2.new.phase
+            ≡ tx-TxPhase.Aborting)
+        (e : _) (in-write : Elem e known.borrow-push.new).
+        elim (elem_append_cases e
+            known.borrow-append_record-2.new.write_set
+            [ record { key = known.from.result;
+                before = known.in-Ok.field-0.value } ]
+            (let in-append : Elem e
+                  (known.borrow-append_record-2.new.write_set
+                   ++ [ record { key = known.from.result;
+                          before = known.in-Ok.field-0.value } ]) =
+                grind (in-write,
+                  known.push.ensures.value) in in-append))
+          [ inl in-old ↦ subset-old phase e in-old
+          | inr eq ↦ grind (eq, key-locked,
+              known.from.ensures.value) ] in
+  grind (nodup, subset-new, id-ok)
+
+pub tx-impl-Tx-delete_-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-impl-Tx-delete_-invariant_of-state-goal {𝓁}
+tx-impl-Tx-delete_-invariant_of-state generics known =
+  let nodup : NoDup known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let subset-old : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e
+            known.borrow-append_record-2.new.write_set
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let id-ok : known.borrow-append_record-2.new.id ≥ 1 =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let key-locked : Elem known.args.key.now
+        known.borrow-append_record-2.new.lock_keys =
+      grind (known.acquire_lock.ensures.value,
+        known.if-not-acquire_lock.is,
+        known.append_record.ensures.value) in
+  let subset-new : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e known.borrow-push.new
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      λ (phase : known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Active
+          ⊎ known.borrow-append_record-2.new.phase
+            ≡ tx-TxPhase.Aborting)
+        (e : _) (in-write : Elem e known.borrow-push.new).
+        elim (elem_append_cases e
+            known.borrow-append_record-2.new.write_set
+            [ record { key = known.from.result;
+                before = known.in-Ok.field-0.value } ]
+            (let in-append : Elem e
+                  (known.borrow-append_record-2.new.write_set
+                   ++ [ record { key = known.from.result;
+                          before = known.in-Ok.field-0.value } ]) =
+                grind (in-write,
+                  known.push.ensures.value) in in-append))
+          [ inl in-old ↦ subset-old phase e in-old
+          | inr eq ↦ grind (eq, key-locked,
+              known.from.ensures.value) ] in
+  grind (nodup, subset-new, id-ok)
+
+pub tx-impl-Tx-delete_-invariant_of-state-in-Err {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read :
+      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    tx-impl-Tx-delete_-invariant_of-state-in-Err-goal {𝓁}
+tx-impl-Tx-delete_-invariant_of-state-in-Err generics known =
+  let nodup : NoDup known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let subset-old : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e
+            known.borrow-append_record-2.new.write_set
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let id-ok : known.borrow-append_record-2.new.id ≥ 1 =
+      grind (known.ranges-returned-state-2.state-invariant) in
+  let key-locked : Elem known.args.key.now
+        known.borrow-append_record-2.new.lock_keys =
+      grind (known.acquire_lock.ensures.value,
+        known.if-not-acquire_lock.is,
+        known.append_record.ensures.value) in
+  let subset-new : known.borrow-append_record-2.new.phase
+        ≡ tx-TxPhase.Active
+        ⊎ known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Aborting
+        → (e : _) → Elem e known.borrow-push.new
+        → Elem e.key
+            known.borrow-append_record-2.new.lock_keys =
+      λ (phase : known.borrow-append_record-2.new.phase
+          ≡ tx-TxPhase.Active
+          ⊎ known.borrow-append_record-2.new.phase
+            ≡ tx-TxPhase.Aborting)
+        (e : _) (in-write : Elem e known.borrow-push.new).
+        elim (elem_append_cases e
+            known.borrow-append_record-2.new.write_set
+            [ record { key = known.from.result;
+                before = known.in-Ok.field-0.value } ]
+            (let in-append : Elem e
+                  (known.borrow-append_record-2.new.write_set
+                   ++ [ record { key = known.from.result;
+                          before = known.in-Ok.field-0.value } ]) =
+                grind (in-write,
+                  known.push.ensures.value) in in-append))
+          [ inl in-old ↦ subset-old phase e in-old
+          | inr eq ↦ grind (eq, key-locked,
+              known.from.ensures.value) ] in
+  grind (nodup, subset-new, id-ok)

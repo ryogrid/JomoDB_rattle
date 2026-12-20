@@ -726,7 +726,9 @@ impl Tree {
     /// the leaf read latch), or `Error::NotFound`. An empty value
     /// is success with length 0, distinct from missing.
     // TODO(proof): ensures Ok value is the abstract map's value
-    // for key; NotFound iff key is absent from the map.
+    // for key; NotFound iff key is absent from the map. No
+    // contract-visible abstract map exists to state this over
+    // (&self, pages behind RwLocks): design/08 section 3.
     pub fn get(&self, key: &str) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
@@ -791,7 +793,8 @@ impl Tree {
     /// change) and the residual split-placement case (no partition
     /// can hold the cell; the transaction layer aborts on it).
     // TODO(proof): ensures Ok implies the abstract map afterwards
-    // maps key to value and is otherwise unchanged.
+    // maps key to value and is otherwise unchanged (same
+    // boundary as get: design/08 section 3).
     pub fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
@@ -1513,7 +1516,8 @@ impl Tree {
     /// naming the deleted key may remain as routing fences.
     /// `stamp` is as in `put`.
     // TODO(proof): ensures Ok implies key absent from the abstract
-    // map afterwards and the map otherwise unchanged.
+    // map afterwards and the map otherwise unchanged (same
+    // boundary as get: design/08 section 3).
     pub fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
@@ -1568,7 +1572,8 @@ impl Tree {
     /// non-empty with `start >= end` is empty success. The scan
     /// is not a snapshot: phantoms are possible.
     // TODO(proof): ensures visited keys are strictly ascending,
-    // each in [start, end), none repeated.
+    // each in [start, end), none repeated (same boundary as
+    // get: design/08 section 3).
     pub fn scan_range_visit<F>(
         &self,
         start: &str,

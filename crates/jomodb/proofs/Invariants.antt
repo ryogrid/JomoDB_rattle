@@ -24,7 +24,9 @@ from Rattle.jomodb.crate.given use
     tree-impl-Tree-split_leaf_chain-given,
     tree-impl-Tree-post_separator-given,
     tree-impl-Tree-split_internal-given,
-    tree-impl-Tree-split_internal_chain-given
+    tree-impl-Tree-split_internal_chain-given,
+    lock_manager-grantable-given, lock_manager-merged_holders-given,
+    lock_manager-without_holder-given, tx-acquire_lock-given
 from Rattle.std.contracts use string-String-read-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
@@ -43,8 +45,8 @@ from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.jomodb.types use Write
-from Rattle.jomodb.specs use AllExpected, CoveredBy, Extended, HasMade
+from Rattle.jomodb.types use Exclusive, Shared, Write, lock_manager-LockMode
+from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv
 from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleLanguage.Options use all
 
@@ -199,7 +201,10 @@ tree-impl-Tree-split_internal_chain generics = record {
 abbrev pub tx-abort_transaction {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     (generics : _) → tx-abort_transaction-given {𝓁, _} generics
 tx-abort_transaction generics = record {
-  loop-state = λ now. ⊤;
+  loop-state = λ now. NoDup now.state.old.lock_keys
+    × ((e : _) → Elem e now.state.old.write_set
+       → Elem e.key now.state.old.lock_keys)
+    × now.state.old.id ≥ 1;
   loop-applied = λ now. now.backoff_us ≤ 2000;
 }
 
@@ -316,4 +321,39 @@ disk-read_exact_at_logged generics = record {
   loop-filled = λ now. now.filled ≤ length now.args.buffer.old
     × (added : _) × Extended now.args.file.old now.file.old added
     × (now.filled ≡ 0 ⊎ HasMade now.file.old.session);
+}
+
+-- ===== repeatable-read section (design/08) =====
+abbrev pub lock_manager-grantable {𝓁} :
+    lock_manager-grantable-given {𝓁, _}
+lock_manager-grantable = record {
+  loop-i = λ now. now.i ≤ length now.holders.now
+    × NoConflict lock_manager-LockMode.Shared
+        (take now.i now.holders.now) now.args.tx now.args.mode;
+  loop-i-measure = λ now. length now.holders - now.i;
+}
+
+abbrev pub lock_manager-merged_holders {𝓁} :
+    lock_manager-merged_holders-given {𝓁, _}
+lock_manager-merged_holders = record {
+  loop-i = λ now. MergedInv Shared Exclusive now.holders.now
+    now.args.tx now.args.mode now.i now.new_holders now.found;
+  loop-i-measure = λ now. length now.holders - now.i;
+}
+
+abbrev pub lock_manager-without_holder {𝓁} :
+    lock_manager-without_holder-given {𝓁, _}
+lock_manager-without_holder = record {
+  loop-i = λ now. WithoutInv now.holders.now now.args.tx
+    now.i now.remaining;
+  loop-i-measure = λ now. length now.holders - now.i;
+}
+
+abbrev pub tx-acquire_lock {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tx-acquire_lock-given {𝓁, _} generics
+tx-acquire_lock generics = record {
+  loop-i = λ now. now.i ≤ length now.state.old.lock_keys
+    × ((k : List ℕ) → Elem k (take now.i now.state.old.lock_keys)
+       → k ≢ now.args.key.now);
 }

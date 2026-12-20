@@ -135,9 +135,20 @@ section 6 states that boundary precisely. That a write
 reached the disk, that `sync_all` made it durable, or that
 another process is not touching the files still rests on the
 design (`design/03-concurrency-and-recovery.md`) and the
-crash tests. Stronger functional claims (abstract-map
-semantics, lock grant rule, WAL round-trip) are likewise not
-yet stated; they are marked `TODO(proof)` in the sources.
+crash tests. The repeatable-read compositional core is
+proved — the No-Wait lock grant rule and holder-list
+transitions exactly over holder lists, the lock-entry
+invariant, the exclusion lemmas (no other transaction
+grantable Exclusive on a held key; no dirty reads at the
+grant level), and the transaction lock bookkeeping
+(`design/08-repeatable-read.md` section 2) — but the
+temporal repeatable-read statement itself (successive
+reads returning the same value despite concurrent
+commits) is inexpressible as a contract on the current
+API and is not proved; section 3 there states the
+boundary. Other stronger functional claims (abstract-map
+semantics, WAL round-trip) are likewise not yet stated;
+they are marked `TODO(proof)` in the sources.
 
 ## REPL
 
@@ -305,6 +316,11 @@ a minute.
   claim: Tier 1 call shapes and Tier 2 occupancy ensures
   (both proved for the library and the CLI; section 6 states
   the durability boundary)
+- [`design/08-repeatable-read.md`](design/08-repeatable-read.md)
+  — the repeatable-read claim stated precisely (pinned
+  keys, phantoms explicit), the compositional core that is
+  proved, and the boundary: the temporal statement is
+  inexpressible on the current API
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
   formal verification proves, and what it does not
 - [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
@@ -324,7 +340,10 @@ Inherited from the original design, plus port-specific notes:
 - No page merge on delete and no freed-page reuse; the database
   file grows monotonically.
 - Isolation is REPEATABLE READ level: scans lock only returned
-  keys, so phantoms are possible; there is no snapshot.
+  keys, so phantoms are possible; there is no snapshot
+  (`design/08-repeatable-read.md` states the claim exactly;
+  its compositional core is proved, the temporal statement
+  is not — see "Verified build").
 - One `Db` per process; files are not locked against other
   processes.
 - Contracts are proved (verified build above) but insert no

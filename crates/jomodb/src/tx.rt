@@ -84,6 +84,25 @@ pub struct TxState {
     /// abort start): an Abort record is owed even if undo has
     /// since drained the write set.
     pub abort_record_owed: bool,
+    // Repeatable-read bookkeeping invariant (design/08
+    // section 2): locked keys are recorded once each, and
+    // while active or aborting, every write-set key is a
+    // locked key (own writes stay locked until undo/commit
+    // ends). That a finished transaction's lock list is
+    // empty is not part of the invariant: phase and lock
+    // list change in two steps under the state mutex, so
+    // neither order satisfies both that and the write-set
+    // component at the intermediate boundary. It is stated
+    // where it can be: abort_transaction's ensures, and
+    // release_locks' ensures at each ending path.
+    ghost rr_state: {
+        specs.NoDup lock_keys
+        × (phase ≡ types.tx-TxPhase.Active
+           ⊎ phase ≡ types.tx-TxPhase.Aborting
+           → (e : _) → specs.Elem e write_set
+             → specs.Elem e.key lock_keys)
+        × id ≥ 1
+    },
 }
 
 impl TxState {
@@ -115,13 +134,34 @@ impl TxState {
 }
 
 // Acquires the key lock under the No-Wait rule; on success records
-// the key in the lock list (first acquisition only).
+// the key in the lock list (first acquisition only). The ensures
+// are the bookkeeping half of repeatable read (design/08
+// section 2): a granted key is recorded as locked, a denied
+// request records nothing, and recorded locks are never
+// dropped here — release_locks at transaction end is the only
+// path that clears the list.
 fn acquire_lock(
     inner: &DbInner,
     state: &mut TxState,
     key: &str,
     mode: LockMode,
-) -> bool {
+) -> bool
+    ensures {
+        result ≡ true
+        → specs.Elem key.now state.new.lock_keys
+    }
+    ensures {
+        result ≡ false
+        → state.new.lock_keys ≡ state.old.lock_keys
+    }
+    ensures {
+        (k : _) → specs.Elem k state.old.lock_keys
+        → specs.Elem k state.new.lock_keys
+    }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.write_set ≡ state.old.write_set }
+    ensures { state.new.id ≡ state.old.id }
+{
     if !inner.locks.try_acquire(state.id, key, mode) {
         return false;
     }
@@ -136,7 +176,17 @@ fn acquire_lock(
     true
 }
 
-fn release_locks(inner: &DbInner, state: &mut TxState) {
+fn release_locks(inner: &DbInner, state: &mut TxState)
+    requires {
+        state.old.write_set ≡ []
+        ⊎ state.old.phase ≡ types.tx-TxPhase.Committed
+        ⊎ state.old.phase ≡ types.tx-TxPhase.Aborted
+    }
+    ensures { state.new.lock_keys ≡ [] }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.write_set ≡ state.old.write_set }
+    ensures { state.new.id ≡ state.old.id }
+{
     inner.locks.release_all(state.id, &state.lock_keys[..]);
     state.lock_keys.clear();
 }
@@ -151,6 +201,10 @@ fn append_record(
 ) -> Result<(Lsn, usize)>
     ensures { (p : _) → result ≡ Ok p → p.0 + p.1 < 2 ^ 64 }
     ensures { (p : _) → result ≡ Ok p → p.1 ≥ 25 }
+    ensures { state.new.lock_keys ≡ state.old.lock_keys }
+    ensures { state.new.write_set ≡ state.old.write_set }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.id ≡ state.old.id }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     record.tx_id = state.id;
@@ -175,7 +229,12 @@ fn append_record(
 /// answers TxNotActive, and a poisoned Db (sticky WAL error)
 /// answers Error::Io so no applied-but-undecided state is ever
 /// observed in-process (design/03 section 6).
-pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()> {
+pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()>
+    ensures {
+        result ≡ Ok tt
+        → state.now.phase ≡ types.tx-TxPhase.Active
+    }
+{
     if inner.is_closing() || inner.is_closed() {
         return Err(ErrorState::new(Error::DbClosed));
     }
@@ -215,10 +274,15 @@ pub fn abort_transaction(
     state: &mut TxState,
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
+    ensures { result ≡ Ok tt → state.new.lock_keys ≡ [] }
     requires claim { specs.IsClaim File-ghosts.allows }
     always io { specs.Kept specs.AllExpected io.log }
 {
     if state.phase == TxPhase::Aborted {
+        // Already finished; releasing again is a no-op for a
+        // reachable state (its lock list is empty) and makes
+        // the Ok ensures below hold unconditionally.
+        release_locks(inner, state);
         return Ok(());
     }
     if state.phase == TxPhase::Committed {
@@ -371,7 +435,10 @@ impl Tx {
     // validation errors (InvalidArgument/KeyTooLarge/per-operation
     // ValueTooLarge) leave the phase Active and the write set
     // unchanged, every other Err leaves it Aborted or Aborting
-    // (pending undo, design/04 section 1.1).
+    // (pending undo, design/04 section 1.1). The abstract-map
+    // and cross-transaction parts are inexpressible on the
+    // current API (state behind Arc<Mutex<..>>): design/08
+    // sections 2-3 state and prove the bookkeeping core.
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
@@ -588,7 +655,9 @@ impl Tx {
     // sync-after-commit-record statement, no byte contents, no
     // synced >= end lower bound).
     // TODO(proof): phase Committed on Ok; Err leaves the phase
-    // Aborted with locks released and no runtime undo.
+    // Aborted with locks released and no runtime undo (phase is
+    // behind the state mutex, not nameable here: design/08
+    // section 3).
     pub fn commit(&mut self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
@@ -609,8 +678,8 @@ impl Tx {
                 match append_record(&inner, state, &mut record) {
                     Ok(pair) => pair,
                     Err(e) => {
-                        release_locks(&inner, state);
                         state.phase = TxPhase::Aborted;
+                        release_locks(&inner, state);
                         return Err(e);
                     }
                 };
@@ -619,14 +688,14 @@ impl Tx {
                     self.durable_end = lsn + (size as u64);
                 }
                 Err(e) => {
-                    release_locks(&inner, state);
                     state.phase = TxPhase::Aborted;
+                    release_locks(&inner, state);
                     return Err(e);
                 }
             }
         }
-        release_locks(&inner, state);
         state.phase = TxPhase::Committed;
+        release_locks(&inner, state);
         Ok(())
     }
 
@@ -635,7 +704,10 @@ impl Tx {
     /// A transaction in pending undo (TxPhase::Aborting, H1)
     /// may retry rollback to resume the undo.
     // TODO(proof): ensures Ok implies phase Aborted, locks
-    // released, and no write of this tx is visible afterwards.
+    // released, and no write of this tx is visible afterwards
+    // (abort_transaction states the phase/lock_keys part at
+    // &mut TxState level; the Tx-level statement is bounded as
+    // in design/08 section 3).
     pub fn rollback(&mut self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }

@@ -276,3 +276,92 @@ SyncedExistsAnyFrom base =
 abbrev pub SyncedExistsAnyBase : Type 0
 SyncedExistsAnyBase =
     (base : ℕ) × SyncedExistsAny base
+
+-- Repeatable-read vocabulary (design/08-repeatable-read.md).
+-- A key's holders are a list of (tx id, mode) pairs; the mode
+-- type is a parameter so these predicates do not depend on the
+-- generated LockMode type. Contracts instantiate M with
+-- types.lock_manager-LockMode and s/x with its Shared/Exclusive
+-- variants. The temporal RR statement itself is not expressible
+-- as a contract (design/08 section 3); these predicates are the
+-- compositional core that is proved: the grant rule, the holder
+-- invariant, and the exclusion lemmas in proofs/RepeatableRead.
+
+-- Membership in a list, as a proposition.
+abbrev pub Elem : {A : Type 0} → A → List A → Type 0
+Elem _ [] = ⊥
+Elem x (y ∷ rest) = (x ≡ y) ⊎ Elem x rest
+
+-- No element appears twice.
+abbrev pub NoDup : {A : Type 0} → List A → Type 0
+NoDup [] = ⊤
+NoDup (x ∷ rest) = (¬ Elem x rest) × NoDup rest
+
+-- No transaction appears twice in a holder list, in any mode.
+abbrev pub NoDupTx : {M : Type 0} → List (ℕ × M) → Type 0
+NoDupTx {M = M} [] = ⊤
+NoDupTx {M = M} (holder ∷ rest) =
+    ((m : M) → ¬ Elem (holder.0, m) rest) × NoDupTx rest
+
+-- An Exclusive holder is the sole holder.
+abbrev pub Xsole : {M : Type 0} → M → List (ℕ × M) → Type 0
+Xsole {M = M} x holders =
+    (h h2 : ℕ) (m2 : M) → Elem (h, x) holders
+    → Elem (h2, m2) holders → h2 ≡ h
+
+-- The holder-list invariant the lock table maintains.
+abbrev pub HoldersOk : {M : Type 0} → M → List (ℕ × M) → Type 0
+HoldersOk {M = M} x holders = NoDupTx holders × Xsole x holders
+
+-- The No-Wait grant rule: a request by tx for mode conflicts
+-- with no other holder. Every other holder forces both the
+-- request and the held mode to be Shared (s); with no other
+-- holder the request is grantable in either mode. A
+-- transaction re-locking its own key is never in conflict
+-- with itself, which is what makes the S-to-X upgrade rule
+-- "granted iff sole holder" fall out of this predicate.
+abbrev pub NoConflict : {M : Type 0} → M → List (ℕ × M) → ℕ → M → Type 0
+NoConflict {M = M} s holders tx mode =
+    (h : ℕ) (m : M) → Elem (h, m) holders → h ≢ tx
+    → mode ≡ s × m ≡ s
+
+-- Loop invariants for the holder-list transitions, as spec
+-- predicates so the step/final lemmas in
+-- proofs/RepeatableRead.antt can be stated once. `new` is the
+-- output list built from the first i holders; `found` records
+-- whether tx has been seen among them.
+abbrev pub MergedInv : {M : Type 0} → M → M → List (ℕ × M)
+    → ℕ → M → ℕ → List (ℕ × M) → Bool → Type 0
+MergedInv {M = M} s x holders tx mode i new found =
+    i ≤ length holders
+    × length new ≡ i
+    × NoDupTx new
+    × ((found ≡ true
+        → (m : M) × Elem (tx, m) (take i holders))
+       × ((m : M) → Elem (tx, m) (take i holders)
+          → found ≡ true))
+    × ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) new → Elem (h, m) (take i holders))
+         × (Elem (h, m) (take i holders) → Elem (h, m) new))
+    × ((m : M) → Elem (tx, m) new
+       → (m ≡ x × (mode ≡ x ⊎ Elem (tx, x) (take i holders)))
+         ⊎ (m ≡ s × mode ≡ s
+            × Elem (tx, s) (take i holders)))
+    × ((mode ≡ x ⊎ Elem (tx, x) (take i holders)
+        → found ≡ true → Elem (tx, x) new)
+       × (mode ≡ s → Elem (tx, s) (take i holders)
+          → ¬ Elem (tx, x) (take i holders)
+          → Elem (tx, s) new))
+    × ((m : M) → Elem (tx, m) new → found ≡ true)
+    × (found ≡ true → 1 ≤ length new)
+
+abbrev pub WithoutInv : {M : Type 0} → List (ℕ × M)
+    → ℕ → ℕ → List (ℕ × M) → Type 0
+WithoutInv {M = M} holders tx i new =
+    i ≤ length holders
+    × length new ≤ i
+    × NoDupTx new
+    × ((m : M) → ¬ Elem (tx, m) new)
+    × ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) new → Elem (h, m) (take i holders))
+         × (Elem (h, m) (take i holders) → Elem (h, m) new))
