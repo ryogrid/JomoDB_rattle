@@ -74,6 +74,7 @@ pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
 #[total]
 fn compare_bytes(a: &[u8], b: &[u8]) -> i32
     ensures { result +ℤ pos 1 ≡ pos 0 ⊎ result ≡ pos 0 ⊎ result ≡ pos 1 }
+    ensures { result ≡ specs.lex_sign a.now b.now }
 {
     let n = if a.len() < b.len() { a.len() } else { b.len() };
     let mut i = 0usize;

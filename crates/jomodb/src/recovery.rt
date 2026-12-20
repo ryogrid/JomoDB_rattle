@@ -18,6 +18,8 @@
 // discipline): a length field that would wrap or run past the
 // file is the torn tail, never a huge allocation.
 
+ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, LongestValidPrefix, WalRec };
+
 use std::collections::{HashMap, HashSet};
 
 use crate::disk::DiskManager;
@@ -71,6 +73,7 @@ fn read_record_at(
     requires { offset ≤ wal_size }
     ensures { (d : _) → result ≡ Ok (Some d) → offset + d.total_length ≤ wal_size }
     ensures { (d : _) → result ≡ Ok (Some d) → d.total_length ≥ 25 }
+    ensures { (d : _) → result ≡ Ok (Some d) → d.total_length ≤ 9107 }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     // offset <= wal_size, so the subtraction cannot wrap.
@@ -120,14 +123,37 @@ fn read_record_at(
 /// memory: one record at a time plus the tx-ID sets; the WAL is
 /// never read whole (it is never truncated, so it grows without
 /// bound over the database's life).
-// TODO(proof): valid_log_end is the end of the longest prefix
-// of wal[0..wal_size] that decodes as a record sequence; every
-// committed/loser tx ID is witnessed by a record in that
-// prefix; last_checkpoint_lsn is the offset of its last
-// Checkpoint record (or 0).
+///
+/// Proved (specs/Recovery.antt): on Ok there is a record
+/// sequence `records` -- the records the scan accepted, each
+/// valid (length 25..=9,107, known type code) -- such that
+/// valid_log_end is its total length, last_checkpoint_lsn the
+/// offset of its last Checkpoint record (0 if none), max_tx_id
+/// its largest transaction ID (the true maximum:
+/// proofs/Recovery.antt max_tx_ge / max_tx_attained),
+/// committed exactly the transactions with a Commit record in
+/// it, and losers exactly those with an Update record and no
+/// Commit record. `records` is the longest valid prefix of
+/// the candidate sequence the scan observes (the accepted
+/// records followed by the terminal None that stopped it):
+/// no longer all-valid sequence is a prefix of those
+/// candidates (valid_prefix_maximal). The boundary is
+/// read_record_at: that its None really is a torn/invalid
+/// record in the file bytes is its documented behaviour, not
+/// a contract -- no disk-content model ties the WAL bytes to
+/// the decoded sequence yet.
 pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
     ensures { (a : _) → result ≡ Ok a → a.last_checkpoint_lsn ≤ a.valid_log_end }
     ensures { (a : _) → result ≡ Ok a → a.valid_log_end ≤ wal_size }
+    ensures analysis {
+        (a : _) → result ≡ Ok a
+        → (records : List WalRec)
+          × (candidates : List (Option WalRec))
+          × AnalysisOk records a.valid_log_end
+              a.last_checkpoint_lsn a.max_tx_id a.committed
+              a.losers
+          × LongestValidPrefix candidates records
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     let mut analysis = WalAnalysis {
@@ -175,6 +201,46 @@ pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
         }
     }
     Ok(analysis)
+}
+
+/// The first transaction ID that cannot repeat an ID in the
+/// analyzed WAL prefix: one past its maximum. None when the
+/// prefix already mentions u64::MAX -- no fresh ID exists
+/// that cannot repeat, and the caller reports Corrupt rather
+/// than wrapping to 0.
+#[total]
+pub fn next_tx_seed(max_tx_id: TxId) -> Option<TxId>
+    ensures { (s : _) → result ≡ Some s → s ≡ max_tx_id + 1 × s > max_tx_id }
+    ensures { result ≡ None → max_tx_id ≡ 18446744073709551615 }
+{
+    max_tx_id.checked_add(1)
+}
+
+/// The next-transaction-ID seed at open: past both the WAL
+/// prefix's maximum (so no ID in the never-truncated WAL
+/// repeats) and the meta page's counter, and at least 1
+/// (0 is the Checkpoint / no-transaction ID). None exactly
+/// when the WAL maximum is u64::MAX.
+#[total]
+pub fn seed_after_wal(max_tx_id: TxId, meta_next_tx_id: TxId) -> Option<TxId>
+    ensures {
+        (s : _) → result ≡ Some s
+        → s > max_tx_id × s ≥ meta_next_tx_id × s ≥ 1
+    }
+    ensures { result ≡ None → max_tx_id ≡ 18446744073709551615 }
+{
+    let wal_seed = match next_tx_seed(max_tx_id) {
+        Some(seed) => seed,
+        None => return None,
+    };
+    let mut tx_seed = meta_next_tx_id;
+    if wal_seed > tx_seed {
+        tx_seed = wal_seed;
+    }
+    if tx_seed < 1 {
+        tx_seed = 1;
+    }
+    Some(tx_seed)
 }
 
 /// Applies one logical image through the tree (a raw internal

@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Bytes
+pub mod Codec
 pub mod Disk
 pub mod ErrCrc
 pub mod LockManager
@@ -8,13 +10,60 @@ pub mod LogManager
 pub mod Page
 pub mod Pinned
 pub mod Prov
+pub mod Recovery
 pub mod RepeatableRead
 pub mod Tier2
 pub mod Tree
 pub mod Trace
 pub mod Tx
 
-from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, equal_copies
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_front, at_set, at_set_other, at_set_same, at_take
+from Rattle.jomodb.crate.proofs.Bytes use
+    byte_at_of_get_elem, byte_at_set, crc_table_entry_eq,
+    lex_sign_prefix_gt, lex_sign_prefix_len, lex_sign_prefix_lt,
+    crc32c_bit_step_even, crc32c_bit_step_odd,
+    crc32c_bits_succ_right, crc32c_byte_state_bound,
+    crc32c_byte_state_table, crc32c_state_take_succ,
+    bit_and_255, bit_and_65535, bit_and_4294967295,
+    bit_or_byte_shift, bit_or_u16_shift, bit_or_u32_shift,
+    le_bytes_4_split, le_bytes_8_split, le_value_2,
+    le_value_take_drop_split, length_le_bytes, set_splice_bytes,
+    splice_bytes_splice
+from Rattle.jomodb.crate.proofs.Codec use
+    splice_length, take_append_len, drop_append_len, take_append_le,
+    drop_append_ge, drop_drop, take_take_le, splice_append,
+    take_splice_le, drop_splice_ge, take_suc_drop, take_drop_append,
+    take_set_beyond, drop_set_beyond, append_nil, length_append,
+    drop_take
+from Rattle.jomodb.crate.proofs.Codec use
+    init_page_bytes_length, init_page_bytes_split, zeros_length,
+    zeros_append, replicate_zeros, drop_zeros, take_zeros,
+    le16_length, le32_length, le64_length
+from Rattle.jomodb.crate.proofs.Codec use
+    leaf_cell_bytes_length, internal_cell_bytes_length,
+    leaf_key_len_at, leaf_value_len_at, leaf_key_at, leaf_value_at,
+    internal_key_len_at, internal_child_at, internal_key_at,
+    load16_le16, load32_le32, load64_le64, load16_at_append,
+    load32_at_append, load64_at_append, byte_at_of_slice,
+    load16_of_slice, load32_at_take, load64_at_take, byte_at_take,
+    load16_at_take, take1_drop_byte, crc_state_append, page_crc_splice
+from Rattle.jomodb.crate.proofs.Codec use
+    log_bytes_length, log_body_length_update, log_total_legal,
+    log_load32_0, log_byte4, log_load64_5, log_load64_13,
+    log_prefix_length, log_take_prefix, log_load32_crc,
+    log_update_key_len, log_update_after, log_checkpoint_body,
+    log_slice_total, log_slice_tx_prev, log_slice_crc,
+    log_slice_key_len, image_bytes_length_none,
+    image_bytes_length_some, image_byte0_none, image_byte0_some,
+    image_load16_some, image_value_some, image_load16_of_slice
+from Rattle.jomodb.crate.proofs.Codec use
+    log_slice_total, log_slice_tx_prev, log_slice_crc,
+    log_slice_key_len, load32_at_take, load64_at_take, byte_at_take,
+    load16_at_take
+from native.List use elements, lengths
 from Rattle.jomodb.crate.proofs.RepeatableRead use
     elem_of_get, no_conflict_contra, no_conflict_succ, take_all
 from Rattle.jomodb.crate.proofs.Prov use
@@ -22,19 +71,62 @@ from Rattle.jomodb.crate.proofs.Prov use
     decode_to_committed_keep, decode_to_uncommitted, decode_zero,
     empty_holders_committed, holders_ok_empty, holders_ok_singleton,
     committed_keep_witness, committed_or_own_witness,
-    committed_witness, committed_keep_witness, committed_or_own_witness,
-     committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
+    committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
     prov_to_committed_keep, prov_to_uncommitted, prov_without,
     singleton_holders, sole_x_holders,
     scan_observed_snoc, uncommitted_witness
 
+-- Phase 1 (section-5 proof program) lemmas deliberately stay
+-- out of the default tactic: adding the byte/codec lemma set
+-- here made grind time out on unrelated goals crate-wide
+-- (76 functions reopened). Phase 1 functions answer their
+-- remaining goals explicitly in proofs/Bytes.antt,
+-- proofs/Codec.antt and proofs/Recovery.antt, each grind
+-- naming only the lemmas that goal needs.
 pub ruleset default_tactic =
-    (auto, elem_of_get, no_conflict_contra, no_conflict_succ, take_all,
+    (log_slice_total, log_slice_tx_prev, log_slice_crc,
+    log_slice_key_len, load32_at_take, load64_at_take, byte_at_take,
+    load16_at_take,
+     log_bytes_length, log_body_length_update, log_total_legal,
+    log_load32_0, log_byte4, log_load64_5, log_load64_13,
+    log_prefix_length, log_take_prefix, log_load32_crc,
+    log_update_key_len, log_update_after, log_checkpoint_body,
+    log_slice_total, log_slice_tx_prev, log_slice_crc,
+    log_slice_key_len, image_bytes_length_none,
+    image_bytes_length_some, image_byte0_none, image_byte0_some,
+    image_load16_some, image_value_some, image_load16_of_slice,
+     leaf_cell_bytes_length, internal_cell_bytes_length,
+    leaf_key_len_at, leaf_value_len_at, leaf_key_at, leaf_value_at,
+    internal_key_len_at, internal_child_at, internal_key_at,
+    load16_le16, load32_le32, load64_le64, load16_at_append,
+    load32_at_append, load64_at_append, byte_at_of_slice,
+    load16_of_slice, load32_at_take, load64_at_take, byte_at_take,
+    load16_at_take, take1_drop_byte, crc_state_append, page_crc_splice,
+     init_page_bytes_length, init_page_bytes_split, zeros_length,
+    zeros_append, replicate_zeros, drop_zeros, take_zeros,
+    le16_length, le32_length, le64_length,
+     splice_length, take_append_len, drop_append_len, take_append_le,
+    drop_append_ge, drop_drop, take_take_le, splice_append,
+    take_splice_le, drop_splice_ge, take_suc_drop, take_drop_append,
+    take_set_beyond, drop_set_beyond, append_nil, length_append,
+    drop_take, lengths, elements,
+     byte_at_of_get_elem, byte_at_set, crc_table_entry_eq,
+     lex_sign_prefix_gt, lex_sign_prefix_len, lex_sign_prefix_lt,
+     crc32c_bit_step_even, crc32c_bit_step_odd,
+     crc32c_bits_succ_right, crc32c_byte_state_bound,
+     crc32c_byte_state_table, crc32c_state_take_succ,
+     bit_and_255, bit_and_65535, bit_and_4294967295,
+     bit_or_byte_shift, bit_or_u16_shift, bit_or_u32_shift,
+     le_bytes_4_split, le_bytes_8_split, le_value_2,
+     le_value_take_drop_split, length_le_bytes, set_splice_bytes,
+     splice_bytes_splice,
+     with_elements, with_lists, equal_clones, equal_copies,
+     at_back, at_front, at_set, at_set_other, at_set_same, at_take,
+     auto, elem_of_get, no_conflict_contra, no_conflict_succ, take_all,
      committed_or_own_of_grant, decode_encode, decode_to_committed,
      decode_to_committed_keep, decode_to_uncommitted, decode_zero,
      empty_holders_committed, holders_ok_empty, holders_ok_singleton,
      committed_keep_witness, committed_or_own_witness,
-    committed_witness, committed_keep_witness, committed_or_own_witness,
      committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
      prov_to_committed_keep, prov_to_uncommitted, prov_without,
      singleton_holders, sole_x_holders,

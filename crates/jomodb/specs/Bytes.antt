@@ -1,0 +1,105 @@
+-- Section-5 proof program, Phase 1a: byte-level vocabulary for
+-- the little-endian load/store helpers (page.rt), CRC-32C
+-- (crc32c.rt) and byte-string comparison (tree.rt
+-- compare_bytes). Definitions here are the specification; the
+-- lemmas relating them (round-trips, total order, the CRC test
+-- vector) are in proofs/Bytes.antt.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+
+-- The byte at index i, or 0 past the end. For a list of u8
+-- values every in-range byte is < 256 by typing; BytesOk is the
+-- same statement for a bare list of naturals.
+abbrev pub byte_at : List ℕ → ℕ → ℕ
+byte_at xs i = get_or xs i 0
+
+abbrev pub BytesOk : List ℕ → Type 0
+BytesOk [] = ⊤
+BytesOk (b ∷ rest) = (b < 256) × BytesOk rest
+
+-- Little-endian encoding of v in exactly w bytes (the low w
+-- bytes of v), and the value of a little-endian byte list.
+abbrev pub le_bytes : ℕ → ℕ → List ℕ
+le_bytes zero _ = []
+le_bytes (suc w) v = (v % 256) ∷ le_bytes w (v / 256)
+
+abbrev pub le_value : List ℕ → ℕ
+le_value [] = 0
+le_value (b ∷ rest) = b + 256 * le_value rest
+
+-- xs with the w bytes at offset off replaced by bs: what a
+-- store helper leaves behind, given off + w ≤ length xs and
+-- length bs ≡ w. Bytes outside [off, off + w) are unchanged
+-- and the length is preserved (proofs/Bytes.antt).
+abbrev pub splice_bytes : List ℕ → ℕ → ℕ → List ℕ → List ℕ
+splice_bytes xs off w bs =
+    take off xs ++ bs ++ drop (off + w) xs
+
+-- CRC-32C (Castagnoli), bitwise specification: reflected
+-- polynomial 0x82F63B78 = 2197175160, initial state
+-- 0xFFFFFFFF, final XOR 0xFFFFFFFF. One bit step shifts right
+-- and XORs the polynomial in iff the bit shifted out was 1.
+-- A byte is XORed into the low byte of the state and eight
+-- bit steps are applied. This is independent of the
+-- implementation's table; proofs/Bytes.antt shows the table
+-- step the code performs equals crc32c_byte_state, and that
+-- crc32c_spec of "123456789" is 0xE3069283 = 3808858755.
+abbrev pub crc32c_bit_step : ℕ → ℕ
+crc32c_bit_step c =
+    cond (eqb (c % 2) 1) (bit_xor 2197175160 (c / 2)) (c / 2)
+
+abbrev pub crc32c_bits : ℕ → ℕ → ℕ
+crc32c_bits zero c = c
+crc32c_bits (suc k) c = crc32c_bits k (crc32c_bit_step c)
+
+-- The table entry for a byte: eight bit steps starting from
+-- the byte itself.
+abbrev pub crc32c_table_entry : ℕ → ℕ
+crc32c_table_entry i = crc32c_bits 8 i
+
+abbrev pub crc32c_byte_state : ℕ → ℕ → ℕ
+crc32c_byte_state state b = crc32c_bits 8 (bit_xor state b)
+
+abbrev pub crc32c_state : ℕ → List ℕ → ℕ
+crc32c_state state [] = state
+crc32c_state state (b ∷ rest) =
+    crc32c_state (crc32c_byte_state state b) rest
+
+abbrev pub crc32c_spec : List ℕ → ℕ
+crc32c_spec bs =
+    bit_xor (crc32c_state 4294967295 bs) 4294967295
+
+-- Lexicographic order on byte strings: compare unsigned bytes
+-- left to right; a strict prefix is smaller. LexLt is the
+-- strict order as a proposition, lex_sign its sign as an
+-- integer (-1, 0 or 1), matching compare_bytes' result.
+abbrev pub LexLt : List ℕ → List ℕ → Type 0
+LexLt [] [] = ⊥
+LexLt [] (_ ∷ _) = ⊤
+LexLt (_ ∷ _) [] = ⊥
+LexLt (x ∷ xs) (y ∷ ys) =
+    (x < y) ⊎ ((x ≡ y) × LexLt xs ys)
+
+abbrev pub LexLe : List ℕ → List ℕ → Type 0
+LexLe a b = LexLt a b ⊎ (a ≡ b)
+
+abbrev pub lex_sign : List ℕ → List ℕ → ℤ
+lex_sign [] [] = pos 0
+lex_sign [] (_ ∷ _) = pos 0 -ℤ pos 1
+lex_sign (_ ∷ _) [] = pos 1
+lex_sign (x ∷ xs) (y ∷ ys) =
+    cond (ltb x y) (pos 0 -ℤ pos 1)
+        (cond (ltb y x) (pos 1) (lex_sign xs ys))
+
+-- Checker for a candidate CRC table starting at index i:
+-- every entry equals crc32c_table_entry of its index. The
+-- implementation's const table satisfies this by computation
+-- (proofs/Bytes.antt crc_table_entry_eq).
+abbrev pub crc32c_table_ok : List ℕ → ℕ → Bool
+crc32c_table_ok [] _ = true
+crc32c_table_ok (x ∷ rest) i =
+    eqb x (crc32c_table_entry i) && crc32c_table_ok rest (i + 1)

@@ -372,18 +372,18 @@ Pre-program master preserved as branch `pre-section5-proof`
 semantics stay compatible; verified build green at each commit.
 
 ### Phase 1: pure functions (contracts/specs/proofs only)
-- [ ] Byte load/store round-trips (2/4/8-byte split/join)
-- [ ] CRC-32C spec definition, implementation = spec,
+- [x] Byte load/store round-trips (2/4/8-byte split/join)
+- [x] CRC-32C spec definition, implementation = spec,
       test vector "123456789" -> E3069283
-- [ ] Page codec round-trips (meta/tree page/cell,
+- [x] Page codec round-trips (meta/tree page/cell,
       checksum seal = verify)
-- [ ] Log record codec round-trip (encode->decode identity;
+- [x] Log record codec round-trip (encode->decode identity;
       decoded bytes are an encoding)
-- [ ] compare_bytes total order (reflexive/antisymmetric/
+- [x] compare_bytes total order (reflexive/antisymmetric/
       transitive, sign = dictionary order)
-- [ ] Next tx id: analyze_wal max_tx_id is the true maximum;
+- [x] Next tx id: analyze_wal max_tx_id is the true maximum;
       seed exceeds it
-- [ ] Log analysis: valid_log_end = longest valid prefix end;
+- [x] Log analysis: valid_log_end = longest valid prefix end;
       committed/loser classification per rule
 
 ### Phase 2: page-unit ghost

@@ -1,0 +1,170 @@
+-- Codec vocabulary (section-5 proof program, Phase 1): exact
+-- byte-level constructions for the meta page, tree page header
+-- and cells, and WAL log records, plus the little-endian
+-- load/store spec functions and a bitwise CRC-32C spec.
+-- Contracts in page.rt / log_record.rt state their results as
+-- these constructions, so encode and decode ensures compose:
+-- decode's converse clause (an encoding of a legal record
+-- decodes to that record) together with encode's exact-bytes
+-- clause is the encode->decode identity, and decode's Ok
+-- clause (the consumed bytes are the encoding of the decoded
+-- record) is the other direction. Lemmas are in
+-- proofs/Codec.antt.
+--
+-- Wiring (integrator): `pub mod Codec` at the head of
+-- specs/Lib.antt and proofs/Lib.antt.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+-- Phase 1a's byte vocabulary is the substrate: defining the
+-- codec constructions over le_bytes / le_value / splice_bytes
+-- / crc32c_spec makes the load/store/CRC ensures compose with
+-- these by unfolding.
+from Rattle.jomodb.specs.Bytes use
+    crc32c_spec as bytes_crc32c_spec, le_bytes, le_value,
+    splice_bytes
+
+-- One byte of a byte list (0 past the end, matching the
+-- defensive load helpers' contract shape).
+abbrev pub byte_at : List ℕ → ℕ → ℕ
+byte_at xs i = get_or xs i 0
+
+abbrev pub load16_at : List ℕ → ℕ → ℕ
+load16_at xs off = le_value (take 2 (drop off xs))
+
+abbrev pub load32_at : List ℕ → ℕ → ℕ
+load32_at xs off = le_value (take 4 (drop off xs))
+
+abbrev pub load64_at : List ℕ → ℕ → ℕ
+load64_at xs off = le_value (take 8 (drop off xs))
+
+-- Little-endian encodings. The value is taken modulo the field
+-- width, matching the truncating casts in the encoders.
+abbrev pub le16 : ℕ → List ℕ
+le16 v = le_bytes 2 v
+
+abbrev pub le32 : ℕ → List ℕ
+le32 v = le_bytes 4 v
+
+abbrev pub le64 : ℕ → List ℕ
+le64 v = le_bytes 8 v
+
+abbrev pub zeros : ℕ → List ℕ
+zeros zero = []
+zeros (suc n) = 0 ∷ zeros n
+
+-- xs with the span [off, off + length bytes) replaced by bytes.
+abbrev pub splice : List ℕ → ℕ → List ℕ → List ℕ
+splice xs off bytes = splice_bytes xs off (length bytes) bytes
+
+-- CRC-32C spec from Phase 1a (specs/Bytes.antt); the
+-- table-driven implementation in crc32c.rt is proved equal to
+-- it there, and page/log contracts name this function.
+abbrev pub crc32c_spec : List ℕ → ℕ
+crc32c_spec xs = bytes_crc32c_spec xs
+
+-- Meta page (design/02 section 3): magic, format version, page
+-- size, the four u64 fields, zero padding to the checksum at
+-- 4084, CRC-32C of the prefix, zero tail to 4096.
+abbrev pub meta_magic : List ℕ
+meta_magic = [ 74, 111, 109, 111, 68, 66, 48, 49 ]
+
+abbrev pub meta_prefix : ℕ → ℕ → ℕ → ℕ → List ℕ
+meta_prefix root page_count next_tx created =
+    meta_magic ++ le32 1 ++ le32 4096
+    ++ le64 root ++ le64 page_count ++ le64 next_tx
+    ++ le64 created ++ zeros 4036
+
+abbrev pub meta_bytes : ℕ → ℕ → ℕ → ℕ → List ℕ
+meta_bytes root page_count next_tx created =
+    meta_prefix root page_count next_tx created
+    ++ le32 (crc32c_spec
+        (meta_prefix root page_count next_tx created))
+    ++ zeros 8
+
+-- Tree page checksum (design/02 section 4.1): CRC-32C of the
+-- whole page with the checksum field [28, 32) treated as zero.
+abbrev pub page_crc : List ℕ → ℕ
+page_crc image =
+    crc32c_spec (take 28 image ++ [ 0, 0, 0, 0 ] ++ drop 32 image)
+
+-- A freshly formatted tree page (TreePage::init): header with
+-- the given type byte and level, cell count 0, content start
+-- 4096, LSN / right link / checksum zero, high key at offset
+-- 64, zero elsewhere. Needs length high_key ≤ 1024 for the
+-- length to be 4096.
+abbrev pub init_page_bytes : ℕ → ℕ → List ℕ → List ℕ
+init_page_bytes type_byte level high_key =
+    [ type_byte, 1 ] ++ le16 level ++ le16 0 ++ le16 4096
+    ++ le64 0 ++ le64 0 ++ le16 (length high_key) ++ [ 0, 0 ]
+    ++ le32 0 ++ zeros 32 ++ high_key
+    ++ zeros (4032 - length high_key)
+
+-- Cell content encodings (design/02 section 4.2).
+abbrev pub leaf_cell_bytes : List ℕ → List ℕ → List ℕ
+leaf_cell_bytes key value =
+    le16 (length key) ++ le16 (length value) ++ key ++ value
+
+abbrev pub internal_cell_bytes : List ℕ → ℕ → List ℕ
+internal_cell_bytes key child =
+    le16 (length key) ++ le64 child ++ key
+
+-- WAL log record (design/02 section 8). The record is named by
+-- its type code (1 Update, 2 Commit, 3 Abort, 4 Checkpoint)
+-- and fields, so contracts need not construct the generated
+-- LogRecord type.
+abbrev pub image_bytes : Option (List ℕ) → List ℕ
+image_bytes None = [ 0 ]
+image_bytes (Some value) = [ 1 ] ++ le16 (length value) ++ value
+
+abbrev pub log_body : ℕ → List ℕ → Option (List ℕ)
+    → Option (List ℕ) → ℕ → List ℕ
+log_body code key before after checkpoint_lsn =
+    cond (eqb code 1)
+      (le16 (length key) ++ key
+       ++ image_bytes before ++ image_bytes after)
+      (cond (eqb code 4) (le64 checkpoint_lsn) [])
+
+abbrev pub log_total : ℕ → List ℕ → Option (List ℕ)
+    → Option (List ℕ) → ℕ → ℕ
+log_total code key before after checkpoint_lsn =
+    25 + length (log_body code key before after checkpoint_lsn)
+
+abbrev pub log_prefix : ℕ → ℕ → ℕ → List ℕ → Option (List ℕ)
+    → Option (List ℕ) → ℕ → List ℕ
+log_prefix code tx_id prev_lsn key before after checkpoint_lsn =
+    le32 (log_total code key before after checkpoint_lsn)
+    ++ [ code ] ++ le64 tx_id ++ le64 prev_lsn
+    ++ log_body code key before after checkpoint_lsn
+
+abbrev pub log_bytes : ℕ → ℕ → ℕ → List ℕ → Option (List ℕ)
+    → Option (List ℕ) → ℕ → List ℕ
+log_bytes code tx_id prev_lsn key before after checkpoint_lsn =
+    log_prefix code tx_id prev_lsn key before after checkpoint_lsn
+    ++ le32 (crc32c_spec
+        (log_prefix code tx_id prev_lsn key before after
+          checkpoint_lsn))
+
+abbrev pub ImageLegal : Option (List ℕ) → Type 0
+ImageLegal None = ⊤
+ImageLegal (Some value) = length value ≤ 4025
+
+-- A record the constructors can produce and the encoder can
+-- legally write: Update key 1..=1024 and images ≤ 4025 with
+-- checkpoint_lsn inert 0; Commit/Abort with inert fields;
+-- Checkpoint with empty key / no images (tx_id and prev_lsn
+-- are preserved by the decoder as encoded). Field values are
+-- u64 by construction at the call sites.
+abbrev pub LegalLogRecord : ℕ → ℕ → ℕ → List ℕ
+    → Option (List ℕ) → Option (List ℕ) → ℕ → Type 0
+LegalLogRecord code _tx _prev key before after checkpoint_lsn =
+    (code ≡ 1 × 1 ≤ length key × length key ≤ 1024
+     × ImageLegal before × ImageLegal after
+     × checkpoint_lsn ≡ 0)
+    ⊎ ((code ≡ 2 ⊎ code ≡ 3) × length key ≡ 0
+       × before ≡ None × after ≡ None × checkpoint_lsn ≡ 0)
+    ⊎ (code ≡ 4 × length key ≡ 0 × before ≡ None
+       × after ≡ None)

@@ -7,6 +7,8 @@
 //
 // Plain rattle with contracts (D8); proofs deferred.
 
+ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, WalRec, max_tx };
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +29,10 @@ use crate::log_record::{encode_log_record, LogRecord};
 use crate::page::{
     decode_meta_page, Lsn, MetaPage, TreePage, PAGE_SIZE,
 };
-use crate::recovery::{analyze_wal, replay_committed, run_recovery, WalAnalysis};
+use crate::recovery::{
+    analyze_wal, next_tx_seed, replay_committed, run_recovery,
+    seed_after_wal, WalAnalysis,
+};
 use crate::tree::Tree;
 use crate::tx::{abort_transaction, Tx, TxPhase, TxState};
 
@@ -336,6 +341,12 @@ fn build_inner(
     tx_seed: u64,
     filepath: &str,
 ) -> Result<Arc<DbInner>>
+    // The seed is the first ID begin will hand out; every
+    // caller passes at least 1 (create: 1; open: seed_after_wal,
+    // past the WAL maximum; rebuild: next_tx_seed). The
+    // AtomicU64 model carries no value, so the seed-to-counter
+    // tie itself is by construction here, not a contract.
+    requires { tx_seed ≥ 1 }
 {
     if meta.root_page_id == 0 {
         // Page 0 is the meta page; no caller constructs this
@@ -412,6 +423,22 @@ fn open_existing_once(
     options: &Options,
     diag: &mut OpenDiagnostics,
 ) -> Result<Arc<DbInner>>
+    // On success the diagnostics carry the WAL analysis, and
+    // a seed exceeding every transaction ID in the analyzed
+    // prefix exists: max_tx of its record sequence, which is
+    // analysis.max_tx_id. That this seed is the one passed to
+    // build_inner is by construction (the seed_after_wal
+    // result below); the AtomicU64 model carries no value to
+    // state the tie as a contract.
+    ensures seed {
+        (inner : _) → result ≡ Ok inner
+        → (records : List WalRec) × (a : _) × (seed : ℕ)
+          × diag.new.analysis ≡ Some a
+          × AnalysisOk records a.valid_log_end
+              a.last_checkpoint_lsn a.max_tx_id a.committed
+              a.losers
+          × seed > max_tx records × seed ≥ 1
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
@@ -515,23 +542,21 @@ fn open_existing_once(
     // Transaction IDs must never repeat while their records are
     // in the never-truncated WAL: seed past both the meta
     // counter and the largest ID the log mentions.
-    let wal_seed = match analysis.max_tx_id.checked_add(1) {
+    // seed_after_wal: past the WAL maximum and the meta
+    // counter, at least 1; None exactly when the WAL maximum
+    // is u64::MAX (Tx IDs exhausted in the WAL: no fresh ID
+    // exists that cannot repeat. Corrupt, not a wrap to 0).
+    let tx_seed = match seed_after_wal(
+        analysis.max_tx_id,
+        meta.next_tx_id,
+    ) {
         Some(seed) => seed,
         None => {
-            // Tx IDs exhausted in the WAL: no fresh ID exists
-            // that cannot repeat. Corrupt, not a wrap to 0.
             diag.analysis = Some(analysis);
             disk.close_files();
             return Err(ErrorState::corrupt());
         }
     };
-    let mut tx_seed = meta.next_tx_id;
-    if wal_seed > tx_seed {
-        tx_seed = wal_seed;
-    }
-    if tx_seed < 1 {
-        tx_seed = 1;
-    }
     let valid_log_end = analysis.valid_log_end;
     disk.set_wal_end(valid_log_end);
     let inner = match build_inner(
@@ -592,12 +617,19 @@ fn rebuild_from_log(
     }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
+    // On success a seed past the WAL maximum existed (and was
+    // written into the rebuilt meta page and given to the
+    // temporary inner): next_tx_seed succeeded.
+    ensures seed {
+        result ≡ Ok tt
+        → (seed : ℕ) × seed > analysis.now.max_tx_id × seed ≥ 1
+    }
 {
     // Initialize the fresh file exactly as the create path
     // does. The meta's next_tx_id is seeded past the WAL's
     // maximum: the rebuilt database's history is the WAL's, so
     // its IDs continue from there.
-    let tx_seed = match analysis.max_tx_id.checked_add(1) {
+    let tx_seed = match next_tx_seed(analysis.max_tx_id) {
         Some(seed) => seed,
         None => return Err(ErrorState::corrupt()),
     };

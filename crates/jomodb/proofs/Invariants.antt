@@ -7,7 +7,7 @@ from Rattle.jomodb.crate.given use
     disk-remove_rebuild_if_exists-given, db-rebuild_from_log-given,
     tx-abort_transaction-given, db-impl-DbInner-active_tx_count-given,
     recovery-analyze_wal-given, recovery-redo_pass-given,
-    crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given,
+    crc32c-build_table-given, crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given,
     page-impl-TreePage-erase_cell-given,
     page-impl-TreePage-live_content_bytes-given,
     tree-compare_bytes-given, tree-child_for_key-given,
@@ -32,7 +32,9 @@ from Rattle.jomodb.crate.given use
     lock_manager-impl-LockManager-mark_uncommitted-given,
     lock_manager-impl-LockManager-mark_committed-given,
     lock_manager-impl-LockManager-mark_committed_keep-given,
-    tx-mark_write_set_committed-given
+    tx-mark_write_set_committed-given,
+    page-encode_meta_page-given, page-decode_meta_page-given,
+    page-impl-TreePage-init-given, page-copy_span-given
 from Rattle.std.contracts use string-String-read-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
@@ -52,9 +54,16 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.jomodb.types use Exclusive, Shared, Write, lock_manager-LockMode
+from Rattle.jomodb.specs.Bytes use
+    byte_at, crc32c_bits, crc32c_state, crc32c_table_entry,
+    lex_sign
 from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv, to_committed, to_committed_keep, to_uncommitted
 from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleLanguage.Options use all
+from Rattle.jomodb.specs.Codec use init_page_bytes, meta_magic, zeros
+from Rattle.jomodb.types use page-PageType
+from Rattle.jomodb.specs.Recovery use
+    ElemTx, HasKind, InTxSet, ScanOk, WalRec, tx_list
 
 abbrev pub page-impl-TreePage-live_content_bytes {𝓁} :
     page-impl-TreePage-live_content_bytes-given {𝓁, _}
@@ -77,16 +86,36 @@ page-impl-TreePage-compact = record {
   loop-i-2 = λ now. now.i ≤ now.count × length now.new_offsets ≡ now.count × now.write ≤ 4096;
 }
 
+
+abbrev pub crc32c-build_table {𝓁} : crc32c-build_table-given {𝓁, _}
+crc32c-build_table = record {
+  loop-i = λ now. now.i ≤ 256 × length now.table ≡ 256
+    × ((j : ℕ) → j < now.i
+       → byte_at now.table j ≡ crc32c_table_entry j);
+  loop-k = λ now. now.k ≤ 8 × now.i < 256
+    × length now.table ≡ 256
+    × now.c ≡ crc32c_bits now.k now.i
+    × ((j : ℕ) → j < now.i
+       → byte_at now.table j ≡ crc32c_table_entry j);
+}
+
 abbrev pub crc32c-impl-Crc32c-update {𝓁} : crc32c-impl-Crc32c-update-given {𝓁, _}
 crc32c-impl-Crc32c-update = record {
-  loop-i = λ now. length now.data.now ≡ 0 → now.self.old.state ≡ now.args.self.old.state;
+  loop-i = λ now. now.i ≤ length now.data.now
+    × now.self.old.state
+      ≡ crc32c_state now.args.self.old.state
+          (take now.i now.data.now)
+    × now.self.old.state < 4294967296;
 }
 
 -- ===== tree section (tree agent) =====
 abbrev pub tree-compare_bytes {𝓁} : tree-compare_bytes-given {𝓁, _}
 tree-compare_bytes = record {
   loop-i = λ now. now.i ≤ now.n × now.n ≤ length now.a.now
-    × now.n ≤ length now.b.now;
+    × now.n ≤ length now.b.now
+    × (now.n ≡ length now.a.now ⊎ now.n ≡ length now.b.now)
+    × ((j : ℕ) → j < now.i
+       → byte_at now.a.now j ≡ byte_at now.b.now j);
   loop-i-measure = λ now. now.n - now.i;
 }
 
@@ -223,9 +252,29 @@ db-impl-DbInner-active_tx_count generics = record {
 abbrev pub recovery-analyze_wal {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
     (generics : _) → recovery-analyze_wal-given {𝓁, _} generics
 recovery-analyze_wal generics = record {
-  loop-disk = λ now. now.offset ≤ now.wal_size ×
-    now.analysis.last_checkpoint_lsn ≤ now.offset;
-  loop-tx = λ now. ⊤;
+  loop-disk = λ now. now.offset ≤ now.wal_size
+    × (records : List WalRec)
+    × ScanOk records now.offset
+        now.analysis.last_checkpoint_lsn
+        now.analysis.max_tx_id now.analysis.committed
+        now.has_update
+    × now.analysis.last_checkpoint_lsn ≤ now.offset
+    × now.analysis.valid_log_end ≡ 0;
+  loop-tx = λ now. (records : List WalRec)
+    × (visited : List ℕ)
+    × ScanOk records now.offset
+        now.analysis.last_checkpoint_lsn
+        now.analysis.max_tx_id now.analysis.committed
+        now.has_update
+    × visited ++ now.tx-iterator
+        ≡ tx_list now.has_update
+    × ((tx : ℕ)
+       → (InTxSet tx now.analysis.losers
+          → HasKind 1 tx records × ¬ HasKind 2 tx records
+            × ElemTx tx visited)
+         × (HasKind 1 tx records → ¬ HasKind 2 tx records
+            → ElemTx tx visited
+            → InTxSet tx now.analysis.losers));
 }
 
 abbrev pub recovery-redo_pass {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
@@ -414,4 +463,42 @@ tx-mark_write_set_committed generics = record {
     × now.state.old.lock_keys ≡ now.args.state.old.lock_keys
     × now.state.old.phase ≡ now.args.state.old.phase
     × now.state.old.id ≡ now.args.state.old.id;
+}
+
+-- ===== codec section (page/log round-trips) =====
+abbrev pub page-encode_meta_page {𝓁} :
+    page-encode_meta_page-given {𝓁, _}
+page-encode_meta_page = record {
+  loop-i = λ now. now.i ≤ 8
+    × take now.i now.out ≡ take now.i meta_magic
+    × drop now.i now.out ≡ zeros (4096 - now.i);
+}
+
+abbrev pub page-decode_meta_page {𝓁} :
+    page-decode_meta_page-given {𝓁, _}
+page-decode_meta_page = record {
+  loop-i = λ now. now.i ≤ 8
+    × take now.i now.image.now ≡ take now.i meta_magic;
+}
+
+abbrev pub page-impl-TreePage-init {𝓁} :
+    page-impl-TreePage-init-given {𝓁, _}
+page-impl-TreePage-init = record {
+  loop-i = λ now. now.i ≤ length now.args.high_key.now
+    × length now.image ≡ 4096
+    × (code : ℕ) × (code ≡ 1 ⊎ code ≡ 2)
+      × (now.args.page_type ≡ page-PageType.Leaf → code ≡ 1)
+      × (now.args.page_type ≡ page-PageType.Internal → code ≡ 2)
+      × take 64 now.image
+        ≡ take 64 (init_page_bytes code now.args.level
+            now.args.high_key.now)
+    × take now.i (drop 64 now.image)
+      ≡ take now.i now.args.high_key.now
+    × drop (64 + now.i) now.image ≡ zeros (4032 - now.i);
+}
+
+abbrev pub page-copy_span {𝓁} : page-copy_span-given {𝓁, _}
+page-copy_span = record {
+  loop-i = λ now. now.i ≤ now.args.len
+    × now.out ≡ take now.i (drop now.args.start now.args.img.now);
 }

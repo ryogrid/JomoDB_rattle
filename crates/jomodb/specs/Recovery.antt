@@ -1,0 +1,170 @@
+-- WAL analysis vocabulary (section-5 proof program, Phase 1c):
+-- the record-sequence abstraction of recovery phase 1
+-- (src/recovery.rt analyze_wal). A WalRec is what the analysis
+-- scan observes of one decoded record: its type code (the
+-- on-disk byte, design/02 section 8: 1 = Update, 2 = Commit,
+-- 3 = Abort, 4 = Checkpoint), its transaction ID and its total
+-- encoded length. Keys, images and prev-LSNs do not enter the
+-- analysis facts, so they are not in the abstraction.
+--
+-- The abstraction boundary is read_record_at: a Some result is
+-- one valid record (ValidRec: the length and type-code bounds
+-- its contract states), and the scan stops at the first None
+-- (the torn tail). That a None really is a torn/invalid record
+-- in the file bytes -- short tail, length past the end, CRC or
+-- structure failure -- is read_record_at's documented
+-- behaviour, not a contract: no disk-content model ties the
+-- WAL bytes to the decoded sequence yet, so "longest valid
+-- prefix" below is over the candidate sequence the scan
+-- observes (valid records, then the terminal None), not over
+-- raw file bytes. Lemmas are in proofs/Recovery.antt.
+--
+-- Wiring (integrator): `pub mod Recovery` at the head of
+-- specs/Lib.antt and proofs/Lib.antt, and the analyze_wal
+-- loop invariants in proofs/Invariants.antt (exact text in
+-- proofs/Recovery.antt). No default_tactic change.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+pub record WalRec : Type 0 where
+  pub kind : ℕ
+  pub tx : ℕ
+  pub len : ℕ
+
+-- One record the scanner can accept: total length between the
+-- minimum record (25) and the maximum legal record (9,107),
+-- and a known type code. These are exactly the bounds
+-- read_record_at's contract gives a Some result.
+abbrev pub ValidRec : WalRec → Type 0
+ValidRec r = 25 ≤ r.len × r.len ≤ 9107 × 1 ≤ r.kind × r.kind ≤ 4
+
+abbrev pub valid_rec : WalRec → Bool
+valid_rec r =
+    leb 25 r.len && leb r.len 9107 && leb 1 r.kind && leb r.kind 4
+
+abbrev pub AllValid : List WalRec → Type 0
+AllValid [] = ⊤
+AllValid (r ∷ rest) = ValidRec r × AllValid rest
+
+-- Membership in a record sequence.
+abbrev pub InRecs : WalRec → List WalRec → Type 0
+InRecs _ [] = ⊥
+InRecs r (head ∷ rest) = (r ≡ head) ⊎ InRecs r rest
+
+-- Some record of this kind for this transaction occurs.
+abbrev pub HasKind : ℕ → ℕ → List WalRec → Type 0
+HasKind _ _ [] = ⊥
+HasKind kind tx (r ∷ rest) =
+    (r.kind ≡ kind × r.tx ≡ tx) ⊎ HasKind kind tx rest
+
+-- Offset just past the sequence: the valid_log_end of a scan
+-- that accepted exactly these records from offset 0.
+abbrev pub log_end : List WalRec → ℕ
+log_end [] = 0
+log_end (r ∷ rest) = r.len + log_end rest
+
+-- The largest transaction ID in the sequence, 0 when empty.
+-- proofs/Recovery.antt: every record's tx is ≤ max_tx, and
+-- max_tx is 0 or some record's tx (the true maximum).
+abbrev pub max_tx : List WalRec → ℕ
+max_tx [] = 0
+max_tx (r ∷ rest) = max r.tx (max_tx rest)
+
+-- Offset of the last Checkpoint record, 0 when there is none.
+-- ckpt_at carries the running offset and the last checkpoint
+-- offset seen so far.
+abbrev pub ckpt_at : ℕ → ℕ → List WalRec → ℕ
+ckpt_at _ cur [] = cur
+ckpt_at start cur (r ∷ rest) =
+    ckpt_at (start + r.len) (cond (eqb r.kind 4) start cur) rest
+
+abbrev pub last_checkpoint : List WalRec → ℕ
+last_checkpoint records = ckpt_at 0 0 records
+
+-- Membership in a HashSet<TxId> model value (a list of
+-- (tx, unit) entries, in iteration order; duplicates cannot
+-- arise from insert, and membership does not care).
+abbrev pub InTxSet : ℕ → List (ℕ × Unit {0}) → Type 0
+InTxSet _ [] = ⊥
+InTxSet tx (entry ∷ rest) = (entry.0 ≡ tx) ⊎ InTxSet tx rest
+
+-- The keys of a HashSet model value, in iteration order:
+-- what HashSet::iter yields.
+abbrev pub tx_list : List (ℕ × Unit {0}) → List ℕ
+tx_list [] = []
+tx_list (entry ∷ rest) = entry.0 ∷ tx_list rest
+
+abbrev pub ElemTx : ℕ → List ℕ → Type 0
+ElemTx _ [] = ⊥
+ElemTx tx (head ∷ rest) = (head ≡ tx) ⊎ ElemTx tx rest
+
+-- The scan state after accepting exactly `records` from
+-- offset 0: offset, last checkpoint and max tx ID are the
+-- sequence's, committed holds exactly the transactions with
+-- a Commit record, and has_update exactly those with an
+-- Update record. This is analyze_wal's loop invariant body.
+abbrev pub ScanOk : List WalRec → ℕ → ℕ → ℕ
+    → List (ℕ × Unit {0}) → List (ℕ × Unit {0}) → Type 0
+ScanOk records offset ckpt maxid committed has_update =
+    AllValid records
+    × offset ≡ log_end records
+    × ckpt ≡ last_checkpoint records
+    × maxid ≡ max_tx records
+    × ((tx : ℕ)
+       → (InTxSet tx committed → HasKind 2 tx records)
+         × (HasKind 2 tx records → InTxSet tx committed))
+    × ((tx : ℕ)
+       → (InTxSet tx has_update → HasKind 1 tx records)
+         × (HasKind 1 tx records → InTxSet tx has_update))
+
+-- The finished analysis of `records`: valid_log_end, last
+-- checkpoint and max tx ID are the sequence's, committed
+-- holds exactly the transactions with a Commit record, and
+-- losers exactly those with an Update record and no Commit
+-- record (the classification rule of design/03 section 4;
+-- Abort records classify nobody).
+abbrev pub AnalysisOk : List WalRec → ℕ → ℕ → ℕ
+    → List (ℕ × Unit {0}) → List (ℕ × Unit {0}) → Type 0
+AnalysisOk records valid_end ckpt maxid committed losers =
+    AllValid records
+    × valid_end ≡ log_end records
+    × ckpt ≡ last_checkpoint records
+    × maxid ≡ max_tx records
+    × ((tx : ℕ)
+       → (InTxSet tx committed → HasKind 2 tx records)
+         × (HasKind 2 tx records → InTxSet tx committed))
+    × ((tx : ℕ)
+       → (InTxSet tx losers
+          → HasKind 1 tx records × ¬ HasKind 2 tx records)
+         × (HasKind 1 tx records → ¬ HasKind 2 tx records
+            → InTxSet tx losers))
+
+-- The longest valid prefix of a candidate sequence: valid
+-- records up to (not including) the first candidate that is
+-- missing (None, the torn tail / end of file) or invalid.
+-- proofs/Recovery.antt: valid_prefix is all-valid, is a
+-- prefix of the candidates, stops only at a missing/invalid
+-- candidate, and no longer all-valid record sequence is a
+-- prefix of the candidates.
+abbrev pub valid_prefix : List (Option WalRec) → List WalRec
+valid_prefix [] = []
+valid_prefix (None ∷ _) = []
+valid_prefix (Some r ∷ rest) =
+    cond (valid_rec r) (r ∷ valid_prefix rest) []
+
+abbrev pub some_recs : List WalRec → List (Option WalRec)
+some_recs [] = []
+some_recs (r ∷ rest) = Some r ∷ some_recs rest
+
+-- `records` is the longest valid prefix of `candidates`, and
+-- the scan stopped at a terminal missing candidate: the
+-- candidate sequence analyze_wal observes is its accepted
+-- records followed by the None that ended the scan.
+abbrev pub LongestValidPrefix
+    : List (Option WalRec) → List WalRec → Type 0
+LongestValidPrefix candidates records =
+    (records ≡ valid_prefix candidates)
+    × (candidates ≡ some_recs records ++ [ None ])

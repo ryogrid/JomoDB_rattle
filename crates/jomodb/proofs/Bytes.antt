@@ -1,0 +1,735 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes ⦃this_target : ThisTarget⦄ where
+
+-- Lemmas for the section-5 Phase 1a byte vocabulary
+-- (specs/Bytes.antt): little-endian round-trips, CRC-32C
+-- (spec = table step, test vector) and the lexicographic
+-- total order. The code-side connection is the ensures
+-- clauses of load_u16/32/64, store_u16/32/64 (page.rt),
+-- Crc32c::update / crc32c (crc32c.rt) and compare_bytes
+-- (tree.rt), stated in terms of these definitions.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    drop-append, drop-drop, drop-eq-get_or-cons, elements, get_elem?,
+    get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-append,
+    get_or-append_right, get_or-drop, get_or-take, lengths, replicate,
+    set, set-eq-take-append-cons-drop, take-add, take-append,
+    take-append-drop, take_left, drop_left, take-suc,
+    take_of_length-le,
+    drop_of_length-le
+from native.Bits use
+    bit_laws, bit_xor-div-two-pow, bit_xor_step, bit_xor_assoc,
+    bit_xor_comm, bit_xor_self, bit_xor-zero, digit_laws
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.contracts use crc32c-TABLE-value
+from Rattle.jomodb.crate.needs use
+    crc32c-impl-Crc32c-update-loop-i-preserved-goal,
+    tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2-goal
+from Rattle.jomodb.specs.Bytes use
+    BytesOk, LexLe, LexLt, byte_at, crc32c_bit_step, crc32c_bits,
+    crc32c_byte_state, crc32c_spec, crc32c_state, crc32c_table_entry,
+    crc32c_table_ok, le_bytes, le_value, lex_sign,
+    splice_bytes
+
+-- ---- CRC test vector ----
+
+pub crc32c_spec_empty : crc32c_spec [] ≡ 0
+crc32c_spec_empty = refl
+
+pub crc32c_spec_vector
+    : crc32c_spec [ 49, 50, 51, 52, 53, 54, 55, 56, 57 ]
+      ≡ 3808858755
+crc32c_spec_vector = refl
+
+-- ---- Bitwise masks and disjoint ORs ----
+
+pub bit_and_255 : (v : ℕ) → bit_and v 255 ≡ v % 256
+bit_and_255 v = grind (bit_laws, digit_laws)
+
+pub bit_and_65535 : (v : ℕ) → bit_and v 65535 ≡ v % 65536
+bit_and_65535 v = grind (bit_laws, digit_laws)
+
+pub bit_and_4294967295
+    : (v : ℕ) → bit_and v 4294967295 ≡ v % 4294967296
+bit_and_4294967295 v = grind (bit_laws, digit_laws)
+
+pub bit_or_byte_shift : (b0 b1 : ℕ) → b0 < 256 → b1 < 256
+    → bit_or b0 ((b1 * 256) % 65536) ≡ b0 + 256 * b1
+bit_or_byte_shift b0 b1 h0 h1 = grind (bit_laws, digit_laws, h0, h1)
+
+pub bit_or_u16_shift : (lo hi : ℕ) → lo < 65536 → hi < 65536
+    → bit_or lo ((hi * 65536) % 4294967296)
+      ≡ lo + 65536 * hi
+bit_or_u16_shift lo hi h0 h1 = grind (bit_laws, digit_laws, h0, h1)
+
+pub bit_or_u32_shift : (lo hi : ℕ)
+    → lo < 4294967296 → hi < 4294967296
+    → bit_or lo ((hi * 4294967296) % 18446744073709551616)
+      ≡ lo + 4294967296 * hi
+bit_or_u32_shift lo hi h0 h1 = grind (bit_laws, digit_laws, h0, h1)
+
+-- ---- Little-endian codec ----
+
+pub length_le_bytes : (w v : ℕ) → length (le_bytes w v) ≡ w
+length_le_bytes zero _ = refl
+length_le_bytes (suc w) v = grind (length_le_bytes w (v / 256))
+
+pub le_value_le_bytes : (w v : ℕ)
+    → le_value (le_bytes w v) ≡ v % 256 ^ w
+le_value_le_bytes zero v = grind
+le_value_le_bytes (suc w) v =
+    grind (le_value_le_bytes w (v / 256))
+
+pub le_bytes_le_value : (bs : List ℕ) → BytesOk bs
+    → le_bytes (length bs) (le_value bs) ≡ bs
+le_bytes_le_value [] _ = refl
+le_bytes_le_value (b ∷ rest) ok =
+    grind (le_bytes_le_value rest ok.1, ok.0)
+
+pub le_value_append : (bs cs : List ℕ)
+    → le_value (bs ++ cs)
+      ≡ le_value bs + 256 ^ length bs * le_value cs
+le_value_append [] _ = grind
+le_value_append (b ∷ rest) cs =
+    grind (le_value_append rest cs)
+
+pub le_bytes_split : (w u v : ℕ)
+    → le_bytes (w + u) v
+      ≡ le_bytes w v ++ le_bytes u (v / 256 ^ w)
+le_bytes_split zero u v = grind
+le_bytes_split (suc w) u v =
+    grind (le_bytes_split w u (v / 256))
+
+pub le_bytes_mod : (w v : ℕ)
+    → le_bytes w (v % 256 ^ w) ≡ le_bytes w v
+le_bytes_mod zero _ = refl
+le_bytes_mod (suc w) v = grind (le_bytes_mod w (v / 256))
+
+pub le_bytes_4_split : (v : ℕ)
+    → le_bytes 4 v
+      ≡ le_bytes 2 (bit_and v 65535)
+        ++ le_bytes 2 (bit_and (v / 65536) 65535)
+le_bytes_4_split v =
+    grind (le_bytes_split 2 2 v, le_bytes_mod 2 v,
+        le_bytes_mod 2 (v / 65536), bit_and_65535 v,
+        bit_and_65535 (v / 65536))
+
+pub le_bytes_8_split : (v : ℕ)
+    → le_bytes 8 v
+      ≡ le_bytes 4 (bit_and v 4294967295)
+        ++ le_bytes 4 (bit_and (v / 4294967296) 4294967295)
+le_bytes_8_split v =
+    grind (le_bytes_split 4 4 v, le_bytes_mod 4 v,
+        le_bytes_mod 4 (v / 4294967296), bit_and_4294967295 v,
+        bit_and_4294967295 (v / 4294967296))
+
+pub le_value_take_drop_split : (xs : List ℕ) (off w u : ℕ)
+    → off + (w + u) ≤ length xs
+    → le_value (take (w + u) (drop off xs))
+      ≡ le_value (take w (drop off xs))
+        + 256 ^ w * le_value (take u (drop (off + w) xs))
+le_value_take_drop_split xs off w u bound =
+    grind (take-add w u (drop off xs), drop-drop w off xs,
+        le_value_append (take w (drop off xs))
+            (take u (drop (off + w) xs)),
+        lengths, bound)
+
+pub le_value_2 : (xs : List ℕ) (off : ℕ)
+    → off + 2 ≤ length xs
+    → le_value (take 2 (drop off xs))
+      ≡ byte_at xs off + 256 * byte_at xs (off + 1)
+le_value_2 xs off bound =
+    grind (drop-eq-get_or-cons xs off 0 omega,
+        drop-eq-get_or-cons xs (off + 1) 0 omega, bound)
+
+-- ---- Splice algebra ----
+
+pub splice_bytes_length : (xs bs : List ℕ) (off w : ℕ)
+    → off + w ≤ length xs → length bs ≡ w
+    → length (splice_bytes xs off w bs) ≡ length xs
+splice_bytes_length xs bs off w bound len =
+    grind (elements, lengths, bound, len)
+
+pub splice_bytes_take_drop : (xs bs : List ℕ) (off w : ℕ)
+    → off + w ≤ length xs → length bs ≡ w
+    → take w (drop off (splice_bytes xs off w bs)) ≡ bs
+splice_bytes_take_drop xs bs zero w bound len =
+    grind (take_left bs (drop w xs), len)
+splice_bytes_take_drop [] bs (suc off) w bound len =
+    grind (bound)
+splice_bytes_take_drop (x ∷ rest) bs (suc off) w bound len =
+    grind (splice_bytes_take_drop rest bs off w omega len)
+
+pub splice_bytes_self : (xs : List ℕ) (off w : ℕ)
+    → off + w ≤ length xs
+    → splice_bytes xs off w (take w (drop off xs)) ≡ xs
+splice_bytes_self xs off w bound =
+    grind (take-add off w xs, take-append-drop (off + w) xs,
+        append_assoc, bound)
+
+pub take_append_length : (bs : List ℕ) (w : ℕ) (t : List ℕ)
+    → length bs ≡ w → take w (bs ++ t) ≡ bs
+take_append_length [] zero _ _ = refl
+take_append_length [] (suc w) _ len = grind (len)
+take_append_length (_ ∷ _) zero _ len = grind (len)
+take_append_length (b ∷ bs) (suc w) t len =
+    ap (λ ys. b ∷ ys) (take_append_length bs w t omega)
+
+pub drop_append_add_length : (bs : List ℕ) (w u : ℕ) (t : List ℕ)
+    → length bs ≡ w → drop (w + u) (bs ++ t) ≡ drop u t
+drop_append_add_length [] zero u t _ = grind
+drop_append_add_length [] (suc w) _ _ len = grind (len)
+drop_append_add_length (_ ∷ _) zero _ _ len = grind (len)
+drop_append_add_length (_ ∷ bs) (suc w) u t len =
+    grind (drop_append_add_length bs w u t omega)
+
+pub splice_bytes_splice : (xs bs cs : List ℕ) (off w u : ℕ)
+    → off + (w + u) ≤ length xs
+    → length bs ≡ w → length cs ≡ u
+    → splice_bytes (splice_bytes xs off w bs) (off + w) u cs
+      ≡ splice_bytes xs off (w + u) (bs ++ cs)
+splice_bytes_splice xs bs cs zero w u bound len1 len2 =
+    let inner : splice_bytes xs 0 w bs ≡ bs ++ drop w xs
+        = grind in
+    let outer : splice_bytes (bs ++ drop w xs) (0 + w) u cs
+        ≡ take (0 + w) (bs ++ drop w xs) ++ cs
+          ++ drop (0 + w + u) (bs ++ drop w xs)
+        = grind in
+    let rhs : splice_bytes xs 0 (w + u) (bs ++ cs)
+        ≡ (bs ++ cs) ++ drop (w + u) xs
+        = grind in
+    let step1 : splice_bytes (splice_bytes xs 0 w bs)
+            (0 + w) u cs
+        ≡ take (0 + w) (bs ++ drop w xs) ++ cs
+          ++ drop (0 + w + u) (bs ++ drop w xs)
+        = ap (λ ys. splice_bytes ys (0 + w) u cs) inner
+          ∙ outer in
+    let eq1 : 0 + w ≡ w = grind in
+    let take_eq : take (0 + w) (bs ++ drop w xs) ≡ bs
+        = ap (λ k. take k (bs ++ drop w xs)) eq1
+          ∙ take_append_length bs w (drop w xs) len1 in
+    let eq2 : 0 + w + u ≡ w + u = grind in
+    let drop_eq : drop (0 + w + u) (bs ++ drop w xs)
+        ≡ drop (w + u) xs
+        = ap (λ k. drop k (bs ++ drop w xs)) eq2
+          ∙ drop_append_add_length bs w u (drop w xs) len1
+          ∙ drop-drop u w xs in
+    let step2 : take (0 + w) (bs ++ drop w xs) ++ cs
+            ++ drop (0 + w + u) (bs ++ drop w xs)
+        ≡ (bs ++ cs) ++ drop (w + u) xs
+        = ap (λ ys. ys ++ cs
+              ++ drop (0 + w + u) (bs ++ drop w xs)) take_eq
+          ∙ ap (λ ys. (bs ++ cs) ++ ys) drop_eq in
+    step1 ∙ step2 ∙ sym rhs
+splice_bytes_splice [] bs cs (suc off) w u bound len1 len2 =
+    grind (bound)
+splice_bytes_splice (x ∷ rest) bs cs (suc off) w u bound
+    len1 len2 =
+    grind (splice_bytes_splice rest bs cs off w u omega
+        len1 len2)
+
+pub set_splice_bytes : (xs : List ℕ) (off b : ℕ)
+    → off < length xs
+    → set xs off b ≡ splice_bytes xs off 1 [ b ]
+unfolding splice_bytes
+set_splice_bytes xs off b bound =
+    grind (append_assoc (take off xs) [ b ] (drop (off + 1) xs),
+        set-eq-take-append-cons-drop xs off b bound)
+
+-- Load after store, and store after load, at the spec level:
+-- with the page.rt ensures clauses these are exactly the
+-- round-trips of load_u16/32/64 after store_u16/32/64 and
+-- conversely (v taken modulo 256 ^ w, as the fixed-width
+-- types already enforce v < 256 ^ w for w = 2, 4, 8).
+pub le_load_store_round_trip : (xs : List ℕ) (off w v : ℕ)
+    → off + w ≤ length xs
+    → le_value
+        (take w (drop off
+            (splice_bytes xs off w (le_bytes w v))))
+      ≡ v % 256 ^ w
+le_load_store_round_trip xs off w v bound =
+    grind (splice_bytes_take_drop xs (le_bytes w v) off w bound
+        (length_le_bytes w v), le_value_le_bytes w v)
+
+pub le_store_load_round_trip : (xs : List ℕ) (off w : ℕ)
+    → off + w ≤ length xs
+    → BytesOk (take w (drop off xs))
+    → splice_bytes xs off w
+        (le_bytes w (le_value (take w (drop off xs))))
+      ≡ xs
+le_store_load_round_trip xs off w bound ok =
+    grind (le_bytes_le_value (take w (drop off xs)) ok,
+        splice_bytes_self xs off w bound, lengths, bound)
+
+
+-- ---- CRC-32C ----
+
+pub crc32c_state_append : (state : ℕ) (xs ys : List ℕ)
+    → crc32c_state state (xs ++ ys)
+      ≡ crc32c_state (crc32c_state state xs) ys
+crc32c_state_append state [] ys = refl
+crc32c_state_append state (b ∷ xs) ys =
+    crc32c_state_append (crc32c_byte_state state b) xs ys
+
+pub crc32c_state_snoc : (state : ℕ) (xs : List ℕ) (b : ℕ)
+    → crc32c_state state (xs ++ [ b ])
+      ≡ crc32c_byte_state (crc32c_state state xs) b
+crc32c_state_snoc state xs b =
+    grind (crc32c_state_append state xs [ b ])
+
+pub take_succ_byte_at : (xs : List ℕ) (i : ℕ)
+    → i < length xs
+    → take (i + 1) xs ≡ take i xs ++ [ byte_at xs i ]
+take_succ_byte_at xs i bound =
+    grind (take-suc xs i 0 bound)
+
+pub crc32c_state_take_succ : (state : ℕ) (xs : List ℕ)
+    (i : ℕ) → i < length xs
+    → crc32c_state state (take (i + 1) xs)
+      ≡ crc32c_byte_state
+          (crc32c_state state (take i xs)) (byte_at xs i)
+crc32c_state_take_succ state xs i bound =
+    grind (take_succ_byte_at xs i bound,
+        crc32c_state_snoc state (take i xs) (byte_at xs i))
+
+pub byte_at_of_get_elem : (xs : List ℕ) (i v : ℕ)
+    → get_elem? xs i ≡ Some v → byte_at xs i ≡ v
+byte_at_of_get_elem xs i v found =
+    grind (elements, get_elem?-eq-get_or, found)
+
+pub crc32c_bit_step_bound : (c : ℕ) → c < 4294967296
+    → crc32c_bit_step c < 4294967296
+crc32c_bit_step_bound c bound =
+    grind (bit_laws, digit_laws, bound)
+
+pub crc32c_bits_bound : (k c : ℕ) → c < 4294967296
+    → crc32c_bits k c < 4294967296
+crc32c_bits_bound zero c bound = bound
+crc32c_bits_bound (suc k) c bound =
+    crc32c_bits_bound k (crc32c_bit_step c)
+        (crc32c_bit_step_bound c bound)
+
+pub crc32c_byte_state_bound : (state b : ℕ)
+    → state < 4294967296 → b < 256
+    → crc32c_byte_state state b < 4294967296
+crc32c_byte_state_bound state b bound bbound =
+    let xor_bound : bit_xor state b < 4294967296
+        = grind (bit_laws, digit_laws, bound, bbound) in
+    crc32c_bits_bound 8 (bit_xor state b) xor_bound
+
+pub crc32c_state_bound : (state : ℕ) (bs : List ℕ)
+    → state < 4294967296 → BytesOk bs
+    → crc32c_state state bs < 4294967296
+crc32c_state_bound state [] bound _ = bound
+crc32c_state_bound state (b ∷ rest) bound ok =
+    crc32c_state_bound (crc32c_byte_state state b) rest
+        (crc32c_byte_state_bound state b bound ok.0) ok.1
+
+
+pub crc32c_bit_step_xor : (a b : ℕ)
+    → a < 4294967296 → b < 4294967296
+    → crc32c_bit_step (bit_xor a b)
+      ≡ bit_xor (crc32c_bit_step a) (crc32c_bit_step b)
+crc32c_bit_step_xor a b abound bbound =
+    let cases_a : a % 2 ≡ 0 ⊎ a % 2 ≡ 1 = grind in
+    let cases_b : b % 2 ≡ 0 ⊎ b % 2 ≡ 1 = grind in
+    elim cases_a
+      [ inl ha ↦ elim cases_b
+          [ inl hb ↦ grind (bit_xor_step a b,
+                bit_xor-div-two-pow 1 a b, ha, hb)
+          | inr hb ↦ grind (bit_xor_step a b,
+                bit_xor-div-two-pow 1 a b, bit_xor_assoc,
+                bit_xor_comm, ha, hb) ]
+      | inr ha ↦ elim cases_b
+          [ inl hb ↦ grind (bit_xor_step a b,
+                bit_xor-div-two-pow 1 a b, bit_xor_assoc,
+                bit_xor_comm, ha, hb)
+          | inr hb ↦ grind (bit_xor_step a b,
+                bit_xor-div-two-pow 1 a b, bit_xor_assoc,
+                bit_xor_comm, bit_xor_self, bit_xor-zero,
+                ha, hb) ] ]
+
+pub crc32c_bits_xor : (k a b : ℕ)
+    → a < 4294967296 → b < 4294967296
+    → crc32c_bits k (bit_xor a b)
+      ≡ bit_xor (crc32c_bits k a) (crc32c_bits k b)
+crc32c_bits_xor zero a b _ _ = refl
+crc32c_bits_xor (suc k) a b abound bbound =
+    grind (crc32c_bit_step_xor a b abound bbound,
+        crc32c_bits_xor k (crc32c_bit_step a)
+            (crc32c_bit_step b)
+            (crc32c_bit_step_bound a abound)
+            (crc32c_bit_step_bound b bbound))
+
+pub crc32c_bits_shift : (k q : ℕ)
+    → crc32c_bits k (2 ^ k * q) ≡ q
+crc32c_bits_shift zero q = grind
+crc32c_bits_shift (suc k) q =
+    grind (crc32c_bits_shift k q, bit_laws, digit_laws)
+
+pub crc32c_bits_shift8 : (q : ℕ)
+    → crc32c_bits 8 (256 * q) ≡ q
+crc32c_bits_shift8 q = grind (crc32c_bits_shift 8 q)
+
+-- The table step the implementation performs is the bitwise
+-- byte step of the specification.
+pub crc32c_byte_state_table : (state b : ℕ)
+    → state < 4294967296 → b < 256
+    → crc32c_byte_state state b
+      ≡ bit_xor
+          (crc32c_table_entry
+              (bit_and (bit_xor state b) 255))
+          (state / 256)
+crc32c_byte_state_table state b bound bbound =
+    let x_bound : bit_xor state b < 4294967296
+        = grind (bit_laws, digit_laws, bound, bbound) in
+    let decomp : bit_xor state b
+        ≡ bit_xor (bit_xor state b % 256)
+            (256 * (bit_xor state b / 256))
+        = grind (bit_laws, digit_laws, x_bound) in
+    let hi : bit_xor state b / 256 ≡ state / 256
+        = grind (bit_xor-div-two-pow 8 state b,
+            bit_xor-zero (state / 256), bbound) in
+    grind (decomp, hi, bit_and_255 (bit_xor state b),
+        crc32c_bits_xor 8 (bit_xor state b % 256)
+            (256 * (bit_xor state b / 256)) omega omega,
+        crc32c_bits_shift8 (bit_xor state b / 256))
+
+pub crc32c_bits_succ_right : (k c : ℕ)
+    → crc32c_bits (k + 1) c
+      ≡ crc32c_bit_step (crc32c_bits k c)
+crc32c_bits_succ_right zero c = refl
+crc32c_bits_succ_right (suc k) c =
+    grind (crc32c_bits_succ_right k (crc32c_bit_step c))
+
+pub crc32c_bit_step_odd : (c : ℕ) → bit_and c 1 ≢ 0
+    → crc32c_bit_step c ≡ bit_xor 2197175160 (c / 2)
+crc32c_bit_step_odd c odd =
+    grind (bit_laws, digit_laws, odd)
+
+pub crc32c_bit_step_even : (c : ℕ) → bit_and c 1 ≡ 0
+    → crc32c_bit_step c ≡ c / 2
+crc32c_bit_step_even c even =
+    grind (bit_laws, digit_laws, even)
+
+pub byte_at_set : (xs : List ℕ) (i j v : ℕ)
+    → i < length xs
+    → byte_at (set xs i v) j
+      ≡ cond (eqb j i) v (byte_at xs j)
+byte_at_set xs i j v bound =
+    grind (elements, at_set, at_set_same, at_set_other,
+        get_elem?-eq-get_or, bound)
+
+
+pub crc32c_table_ok_entry : (xs : List ℕ) (i j : ℕ)
+    → crc32c_table_ok xs i ≡ true → j < length xs
+    → byte_at xs j ≡ crc32c_table_entry (i + j)
+crc32c_table_ok_entry [] i j ok bound = grind (bound)
+crc32c_table_ok_entry (x ∷ rest) i zero ok bound =
+    grind (ok)
+crc32c_table_ok_entry (x ∷ rest) i (suc j) ok bound =
+    grind (crc32c_table_ok_entry rest (i + 1) j
+        (grind only (ok)) omega, ok)
+
+pub crc_table_entry_eq {𝓁} : (i : ℕ) → i < 256
+    → byte_at (crc32c-TABLE-value {𝓁}) i
+      ≡ crc32c_table_entry i
+crc_table_entry_eq i bound =
+    let ok : crc32c_table_ok (crc32c-TABLE-value {𝓁}) 0
+        ≡ true
+        = refl in
+    let len : length (crc32c-TABLE-value {𝓁}) ≡ 256
+        = refl in
+    grind (crc32c_table_ok_entry (crc32c-TABLE-value {𝓁})
+        0 i ok omega)
+
+
+pub crc32c-impl-Crc32c-update-loop-i-preserved {𝓁}
+    : crc32c-impl-Crc32c-update-loop-i-preserved-goal {𝓁}
+crc32c-impl-Crc32c-update-loop-i-preserved known =
+  elim known.if-idx-lt256.branch
+    [ inl way ↦
+        let bound : known.loop-i.i
+            < length known.args.data.now
+            = grind only (known.loop-i-test.is,
+                known.len.ensures.value) in
+        grind (known.loop-i.invariant,
+        known.element-data.is, known.idx.is,
+        way.element-value.is, way.self-state-is,
+        way.if-idx-lt256.is, known.i.is,
+        known.loop-i-test.is, known.len.ensures.value,
+        known.ranges-data.value,
+        crc32c_state_take_succ known.args.self.old.state
+            known.args.data.now known.loop-i.i bound,
+        crc32c_byte_state_table known.loop-i.self-state
+            known.element-data.value
+            known.loop-i.invariant.2
+            known.ranges-data.value,
+        crc32c_byte_state_bound known.loop-i.self-state
+            known.element-data.value
+            known.loop-i.invariant.2
+            known.ranges-data.value,
+        crc_table_entry_eq known.idx.result
+            way.if-idx-lt256.is,
+        byte_at_of_get_elem known.args.data.now
+            known.loop-i.i known.element-data.value
+            known.element-data.is,
+        byte_at_of_get_elem (crc32c-TABLE-value {𝓁})
+            known.idx.result way.element-value.value
+            way.element-value.is)
+    | inr way ↦ grind (known.idx.is, way.if-idx-lt256.is,
+        bit_and_255 (bit_xor known.loop-i.self-state
+            known.element-data.value)) ]
+
+-- ---- Lexicographic order ----
+
+pub lex_sign_self : (a : List ℕ) → lex_sign a a ≡ pos 0
+lex_sign_self [] = refl
+lex_sign_self (x ∷ xs) = grind (lex_sign_self xs)
+
+pub lex_lt_irrefl : (a : List ℕ) → LexLt a a → ⊥
+lex_lt_irrefl [] h = h
+lex_lt_irrefl (x ∷ xs) h =
+    elim h [ inl lt ↦ grind (lt)
+           | inr eq ↦ lex_lt_irrefl xs eq.1 ]
+
+pub sign_neg_of_lex_lt : (a b : List ℕ)
+    → LexLt a b → lex_sign a b ≡ pos 0 -ℤ pos 1
+sign_neg_of_lex_lt [] [] h = grind (h)
+sign_neg_of_lex_lt [] (_ ∷ _) _ = refl
+sign_neg_of_lex_lt (_ ∷ _) [] h = grind (h)
+sign_neg_of_lex_lt (x ∷ xs) (y ∷ ys) h =
+    elim h [ inl lt ↦ grind (lt)
+           | inr eq ↦ grind (eq.0,
+                sign_neg_of_lex_lt xs ys eq.1) ]
+
+pub lex_lt_of_sign_neg : (a b : List ℕ)
+    → lex_sign a b ≡ pos 0 -ℤ pos 1 → LexLt a b
+lex_lt_of_sign_neg [] [] h = grind (h)
+lex_lt_of_sign_neg [] (_ ∷ _) _ = tt
+lex_lt_of_sign_neg (_ ∷ _) [] h = grind (h)
+lex_lt_of_sign_neg (x ∷ xs) (y ∷ ys) h =
+    let cases : x < y ⊎ x ≡ y ⊎ y < x = grind in
+    elim cases
+      [ inl lt ↦ inl lt
+      | inr rest ↦ elim rest
+          [ inl eq ↦ inr (eq, lex_lt_of_sign_neg xs ys
+                (grind only (h, eq)))
+          | inr gt ↦ grind (h, gt) ] ]
+
+pub eq_of_sign_zero : (a b : List ℕ)
+    → lex_sign a b ≡ pos 0 → a ≡ b
+eq_of_sign_zero [] [] _ = refl
+eq_of_sign_zero [] (_ ∷ _) h = grind (h)
+eq_of_sign_zero (_ ∷ _) [] h = grind (h)
+eq_of_sign_zero (x ∷ xs) (y ∷ ys) h =
+    let cases : x < y ⊎ x ≡ y ⊎ y < x = grind in
+    elim cases
+      [ inl lt ↦ grind (h, lt)
+      | inr rest ↦ elim rest
+          [ inl eq ↦ grind (eq, eq_of_sign_zero xs ys
+                (grind only (h, eq)))
+          | inr gt ↦ grind (h, gt) ] ]
+
+pub sign_pos_of_lex_lt : (a b : List ℕ)
+    → LexLt b a → lex_sign a b ≡ pos 1
+sign_pos_of_lex_lt [] [] h = grind (h)
+sign_pos_of_lex_lt [] (_ ∷ _) h = grind (h)
+sign_pos_of_lex_lt (_ ∷ _) [] _ = refl
+sign_pos_of_lex_lt (x ∷ xs) (y ∷ ys) h =
+    elim h [ inl lt ↦ grind (lt)
+           | inr eq ↦ grind (eq.0,
+                sign_pos_of_lex_lt xs ys eq.1) ]
+
+pub lex_lt_of_sign_pos : (a b : List ℕ)
+    → lex_sign a b ≡ pos 1 → LexLt b a
+lex_lt_of_sign_pos [] [] h = grind (h)
+lex_lt_of_sign_pos [] (_ ∷ _) h = grind (h)
+lex_lt_of_sign_pos (_ ∷ _) [] _ = tt
+lex_lt_of_sign_pos (x ∷ xs) (y ∷ ys) h =
+    let cases : x < y ⊎ x ≡ y ⊎ y < x = grind in
+    elim cases
+      [ inl lt ↦ grind (h, lt)
+      | inr rest ↦ elim rest
+          [ inl eq ↦ inr (grind only (eq),
+                lex_lt_of_sign_pos xs ys (grind only (h, eq)))
+          | inr gt ↦ inl gt ] ]
+
+pub lex_lt_trans : (a b c : List ℕ)
+    → LexLt a b → LexLt b c → LexLt a c
+lex_lt_trans [] [] _ h1 _ = grind (h1)
+lex_lt_trans [] (_ ∷ _) [] _ h2 = grind (h2)
+lex_lt_trans [] (_ ∷ _) (_ ∷ _) _ _ = tt
+lex_lt_trans (_ ∷ _) [] _ h1 _ = grind (h1)
+lex_lt_trans (x ∷ xs) (y ∷ ys) [] _ h2 = grind (h2)
+lex_lt_trans (x ∷ xs) (y ∷ ys) (z ∷ zs) h1 h2 =
+    elim h1
+      [ inl lt1 ↦ elim h2
+          [ inl lt2 ↦ inl (grind only (lt1, lt2))
+          | inr eq2 ↦ inl (grind only (lt1, eq2.0)) ]
+      | inr eq1 ↦ elim h2
+          [ inl lt2 ↦ inl (grind only (eq1.0, lt2))
+          | inr eq2 ↦ inr (grind only (eq1.0, eq2.0),
+                lex_lt_trans xs ys zs eq1.1 eq2.1) ] ]
+
+pub lex_trichotomy : (a b : List ℕ)
+    → LexLt a b ⊎ (a ≡ b) ⊎ LexLt b a
+lex_trichotomy [] [] = inr (inl refl)
+lex_trichotomy [] (_ ∷ _) = inl tt
+lex_trichotomy (_ ∷ _) [] = inr (inr tt)
+lex_trichotomy (x ∷ xs) (y ∷ ys) =
+    let cases : x < y ⊎ x ≡ y ⊎ y < x = grind in
+    elim cases
+      [ inl lt ↦ inl (inl lt)
+      | inr rest ↦ elim rest
+          [ inl eq ↦ elim (lex_trichotomy xs ys)
+              [ inl lt ↦ inl (inr (eq, lt))
+              | inr rest2 ↦ elim rest2
+                  [ inl eq2 ↦ inr (inl (grind only (eq, eq2)))
+                  | inr gt ↦ inr (inr (inr
+                        (grind only (eq), gt))) ] ]
+          | inr gt ↦ inr (inr (inl gt)) ] ]
+
+pub lex_le_refl : (a : List ℕ) → LexLe a a
+lex_le_refl a = inr refl
+
+pub lex_le_total : (a b : List ℕ)
+    → LexLe a b ⊎ LexLe b a
+lex_le_total a b =
+    elim (lex_trichotomy a b)
+      [ inl lt ↦ inl (inl lt)
+      | inr rest ↦ elim rest
+          [ inl eq ↦ inl (inr eq)
+          | inr gt ↦ inr (inl gt) ] ]
+
+pub lex_le_antisym : (a b : List ℕ)
+    → LexLe a b → LexLe b a → a ≡ b
+lex_le_antisym a b h1 h2 =
+    elim (lex_trichotomy a b)
+      [ inl lt ↦ elim h2
+          [ inl gt ↦ grind (lex_lt_irrefl a
+                (lex_lt_trans a b a lt gt))
+          | inr eq ↦ grind (eq, lex_lt_irrefl a
+                (grind only (lt, eq))) ]
+      | inr rest ↦ elim rest
+          [ inl eq ↦ eq
+          | inr gt ↦ elim h1
+              [ inl lt ↦ grind (lex_lt_irrefl a
+                    (lex_lt_trans a b a lt gt))
+              | inr eq ↦ eq ] ] ]
+
+pub lex_le_trans : (a b c : List ℕ)
+    → LexLe a b → LexLe b c → LexLe a c
+lex_le_trans a b c h1 h2 =
+    elim h1
+      [ inl lt1 ↦ elim h2
+          [ inl lt2 ↦ inl (lex_lt_trans a b c lt1 lt2)
+          | inr eq2 ↦ inl (grind only (lt1, eq2)) ]
+      | inr eq1 ↦ elim h2
+          [ inl lt2 ↦ inl (grind only (eq1, lt2))
+          | inr eq2 ↦ inr (grind only (eq1, eq2)) ] ]
+
+pub lex_sign_antisym : (a b : List ℕ)
+    → lex_sign b a ≡ pos 0 -ℤ lex_sign a b
+lex_sign_antisym [] [] = grind
+lex_sign_antisym [] (_ ∷ _) = grind
+lex_sign_antisym (_ ∷ _) [] = grind
+lex_sign_antisym (x ∷ xs) (y ∷ ys) =
+    grind (lex_sign_antisym xs ys)
+
+pub lex_sign_cases : (a b : List ℕ)
+    → (lex_sign a b ≡ pos 0 -ℤ pos 1)
+      ⊎ (lex_sign a b ≡ pos 0)
+      ⊎ (lex_sign a b ≡ pos 1)
+lex_sign_cases a b =
+    elim (lex_trichotomy a b)
+      [ inl lt ↦ inl (sign_neg_of_lex_lt a b lt)
+      | inr rest ↦ elim rest
+          [ inl eq ↦ inr (inl (grind only
+                (eq, lex_sign_self a)))
+          | inr gt ↦ inr (inr (sign_pos_of_lex_lt a b gt)) ] ]
+
+-- Prefix forms, as compare_bytes' loop invariant states them.
+pub lex_sign_prefix_lt : (a b : List ℕ) (i : ℕ)
+    → ((j : ℕ) → j < i → byte_at a j ≡ byte_at b j)
+    → i < length a → i < length b
+    → byte_at a i < byte_at b i
+    → lex_sign a b ≡ pos 0 -ℤ pos 1
+lex_sign_prefix_lt [] _ _ _ bound _ _ = grind (bound)
+lex_sign_prefix_lt (_ ∷ _) [] _ _ _ bound _ = grind (bound)
+lex_sign_prefix_lt (x ∷ xs) (y ∷ ys) zero _ _ _ lt =
+    grind (lt)
+lex_sign_prefix_lt (x ∷ xs) (y ∷ ys) (suc i) prefix
+    bounda boundb lt =
+    grind (prefix zero omega,
+        lex_sign_prefix_lt xs ys i
+            (λ j hj. prefix (suc j) omega) omega omega lt)
+
+pub lex_sign_prefix_gt : (a b : List ℕ) (i : ℕ)
+    → ((j : ℕ) → j < i → byte_at a j ≡ byte_at b j)
+    → i < length a → i < length b
+    → byte_at b i < byte_at a i
+    → lex_sign a b ≡ pos 1
+lex_sign_prefix_gt a b i prefix bounda boundb lt =
+    grind (lex_sign_antisym a b,
+        lex_sign_prefix_lt b a i
+            (λ j hj. sym (prefix j hj)) boundb bounda lt)
+
+pub lex_sign_prefix_len : (a b : List ℕ) (i : ℕ)
+    → ((j : ℕ) → j < i → byte_at a j ≡ byte_at b j)
+    → i ≤ length a → i ≤ length b
+    → (length a ≤ i) ⊎ (length b ≤ i)
+    → lex_sign a b
+      ≡ cond (ltb (length a) (length b)) (pos 0 -ℤ pos 1)
+          (cond (ltb (length b) (length a)) (pos 1) (pos 0))
+lex_sign_prefix_len [] [] _ _ _ _ _ = grind
+lex_sign_prefix_len [] (_ ∷ _) _ _ _ _ _ = grind
+lex_sign_prefix_len (_ ∷ _) [] _ _ _ _ _ = grind
+lex_sign_prefix_len (x ∷ xs) (y ∷ ys) zero _ _ _ done =
+    grind (done)
+lex_sign_prefix_len (x ∷ xs) (y ∷ ys) (suc i) prefix
+    bounda boundb done =
+    grind (prefix zero omega,
+        lex_sign_prefix_len xs ys i
+            (λ j hj. prefix (suc j) omega) omega omega
+            (elim done [ inl h ↦ inl omega
+                        | inr h ↦ inr omega ]))
+
+pub tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2
+    {𝓁}
+    : tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2-goal
+      {𝓁}
+tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2
+    known =
+    let done : (length known.args.a.now ≤ known.loop-i.i)
+        ⊎ (length known.args.b.now ≤ known.loop-i.i)
+        = elim known.loop-i.invariant.3
+            [ inl h ↦ inl (grind only
+                (h, known.loop-i.invariant.0,
+                 known.loop-i-test.is))
+            | inr h ↦ inr (grind only
+                (h, known.loop-i.invariant.0,
+                 known.loop-i-test.is)) ] in
+    grind (known.loop-i.invariant, known.loop-i-test.is,
+        known.len-5.ensures.value, known.len-6.ensures.value,
+        known.if-len-len-3.is,
+        lex_sign_prefix_len known.args.a.now
+            known.args.b.now known.loop-i.i
+            known.loop-i.invariant.4
+            (grind only (known.loop-i.invariant.0,
+                known.loop-i.invariant.1,
+                known.loop-i-test.is))
+            (grind only (known.loop-i.invariant.0,
+                known.loop-i.invariant.2,
+                known.loop-i-test.is))
+            done)

@@ -24,14 +24,26 @@
 // decoding is defensive: every length read from the span is
 // bounds-checked (checked arithmetic only) before use, and any
 // inconsistency is Error::Corrupt — the recovery scanner treats
-// that as the torn tail (design/02 section 8). Contracts compile
-// under --unproved (D8); the round-trip property is stated as a
-// TODO(proof) for the future proof phase.
+// that as the torn tail (design/02 section 8). The round-trip
+// property is the composition of encode's exact-bytes ensures
+// (result is specs.Codec.log_bytes of the record's fields) with
+// decode's converse clause (an encoding of a legal record
+// decodes to that record, total_length its length); decode's Ok
+// clause is the other direction (the consumed bytes are the
+// encoding of the decoded record, CRC matching).
+
+ghost {
+    from Rattle.jomodb.specs.Codec use
+        LegalLogRecord, byte_at, crc32c_spec, image_bytes, le16,
+        le32, le64, load16_at, load32_at, load64_at, log_body,
+        log_bytes, log_prefix, log_total, zeros
+};
 
 use crate::crc32c::crc32c;
 use crate::error::{ErrorState, Result};
 use crate::page::{
-    load_u16, load_u32, load_u64, store_u16, store_u32, store_u64, Lsn, TxId,
+    copy_span, load_u16, load_u32, load_u64, store_u16, store_u32,
+    store_u64, Lsn, TxId,
     ABSOLUTE_MAX_VALUE_SIZE, MAX_KEY_SIZE,
 };
 
@@ -62,6 +74,18 @@ impl LogRecordType {
     #[total]
     pub fn to_byte(self) -> u8
         ensures { result ≥ 1 × result ≤ 4 }
+        ensures update {
+            self ≡ types.log_record-LogRecordType.Update
+            → result ≡ 1 }
+        ensures commit {
+            self ≡ types.log_record-LogRecordType.Commit
+            → result ≡ 2 }
+        ensures abort {
+            self ≡ types.log_record-LogRecordType.Abort
+            → result ≡ 3 }
+        ensures checkpoint {
+            self ≡ types.log_record-LogRecordType.Checkpoint
+            → result ≡ 4 }
     {
         match self {
             LogRecordType::Update => 1,
@@ -76,6 +100,28 @@ impl LogRecordType {
     #[total]
     pub fn from_byte(b: u8) -> Option<LogRecordType>
         ensures { result ≡ None → b ≡ 0 ⊎ b ≥ 5 }
+        ensures update {
+            b ≡ 1
+            → result ≡ Some types.log_record-LogRecordType.Update }
+        ensures commit {
+            b ≡ 2
+            → result ≡ Some types.log_record-LogRecordType.Commit }
+        ensures abort {
+            b ≡ 3
+            → result ≡ Some types.log_record-LogRecordType.Abort }
+        ensures checkpoint {
+            b ≡ 4
+            → result
+              ≡ Some types.log_record-LogRecordType.Checkpoint }
+        ensures some_code {
+            (t : _) → result ≡ Some t
+            → (t ≡ types.log_record-LogRecordType.Update × b ≡ 1)
+              ⊎ (t ≡ types.log_record-LogRecordType.Commit
+                 × b ≡ 2)
+              ⊎ (t ≡ types.log_record-LogRecordType.Abort
+                 × b ≡ 3)
+              ⊎ (t ≡ types.log_record-LogRecordType.Checkpoint
+                 × b ≡ 4) }
     {
         match b {
             1 => Some(LogRecordType::Update),
@@ -120,6 +166,9 @@ impl LogRecord {
         ensures { result.tx_id ≡ tx_id }
         ensures { result.prev_lsn ≡ prev_lsn }
         ensures { result.checkpoint_lsn ≡ 0 }
+        ensures { result.key ≡ key }
+        ensures { result.before ≡ before }
+        ensures { result.after ≡ after }
     {
         LogRecord {
             record_type: LogRecordType::Update,
@@ -138,6 +187,10 @@ impl LogRecord {
         ensures { result.tx_id ≡ tx_id }
         ensures { result.prev_lsn ≡ prev_lsn }
         ensures { length result.key ≡ 0 }
+        ensures { result.key ≡ [] }
+        ensures { result.before ≡ None }
+        ensures { result.after ≡ None }
+        ensures { result.checkpoint_lsn ≡ 0 }
     {
         LogRecord {
             record_type: LogRecordType::Commit,
@@ -156,6 +209,10 @@ impl LogRecord {
         ensures { result.tx_id ≡ tx_id }
         ensures { result.prev_lsn ≡ prev_lsn }
         ensures { length result.key ≡ 0 }
+        ensures { result.key ≡ [] }
+        ensures { result.before ≡ None }
+        ensures { result.after ≡ None }
+        ensures { result.checkpoint_lsn ≡ 0 }
     {
         LogRecord {
             record_type: LogRecordType::Abort,
@@ -178,6 +235,9 @@ impl LogRecord {
         ensures { result.prev_lsn ≡ 0 }
         ensures { result.checkpoint_lsn ≡ checkpoint_lsn }
         ensures { length result.key ≡ 0 }
+        ensures { result.key ≡ [] }
+        ensures { result.before ≡ None }
+        ensures { result.after ≡ None }
     {
         LogRecord {
             record_type: LogRecordType::Checkpoint,
@@ -196,13 +256,19 @@ impl LogRecord {
 // the cast itself is provably in range for any input length.
 fn encode_image(out: &mut Vec<u8>, image: &Option<Vec<u8>>)
     ensures { length out.new ≥ length out.old + 1 }
+    ensures exact {
+        out.new ≡ out.old ++ image_bytes image.now }
 {
     match image {
-        None => out.push(0),
+        None => {
+            out.push(0);
+        }
         Some(value) => {
             out.push(1);
             let mut len = [0u8; 2];
+            prove! { length len ≡ 2 };
             store_u16(&mut len[..], 0, (value.len() % 65536) as u16);
+            prove! { len ≡ le16 (length value.now) };
             out.extend_from_slice(&len[..]);
             out.extend_from_slice(&value[..]);
         }
@@ -214,46 +280,133 @@ fn encode_image(out: &mut Vec<u8>, image: &Option<Vec<u8>>)
 /// 1..=1024 bytes and images of at most 4,025 bytes for Update,
 /// as the constructors' callers maintain); the maximum legal
 /// record is 9,107 bytes.
-// TODO(proof): round-trip — for a legal record r,
-// decode_log_record(encode_log_record(r)) is Ok with
-// record ≡ r and total_length ≡ length (encode_log_record r);
-// and the first four bytes decode (load_u32) to that length.
+// Exact bytes: result is log_bytes of the record's fields
+// under its type code, for any record (legal or not; lengths
+// truncate in their fields exactly as log_bytes states). For
+// a legal record, decode's converse clause then gives
+// decode(encode(r)) = Ok(r) with total_length = length, and
+// the first four bytes load to that length.
 pub fn encode_log_record(record: &LogRecord) -> Vec<u8>
     ensures { length result ≥ 25 }
+    ensures exact {
+        (code : ℕ)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Update
+           → code ≡ 1)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Commit
+           → code ≡ 2)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Abort
+           → code ≡ 3)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Checkpoint
+           → code ≡ 4)
+        × result ≡ log_bytes code record.now.tx_id
+            record.now.prev_lsn record.now.key
+            record.now.before record.now.after
+            record.now.checkpoint_lsn }
 {
     let mut out: Vec<u8> = Vec::new();
     // Total-length placeholder, patched once the body is known.
     let zero4 = [0u8; 4];
     out.extend_from_slice(&zero4[..]);
-    out.push(record.record_type.to_byte());
+    let code = record.record_type.to_byte();
+    prove! {
+        (record.now.record_type
+           ≡ types.log_record-LogRecordType.Update → code ≡ 1)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Commit
+           → code ≡ 2)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Abort
+           → code ≡ 3)
+        × (record.now.record_type
+             ≡ types.log_record-LogRecordType.Checkpoint
+           → code ≡ 4) };
+    out.push(code);
+    prove! { out ≡ zeros 4 ++ [ code ] };
     let mut buf8 = [0u8; 8];
+    prove! { length buf8 ≡ 8 };
     store_u64(&mut buf8[..], 0, record.tx_id);
+    prove! { buf8 ≡ le64 record.now.tx_id };
     out.extend_from_slice(&buf8[..]);
+    prove! {
+        out ≡ zeros 4 ++ [ code ] ++ le64 record.now.tx_id };
     store_u64(&mut buf8[..], 0, record.prev_lsn);
+    prove! { buf8 ≡ le64 record.now.prev_lsn };
     out.extend_from_slice(&buf8[..]);
+    prove! {
+        out ≡ zeros 4 ++ [ code ] ++ le64 record.now.tx_id
+            ++ le64 record.now.prev_lsn };
+    let head = out.clone();
     match record.record_type {
         LogRecordType::Update => {
             let mut len = [0u8; 2];
+            prove! { length len ≡ 2 };
             store_u16(&mut len[..], 0, (record.key.len() % 65536) as u16);
+            prove! { len ≡ le16 (length record.now.key) };
             out.extend_from_slice(&len[..]);
             out.extend_from_slice(&record.key[..]);
             encode_image(&mut out, &record.before);
             encode_image(&mut out, &record.after);
+            prove! {
+                out ≡ head ++ log_body code record.now.key
+                    record.now.before record.now.after
+                    record.now.checkpoint_lsn };
         }
         LogRecordType::Checkpoint => {
             store_u64(&mut buf8[..], 0, record.checkpoint_lsn);
+            prove! { buf8 ≡ le64 record.now.checkpoint_lsn };
             out.extend_from_slice(&buf8[..]);
+            prove! {
+                out ≡ head ++ log_body code record.now.key
+                    record.now.before record.now.after
+                    record.now.checkpoint_lsn };
         }
-        LogRecordType::Commit => {}
-        LogRecordType::Abort => {}
+        LogRecordType::Commit => {
+            prove! {
+                out ≡ head ++ log_body code record.now.key
+                    record.now.before record.now.after
+                    record.now.checkpoint_lsn };
+        }
+        LogRecordType::Abort => {
+            prove! {
+                out ≡ head ++ log_body code record.now.key
+                    record.now.before record.now.after
+                    record.now.checkpoint_lsn };
+        }
     }
+    prove! {
+        out ≡ zeros 4 ++ [ code ] ++ le64 record.now.tx_id
+            ++ le64 record.now.prev_lsn
+            ++ log_body code record.now.key record.now.before
+                record.now.after record.now.checkpoint_lsn };
+    prove! {
+        length out + 4 ≡ log_total code record.now.key
+            record.now.before record.now.after
+            record.now.checkpoint_lsn };
     // Total length covers header + body + the CRC appended below.
     let total = out.len() + 4;
     store_u32(&mut out[..], 0, (total % 4294967296) as u32);
+    prove! {
+        out ≡ log_prefix code record.now.tx_id
+            record.now.prev_lsn record.now.key record.now.before
+            record.now.after record.now.checkpoint_lsn };
     let crc = crc32c(&out[..]);
+    prove! {
+        crc ≡ crc32c_spec (log_prefix code record.now.tx_id
+            record.now.prev_lsn record.now.key record.now.before
+            record.now.after record.now.checkpoint_lsn) };
     let mut buf4 = [0u8; 4];
+    prove! { length buf4 ≡ 4 };
     store_u32(&mut buf4[..], 0, crc);
+    prove! { buf4 ≡ le32 crc };
     out.extend_from_slice(&buf4[..]);
+    prove! {
+        out ≡ log_bytes code record.now.tx_id
+            record.now.prev_lsn record.now.key record.now.before
+            record.now.after record.now.checkpoint_lsn };
     out
 }
 
@@ -272,7 +425,15 @@ pub struct DecodedRecord {
 // subtraction on already ordered values, so no offset arithmetic
 // can wrap. Any overrun is Error::Corrupt.
 
-fn read_u16_body(bytes: &[u8], pos: usize, end: usize) -> Result<u16> {
+fn read_u16_body(bytes: &[u8], pos: usize, end: usize) -> Result<u16>
+    ensures ok_value {
+        (v : _) → result ≡ Ok v
+        → v ≡ load16_at bytes.now pos × pos + 2 ≤ end
+          × end ≤ length bytes.now }
+    ensures of_bounds {
+        pos + 2 ≤ end → end ≤ length bytes.now
+        → result ≡ Ok (load16_at bytes.now pos) }
+{
     if pos > end || end > bytes.len() || end - pos < 2 {
         return Err(ErrorState::corrupt());
     }
@@ -284,12 +445,21 @@ fn read_bytes_body(
     pos: usize,
     end: usize,
     len: usize,
-) -> Result<Vec<u8>> {
+) -> Result<Vec<u8>>
+    ensures ok_value {
+        (v : _) → result ≡ Ok v
+        → v ≡ take len (drop pos bytes.now) × pos + len ≤ end
+          × end ≤ length bytes.now }
+    ensures of_bounds {
+        pos + len ≤ end
+        → end ≤ length bytes.now
+        → result ≡ Ok (take len (drop pos bytes.now)) }
+{
     if pos > end || end > bytes.len() || end - pos < len {
         return Err(ErrorState::corrupt());
     }
     // pos + len <= end <= bytes.len(), so the slice is in bounds.
-    Ok(bytes[pos..pos + len].to_vec())
+    Ok(copy_span(bytes, pos, len))
 }
 
 /// Reads one before/after image at `pos`; returns the image and
@@ -299,21 +469,97 @@ fn read_image_body(
     bytes: &[u8],
     pos: usize,
     end: usize,
-) -> Result<(Option<Vec<u8>>, usize)> {
+) -> Result<(Option<Vec<u8>>, usize)>
+    ensures ok_value {
+        (r : _) → result ≡ Ok r
+        → pos + length (image_bytes r.0) ≤ end
+          × end ≤ length bytes.now
+          × r.1 ≡ pos + length (image_bytes r.0)
+          × take (length (image_bytes r.0)) (drop pos bytes.now)
+            ≡ image_bytes r.0
+          × ((v : _) → r.0 ≡ Some v → length v ≤ 4025) }
+    ensures of_bytes {
+        (image : _)
+        → pos + length (image_bytes image) ≤ end
+        → end ≤ length bytes.now
+        → take (length (image_bytes image)) (drop pos bytes.now)
+          ≡ image_bytes image
+        → ((v : _) → image ≡ Some v → length v ≤ 4025)
+        → result ≡ Ok (image, pos + length (image_bytes image)) }
+{
     if pos >= end || end > bytes.len() {
+        prove! {
+            (image : _)
+            → pos + length (image_bytes image) ≤ end
+            → end ≤ length bytes.now
+            → take (length (image_bytes image))
+                (drop pos bytes.now)
+              ≡ image_bytes image
+            → ((v : _) → image ≡ Some v → length v ≤ 4025)
+            → ⊥ };
         return Err(ErrorState::corrupt());
     }
     match bytes[pos] {
-        0 => Ok((None, pos + 1)),
+        0 => {
+            prove! {
+                take 1 (drop pos bytes.now)
+                  ≡ image_bytes None };
+            prove! {
+                (image : _)
+                → pos + length (image_bytes image) ≤ end
+                → end ≤ length bytes.now
+                → take (length (image_bytes image))
+                    (drop pos bytes.now)
+                  ≡ image_bytes image
+                → ((v : _) → image ≡ Some v
+                    → length v ≤ 4025)
+                → image ≡ None };
+            Ok((None, pos + 1))
+        }
         1 => {
             let len = read_u16_body(bytes, pos + 1, end)? as usize;
             if len > ABSOLUTE_MAX_VALUE_SIZE {
+                prove! {
+                    (image : _)
+                    → pos + length (image_bytes image) ≤ end
+                    → end ≤ length bytes.now
+                    → take (length (image_bytes image))
+                        (drop pos bytes.now)
+                      ≡ image_bytes image
+                    → ((v : _) → image ≡ Some v
+                        → length v ≤ 4025)
+                    → ⊥ };
                 return Err(ErrorState::corrupt());
             }
             let value = read_bytes_body(bytes, pos + 3, end, len)?;
+            prove! {
+                take (3 + length value) (drop pos bytes.now)
+                  ≡ image_bytes (Some value) };
+            prove! {
+                (image : _)
+                → pos + length (image_bytes image) ≤ end
+                → end ≤ length bytes.now
+                → take (length (image_bytes image))
+                    (drop pos bytes.now)
+                  ≡ image_bytes image
+                → ((v : _) → image ≡ Some v
+                    → length v ≤ 4025)
+                → image ≡ Some value };
             Ok((Some(value), pos + 3 + len))
         }
-        _ => Err(ErrorState::corrupt()),
+        _ => {
+            prove! {
+                (image : _)
+                → pos + length (image_bytes image) ≤ end
+                → end ≤ length bytes.now
+                → take (length (image_bytes image))
+                    (drop pos bytes.now)
+                  ≡ image_bytes image
+                → ((v : _) → image ≡ Some v
+                    → length v ≤ 4025)
+                → ⊥ };
+            Err(ErrorState::corrupt())
+        }
     }
 }
 
@@ -328,11 +574,78 @@ fn read_image_body(
 /// than 0/1, a non-empty Commit/Abort body, or a Checkpoint
 /// body other than 8 bytes are all Error::Corrupt (the torn
 /// tail, design/02 section 8) — never a panic, never garbage.
-// TODO(proof): round-trip (see encode_log_record); and Ok
-// implies 25 <= total_length <= length bytes, with the CRC over
-// bytes[0..total_length-4] matching the stored CRC.
-pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
+// Ok implies the consumed prefix is exactly the encoding of
+// the decoded record (a legal record), 25 <= total_length
+// <= min(9107, length bytes), total_length is the length
+// field, and the stored CRC matches the CRC of the prefix.
+// The converse clause is the round-trip: an encoding of a
+// legal record at the head of the span decodes to that
+// record with total_length its encoded length.
+pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord>
+    ensures ok_encoding {
+        (d : _) → result ≡ Ok d
+        → 25 ≤ d.total_length × d.total_length ≤ 9107
+          × d.total_length ≤ length bytes.now
+          × d.total_length ≡ load32_at bytes.now 0
+          × load32_at bytes.now (d.total_length - 4)
+            ≡ crc32c_spec (take (d.total_length - 4) bytes.now)
+          × (code : ℕ)
+            × (d.record.record_type
+                 ≡ types.log_record-LogRecordType.Update
+               → code ≡ 1)
+            × (d.record.record_type
+                 ≡ types.log_record-LogRecordType.Commit
+               → code ≡ 2)
+            × (d.record.record_type
+                 ≡ types.log_record-LogRecordType.Abort
+               → code ≡ 3)
+            × (d.record.record_type
+                 ≡ types.log_record-LogRecordType.Checkpoint
+               → code ≡ 4)
+            × LegalLogRecord code d.record.tx_id
+                d.record.prev_lsn d.record.key d.record.before
+                d.record.after d.record.checkpoint_lsn
+            × take d.total_length bytes.now
+              ≡ log_bytes code d.record.tx_id
+                  d.record.prev_lsn d.record.key
+                  d.record.before d.record.after
+                  d.record.checkpoint_lsn }
+    ensures round_trip {
+        (code tx prev : ℕ) (key : _)
+        (before after : _) (ckpt : ℕ)
+        → LegalLogRecord code tx prev key before after ckpt
+        → tx < 18446744073709551616
+        → prev < 18446744073709551616
+        → ckpt < 18446744073709551616
+        → take (log_total code key before after ckpt) bytes.now
+          ≡ log_bytes code tx prev key before after ckpt
+        → (d : _) × result ≡ Ok d
+          × d.total_length ≡ log_total code key before after ckpt
+          × d.record.tx_id ≡ tx × d.record.prev_lsn ≡ prev
+          × d.record.key ≡ key × d.record.before ≡ before
+          × d.record.after ≡ after
+          × d.record.checkpoint_lsn ≡ ckpt
+          × (code ≡ 1 → d.record.record_type
+              ≡ types.log_record-LogRecordType.Update)
+          × (code ≡ 2 → d.record.record_type
+              ≡ types.log_record-LogRecordType.Commit)
+          × (code ≡ 3 → d.record.record_type
+              ≡ types.log_record-LogRecordType.Abort)
+          × (code ≡ 4 → d.record.record_type
+              ≡ types.log_record-LogRecordType.Checkpoint) }
+{
     if bytes.len() < LOG_RECORD_MIN_SIZE {
+        prove! {
+            (code tx prev : ℕ) (key : _)
+            (before after : _) (ckpt : ℕ)
+            → LegalLogRecord code tx prev key before after ckpt
+            → tx < 18446744073709551616
+            → prev < 18446744073709551616
+            → ckpt < 18446744073709551616
+            → take (log_total code key before after ckpt)
+                bytes.now
+              ≡ log_bytes code tx prev key before after ckpt
+            → ⊥ };
         return Err(ErrorState::corrupt());
     }
     let total = load_u32(bytes, 0);
@@ -340,6 +653,17 @@ pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
         || (total as usize) > MAX_LOG_RECORD_SIZE
         || (total as usize) > bytes.len()
     {
+        prove! {
+            (code tx prev : ℕ) (key : _)
+            (before after : _) (ckpt : ℕ)
+            → LegalLogRecord code tx prev key before after ckpt
+            → tx < 18446744073709551616
+            → prev < 18446744073709551616
+            → ckpt < 18446744073709551616
+            → take (log_total code key before after ckpt)
+                bytes.now
+              ≡ log_bytes code tx prev key before after ckpt
+            → ⊥ };
         return Err(ErrorState::corrupt());
     }
     let total_len = total as usize;
@@ -348,19 +672,61 @@ pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
     let body_end = total_len - 4;
     let stored_crc = load_u32(bytes, body_end);
     if stored_crc != crc32c(&bytes[0..body_end]) {
+        prove! {
+            (code tx prev : ℕ) (key : _)
+            (before after : _) (ckpt : ℕ)
+            → LegalLogRecord code tx prev key before after ckpt
+            → tx < 18446744073709551616
+            → prev < 18446744073709551616
+            → ckpt < 18446744073709551616
+            → take (log_total code key before after ckpt)
+                bytes.now
+              ≡ log_bytes code tx prev key before after ckpt
+            → ⊥ };
         return Err(ErrorState::corrupt());
     }
+    prove! {
+        load32_at bytes.now body_end
+          ≡ crc32c_spec (take body_end bytes.now) };
+    prove! { total ≡ load32_at bytes.now 0 };
     let record_type = match LogRecordType::from_byte(bytes[4]) {
         Some(t) => t,
-        None => return Err(ErrorState::corrupt()),
+        None => {
+            prove! {
+                (code tx prev : ℕ) (key : _)
+                (before after : _) (ckpt : ℕ)
+                → LegalLogRecord code tx prev key before after ckpt
+                → tx < 18446744073709551616
+                → prev < 18446744073709551616
+                → ckpt < 18446744073709551616
+                → take (log_total code key before after ckpt)
+                    bytes.now
+                  ≡ log_bytes code tx prev key before after ckpt
+                → ⊥ };
+            return Err(ErrorState::corrupt());
+        }
     };
     let tx_id = load_u64(bytes, 5);
     let prev_lsn = load_u64(bytes, 13);
     match record_type {
         LogRecordType::Commit => {
             if body_end != LOG_RECORD_HEADER_SIZE {
+            prove! {
+                (code tx prev : ℕ) (key : _)
+                (before after : _) (ckpt : ℕ)
+                → LegalLogRecord code tx prev key before after ckpt
+                → tx < 18446744073709551616
+                → prev < 18446744073709551616
+                → ckpt < 18446744073709551616
+                → take (log_total code key before after ckpt)
+                    bytes.now
+                  ≡ log_bytes code tx prev key before after ckpt
+                → ⊥ };
                 return Err(ErrorState::corrupt());
             }
+            prove! {
+                take total_len bytes.now
+                  ≡ log_bytes 2 tx_id prev_lsn [] None None 0 };
             Ok(DecodedRecord {
                 record: LogRecord::commit(tx_id, prev_lsn),
                 total_length: total,
@@ -368,8 +734,22 @@ pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
         }
         LogRecordType::Abort => {
             if body_end != LOG_RECORD_HEADER_SIZE {
+            prove! {
+                (code tx prev : ℕ) (key : _)
+                (before after : _) (ckpt : ℕ)
+                → LegalLogRecord code tx prev key before after ckpt
+                → tx < 18446744073709551616
+                → prev < 18446744073709551616
+                → ckpt < 18446744073709551616
+                → take (log_total code key before after ckpt)
+                    bytes.now
+                  ≡ log_bytes code tx prev key before after ckpt
+                → ⊥ };
                 return Err(ErrorState::corrupt());
             }
+            prove! {
+                take total_len bytes.now
+                  ≡ log_bytes 3 tx_id prev_lsn [] None None 0 };
             Ok(DecodedRecord {
                 record: LogRecord::abort(tx_id, prev_lsn),
                 total_length: total,
@@ -377,6 +757,17 @@ pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
         }
         LogRecordType::Checkpoint => {
             if body_end - LOG_RECORD_HEADER_SIZE != 8 {
+            prove! {
+                (code tx prev : ℕ) (key : _)
+                (before after : _) (ckpt : ℕ)
+                → LegalLogRecord code tx prev key before after ckpt
+                → tx < 18446744073709551616
+                → prev < 18446744073709551616
+                → ckpt < 18446744073709551616
+                → take (log_total code key before after ckpt)
+                    bytes.now
+                  ≡ log_bytes code tx prev key before after ckpt
+                → ⊥ };
                 return Err(ErrorState::corrupt());
             }
             let mut record =
@@ -386,12 +777,27 @@ pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
             // already carries 0/0, design/02 section 8).
             record.tx_id = tx_id;
             record.prev_lsn = prev_lsn;
+            prove! {
+                take total_len bytes.now
+                  ≡ log_bytes 4 tx_id prev_lsn [] None None
+                      record.checkpoint_lsn };
             Ok(DecodedRecord { record: record, total_length: total })
         }
         LogRecordType::Update => {
             let mut pos = LOG_RECORD_HEADER_SIZE;
             let key_len = read_u16_body(bytes, pos, body_end)? as usize;
             if key_len == 0 || key_len > MAX_KEY_SIZE {
+            prove! {
+                (code tx prev : ℕ) (key : _)
+                (before after : _) (ckpt : ℕ)
+                → LegalLogRecord code tx prev key before after ckpt
+                → tx < 18446744073709551616
+                → prev < 18446744073709551616
+                → ckpt < 18446744073709551616
+                → take (log_total code key before after ckpt)
+                    bytes.now
+                  ≡ log_bytes code tx prev key before after ckpt
+                → ⊥ };
                 return Err(ErrorState::corrupt());
             }
             pos += 2;
@@ -403,8 +809,23 @@ pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
             pos = next;
             // Exact consumption: trailing body bytes are corrupt.
             if pos != body_end {
+            prove! {
+                (code tx prev : ℕ) (key : _)
+                (before after : _) (ckpt : ℕ)
+                → LegalLogRecord code tx prev key before after ckpt
+                → tx < 18446744073709551616
+                → prev < 18446744073709551616
+                → ckpt < 18446744073709551616
+                → take (log_total code key before after ckpt)
+                    bytes.now
+                  ≡ log_bytes code tx prev key before after ckpt
+                → ⊥ };
                 return Err(ErrorState::corrupt());
             }
+            prove! {
+                take total_len bytes.now
+                  ≡ log_bytes 1 tx_id prev_lsn key
+                      before after 0 };
             Ok(DecodedRecord {
                 record: LogRecord::update(tx_id, prev_lsn, key, before, after),
                 total_length: total,

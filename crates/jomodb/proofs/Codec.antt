@@ -1,0 +1,2741 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Codec ⦃this_target : ThisTarget⦄ where
+
+-- Spec-level codec lemmas (specs/Codec.antt): little-endian
+-- load/encode inverses, lengths and field extraction for the
+-- meta page and log record constructions. The code-side
+-- connection is the exact-bytes ensures in page.rt /
+-- log_record.rt; these lemmas are what let those ensures
+-- compose into round-trips. Wiring (integrator): `pub mod
+-- Codec` in proofs/Lib.antt, and these lemma names added to
+-- default_tactic there.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.Bits use bit_laws, digit_laws
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, equal_copies
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+-- Manual goal answers: exact-bytes compositions the default
+-- tactic does not combine on its own.
+from Rattle.jomodb.crate.needs use
+    page-impl-TreePage-leaf_cell-returns-then-k-len-clause-of_encoding-goal
+from Rattle.jomodb.crate.needs use
+    page-encode_meta_page-prove-9-goal
+from Rattle.jomodb.crate.needs use
+    page-decode_meta_page-prove-goal
+from Rattle.jomodb.crate.needs use
+    page-decode_meta_page-returns-clause-round_trip-goal
+from Rattle.jomodb.crate.needs use
+    page-impl-TreePage-init-prove-goal
+from Rattle.jomodb.crate.needs use
+    page-impl-TreePage-init-store_u16-requires-goal
+from Rattle.jomodb.crate.needs use
+    page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding-goal
+from Rattle.jomodb.crate.needs use
+    log_record-encode_image-prove-goal,
+    log_record-encode_image-returns-goal,
+    log_record-encode_log_record-prove-3-goal,
+    log_record-encode_log_record-prove-in-Update-goal,
+    log_record-encode_log_record-returns-goal,
+    log_record-encode_log_record-returns-clause-exact-goal
+from Rattle.jomodb.crate.needs use
+    log_record-encode_image-returns-clause-exact-goal,
+    log_record-encode_log_record-prove-2-goal,
+    log_record-encode_log_record-prove-8-goal,
+    log_record-encode_log_record-prove-12-goal
+from Rattle.jomodb.crate.needs use
+    log_record-encode_image-prove-in-Some-goal
+from Rattle.jomodb.crate.needs use
+    log_record-read_image_body-prove-in_0-goal,
+    log_record-read_image_body-returns-in_err-read_u16_body-clause-of_bytes-goal,
+    log_record-read_image_body-prove-then-len-gt4025-goal,
+    log_record-read_image_body-prove-in_default-goal
+from Rattle.jomodb.crate.proofs.Bytes use
+    byte_at_of_get_elem, byte_at_set, crc32c_state_bound, le_bytes_le_value
+from Rattle.jomodb.crate.needs use
+    log_record-decode_log_record-prove-then-pos-body_end-goal
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-read-Hidden,
+    collections-hash_set-HashSet-read-Hidden,
+    string-String-read-Hidden, sync-arc-object-ArcDyn-read-Hidden
+from Rattle.jomodb.crate.needs use
+    buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy-goal, db-open_existing_once-returns-goal, log_record-encode_log_record-prove-in-Update-3-goal, log_record-read_image_body-returns-in_err-value-clause-of_bytes-goal, log_record-read_image_body-prove-in_1-goal, log_record-read_image_body-prove-in_1-2-goal, log_record-decode_log_record-prove-then-total-len-goal, log_record-decode_log_record-prove-then-stored_crc-crc32c-goal, log_record-decode_log_record-returns-then-stored_crc-crc32c-clause-round_trip-goal, log_record-decode_log_record-prove-in-Commit-goal, log_record-decode_log_record-prove-in-Abort-goal, log_record-decode_log_record-prove-in-Checkpoint-goal, log_record-decode_log_record-returns-in_err-read_u16_body-clause-round_trip-goal, log_record-decode_log_record-prove-then-key_len-gt1024-goal, log_record-decode_log_record-returns-in_err-key-clause-round_trip-goal, log_record-decode_log_record-returns-in_err-before-clause-round_trip-goal, log_record-decode_log_record-returns-in_err-after-clause-round_trip-goal, log_record-decode_log_record-prove-then-pos-body_end-goal, log_record-decode_log_record-prove-in-Update-goal, log_record-decode_log_record-returns-clause-ok_encoding-goal, log_record-decode_log_record-returns-clause-round_trip-goal, page-load_u64-returns-goal, page-copy_span-loop-i-preserved-goal, page-encode_meta_page-loop-i-init-goal, page-encode_meta_page-prove-9-goal, page-encode_meta_page-prove-10-goal, page-decode_meta_page-prove-3-goal, page-page_checksum-returns-goal, page-impl-TreePage-init-loop-i-init-goal, page-impl-TreePage-init-loop-i-preserved-goal, page-impl-TreePage-init-prove-goal, page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding-goal, page-impl-TreePage-leaf_cell-prove-then-k-len-goal, page-impl-TreePage-leaf_cell-prove-2-goal, page-impl-TreePage-leaf_cell-prove-3-goal, page-impl-TreePage-leaf_cell-returns-clause-ok_encoding-goal, page-impl-TreePage-leaf_cell-returns-clause-of_encoding-goal, page-impl-TreePage-internal_cell-prove-2-goal, page-impl-TreePage-internal_cell-returns-clause-ok_encoding-goal
+from Rattle.jomodb.specs.Bytes use
+    BytesOk, crc32c_spec as bytes_crc32c_spec, crc32c_state,
+    le_bytes, le_value, splice_bytes
+from Rattle.jomodb.specs.Codec use
+    ImageLegal, LegalLogRecord, byte_at, crc32c_spec, image_bytes,
+    init_page_bytes, internal_cell_bytes, leaf_cell_bytes, le16, le32,
+    le64, load16_at, load32_at, load64_at, log_body, log_bytes,
+    log_prefix, log_total, meta_bytes, meta_magic, meta_prefix,
+    page_crc, splice, zeros
+
+pub zeros_length : (n : ℕ) → length (zeros n) ≡ n
+zeros_length zero = refl
+zeros_length (suc n) = grind (zeros_length n)
+
+pub le16_length : (v : ℕ) → length (le16 v) ≡ 2
+le16_length v = refl
+
+pub le32_length : (v : ℕ) → length (le32 v) ≡ 4
+le32_length v = refl
+
+pub le64_length : (v : ℕ) → length (le64 v) ≡ 8
+le64_length v = refl
+
+pub load16_le16 : (v : ℕ) → v < 65536 → load16_at (le16 v) 0 ≡ v
+load16_le16 v bound = grind only (bound)
+
+pub load32_le32 : (v : ℕ) → v < 4294967296
+    → load32_at (le32 v) 0 ≡ v
+load32_le32 v bound = grind only (bound)
+
+pub load64_le64 : (v : ℕ) → v < 18446744073709551616
+    → load64_at (le64 v) 0 ≡ v
+load64_le64 v bound = grind only (bound)
+
+pub crc32c_spec_empty : crc32c_spec [] ≡ 0
+crc32c_spec_empty = grind
+
+pub meta_prefix_length : (a b c d : ℕ)
+    → length (meta_prefix a b c d) ≡ 4084
+meta_prefix_length a b c d = grind (zeros_length 4036)
+
+pub meta_bytes_length : (a b c d : ℕ)
+    → length (meta_bytes a b c d) ≡ 4096
+meta_bytes_length a b c d =
+    grind (meta_prefix_length a b c d, zeros_length 8)
+
+pub log_bytes_length : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → length (log_bytes code tx prev key before after ckpt)
+      ≡ log_total code key before after ckpt
+log_bytes_length code tx prev key before after ckpt =
+    grind only (lengths, le32_length (log_total code key before after ckpt),
+      le64_length tx, le64_length prev,
+      le32_length (crc32c_spec
+        (log_prefix code tx prev key before after ckpt)))
+
+pub splice_length : (xs bytes : List ℕ) (off : ℕ)
+    → off + length bytes ≤ length xs
+    → length (splice xs off bytes) ≡ length xs
+splice_length xs bytes off bound = grind (lengths, bound)
+
+pub replicate_zeros : (n : ℕ) → replicate n 0 ≡ zeros n
+unfolding replicate
+replicate_zeros zero = refl
+replicate_zeros (suc n) = grind (replicate_zeros n)
+
+pub zeros_append : (m n : ℕ)
+    → zeros (m + n) ≡ zeros m ++ zeros n
+zeros_append zero n = grind
+zeros_append (suc m) n = grind (zeros_append m n)
+
+pub take_append_len : (a b : List ℕ)
+    → take (length a) (a ++ b) ≡ a
+take_append_len [] b = refl
+take_append_len (x ∷ a) b = grind (take_append_len a b)
+
+pub drop_append_len : (a b : List ℕ)
+    → drop (length a) (a ++ b) ≡ b
+drop_append_len [] b = refl
+drop_append_len (x ∷ a) b = grind (drop_append_len a b)
+
+pub take_append_le : (a b : List ℕ) (n : ℕ)
+    → n ≤ length a → take n (a ++ b) ≡ take n a
+take_append_le [] b zero _ = refl
+take_append_le [] b (suc n) bound = grind only (bound)
+take_append_le (x ∷ a) b zero _ = refl
+take_append_le (x ∷ a) b (suc n) bound =
+    grind (take_append_le a b n (grind only (bound)), bound)
+
+pub drop_append_ge : (a b : List ℕ) (n : ℕ)
+    → length a ≤ n → drop n (a ++ b) ≡ drop (n - length a) b
+drop_append_ge [] b n _ = grind
+drop_append_ge (x ∷ a) b zero bound = grind only (bound)
+drop_append_ge (x ∷ a) b (suc n) bound =
+    grind (drop_append_ge a b n (grind only (bound)), bound)
+
+pub drop_drop : (xs : List ℕ) (m n : ℕ)
+    → drop m (drop n xs) ≡ drop (n + m) xs
+drop_drop xs zero n = grind
+drop_drop [] (suc m) n = grind
+drop_drop (x ∷ xs) (suc m) zero = grind (drop_drop xs m 0)
+drop_drop (x ∷ xs) (suc m) (suc n) = grind (drop_drop xs (suc m) n)
+
+pub take_take_le : (xs : List ℕ) (m n : ℕ)
+    → m ≤ n → take m (take n xs) ≡ take m xs
+take_take_le xs zero n _ = refl
+take_take_le [] (suc m) n _ = grind
+take_take_le (x ∷ xs) (suc m) zero bound = grind only (bound)
+take_take_le (x ∷ xs) (suc m) (suc n) bound =
+    grind (take_take_le xs m n (grind only (bound)), bound)
+
+pub splice_append : (a b bs : List ℕ)
+    → splice_bytes (a ++ b) (length a) (length bs) bs
+      ≡ a ++ bs ++ drop (length bs) b
+splice_append a b bs =
+    grind (lengths, append_assoc, take_append_len a b,
+      drop_append_ge a b (length a + length bs) (grind))
+
+pub take_splice_le : (xs bs : List ℕ) (off w n : ℕ)
+    → n ≤ off → off ≤ length xs
+    → take n (splice_bytes xs off w bs) ≡ take n xs
+unfolding splice_bytes
+take_splice_le xs bs off w n bound off-bound =
+    let step1 : take n (splice_bytes xs off w bs)
+          ≡ take n (take off xs ++ bs) =
+        take_append_le (take off xs ++ bs) (drop (off + w) xs) n
+          (grind only (lengths, bound, off-bound)) in
+    let step2 : take n (take off xs ++ bs)
+          ≡ take n (take off xs) =
+        take_append_le (take off xs) bs n
+          (grind only (lengths, bound, off-bound)) in
+    step1 ∙ step2 ∙ take_take_le xs n off bound
+
+pub drop_splice_ge : (xs bs : List ℕ) (off n : ℕ)
+    → off + length bs ≤ n → off ≤ length xs
+    → drop n (splice_bytes xs off (length bs) bs) ≡ drop n xs
+unfolding splice_bytes
+drop_splice_ge xs bs off n bound off-bound =
+    let step1 : drop n (splice_bytes xs off (length bs) bs)
+          ≡ drop (n - length (take off xs ++ bs))
+              (drop (off + length bs) xs) =
+        drop_append_ge (take off xs ++ bs)
+          (drop (off + length bs) xs) n
+          (grind only (lengths, bound, off-bound)) in
+    step1
+      ∙ drop_drop xs (n - length (take off xs ++ bs))
+          (off + length bs)
+      ∙ grind only (lengths, bound, off-bound)
+
+pub page_crc_splice : (xs : List ℕ) (v : ℕ)
+    → 32 ≤ length xs
+    → page_crc (splice xs 28 (le32 v)) ≡ page_crc xs
+page_crc_splice xs v bound =
+    let t : take 28 (splice xs 28 (le32 v)) ≡ take 28 xs =
+        take_splice_le xs (le32 v) 28 4 28 (grind)
+          (grind only (bound)) in
+    let d : drop 32 (splice xs 28 (le32 v)) ≡ drop 32 xs =
+        drop_splice_ge xs (le32 v) 28 32 (grind)
+          (grind only (bound)) in
+    grind only (t, d)
+
+pub take_suc_drop : (xs : List ℕ) (start i : ℕ)
+    → start + i < length xs
+    → take (suc i) (drop start xs)
+      ≡ take i (drop start xs) ++ [ byte_at xs (start + i) ]
+take_suc_drop [] start i bound = grind only (bound)
+take_suc_drop (x ∷ xs) zero zero _ = refl
+take_suc_drop (x ∷ xs) zero (suc i) bound =
+    grind (take_suc_drop xs zero i (grind only (bound)), bound)
+take_suc_drop (x ∷ xs) (suc start) i bound =
+    grind (take_suc_drop xs start i (grind only (bound)), bound)
+
+pub leaf_cell_bytes_length : (key value : List ℕ)
+    → length (leaf_cell_bytes key value)
+      ≡ 4 + length key + length value
+leaf_cell_bytes_length key value = grind only (lengths)
+
+pub internal_cell_bytes_length : (key : List ℕ) (child : ℕ)
+    → length (internal_cell_bytes key child) ≡ 10 + length key
+internal_cell_bytes_length key child = grind only (lengths)
+
+pub leaf_key_len_at : (key value : List ℕ)
+    → length key < 65536
+    → load16_at (leaf_cell_bytes key value) 0 ≡ length key
+leaf_key_len_at key value bound =
+    grind only (load16_le16 (length key) bound, lengths,
+      take_append_le (le16 (length key))
+        (le16 (length value) ++ key ++ value) 2 (grind))
+
+pub leaf_value_len_at : (key value : List ℕ)
+    → length value < 65536
+    → load16_at (leaf_cell_bytes key value) 2 ≡ length value
+leaf_value_len_at key value bound =
+    grind only (load16_le16 (length value) bound, lengths,
+      drop_append_len (le16 (length key))
+        (le16 (length value) ++ key ++ value),
+      take_append_le (le16 (length value)) (key ++ value) 2
+        (grind))
+
+pub leaf_key_at : (key value : List ℕ)
+    → take (length key) (drop 4 (leaf_cell_bytes key value))
+      ≡ key
+leaf_key_at key value =
+    grind only (lengths, append_assoc,
+      drop_append_ge (le16 (length key) ++ le16 (length value))
+        (key ++ value) 4 (grind only (lengths)),
+      take_append_len key value)
+
+pub leaf_value_at : (key value : List ℕ)
+    → take (length value)
+        (drop (4 + length key) (leaf_cell_bytes key value))
+      ≡ value
+leaf_value_at key value =
+    let step : drop (4 + length key) (leaf_cell_bytes key value)
+          ≡ drop (4 + length key
+              - length (le16 (length key) ++ le16 (length value)
+                  ++ key)) value =
+        drop_append_ge (le16 (length key) ++ le16 (length value)
+            ++ key) value (4 + length key)
+          (grind only (lengths, le16_length (length key),
+            le16_length (length value))) in
+    ap (λ xs. take (length value) xs) step
+      ∙ grind only (lengths, le16_length (length key),
+          le16_length (length value), take_append_len value [],
+          append-nil)
+
+pub internal_key_len_at : (key : List ℕ) (child : ℕ)
+    → length key < 65536
+    → load16_at (internal_cell_bytes key child) 0 ≡ length key
+internal_key_len_at key child bound =
+    grind only (load16_le16 (length key) bound, lengths,
+      take_append_le (le16 (length key)) (le64 child ++ key) 2
+        (grind))
+
+pub internal_child_at : (key : List ℕ) (child : ℕ)
+    → child < 18446744073709551616
+    → load64_at (internal_cell_bytes key child) 2 ≡ child
+internal_child_at key child bound =
+    grind only (load64_le64 child bound, lengths,
+      drop_append_len (le16 (length key)) (le64 child ++ key),
+      take_append_le (le64 child) key 8 (grind))
+
+pub internal_key_at : (key : List ℕ) (child : ℕ)
+    → take (length key)
+        (drop 10 (internal_cell_bytes key child)) ≡ key
+internal_key_at key child =
+    let step : drop 10 (internal_cell_bytes key child)
+          ≡ drop (10 - length (le16 (length key) ++ le64 child))
+              key =
+        drop_append_ge (le16 (length key) ++ le64 child) key 10
+          (grind only (lengths, le16_length (length key),
+            le64_length child)) in
+    ap (λ xs. take (length key) xs) step
+      ∙ grind only (lengths, le16_length (length key),
+          le64_length child, take_append_len key [], append-nil)
+
+pub crc_state_append : (a b : List ℕ) (state : ℕ)
+    → crc32c_state state (a ++ b)
+      ≡ crc32c_state (crc32c_state state a) b
+crc_state_append [] b state = refl
+crc_state_append (x ∷ a) b state = crc_state_append a b _
+
+pub load16_at_append : (a b : List ℕ)
+    → load16_at (a ++ b) (length a) ≡ load16_at b 0
+load16_at_append a b = grind only (drop_append_len a b)
+
+pub load32_at_append : (a b : List ℕ)
+    → load32_at (a ++ b) (length a) ≡ load32_at b 0
+load32_at_append a b = grind only (drop_append_len a b)
+
+pub load64_at_append : (a b : List ℕ)
+    → load64_at (a ++ b) (length a) ≡ load64_at b 0
+load64_at_append a b = grind only (drop_append_len a b)
+
+pub meta_take8 : (a b c d : ℕ)
+    → take 8 (meta_bytes a b c d) ≡ meta_magic
+meta_take8 a b c d =
+    grind only (lengths, take_append_len meta_magic
+      (le32 1 ++ le32 4096 ++ le64 a ++ le64 b ++ le64 c
+       ++ le64 d ++ zeros 4036
+       ++ le32 (crc32c_spec (meta_prefix a b c d)) ++ zeros 8))
+
+pub meta_load32_8 : (a b c d : ℕ)
+    → load32_at (meta_bytes a b c d) 8 ≡ 1
+meta_load32_8 a b c d =
+    grind only (lengths, load32_le32 1 (grind),
+      load32_at_append meta_magic
+        (le32 1 ++ le32 4096 ++ le64 a ++ le64 b ++ le64 c
+         ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8),
+      take_append_le (le32 1)
+        (le32 4096 ++ le64 a ++ le64 b ++ le64 c ++ le64 d
+         ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8) 4 (grind only (lengths)))
+
+pub meta_take4084 : (a b c d : ℕ)
+    → take 4084 (meta_bytes a b c d) ≡ meta_prefix a b c d
+meta_take4084 a b c d =
+    grind only (meta_prefix_length a b c d,
+      take_append_len (meta_prefix a b c d)
+        (le32 (crc32c_spec (meta_prefix a b c d)) ++ zeros 8))
+
+pub meta_load32_4084 : (a b c d : ℕ)
+    → crc32c_spec (meta_prefix a b c d) < 4294967296
+    → load32_at (meta_bytes a b c d) 4084
+      ≡ crc32c_spec (take 4084 (meta_bytes a b c d))
+meta_load32_4084 a b c d bound =
+    grind only (meta_prefix_length a b c d, meta_take4084 a b c d,
+      load32_at_append (meta_prefix a b c d)
+        (le32 (crc32c_spec (meta_prefix a b c d)) ++ zeros 8),
+      take_append_le (le32 (crc32c_spec (meta_prefix a b c d)))
+        (zeros 8) 4 (grind only (lengths)),
+      load32_le32 (crc32c_spec (meta_prefix a b c d)) bound)
+
+pub meta_load32_12 : (a b c d : ℕ)
+    → load32_at (meta_bytes a b c d) 12 ≡ 4096
+meta_load32_12 a b c d =
+    grind only (lengths, load32_le32 4096 (grind),
+      load32_at_append (meta_magic ++ le32 1)
+        (le32 4096 ++ le64 a ++ le64 b ++ le64 c ++ le64 d
+         ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8),
+      take_append_le (le32 4096)
+        (le64 a ++ le64 b ++ le64 c ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8) 4 (grind only (lengths)))
+
+pub meta_load64_16 : (a b c d : ℕ)
+    → a < 18446744073709551616
+    → load64_at (meta_bytes a b c d) 16 ≡ a
+meta_load64_16 a b c d bound =
+    grind only (lengths, load64_le64 a bound,
+      load64_at_append (meta_magic ++ le32 1 ++ le32 4096)
+        (le64 a ++ le64 b ++ le64 c ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8),
+      take_append_le (le64 a)
+        (le64 b ++ le64 c ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8) 8 (grind only (lengths)))
+
+pub meta_load64_24 : (a b c d : ℕ)
+    → b < 18446744073709551616
+    → load64_at (meta_bytes a b c d) 24 ≡ b
+meta_load64_24 a b c d bound =
+    grind only (lengths, load64_le64 b bound,
+      load64_at_append
+        (meta_magic ++ le32 1 ++ le32 4096 ++ le64 a)
+        (le64 b ++ le64 c ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8),
+      take_append_le (le64 b)
+        (le64 c ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8) 8 (grind only (lengths)))
+
+pub meta_load64_32 : (a b c d : ℕ)
+    → c < 18446744073709551616
+    → load64_at (meta_bytes a b c d) 32 ≡ c
+meta_load64_32 a b c d bound =
+    grind only (lengths, load64_le64 c bound,
+      load64_at_append
+        (meta_magic ++ le32 1 ++ le32 4096 ++ le64 a ++ le64 b)
+        (le64 c ++ le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8),
+      take_append_le (le64 c)
+        (le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8) 8 (grind only (lengths)))
+
+pub meta_load64_40 : (a b c d : ℕ)
+    → d < 18446744073709551616
+    → load64_at (meta_bytes a b c d) 40 ≡ d
+meta_load64_40 a b c d bound =
+    grind only (lengths, load64_le64 d bound,
+      load64_at_append
+        (meta_magic ++ le32 1 ++ le32 4096 ++ le64 a ++ le64 b
+         ++ le64 c)
+        (le64 d ++ zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8),
+      take_append_le (le64 d)
+        (zeros 4036
+         ++ le32 (crc32c_spec (meta_prefix a b c d))
+         ++ zeros 8) 8 (grind only (lengths)))
+
+-- The store sequence in encode_meta_page, as one equation:
+-- splicing the fields into magic ++ zeros at their offsets
+-- yields meta_bytes, once the stored CRC is the spec CRC of
+-- the prefix.
+pub drop_zeros : (m n : ℕ) → drop m (zeros n) ≡ zeros (n - m)
+drop_zeros zero n = grind
+drop_zeros (suc m) zero = grind
+drop_zeros (suc m) (suc n) = grind (drop_zeros m n)
+
+pub take_zeros : (m n : ℕ) → m ≤ n → take m (zeros n) ≡ zeros m
+take_zeros zero n _ = refl
+take_zeros (suc m) zero bound = grind only (bound)
+take_zeros (suc m) (suc n) bound =
+    grind (take_zeros m n (grind only (bound)), bound)
+
+pub splice_prefix_zeros : (a bs : List ℕ) (w n : ℕ)
+    → length bs ≡ w
+    → splice_bytes (a ++ zeros (w + n)) (length a) w bs
+      ≡ a ++ bs ++ zeros n
+splice_prefix_zeros a bs w n len-eq =
+    let step : splice_bytes (a ++ zeros (w + n)) (length a)
+            (length bs) bs
+          ≡ a ++ bs ++ drop (length bs) (zeros (w + n)) =
+        splice_append a (zeros (w + n)) bs in
+    grind only (len-eq) ∙ step
+      ∙ grind only (len-eq, drop_zeros (length bs) (w + n))
+
+pub meta_splices_prefix : (a b c d : ℕ)
+    → (splice_bytes (splice_bytes (splice_bytes (splice_bytes (splice_bytes (splice_bytes (meta_magic ++ zeros 4088) 8 4 (le32 1)) 12 4 (le32 4096)) 16 8 (le64 a)) 24 8 (le64 b)) 32 8 (le64 c)) 40 8 (le64 d)) ≡ meta_prefix a b c d ++ zeros 12
+meta_splices_prefix a b c d =
+    let s1 : splice_bytes (meta_magic ++ zeros 4088) 8 4 (le32 1)
+          ≡ meta_magic ++ le32 1 ++ zeros 4084 =
+        splice_prefix_zeros meta_magic (le32 1) 4 4084 (grind) in
+    let s2 : splice_bytes
+            (splice_bytes (meta_magic ++ zeros 4088) 8 4 (le32 1))
+            12 4 (le32 4096)
+          ≡ meta_magic ++ le32 1 ++ le32 4096 ++ zeros 4080 =
+        ap (λ xs. splice_bytes xs 12 4 (le32 4096)) s1
+          ∙ splice_prefix_zeros (meta_magic ++ le32 1)
+              (le32 4096) 4 4080 (grind) in
+    let s3 : splice_bytes
+            (splice_bytes
+              (splice_bytes (meta_magic ++ zeros 4088) 8 4
+                (le32 1)) 12 4 (le32 4096)) 16 8 (le64 a)
+          ≡ meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+            ++ zeros 4072 =
+        ap (λ xs. splice_bytes xs 16 8 (le64 a)) s2
+          ∙ splice_prefix_zeros
+              (meta_magic ++ le32 1 ++ le32 4096) (le64 a)
+              8 4072 (grind) in
+    let s4 : splice_bytes
+            (splice_bytes
+              (splice_bytes
+                (splice_bytes (meta_magic ++ zeros 4088) 8 4
+                  (le32 1)) 12 4 (le32 4096)) 16 8 (le64 a))
+            24 8 (le64 b)
+          ≡ meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+            ++ le64 b ++ zeros 4064 =
+        ap (λ xs. splice_bytes xs 24 8 (le64 b)) s3
+          ∙ splice_prefix_zeros
+              (meta_magic ++ le32 1 ++ le32 4096 ++ le64 a)
+              (le64 b) 8 4064 (grind) in
+    let s5 : splice_bytes
+            (splice_bytes
+              (splice_bytes
+                (splice_bytes
+                  (splice_bytes (meta_magic ++ zeros 4088) 8 4
+                    (le32 1)) 12 4 (le32 4096)) 16 8 (le64 a))
+              24 8 (le64 b)) 32 8 (le64 c)
+          ≡ meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+            ++ le64 b ++ le64 c ++ zeros 4056 =
+        ap (λ xs. splice_bytes xs 32 8 (le64 c)) s4
+          ∙ splice_prefix_zeros
+              (meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+               ++ le64 b) (le64 c) 8 4056 (grind) in
+    let s6 : splice_bytes
+            (splice_bytes
+              (splice_bytes
+                (splice_bytes
+                  (splice_bytes
+                    (splice_bytes (meta_magic ++ zeros 4088) 8 4
+                      (le32 1)) 12 4 (le32 4096)) 16 8 (le64 a))
+                24 8 (le64 b)) 32 8 (le64 c)) 40 8 (le64 d)
+          ≡ meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+            ++ le64 b ++ le64 c ++ le64 d ++ zeros 4048 =
+        ap (λ xs. splice_bytes xs 40 8 (le64 d)) s5
+          ∙ splice_prefix_zeros
+              (meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+               ++ le64 b ++ le64 c) (le64 d) 8 4048 (grind) in
+    let conv : meta_magic ++ le32 1 ++ le32 4096 ++ le64 a
+            ++ le64 b ++ le64 c ++ le64 d ++ zeros 4048
+          ≡ meta_prefix a b c d ++ zeros 12 =
+        grind only (zeros_append 4036 12, append_assoc) in
+    s6 ∙ conv
+
+pub meta_splices : (a b c d crcv : ℕ)
+    → crcv ≡ crc32c_spec (meta_prefix a b c d)
+    → (splice_bytes (splice_bytes (splice_bytes (splice_bytes (splice_bytes (splice_bytes (splice_bytes (meta_magic ++ zeros 4088) 8 4 (le32 1)) 12 4 (le32 4096)) 16 8 (le64 a)) 24 8 (le64 b)) 32 8 (le64 c)) 40 8 (le64 d)) 4084 4 (le32 crcv)) ≡ meta_bytes a b c d
+meta_splices a b c d crcv crc-eq =
+    ap (λ xs. splice_bytes xs 4084 4 (le32 crcv))
+        (meta_splices_prefix a b c d)
+      ∙ splice_prefix_zeros (meta_prefix a b c d) (le32 crcv)
+          4 8 (grind)
+      ∙ ap (λ v. meta_prefix a b c d ++ le32 v ++ zeros 8) crc-eq
+
+pub take_drop_append : (xs : List ℕ) (n : ℕ)
+    → xs ≡ take n xs ++ drop n xs
+take_drop_append [] n = grind
+take_drop_append (x ∷ xs) zero = refl
+take_drop_append (x ∷ xs) (suc n) =
+    grind (take_drop_append xs n)
+
+pub take_set_beyond : (xs : List ℕ) (i n v : ℕ)
+    → n ≤ i → take n (set xs i v) ≡ take n xs
+take_set_beyond [] i n v _ = grind
+take_set_beyond (x ∷ xs) zero zero v _ = refl
+take_set_beyond (x ∷ xs) zero (suc n) v bound =
+    grind only (bound)
+take_set_beyond (x ∷ xs) (suc i) zero v _ = refl
+take_set_beyond (x ∷ xs) (suc i) (suc n) v bound =
+    grind (take_set_beyond xs i n v (grind only (bound)), bound)
+
+pub drop_set_beyond : (xs : List ℕ) (i n v : ℕ)
+    → i < n → drop n (set xs i v) ≡ drop n xs
+drop_set_beyond [] i n v _ = grind
+drop_set_beyond (x ∷ xs) i zero v bound = grind only (bound)
+drop_set_beyond (x ∷ xs) zero (suc n) v _ = refl
+drop_set_beyond (x ∷ xs) (suc i) (suc n) v bound =
+    grind (drop_set_beyond xs i n v (grind only (bound)), bound)
+
+pub init_page_bytes_length : (code level : ℕ) (hk : List ℕ)
+    → length hk ≤ 1024
+    → length (init_page_bytes code level hk) ≡ 4096
+init_page_bytes_length code level hk bound =
+    grind only (lengths, zeros_length (4032 - length hk),
+      zeros_length 32, bound)
+
+pub init_page_bytes_split : (code level : ℕ) (hk : List ℕ)
+    → length hk ≤ 1024
+    → init_page_bytes code level hk
+      ≡ take 64 (init_page_bytes code level hk)
+        ++ hk ++ zeros (4032 - length hk)
+init_page_bytes_split code level hk bound =
+    grind only (lengths, zeros_length 32,
+      take_append_len
+        ([ code, 1 ] ++ le16 level ++ le16 0 ++ le16 4096
+         ++ le64 0 ++ le64 0 ++ le16 (length hk) ++ [ 0, 0 ]
+         ++ le32 0 ++ zeros 32)
+        (hk ++ zeros (4032 - length hk)), bound)
+
+pub init_page_bytes_eq : (image : List ℕ) (code level : ℕ)
+    (hk : List ℕ)
+    → length image ≡ 4096 → length hk ≤ 1024
+    → take 64 image
+      ≡ take 64 (init_page_bytes code level hk)
+    → take (length hk) (drop 64 image) ≡ hk
+    → drop (64 + length hk) image
+      ≡ zeros (4032 - length hk)
+    → image ≡ init_page_bytes code level hk
+init_page_bytes_eq image code level hk len bound header key tail =
+    grind only (len, bound, header, key, tail,
+      init_page_bytes_split code level hk bound,
+      take_drop_append image 64,
+      take_drop_append (drop 64 image) (length hk),
+      drop_drop image (length hk) 64, lengths)
+
+
+
+
+
+
+
+
+
+
+
+
+pub append_nil : (a : List ℕ) → a ++ [] ≡ a
+append_nil [] = refl
+append_nil (x ∷ a) = grind (append_nil a)
+
+pub length_append : (a b : List ℕ)
+    → length (a ++ b) ≡ length a + length b
+length_append [] b = grind
+length_append (x ∷ a) b = grind (length_append a b)
+
+pub take_drop_append3 : (a b c : List ℕ)
+    → take (length b) (drop (length a) (a ++ b ++ c)) ≡ b
+take_drop_append3 [] b c = take_append_len b c
+take_drop_append3 (x ∷ a) b c = take_drop_append3 a b c
+
+pub image_bytes_length_none : length (image_bytes None) ≡ 1
+image_bytes_length_none = refl
+
+pub image_bytes_length_some : (value : List ℕ)
+    → length (image_bytes (Some value)) ≡ 3 + length value
+image_bytes_length_some value = grind only (lengths)
+
+pub log_body_length_update : (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → length (log_body 1 key before after ckpt)
+      ≡ 2 + length key + length (image_bytes before)
+        + length (image_bytes after)
+log_body_length_update key before after ckpt =
+    grind only (lengths)
+
+pub log_total_legal : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → LegalLogRecord code tx prev key before after ckpt
+    → 25 ≤ log_total code key before after ckpt
+      × log_total code key before after ckpt ≤ 9107
+log_total_legal code tx prev key before after ckpt legal =
+    grind only (legal, lengths, log_body_length_update,
+      image_bytes_length_none, image_bytes_length_some)
+
+pub log_load32_0 : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → log_total code key before after ckpt < 4294967296
+    → load32_at (log_bytes code tx prev key before after ckpt) 0
+      ≡ log_total code key before after ckpt
+log_load32_0 code tx prev key before after ckpt bound =
+    grind only (bound, lengths,
+      load32_le32 (log_total code key before after ckpt) bound,
+      take_append_le
+        (le32 (log_total code key before after ckpt))
+        ([ code ] ++ le64 tx ++ le64 prev
+         ++ log_body code key before after ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix code tx prev key before after ckpt)))
+        4 (grind only (lengths)))
+
+pub log_byte4 : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → byte_at (log_bytes code tx prev key before after ckpt) 4
+      ≡ code
+log_byte4 code tx prev key before after ckpt =
+    grind only (lengths, elements,
+      drop_append_len
+        (le32 (log_total code key before after ckpt))
+        ([ code ] ++ le64 tx ++ le64 prev
+         ++ log_body code key before after ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix code tx prev key before after ckpt))))
+
+pub log_load64_5 : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → tx < 18446744073709551616
+    → load64_at (log_bytes code tx prev key before after ckpt) 5
+      ≡ tx
+log_load64_5 code tx prev key before after ckpt bound =
+    grind only (bound, lengths, load64_le64 tx bound,
+      load64_at_append
+        (le32 (log_total code key before after ckpt) ++ [ code ])
+        (le64 tx ++ le64 prev
+         ++ log_body code key before after ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix code tx prev key before after ckpt))),
+      take_append_le (le64 tx)
+        (le64 prev ++ log_body code key before after ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix code tx prev key before after ckpt)))
+        8 (grind only (lengths)))
+
+pub log_load64_13 : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → prev < 18446744073709551616
+    → load64_at (log_bytes code tx prev key before after ckpt) 13
+      ≡ prev
+log_load64_13 code tx prev key before after ckpt bound =
+    grind only (bound, lengths, load64_le64 prev bound,
+      load64_at_append
+        (le32 (log_total code key before after ckpt)
+         ++ [ code ] ++ le64 tx)
+        (le64 prev ++ log_body code key before after ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix code tx prev key before after ckpt))),
+      take_append_le (le64 prev)
+        (log_body code key before after ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix code tx prev key before after ckpt)))
+        8 (grind only (lengths)))
+
+pub log_prefix_length : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → length (log_prefix code tx prev key before after ckpt)
+      ≡ log_total code key before after ckpt - 4
+log_prefix_length code tx prev key before after ckpt =
+    grind only (lengths)
+
+pub log_take_prefix : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → take (log_total code key before after ckpt - 4)
+        (log_bytes code tx prev key before after ckpt)
+      ≡ log_prefix code tx prev key before after ckpt
+log_take_prefix code tx prev key before after ckpt =
+    grind only (log_prefix_length code tx prev key before after
+        ckpt,
+      take_append_len
+        (log_prefix code tx prev key before after ckpt)
+        (le32 (crc32c_spec
+          (log_prefix code tx prev key before after ckpt))))
+
+pub log_load32_crc : (code tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → crc32c_spec (log_prefix code tx prev key before after ckpt)
+      < 4294967296
+    → load32_at (log_bytes code tx prev key before after ckpt)
+        (log_total code key before after ckpt - 4)
+      ≡ crc32c_spec
+          (take (log_total code key before after ckpt - 4)
+            (log_bytes code tx prev key before after ckpt))
+log_load32_crc code tx prev key before after ckpt bound =
+    grind only (bound, log_take_prefix code tx prev key before
+        after ckpt,
+      log_prefix_length code tx prev key before after ckpt,
+      load32_at_append
+        (log_prefix code tx prev key before after ckpt)
+        (le32 (crc32c_spec
+          (log_prefix code tx prev key before after ckpt))),
+      load32_le32
+        (crc32c_spec
+          (log_prefix code tx prev key before after ckpt)) bound)
+
+
+pub log_record-encode_image-prove {𝓁} :
+    log_record-encode_image-prove-goal {𝓁}
+log_record-encode_image-prove known =
+    grind only (lengths, replicate_zeros)
+pub log_record-encode_image-returns {𝓁} :
+    log_record-encode_image-returns-goal {𝓁}
+log_record-encode_image-returns known =
+    grind only (known.match-image, lengths,
+      image_bytes_length_none, image_bytes_length_some)
+pub log_record-encode_log_record-prove-3 {𝓁} :
+    log_record-encode_log_record-prove-3-goal {𝓁}
+log_record-encode_log_record-prove-3 known =
+    grind only (lengths, replicate_zeros)
+pub log_record-encode_log_record-prove-in-Update {𝓁} :
+    log_record-encode_log_record-prove-in-Update-goal {𝓁}
+log_record-encode_log_record-prove-in-Update known =
+    grind only (lengths, replicate_zeros)
+pub log_record-encode_log_record-returns {𝓁} :
+    log_record-encode_log_record-returns-goal {𝓁}
+log_record-encode_log_record-returns known =
+    grind only (known.prove-14, log_bytes_length, lengths)
+pub log_record-encode_log_record-returns-clause-exact {𝓁} :
+    log_record-encode_log_record-returns-clause-exact-goal {𝓁}
+log_record-encode_log_record-returns-clause-exact known =
+    grind (known.prove, known.prove-14)
+
+pub log_record-encode_image-returns-clause-exact {𝓁} :
+    log_record-encode_image-returns-clause-exact-goal {𝓁}
+log_record-encode_image-returns-clause-exact known =
+    elim known.match-image.branch
+      [ inl way ↦ grind only (way, lengths, append_assoc)
+      | inr way ↦ grind only (way.in-Some.is,
+          way.push-in-Some.ensures.value, way.prove-in-Some,
+          way.extend_from_slice.ensures.value,
+          way.extend_from_slice-in-Some.ensures.value,
+          way.index-in-Some.ensures.value,
+          way.index-in-Some-2.ensures.value,
+          way.deref.ensures.value, way.end-value,
+          way.ranges-returned-out, way.ranges-returned-out-2,
+          lengths, append_assoc, elements, with_elements,
+          with_lists, equal_clones, equal_copies) ]
+pub log_record-encode_log_record-prove-2 {𝓁} :
+    log_record-encode_log_record-prove-2-goal {𝓁}
+log_record-encode_log_record-prove-2 known =
+    grind (known.extend_from_slice.ensures.value,
+      known.push.ensures.value, replicate_zeros, lengths)
+pub log_record-encode_log_record-prove-8 {𝓁} :
+    log_record-encode_log_record-prove-8-goal {𝓁}
+log_record-encode_log_record-prove-8 known =
+    elim known.match-record_type.branch
+      [ inl way ↦ grind only (way, known.prove-7,
+          known.clone-head.ensures.value, append_assoc,
+          with_elements, with_lists, equal_clones, equal_copies)
+      | inr way ↦ grind only (way, known.prove-7,
+          known.clone-head.ensures.value, append_assoc,
+          with_elements, with_lists, equal_clones, equal_copies) ]
+pub log_record-encode_log_record-prove-in-Update-3 {𝓁} :
+    log_record-encode_log_record-prove-in-Update-3-goal {𝓁}
+log_record-encode_log_record-prove-in-Update-3 known =
+    grind only (known.in-Update, known.prove, known.prove-7,
+      known.clone-head.ensures.value, known.prove-in-Update-2,
+      known.extend_from_slice-in-Update.ensures.value,
+      known.extend_from_slice-in-Update-2.ensures.value,
+      known.encode_image.ensures.exact,
+      known.encode_image-in-Update.ensures.exact,
+      known.index-in-Update-2.ensures.value,
+      known.index-in-Update-3.ensures.value,
+      known.deref.ensures.value,
+      known.to_byte-code.ensures.update,
+      append_assoc, with_elements, with_lists,
+      equal_clones known.borrow-extend_from_slice-3.new
+        known.clone-head.result known.clone-head.ensures.value, lengths)
+pub log_record-encode_log_record-prove-12 {𝓁} :
+    log_record-encode_log_record-prove-12-goal {𝓁}
+log_record-encode_log_record-prove-12 known =
+    grind only (known.prove-10, known.prove-11, lengths)
+
+pub log_record-encode_image-prove-in-Some {𝓁} :
+    log_record-encode_image-prove-in-Some-goal {𝓁}
+log_record-encode_image-prove-in-Some known =
+    grind (lengths, replicate_zeros)
+
+pub log_update_key_len : (tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → length key < 65536
+    → load16_at (log_bytes 1 tx prev key before after ckpt) 21
+      ≡ length key
+log_update_key_len tx prev key before after ckpt bound =
+    grind only (bound, lengths, load16_le16 (length key) bound,
+      load16_at_append
+        (le32 (log_total 1 key before after ckpt) ++ [ 1 ]
+         ++ le64 tx ++ le64 prev)
+        (le16 (length key) ++ key ++ image_bytes before
+         ++ image_bytes after
+         ++ le32 (crc32c_spec
+             (log_prefix 1 tx prev key before after ckpt))),
+      take_append_le (le16 (length key))
+        (key ++ image_bytes before ++ image_bytes after
+         ++ le32 (crc32c_spec
+             (log_prefix 1 tx prev key before after ckpt)))
+        2 (grind only (lengths)))
+
+pub log_update_after : (tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → take (length (image_bytes after))
+        (drop (23 + length key + length (image_bytes before))
+          (log_bytes 1 tx prev key before after ckpt))
+      ≡ image_bytes after
+log_update_after tx prev key before after ckpt =
+    grind only (lengths, take_drop_append3
+      (le32 (log_total 1 key before after ckpt) ++ [ 1 ]
+       ++ le64 tx ++ le64 prev ++ le16 (length key) ++ key
+       ++ image_bytes before)
+      (image_bytes after)
+      (le32 (crc32c_spec
+        (log_prefix 1 tx prev key before after ckpt))))
+
+pub log_checkpoint_body : (tx prev ckpt : ℕ)
+    → ckpt < 18446744073709551616
+    → load64_at (log_bytes 4 tx prev [] None None ckpt) 21
+      ≡ ckpt
+log_checkpoint_body tx prev ckpt bound =
+    grind only (bound,  load64_le64 ckpt bound,
+      load64_at_append
+        (le32 (log_total 4 [] None None ckpt) ++ [ 4 ]
+         ++ le64 tx ++ le64 prev)
+        (le64 ckpt
+         ++ le32 (crc32c_spec
+             (log_prefix 4 tx prev [] None None ckpt))),
+      take_append_le (le64 ckpt)
+        (le32 (crc32c_spec
+          (log_prefix 4 tx prev [] None None ckpt)))
+        8 (grind only (lengths)))
+
+pub image_byte0_none : byte_at (image_bytes None) 0 ≡ 0
+image_byte0_none = refl
+
+pub image_byte0_some : (value : List ℕ)
+    → byte_at (image_bytes (Some value)) 0 ≡ 1
+image_byte0_some value = refl
+
+pub image_load16_some : (value : List ℕ)
+    → length value < 65536
+    → load16_at (image_bytes (Some value)) 1 ≡ length value
+image_load16_some value bound =
+    grind only (bound, lengths,
+      load16_le16 (length value) bound,
+      load16_at_append [ 1 ] (le16 (length value) ++ value),
+      take_append_le (le16 (length value)) value 2
+        (grind only (lengths)))
+
+pub image_value_some : (value : List ℕ)
+    → take (length value) (drop 3 (image_bytes (Some value)))
+      ≡ value
+image_value_some value =
+    grind only (append_nil value, le16_length (length value),
+      length_append [ 1 ] (le16 (length value)),
+      take_drop_append3 ([ 1 ] ++ le16 (length value)) value [])
+
+pub take1_drop_byte : (xs : List ℕ) (off : ℕ)
+    → off < length xs
+    → take 1 (drop off xs) ≡ [ byte_at xs off ]
+take1_drop_byte xs off bound =
+    grind (bound, elements, lengths, take_suc_drop xs off)
+
+pub byte_at_of_slice : (xs ys : List ℕ) (off n : ℕ)
+    → 1 ≤ n
+    → take n (drop off xs) ≡ ys
+    → byte_at xs off ≡ byte_at ys 0
+byte_at_of_slice xs ys off n bound eq =
+    grind (bound, eq, elements, lengths, take_suc_drop xs off,
+      take_suc_drop ys 0)
+
+pub load16_of_slice : (xs ys : List ℕ) (off n : ℕ)
+    → 3 ≤ n
+    → take n (drop off xs) ≡ ys
+    → load16_at xs (off + 1) ≡ load16_at ys 1
+load16_of_slice xs ys off n bound eq =
+    grind (bound, eq, lengths, elements, drop_drop xs 1 off,
+      take_take_le (drop 1 (drop off xs)) 2 (n - 1))
+
+pub image_load16_of_slice : (xs : List ℕ) (off : ℕ)
+    (value : List ℕ)
+    → length value ≤ 4025
+    → take (length (image_bytes (Some value))) (drop off xs)
+      ≡ image_bytes (Some value)
+    → load16_at xs (off + 1) ≡ length value
+image_load16_of_slice xs off value bound eq =
+    grind (bound, eq, lengths, image_load16_some value,
+      load16_of_slice xs (image_bytes (Some value)) off
+        (length (image_bytes (Some value))))
+
+pub log_record-read_image_body-prove-in_0 {𝓁} :
+    log_record-read_image_body-prove-in_0-goal {𝓁}
+log_record-read_image_body-prove-in_0 known =
+    grind only (known.element-bytes.is, known.in_0, take_suc_drop, lengths, elements, take1_drop_byte, byte_at_of_slice, byte_at_of_get_elem)
+
+pub log_record-read_image_body-returns-in_err-read_u16_body-clause-of_bytes {𝓁} :
+    log_record-read_image_body-returns-in_err-read_u16_body-clause-of_bytes-goal {𝓁}
+log_record-read_image_body-returns-in_err-read_u16_body-clause-of_bytes known =
+    grind only (known.element-bytes.is, known.in_1, known.read_u16_body.ensures.of_bounds, known.in_err-read_u16_body, image_load16_some, image_byte0_some, image_byte0_none, lengths, elements, take_suc_drop, take1_drop_byte, byte_at_of_slice, byte_at_of_get_elem, load16_of_slice, image_load16_of_slice)
+
+pub log_record-read_image_body-prove-then-len-gt4025 {𝓁} :
+    log_record-read_image_body-prove-then-len-gt4025-goal {𝓁}
+log_record-read_image_body-prove-then-len-gt4025 known
+    None bound1 bound2 eq bound3 =
+    grind only (known.element-bytes.is, known.in_1, eq,
+      byte_at_of_slice, byte_at_of_get_elem, lengths)
+log_record-read_image_body-prove-then-len-gt4025 known
+    (Some value) bound1 bound2 eq bound3 =
+    grind only (known.read_u16_body.ensures.ok_value,
+      known.if-len-gt4025.is, known.len-2.is, known.in_ok-read_u16_body, eq, bound3 value refl,
+      image_load16_of_slice known.args.bytes.now
+        known.args.pos value (bound3 value refl) eq,
+      lengths)
+
+
+pub log_record-read_image_body-prove-in_default {𝓁} :
+    log_record-read_image_body-prove-in_default-goal {𝓁}
+log_record-read_image_body-prove-in_default known =
+    grind only (known.element-bytes.is, known.in_default, image_byte0_some, image_byte0_none, lengths, elements, take_suc_drop, take1_drop_byte, byte_at_of_slice, byte_at_of_get_elem)
+
+pub drop_take : (xs : List ℕ) (n off : ℕ)
+    → drop off (take n xs) ≡ take (n - off) (drop off xs)
+drop_take [] n off = grind
+drop_take (x ∷ xs) zero off = grind
+drop_take (x ∷ xs) (suc n) zero = grind
+drop_take (x ∷ xs) (suc n) (suc off) =
+    grind (drop_take xs n off)
+
+pub load32_at_take : (xs : List ℕ) (n off : ℕ)
+    → off + 4 ≤ n
+    → load32_at (take n xs) off ≡ load32_at xs off
+load32_at_take xs n off bound =
+    grind (bound, lengths, drop_take xs n off,
+      take_take_le (drop off xs) 4 (n - off))
+
+pub load64_at_take : (xs : List ℕ) (n off : ℕ)
+    → off + 8 ≤ n
+    → load64_at (take n xs) off ≡ load64_at xs off
+load64_at_take xs n off bound =
+    grind (bound, lengths, drop_take xs n off,
+      take_take_le (drop off xs) 8 (n - off))
+
+pub byte_at_take : (xs : List ℕ) (n off : ℕ)
+    → off < n
+    → byte_at (take n xs) off ≡ byte_at xs off
+byte_at_take xs n off bound =
+    grind (bound, lengths, elements, take_suc_drop xs off)
+
+pub log_slice_total : (bytes : List ℕ) (code tx prev : ℕ)
+    (key : List ℕ) (before after : Option (List ℕ)) (ckpt : ℕ)
+    → LegalLogRecord code tx prev key before after ckpt
+    → take (log_total code key before after ckpt) bytes
+      ≡ log_bytes code tx prev key before after ckpt
+    → load32_at bytes 0 ≡ log_total code key before after ckpt
+      × byte_at bytes 4 ≡ code
+      × log_total code key before after ckpt ≤ length bytes
+log_slice_total bytes code tx prev key before after ckpt legal
+    eq =
+    grind (legal, eq, lengths,
+      log_load32_0 code tx prev key before after ckpt,
+      log_byte4 code tx prev key before after ckpt,
+      log_total_legal code tx prev key before after ckpt legal,
+      load32_at_take bytes (log_total code key before after ckpt) 0,
+      byte_at_take bytes (log_total code key before after ckpt) 4)
+
+pub log_slice_tx_prev : (bytes : List ℕ) (code tx prev : ℕ)
+    (key : List ℕ) (before after : Option (List ℕ)) (ckpt : ℕ)
+    → tx < 18446744073709551616
+    → prev < 18446744073709551616
+    → take (log_total code key before after ckpt) bytes
+      ≡ log_bytes code tx prev key before after ckpt
+    → load64_at bytes 5 ≡ tx × load64_at bytes 13 ≡ prev
+log_slice_tx_prev bytes code tx prev key before after ckpt b1 b2
+    eq =
+    grind (b1, b2, eq, lengths,
+      log_load64_5 code tx prev key before after ckpt b1,
+      log_load64_13 code tx prev key before after ckpt b2,
+      load64_at_take bytes (log_total code key before after ckpt) 5,
+      load64_at_take bytes (log_total code key before after ckpt) 13)
+
+pub log_slice_crc : (bytes : List ℕ) (code tx prev : ℕ)
+    (key : List ℕ) (before after : Option (List ℕ)) (ckpt : ℕ)
+    → crc32c_spec (log_prefix code tx prev key before after ckpt)
+      < 4294967296
+    → take (log_total code key before after ckpt) bytes
+      ≡ log_bytes code tx prev key before after ckpt
+    → load32_at bytes
+        (log_total code key before after ckpt - 4)
+      ≡ crc32c_spec
+          (take (log_total code key before after ckpt - 4) bytes)
+log_slice_crc bytes code tx prev key before after ckpt bound eq =
+    grind only (bound, eq, lengths,
+      load32_at_take bytes
+        (log_total code key before after ckpt)
+        (log_total code key before after ckpt - 4),
+      log_load32_crc code tx prev key before after ckpt bound,
+      take_take_le bytes
+        (log_total code key before after ckpt - 4)
+        (log_total code key before after ckpt))
+
+pub load16_at_take : (xs : List ℕ) (n off : ℕ)
+    → off + 2 ≤ n
+    → load16_at (take n xs) off ≡ load16_at xs off
+load16_at_take xs n off bound =
+    grind (bound, lengths, drop_take xs n off,
+      take_take_le (drop off xs) 2 (n - off))
+
+pub log_slice_key_len : (bytes : List ℕ) (tx prev : ℕ)
+    (key : List ℕ) (before after : Option (List ℕ)) (ckpt : ℕ)
+    → length key < 65536
+    → take (log_total 1 key before after ckpt) bytes
+      ≡ log_bytes 1 tx prev key before after ckpt
+    → load16_at bytes 21 ≡ length key
+log_slice_key_len bytes tx prev key before after ckpt bound eq =
+    grind only (bound, eq, lengths,
+      load16_at_take bytes (log_total 1 key before after ckpt) 21,
+      log_update_key_len tx prev key before after ckpt bound)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- ---- Integration lemmas: a byte list is its pieces ----
+pub bytes_ok_take : (bs : List ℕ) (n : ℕ)
+    → BytesOk bs → BytesOk (take n bs)
+bytes_ok_take [] _ _ = grind
+bytes_ok_take (_ ∷ _) zero _ = grind
+bytes_ok_take (_ ∷ bs) (suc n) ok =
+    (ok.0, bytes_ok_take bs n ok.1)
+pub bytes_ok_drop : (bs : List ℕ) (n : ℕ)
+    → BytesOk bs → BytesOk (drop n bs)
+bytes_ok_drop [] _ _ = grind
+bytes_ok_drop bs zero ok = ok
+bytes_ok_drop (_ ∷ bs) (suc n) ok = bytes_ok_drop bs n ok.1
+
+pub take_add_drop : (bs : List ℕ) (a b : ℕ)
+    → a + b ≤ length bs
+    → take (a + b) bs ≡ take a bs ++ take b (drop a bs)
+take_add_drop [] zero b _ = grind
+take_add_drop [] (suc a) b bound = grind (bound)
+take_add_drop (_ ∷ _) zero b _ = grind
+take_add_drop (x ∷ bs) (suc a) b bound =
+    grind (take_add_drop bs a b (grind (bound)))
+
+-- The header+body+CRC decomposition of a log record slice:
+-- field loads and the body slice determine the whole slice.
+pub log_slice_of_fields : (bs : List ℕ) (code tx prev : ℕ)
+    (body : List ℕ)
+    → BytesOk bs
+    → 25 + length body ≤ length bs
+    → load32_at bs 0 ≡ 25 + length body
+    → byte_at bs 4 ≡ code
+    → load64_at bs 5 ≡ tx
+    → load64_at bs 13 ≡ prev
+    → take (length body) (drop 21 bs) ≡ body
+    → load32_at bs (21 + length body)
+      ≡ crc32c_spec (take (21 + length body) bs)
+    → take (25 + length body) bs
+      ≡ le32 (25 + length body) ++ [ code ] ++ le64 tx
+        ++ le64 prev ++ body
+        ++ le32 (crc32c_spec
+            (le32 (25 + length body) ++ [ code ] ++ le64 tx
+             ++ le64 prev ++ body))
+log_slice_of_fields bs code tx prev body ok len-bound total-eq
+    code-eq tx-eq prev-eq body-eq crc-eq =
+    let p-total : take 4 bs ≡ le32 (25 + length body) =
+        grind only (len-bound, total-eq, lengths,
+          le_bytes_le_value (take 4 bs) (bytes_ok_take bs 4 ok)) in
+    let p-code : take 1 (drop 4 bs) ≡ [ code ] =
+        grind only (code-eq, len-bound, lengths, elements,
+          take_suc_drop bs 4, byte_at_of_slice) in
+    let p-tx : take 8 (drop 5 bs) ≡ le64 tx =
+        grind only (len-bound, tx-eq, lengths,
+          le_bytes_le_value (take 8 (drop 5 bs))
+            (bytes_ok_take (drop 5 bs) 8 (bytes_ok_drop bs 5 ok))) in
+    let p-prev : take 8 (drop 13 bs) ≡ le64 prev =
+        grind only (len-bound, prev-eq, lengths,
+          le_bytes_le_value (take 8 (drop 13 bs))
+            (bytes_ok_take (drop 13 bs) 8
+              (bytes_ok_drop bs 13 ok))) in
+    let p-crc : take 4 (drop (21 + length body) bs)
+        ≡ le32 (crc32c_spec (take (21 + length body) bs)) =
+        grind only (len-bound, crc-eq, lengths,
+          le_bytes_le_value (take 4 (drop (21 + length body) bs))
+            (bytes_ok_take (drop (21 + length body) bs) 4
+              (bytes_ok_drop bs (21 + length body) ok))) in
+    let p-prefix : take (21 + length body) bs
+        ≡ le32 (25 + length body) ++ [ code ] ++ le64 tx
+          ++ le64 prev ++ body =
+        grind only (p-total, p-code, p-tx, p-prev, body-eq,
+          len-bound, lengths, elements, append_assoc) in
+    let whole : take (25 + length body) bs
+        ≡ take (21 + length body) bs
+          ++ take 4 (drop (21 + length body) bs) =
+        grind only (len-bound, lengths,
+          take_add_drop bs (21 + length body) 4 (grind (len-bound))) in
+    grind only (whole, p-prefix, p-crc, lengths, append_assoc)
+
+pub crc32c_spec_bound_of_ok : (bs : List ℕ)
+    → BytesOk bs → crc32c_spec bs < 4294967296
+crc32c_spec_bound_of_ok bs ok =
+    grind (bit_laws, digit_laws,
+      crc32c_state_bound 4294967295 bs (grind) ok)
+pub bytes_ok_of_get : (bs : List ℕ)
+    → ((i b : ℕ) → get_elem? bs i ≡ Some b → b < 256)
+    → BytesOk bs
+bytes_ok_of_get [] _ = grind
+bytes_ok_of_get (b ∷ rest) h =
+    (h 0 b refl,
+     bytes_ok_of_get rest (λ i x e. h (suc i) x e))
+pub log_slice_crc_ok : (bytes : List ℕ) (code tx prev : ℕ)
+    (key : List ℕ) (before after : Option (List ℕ)) (ckpt : ℕ)
+    → BytesOk bytes
+    → take (log_total code key before after ckpt) bytes
+      ≡ log_bytes code tx prev key before after ckpt
+    → load32_at bytes
+        (log_total code key before after ckpt - 4)
+      ≡ crc32c_spec
+          (take (log_total code key before after ckpt - 4) bytes)
+log_slice_crc_ok bytes code tx prev key before after ckpt ok eq =
+    let prefix : take (log_total code key before after ckpt - 4)
+          bytes
+        ≡ log_prefix code tx prev key before after ckpt =
+        grind only (eq, log_bytes_length, lengths,
+          take_take_le bytes
+            (log_total code key before after ckpt - 4)
+            (log_total code key before after ckpt),
+          log_prefix_length code tx prev key before after ckpt,
+          take_append_len
+            (log_prefix code tx prev key before after ckpt)
+            (le32 (crc32c_spec
+              (log_prefix code tx prev key before after ckpt))),
+          append_assoc) in
+    log_slice_crc bytes code tx prev key before after ckpt
+      (grind only (prefix, ok, bytes_ok_take,
+        crc32c_spec_bound_of_ok
+          (take (log_total code key before after ckpt - 4) bytes)
+          (bytes_ok_take bytes
+            (log_total code key before after ckpt - 4) ok),
+        lengths))
+      eq
+pub length_set : (xs : List ℕ) (i v : ℕ)
+    → length (set xs i v) ≡ length xs
+length_set [] _ _ = refl
+length_set (_ ∷ _) zero _ = refl
+length_set (_ ∷ xs) (suc i) v = ap suc (length_set xs i v)
+pub length_drop : (xs : List ℕ) (n : ℕ)
+    → length (drop n xs) ≡ length xs - n
+length_drop [] _ = grind
+length_drop xs zero = grind
+length_drop (_ ∷ xs) (suc n) =
+    grind only (length_drop xs n, lengths)
+pub drop_set_add : (xs : List ℕ) (n i v : ℕ)
+    → drop n (set xs (n + i) v) ≡ set (drop n xs) i v
+drop_set_add [] _ _ _ = grind
+drop_set_add xs zero i v = grind
+drop_set_add (_ ∷ xs) (suc n) i v =
+    grind only (drop_set_add xs n i v)
+pub take_succ_set : (ys : List ℕ) (i v : ℕ)
+    → i < length ys
+    → take (i + 1) (set ys i v) ≡ take i ys ++ [ v ]
+take_succ_set [] _ _ bound = grind only (bound, lengths)
+take_succ_set (_ ∷ _) zero _ _ = grind
+take_succ_set (_ ∷ ys) (suc i) v bound =
+    grind only (take_succ_set ys i v (grind only (bound, lengths)),
+      lengths)
+pub take_succ_get : (xs : List ℕ) (i v : ℕ)
+    → get_elem? xs i ≡ Some v
+    → take (i + 1) xs ≡ take i xs ++ [ v ]
+take_succ_get [] _ _ e = grind only (e, elements)
+take_succ_get (_ ∷ _) zero _ e = grind only (e, elements)
+take_succ_get (_ ∷ xs) (suc i) v e =
+    grind only (take_succ_get xs i v e, lengths)
+pub log_bytes_checkpoint_expand : (tx prev ckpt : ℕ)
+    → le32 33 ++ [ 4 ] ++ le64 tx ++ le64 prev ++ le64 ckpt
+        ++ le32 (crc32c_spec
+            (le32 33 ++ [ 4 ] ++ le64 tx ++ le64 prev
+             ++ le64 ckpt))
+      ≡ log_bytes 4 tx prev [] None None ckpt
+log_bytes_checkpoint_expand tx prev ckpt = refl
+pub checkpoint_slice_convert : (bs : List ℕ) (tx prev ckpt : ℕ)
+    → take (25 + length (le64 ckpt)) bs
+        ≡ le32 (25 + length (le64 ckpt)) ++ [ 4 ] ++ le64 tx
+          ++ le64 prev ++ le64 ckpt
+          ++ le32 (crc32c_spec
+              (le32 (25 + length (le64 ckpt)) ++ [ 4 ]
+               ++ le64 tx ++ le64 prev ++ le64 ckpt))
+    → take 33 bs ≡ log_bytes 4 tx prev [] None None ckpt
+checkpoint_slice_convert bs tx prev ckpt slice =
+    grind only (slice, le64_length ckpt,
+      log_bytes_checkpoint_expand tx prev ckpt)
+
+pub take_drop_append3_at : (a b c : List ℕ) (n : ℕ)
+    → length a ≡ n
+    → take (length b) (drop n (a ++ b ++ c)) ≡ b
+take_drop_append3_at a b c n len-eq =
+    grind only (take_drop_append3 a b c, len-eq)
+pub log_bytes_update_expand : (tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → (le32 (log_total 1 key before after ckpt) ++ [ 1 ]
+        ++ le64 tx ++ le64 prev ++ le16 (length key))
+        ++ key
+        ++ (image_bytes before ++ image_bytes after
+            ++ le32 (crc32c_spec
+              (log_prefix 1 tx prev key before after ckpt)))
+      ≡ log_bytes 1 tx prev key before after ckpt
+log_bytes_update_expand tx prev key before after ckpt =
+    grind only (append_assoc)
+pub take_drop_of_take_eq : (bs ys z : List ℕ)
+    (total off len : ℕ)
+    → take total bs ≡ ys
+    → off + len ≤ total
+    → take len (drop off ys) ≡ z
+    → take len (drop off bs) ≡ z
+take_drop_of_take_eq bs ys z total off len eq bound slice =
+    sym (take_take_le (drop off bs) len (total - off)
+        (grind only (bound)))
+      ∙ ap (λ xs. take len xs) (sym (drop_take bs total off))
+      ∙ ap (λ xs. take len (drop off xs)) eq
+      ∙ slice
+pub slice_append2 : (bs a b : List ℕ) (off : ℕ)
+    → take (length a) (drop off bs) ≡ a
+    → take (length b) (drop (off + length a) bs) ≡ b
+    → take (length (a ++ b)) (drop off bs) ≡ a ++ b
+slice_append2 bs a b off pa pb =
+    grind only (pa, pb, lengths,
+      take_add_drop (drop off bs) (length a) (length b)
+        (grind only (pa, pb, lengths)),
+      drop_drop bs (length a) off)
+pub body_slice4 : (bs a b c d : List ℕ) (off : ℕ)
+    → take (length a) (drop off bs) ≡ a
+    → take (length b) (drop (off + length a) bs) ≡ b
+    → take (length c)
+        (drop (off + length a + length b) bs) ≡ c
+    → take (length d)
+        (drop (off + length a + length b + length c) bs) ≡ d
+    → take (length (a ++ b ++ c ++ d)) (drop off bs)
+      ≡ a ++ b ++ c ++ d
+body_slice4 bs a b c d off pa pb pc pd =
+    let pcd : take (length (c ++ d))
+            (drop (off + length a + length b) bs)
+          ≡ c ++ d =
+        slice_append2 bs c d (off + length a + length b)
+          pc pd in
+    let pbcd : take (length (b ++ c ++ d))
+            (drop (off + length a) bs)
+          ≡ b ++ c ++ d =
+        grind only (append_assoc,
+          slice_append2 bs b (c ++ d) (off + length a) pb
+            (grind only (pcd))) in
+    grind only (append_assoc,
+      slice_append2 bs a (b ++ c ++ d) off pa pbcd)
+pub log_record-read_image_body-prove-in_1 {𝓁} :
+    log_record-read_image_body-prove-in_1-goal {𝓁}
+log_record-read_image_body-prove-in_1 known =
+    let ok : BytesOk known.args.bytes.now =
+        bytes_ok_of_get known.args.bytes.now
+          (λ i b e. grind only (known.ranges.bytes-items, e,
+            elements)) in
+    grind only (known.element-bytes.is, known.in_1,
+      known.read_u16_body.ensures.ok_value,
+      known.in_ok-read_u16_body, known.len-2.is,
+      known.read_bytes_body-value.ensures.ok_value,
+      known.in_ok-value.is, lengths, elements, append_assoc,
+      byte_at_of_get_elem,
+      le_bytes_le_value
+        (take 2 (drop (known.args.pos + 1)
+          known.args.bytes.now))
+        (bytes_ok_take
+          (drop (known.args.pos + 1) known.args.bytes.now) 2
+          (bytes_ok_drop known.args.bytes.now
+            (known.args.pos + 1) ok)),
+      take_add_drop (drop known.args.pos known.args.bytes.now)
+        1 (2 + length known.in_ok-value.field-0)
+        (grind only (known.read_bytes_body-value.ensures.ok_value,
+          known.in_ok-value.is, known.len-2.is, lengths)),
+      take_add_drop
+        (drop (known.args.pos + 1) known.args.bytes.now)
+        2 (length known.in_ok-value.field-0)
+        (grind only (known.read_bytes_body-value.ensures.ok_value,
+          known.in_ok-value.is, known.len-2.is, lengths)),
+      drop_drop known.args.bytes.now 1 known.args.pos,
+      drop_drop known.args.bytes.now 2 (known.args.pos + 1),
+      take_suc_drop known.args.bytes.now known.args.pos)
+pub log_record-read_image_body-prove-in_1-2 {𝓁} :
+    log_record-read_image_body-prove-in_1-2-goal {𝓁}
+log_record-read_image_body-prove-in_1-2 known
+    None bound1 bound2 eq bound3 =
+    grind only (known.element-bytes.is, known.in_1, eq,
+      byte_at_of_slice, byte_at_of_get_elem, lengths)
+log_record-read_image_body-prove-in_1-2 known
+    (Some value) bound1 bound2 eq bound3 =
+    grind only (known.prove-in_1, eq, bound1, bound2,
+      known.read_u16_body.ensures.ok_value, known.len-2.is,
+      known.in_ok-read_u16_body,
+      known.read_bytes_body-value.ensures.ok_value,
+      known.in_ok-value.is,
+      image_load16_of_slice known.args.bytes.now
+        known.args.pos value (bound3 value refl) eq,
+      lengths, append_assoc)
+pub log_record-read_image_body-returns-in_err-value-clause-of_bytes {𝓁} :
+    log_record-read_image_body-returns-in_err-value-clause-of_bytes-goal {𝓁}
+log_record-read_image_body-returns-in_err-value-clause-of_bytes known
+    None bound1 bound2 eq bound3 =
+    grind only (known.element-bytes.is, known.in_1, eq,
+      byte_at_of_slice, byte_at_of_get_elem, lengths)
+log_record-read_image_body-returns-in_err-value-clause-of_bytes known
+    (Some value) bound1 bound2 eq bound3 =
+    grind only (known.in_err-value,
+      known.read_bytes_body-value.ensures.of_bounds,
+      known.read_u16_body.ensures.ok_value, known.len-2.is,
+      known.in_ok-read_u16_body, bound1, bound2, eq,
+      image_load16_of_slice known.args.bytes.now
+        known.args.pos value (bound3 value refl) eq,
+      lengths, append_assoc,
+      take_drop_of_take_eq
+        (drop known.args.pos known.args.bytes.now)
+        (image_bytes (Some value)) value
+        (length (image_bytes (Some value))) 3 (length value)
+        eq (grind only (lengths)) (image_value_some value),
+      drop_drop known.args.bytes.now 3 known.args.pos)
+pub log_update_key : (tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → take (length key)
+        (drop 23 (log_bytes 1 tx prev key before after ckpt))
+      ≡ key
+log_update_key tx prev key before after ckpt =
+    sym (ap (λ xs. take (length key) (drop 23 xs))
+        (log_bytes_update_expand tx prev key before after ckpt))
+      ∙ take_drop_append3_at
+      (le32 (log_total 1 key before after ckpt) ++ [ 1 ]
+       ++ le64 tx ++ le64 prev ++ le16 (length key))
+      key
+      (image_bytes before ++ image_bytes after
+       ++ le32 (crc32c_spec
+         (log_prefix 1 tx prev key before after ckpt)))
+      23 (grind only (lengths))
+pub log_bytes_update_expand_before : (tx prev : ℕ)
+    (key : List ℕ) (before after : Option (List ℕ)) (ckpt : ℕ)
+    → (le32 (log_total 1 key before after ckpt) ++ [ 1 ]
+        ++ le64 tx ++ le64 prev ++ le16 (length key) ++ key)
+        ++ image_bytes before
+        ++ (image_bytes after
+            ++ le32 (crc32c_spec
+              (log_prefix 1 tx prev key before after ckpt)))
+      ≡ log_bytes 1 tx prev key before after ckpt
+log_bytes_update_expand_before tx prev key before after ckpt =
+    grind only (append_assoc)
+pub log_update_before : (tx prev : ℕ) (key : List ℕ)
+    (before after : Option (List ℕ)) (ckpt : ℕ)
+    → take (length (image_bytes before))
+        (drop (23 + length key)
+          (log_bytes 1 tx prev key before after ckpt))
+      ≡ image_bytes before
+log_update_before tx prev key before after ckpt =
+    sym (ap (λ xs. take (length (image_bytes before))
+            (drop (23 + length key) xs))
+        (log_bytes_update_expand_before tx prev key before
+          after ckpt))
+      ∙ take_drop_append3_at
+      (le32 (log_total 1 key before after ckpt) ++ [ 1 ]
+       ++ le64 tx ++ le64 prev ++ le16 (length key) ++ key)
+      (image_bytes before)
+      (image_bytes after
+       ++ le32 (crc32c_spec
+         (log_prefix 1 tx prev key before after ckpt)))
+      (23 + length key) (grind only (lengths))
+-- Integration answers (grind only, curated facts).
+pub log_record-decode_log_record-prove-then-total-len {𝓁} :
+    log_record-decode_log_record-prove-then-total-len-goal {𝓁}
+log_record-decode_log_record-prove-then-total-len known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      elim known.after-if-total-lt25-2.branch
+        [ inl way ↦ elim way.after-if-total-lt25-3.branch
+            [ inl way2 ↦ grind only (way2.if-total-lt25.is,
+                known.load_u32-total.ensures.value,
+                log_slice_total known.args.bytes.now code tx prev
+                  key before after ckpt legal eq,
+                log_total_legal code tx prev key before after ckpt legal, lengths)
+            | inr way2 ↦ grind only (way2.if-total-gt9107.is,
+                known.load_u32-total.ensures.value,
+                log_slice_total known.args.bytes.now code tx prev
+                  key before after ckpt legal eq,
+                log_total_legal code tx prev key before after ckpt legal, lengths) ]
+        | inr way ↦ grind only (way.if-total-len.is,
+            way.len-else-total-gt9107.ensures.value,
+            known.load_u32-total.ensures.value,
+            log_slice_total known.args.bytes.now code tx prev key
+              before after ckpt legal eq,
+            log_total_legal code tx prev key before after ckpt legal, lengths) ]
+pub log_record-decode_log_record-prove-then-stored_crc-crc32c {𝓁} :
+    log_record-decode_log_record-prove-then-stored_crc-crc32c-goal {𝓁}
+log_record-decode_log_record-prove-then-stored_crc-crc32c known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let total-eq : known.load_u32-total.result
+            ≡ log_total code key before after ckpt =
+          grind only (known.load_u32-total.ensures.value,
+            log_slice_total known.args.bytes.now code tx prev key
+              before after ckpt legal eq) in
+      let crc-eq : known.load_u32-stored_crc.result
+            ≡ crc32c_spec (take known.body_end.result
+                known.args.bytes.now) =
+          grind only (total-eq, known.total_len.is,
+            known.body_end.is,
+            known.load_u32-stored_crc.ensures.value,
+            log_slice_crc_ok known.args.bytes.now code tx prev key
+              before after ckpt
+              (bytes_ok_of_get known.args.bytes.now
+                (λ i b e. grind only (known.ranges.bytes-items, e,
+                  elements))) eq) in
+      grind only (crc-eq, known.crc32c.ensures.unnamed-2,
+        known.index.ensures.value,
+        known.if-stored_crc-crc32c.is, known.body_end.is)
+pub log_record-decode_log_record-returns-then-stored_crc-crc32c-clause-round_trip {𝓁} :
+    log_record-decode_log_record-returns-then-stored_crc-crc32c-clause-round_trip-goal {𝓁}
+log_record-decode_log_record-returns-then-stored_crc-crc32c-clause-round_trip known =
+    λ code tx prev key before after ckpt legal b1 b2 b3 eq.
+      grind only (known.prove-then-stored_crc-crc32c code tx prev
+        key before after ckpt legal b1 b2 b3 eq)
+pub log_record-decode_log_record-prove-in-Commit {𝓁} :
+    log_record-decode_log_record-prove-in-Commit-goal {𝓁}
+log_record-decode_log_record-prove-in-Commit known =
+    let ok : BytesOk known.args.bytes.now =
+        bytes_ok_of_get known.args.bytes.now
+          (λ i b e. grind only (known.ranges.bytes-items, e,
+            elements)) in
+    let slice = log_slice_of_fields known.args.bytes.now 2
+        known.load_u64-tx_id.result
+        known.load_u64-prev_lsn.result [] ok
+        (grind only (known.ranges, known.len.ensures.value, known.if-total-len.is, known.len-else-total-gt9107.ensures.value, known.total_len.is,
+          known.body_end.is, known.if-body_end-ne21.is, lengths))
+        (grind only (known.prove-3,
+          known.load_u32-total.ensures.value,
+          known.total_len.is, known.body_end.is, known.if-body_end-ne21.is,
+          lengths))
+        (grind only (known.element-bytes.is,
+          known.from_byte.ensures.some_code, known.in-Some,
+          known.in-Commit, elements, byte_at_of_get_elem))
+        (grind only (known.load_u64-tx_id.ensures.value))
+        (grind only (known.load_u64-prev_lsn.ensures.value))
+        (grind only (lengths))
+        (grind only (known.prove-2, known.body_end.is, known.if-body_end-ne21.is,
+          lengths)) in
+    grind only (slice, known.total_len.is, known.body_end.is,
+      known.if-body_end-ne21.is, lengths)
+pub log_record-decode_log_record-prove-in-Abort {𝓁} :
+    log_record-decode_log_record-prove-in-Abort-goal {𝓁}
+log_record-decode_log_record-prove-in-Abort known =
+    let ok : BytesOk known.args.bytes.now =
+        bytes_ok_of_get known.args.bytes.now
+          (λ i b e. grind only (known.ranges.bytes-items, e,
+            elements)) in
+    let slice = log_slice_of_fields known.args.bytes.now 3
+        known.load_u64-tx_id.result
+        known.load_u64-prev_lsn.result [] ok
+        (grind only (known.ranges, known.len.ensures.value, known.if-total-len.is, known.len-else-total-gt9107.ensures.value, known.total_len.is,
+          known.body_end.is, known.if-body_end-ne21-in-Abort.is, lengths))
+        (grind only (known.prove-3,
+          known.load_u32-total.ensures.value,
+          known.total_len.is, known.body_end.is, known.if-body_end-ne21-in-Abort.is,
+          lengths))
+        (grind only (known.element-bytes.is,
+          known.from_byte.ensures.some_code, known.in-Some,
+          known.in-Abort, elements, byte_at_of_get_elem))
+        (grind only (known.load_u64-tx_id.ensures.value))
+        (grind only (known.load_u64-prev_lsn.ensures.value))
+        (grind only (lengths))
+        (grind only (known.prove-2, known.body_end.is, known.if-body_end-ne21-in-Abort.is,
+          lengths)) in
+    grind only (slice, known.total_len.is, known.body_end.is,
+      known.if-body_end-ne21-in-Abort.is, lengths)
+pub log_record-decode_log_record-prove-in-Checkpoint {𝓁} :
+    log_record-decode_log_record-prove-in-Checkpoint-goal {𝓁}
+log_record-decode_log_record-prove-in-Checkpoint known =
+    let ok : BytesOk known.args.bytes.now =
+        bytes_ok_of_get known.args.bytes.now
+          (λ i b e. grind only (known.ranges.bytes-items, e,
+            elements)) in
+    let slice = log_slice_of_fields known.args.bytes.now 4
+        known.load_u64-tx_id.result
+        known.load_u64-prev_lsn.result (le64 known.load_u64.result) ok
+        (grind only (known.ranges, known.len.ensures.value, known.if-total-len.is, known.len-else-total-gt9107.ensures.value, known.total_len.is,
+          known.body_end.is, known.if-body_end-ne8.is, lengths))
+        (grind only (known.prove-3,
+          known.load_u32-total.ensures.value,
+          known.total_len.is, known.body_end.is, known.if-body_end-ne8.is,
+          lengths))
+        (grind only (known.element-bytes.is,
+          known.from_byte.ensures.some_code, known.in-Some,
+          known.in-Checkpoint, elements, byte_at_of_get_elem))
+        (grind only (known.load_u64-tx_id.ensures.value))
+        (grind only (known.load_u64-prev_lsn.ensures.value))
+        (grind only (known.load_u64.ensures.value, lengths,
+          known.ranges, known.body_end.is, known.if-body_end-ne8.is, known.if-total-len.is, known.len-else-total-gt9107.ensures.value, known.total_len.is,
+          le_bytes_le_value (take 8 (drop 21 known.args.bytes.now))
+            (bytes_ok_take (drop 21 known.args.bytes.now) 8
+              (bytes_ok_drop known.args.bytes.now 21 ok))))
+        (grind only (known.prove-2, known.body_end.is, known.if-body_end-ne8.is,
+          lengths)) in
+    let total-eq : known.total_len.result ≡ 33 =
+        grind only (known.total_len.is, known.body_end.is,
+          known.if-body_end-ne8.is) in
+    ap (λ n. take n known.args.bytes.now) total-eq
+      ∙ checkpoint_slice_convert known.args.bytes.now
+          known.load_u64-tx_id.result
+          known.load_u64-prev_lsn.result
+          known.load_u64.result slice
+      ∙ grind only (known.checkpoint-record.ensures.unnamed-4)
+pub log_record-decode_log_record-prove-then-key_len-gt1024 {𝓁} :
+    log_record-decode_log_record-prove-then-key_len-gt1024-goal {𝓁}
+log_record-decode_log_record-prove-then-key_len-gt1024 known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let code-eq : code ≡ 1 =
+          grind only (
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).1,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            known.in-Update, elements, byte_at_of_get_elem) in
+      let eq1 : take (log_total 1 key before after ckpt)
+            known.args.bytes.now
+          ≡ log_bytes 1 tx prev key before after ckpt =
+          grind only (eq, code-eq) in
+      let kl-eq : known.key_len.result ≡ length key =
+          grind only (known.read_u16_body.ensures.ok_value,
+            known.in_ok-read_u16_body, known.key_len.is,
+            log_slice_key_len known.args.bytes.now tx prev key
+              before after ckpt
+              (grind only (legal, code-eq)) eq1) in
+      let bounds : 1 ≤ length key × length key ≤ 1024 =
+          grind only (legal, code-eq) in
+      grind only (kl-eq, bounds,
+        known.after-if-key_len-eq0-in-Update)
+pub log_record-decode_log_record-prove-then-pos-body_end {𝓁} :
+    log_record-decode_log_record-prove-then-pos-body_end-goal {𝓁}
+log_record-decode_log_record-prove-then-pos-body_end known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let code-eq : code ≡ 1 =
+          grind only (
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).1,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            known.in-Update, elements, byte_at_of_get_elem) in
+      let eq1 : take (log_total 1 key before after ckpt)
+            known.args.bytes.now
+          ≡ log_bytes 1 tx prev key before after ckpt =
+          grind only (eq, code-eq) in
+      let kl-eq : known.key_len.result ≡ length key =
+          grind only (known.read_u16_body.ensures.ok_value,
+            known.in_ok-read_u16_body, known.key_len.is,
+            log_slice_key_len known.args.bytes.now tx prev key
+              before after ckpt
+              (grind only (legal, code-eq)) eq1) in
+      let total-eq : known.body_end.result
+            ≡ 21 + 2 + length key
+              + length (image_bytes before)
+              + length (image_bytes after) =
+          grind only (known.prove-3, known.total_len.is,
+            known.body_end.is, code-eq,
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).0,
+            log_body_length_update key before after ckpt) in
+      let before-eq : known.read_image_body-before.result
+            ≡ Ok (before, known.pos-2.result
+                + length (image_bytes before)) =
+          known.read_image_body-before.ensures.of_bytes before
+            (grind only (total-eq, known.pos.is, known.pos-2.is, kl-eq))
+            (grind only (total-eq,
+              (log_slice_total known.args.bytes.now code tx prev
+                key before after ckpt legal eq).2,
+              code-eq, log_body_length_update key before after
+                ckpt))
+            (let slice : take (length (image_bytes before))
+                    (drop (23 + length key)
+                      known.args.bytes.now)
+                  ≡ image_bytes before =
+                  take_drop_of_take_eq known.args.bytes.now
+                    (log_bytes 1 tx prev key before after ckpt)
+                    (image_bytes before)
+                    (log_total 1 key before after ckpt)
+                    (23 + length key)
+                    (length (image_bytes before)) eq1
+                    (grind only
+                      (log_body_length_update key before after
+                        ckpt))
+                    (log_update_before tx prev key before after
+                      ckpt) in
+             grind only (slice, known.pos.is, known.pos-2.is,
+               kl-eq))
+            (grind only (legal, code-eq)) in
+      let after-eq : known.read_image_body-after.result
+            ≡ Ok (after, known.in_ok-before.field-0.1
+                + length (image_bytes after)) =
+          known.read_image_body-after.ensures.of_bytes after
+            (grind only (total-eq, known.pos.is, known.pos-2.is,
+              kl-eq, before-eq, known.in_ok-before.is))
+            (grind only (total-eq,
+              (log_slice_total known.args.bytes.now code tx prev
+                key before after ckpt legal eq).2,
+              code-eq, log_body_length_update key before after
+                ckpt))
+            (let slice : take (length (image_bytes after))
+                    (drop (23 + length key
+                        + length (image_bytes before))
+                      known.args.bytes.now)
+                  ≡ image_bytes after =
+                  take_drop_of_take_eq known.args.bytes.now
+                    (log_bytes 1 tx prev key before after ckpt)
+                    (image_bytes after)
+                    (log_total 1 key before after ckpt)
+                    (23 + length key
+                      + length (image_bytes before))
+                    (length (image_bytes after)) eq1
+                    (grind only
+                      (log_body_length_update key before after
+                        ckpt))
+                    (log_update_after tx prev key before after
+                      ckpt) in
+             grind only (slice, before-eq, known.pos.is,
+               known.pos-2.is, kl-eq,
+               known.in_ok-before.is))
+            (grind only (legal, code-eq)) in
+      grind only (total-eq, before-eq, after-eq,
+        known.in_ok-before.is, known.in_ok-after.is,
+        known.pos.is, known.pos-2.is, kl-eq,
+        known.if-pos-body_end.is)
+pub log_record-decode_log_record-prove-in-Update {𝓁} :
+    log_record-decode_log_record-prove-in-Update-goal {𝓁}
+log_record-decode_log_record-prove-in-Update known =
+    let ok : BytesOk known.args.bytes.now =
+        bytes_ok_of_get known.args.bytes.now
+          (λ i b e. grind only (known.ranges.bytes-items, e,
+            elements)) in
+    let slice = log_slice_of_fields known.args.bytes.now 1
+        known.load_u64-tx_id.result
+        known.load_u64-prev_lsn.result
+        (le16 (length known.in_ok-key.field-0)
+         ++ known.in_ok-key.field-0
+         ++ image_bytes known.in_ok-before.field-0.0
+         ++ image_bytes known.in_ok-after.field-0.0) ok
+        (grind only (known.ranges, known.len.ensures.value,
+          known.if-total-len.is,
+          known.len-else-total-gt9107.ensures.value,
+          known.total_len.is, known.body_end.is,
+          known.if-pos-body_end.is, known.pos.is, known.pos-2.is,
+          known.key_len.is,
+          known.read_u16_body.ensures.ok_value,
+          known.in_ok-read_u16_body,
+          known.read_bytes_body-key.ensures.ok_value,
+          known.in_ok-key.is,
+          known.read_image_body-before.ensures.ok_value,
+          known.in_ok-before.is,
+          known.read_image_body-after.ensures.ok_value,
+          known.in_ok-after.is, lengths))
+        (grind only (known.prove-3, known.total_len.is,
+          known.body_end.is, known.if-pos-body_end.is,
+          known.pos.is, known.pos-2.is, known.key_len.is,
+          known.read_u16_body.ensures.ok_value,
+          known.in_ok-read_u16_body,
+          known.read_bytes_body-key.ensures.ok_value,
+          known.in_ok-key.is,
+          known.read_image_body-before.ensures.ok_value,
+          known.in_ok-before.is,
+          known.read_image_body-after.ensures.ok_value,
+          known.in_ok-after.is, lengths))
+        (grind only (known.element-bytes.is,
+          known.from_byte.ensures.some_code, known.in-Some,
+          known.in-Update, elements, byte_at_of_get_elem))
+        (grind only (known.load_u64-tx_id.ensures.value))
+        (grind only (known.load_u64-prev_lsn.ensures.value))
+        (body_slice4 known.args.bytes.now
+          (le16 (length known.in_ok-key.field-0))
+          known.in_ok-key.field-0
+          (image_bytes known.in_ok-before.field-0.0)
+          (image_bytes known.in_ok-after.field-0.0) 21
+          (grind only (known.key_len.is,
+            known.read_u16_body.ensures.ok_value,
+            known.in_ok-read_u16_body,
+            known.read_bytes_body-key.ensures.ok_value,
+            known.in_ok-key.is, lengths,
+            le_bytes_le_value (take 2 (drop 21
+                known.args.bytes.now))
+              (bytes_ok_take (drop 21 known.args.bytes.now) 2
+                (bytes_ok_drop known.args.bytes.now 21 ok))))
+          (grind only (known.key_len.is, known.pos.is,
+            known.read_bytes_body-key.ensures.ok_value,
+            known.in_ok-key.is, lengths))
+          (grind only (known.key_len.is, known.pos.is,
+            known.pos-2.is,
+            known.read_bytes_body-key.ensures.ok_value,
+            known.in_ok-key.is,
+            known.read_image_body-before.ensures.ok_value,
+            known.in_ok-before.is, lengths))
+          (grind only (known.key_len.is, known.pos.is,
+            known.pos-2.is,
+            known.read_bytes_body-key.ensures.ok_value,
+            known.in_ok-key.is,
+            known.read_image_body-before.ensures.ok_value,
+            known.in_ok-before.is,
+            known.read_image_body-after.ensures.ok_value,
+            known.in_ok-after.is, lengths)))
+        (grind only (known.prove-2, known.body_end.is,
+          known.if-pos-body_end.is, known.pos.is,
+          known.pos-2.is, known.key_len.is,
+          known.read_u16_body.ensures.ok_value,
+          known.in_ok-read_u16_body,
+          known.read_bytes_body-key.ensures.ok_value,
+          known.in_ok-key.is,
+          known.read_image_body-before.ensures.ok_value,
+          known.in_ok-before.is,
+          known.read_image_body-after.ensures.ok_value,
+          known.in_ok-after.is, lengths)) in
+    grind only (slice, known.total_len.is, known.body_end.is,
+      known.if-pos-body_end.is, known.pos.is, known.pos-2.is,
+      known.key_len.is,
+      known.read_u16_body.ensures.ok_value,
+      known.in_ok-read_u16_body,
+      known.read_bytes_body-key.ensures.ok_value,
+      known.in_ok-key.is,
+      known.read_image_body-before.ensures.ok_value,
+      known.in_ok-before.is,
+      known.read_image_body-after.ensures.ok_value,
+      known.in_ok-after.is, lengths,
+      log_body_length_update known.in_ok-key.field-0
+        known.in_ok-before.field-0.0
+        known.in_ok-after.field-0.0 0)
+
+pub log_record-decode_log_record-returns-in_err-read_u16_body-clause-round_trip {𝓁} :
+    log_record-decode_log_record-returns-in_err-read_u16_body-clause-round_trip-goal {𝓁}
+log_record-decode_log_record-returns-in_err-read_u16_body-clause-round_trip known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let code-eq : code ≡ 1 =
+          grind only (
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).1,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            known.in-Update, elements, byte_at_of_get_elem) in
+      let eq1 : take (log_total 1 key before after ckpt)
+            known.args.bytes.now
+          ≡ log_bytes 1 tx prev key before after ckpt =
+          grind only (eq, code-eq) in
+      let total-eq : known.body_end.result
+            ≡ 21 + 2 + length key
+              + length (image_bytes before)
+              + length (image_bytes after) =
+          grind only (known.prove-3, known.total_len.is,
+            known.body_end.is, code-eq,
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).0,
+            log_body_length_update key before after ckpt) in
+      grind only (known.in_err-read_u16_body.is,
+        known.read_u16_body.ensures.of_bounds, total-eq,
+        (log_slice_total known.args.bytes.now code tx prev
+          key before after ckpt legal eq).2, code-eq,
+        log_body_length_update key before after ckpt)
+pub log_record-decode_log_record-returns-in_err-key-clause-round_trip {𝓁} :
+    log_record-decode_log_record-returns-in_err-key-clause-round_trip-goal {𝓁}
+log_record-decode_log_record-returns-in_err-key-clause-round_trip known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let code-eq : code ≡ 1 =
+          grind only (
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).1,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            known.in-Update, elements, byte_at_of_get_elem) in
+      let eq1 : take (log_total 1 key before after ckpt)
+            known.args.bytes.now
+          ≡ log_bytes 1 tx prev key before after ckpt =
+          grind only (eq, code-eq) in
+      let total-eq : known.body_end.result
+            ≡ 21 + 2 + length key
+              + length (image_bytes before)
+              + length (image_bytes after) =
+          grind only (known.prove-3, known.total_len.is,
+            known.body_end.is, code-eq,
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).0,
+            log_body_length_update key before after ckpt) in
+      let kl-eq : known.key_len.result ≡ length key =
+          grind only (known.read_u16_body.ensures.ok_value,
+            known.in_ok-read_u16_body, known.key_len.is,
+            log_slice_key_len known.args.bytes.now tx prev key
+              before after ckpt
+              (grind only (legal, code-eq)) eq1) in
+      grind only (known.in_err-key.is,
+        known.read_bytes_body-key.ensures.of_bounds, total-eq,
+        kl-eq, known.pos.is,
+        (log_slice_total known.args.bytes.now code tx prev
+          key before after ckpt legal eq).2, code-eq,
+        log_body_length_update key before after ckpt)
+pub log_record-decode_log_record-returns-in_err-before-clause-round_trip {𝓁} :
+    log_record-decode_log_record-returns-in_err-before-clause-round_trip-goal {𝓁}
+log_record-decode_log_record-returns-in_err-before-clause-round_trip known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let code-eq : code ≡ 1 =
+          grind only (
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).1,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            known.in-Update, elements, byte_at_of_get_elem) in
+      let eq1 : take (log_total 1 key before after ckpt)
+            known.args.bytes.now
+          ≡ log_bytes 1 tx prev key before after ckpt =
+          grind only (eq, code-eq) in
+      let total-eq : known.body_end.result
+            ≡ 21 + 2 + length key
+              + length (image_bytes before)
+              + length (image_bytes after) =
+          grind only (known.prove-3, known.total_len.is,
+            known.body_end.is, code-eq,
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).0,
+            log_body_length_update key before after ckpt) in
+      let kl-eq : known.key_len.result ≡ length key =
+          grind only (known.read_u16_body.ensures.ok_value,
+            known.in_ok-read_u16_body, known.key_len.is,
+            log_slice_key_len known.args.bytes.now tx prev key
+              before after ckpt
+              (grind only (legal, code-eq)) eq1) in
+      let before-eq : known.read_image_body-before.result
+            ≡ Ok (before, known.pos-2.result
+                + length (image_bytes before)) =
+          known.read_image_body-before.ensures.of_bytes before
+            (grind only (total-eq, known.pos.is, known.pos-2.is,
+              kl-eq))
+            (grind only (total-eq,
+              (log_slice_total known.args.bytes.now code tx prev
+                key before after ckpt legal eq).2,
+              code-eq, log_body_length_update key before after
+                ckpt))
+            (let slice : take (length (image_bytes before))
+                    (drop (23 + length key)
+                      known.args.bytes.now)
+                  ≡ image_bytes before =
+                  take_drop_of_take_eq known.args.bytes.now
+                    (log_bytes 1 tx prev key before after ckpt)
+                    (image_bytes before)
+                    (log_total 1 key before after ckpt)
+                    (23 + length key)
+                    (length (image_bytes before)) eq1
+                    (grind only
+                      (log_body_length_update key before after
+                        ckpt))
+                    (log_update_before tx prev key before after
+                      ckpt) in
+             grind only (slice, known.pos.is, known.pos-2.is,
+               kl-eq))
+            (grind only (legal, code-eq)) in
+      grind only (before-eq, known.in_err-before.is)
+pub log_record-decode_log_record-returns-in_err-after-clause-round_trip {𝓁} :
+    log_record-decode_log_record-returns-in_err-after-clause-round_trip-goal {𝓁}
+log_record-decode_log_record-returns-in_err-after-clause-round_trip known =
+    λ code tx prev key before after ckpt legal _ _ _ eq.
+      let code-eq : code ≡ 1 =
+          grind only (
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).1,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            known.in-Update, elements, byte_at_of_get_elem) in
+      let eq1 : take (log_total 1 key before after ckpt)
+            known.args.bytes.now
+          ≡ log_bytes 1 tx prev key before after ckpt =
+          grind only (eq, code-eq) in
+      let total-eq : known.body_end.result
+            ≡ 21 + 2 + length key
+              + length (image_bytes before)
+              + length (image_bytes after) =
+          grind only (known.prove-3, known.total_len.is,
+            known.body_end.is, code-eq,
+            (log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq).0,
+            log_body_length_update key before after ckpt) in
+      let kl-eq : known.key_len.result ≡ length key =
+          grind only (known.read_u16_body.ensures.ok_value,
+            known.in_ok-read_u16_body, known.key_len.is,
+            log_slice_key_len known.args.bytes.now tx prev key
+              before after ckpt
+              (grind only (legal, code-eq)) eq1) in
+      let before-eq : known.read_image_body-before.result
+            ≡ Ok (before, known.pos-2.result
+                + length (image_bytes before)) =
+          known.read_image_body-before.ensures.of_bytes before
+            (grind only (total-eq, known.pos.is, known.pos-2.is,
+              kl-eq))
+            (grind only (total-eq,
+              (log_slice_total known.args.bytes.now code tx prev
+                key before after ckpt legal eq).2,
+              code-eq, log_body_length_update key before after
+                ckpt))
+            (let slice : take (length (image_bytes before))
+                    (drop (23 + length key)
+                      known.args.bytes.now)
+                  ≡ image_bytes before =
+                  take_drop_of_take_eq known.args.bytes.now
+                    (log_bytes 1 tx prev key before after ckpt)
+                    (image_bytes before)
+                    (log_total 1 key before after ckpt)
+                    (23 + length key)
+                    (length (image_bytes before)) eq1
+                    (grind only
+                      (log_body_length_update key before after
+                        ckpt))
+                    (log_update_before tx prev key before after
+                      ckpt) in
+             grind only (slice, known.pos.is, known.pos-2.is,
+               kl-eq))
+            (grind only (legal, code-eq)) in
+      let after-eq : known.read_image_body-after.result
+            ≡ Ok (after, known.in_ok-before.field-0.1
+                + length (image_bytes after)) =
+          known.read_image_body-after.ensures.of_bytes after
+            (grind only (total-eq, known.pos.is, known.pos-2.is,
+              kl-eq, before-eq, known.in_ok-before.is))
+            (grind only (total-eq,
+              (log_slice_total known.args.bytes.now code tx prev
+                key before after ckpt legal eq).2,
+              code-eq, log_body_length_update key before after
+                ckpt))
+            (let slice : take (length (image_bytes after))
+                    (drop (23 + length key
+                        + length (image_bytes before))
+                      known.args.bytes.now)
+                  ≡ image_bytes after =
+                  take_drop_of_take_eq known.args.bytes.now
+                    (log_bytes 1 tx prev key before after ckpt)
+                    (image_bytes after)
+                    (log_total 1 key before after ckpt)
+                    (23 + length key
+                      + length (image_bytes before))
+                    (length (image_bytes after)) eq1
+                    (grind only
+                      (log_body_length_update key before after
+                        ckpt))
+                    (log_update_after tx prev key before after
+                      ckpt) in
+             grind only (slice, before-eq, known.pos.is,
+               known.pos-2.is, kl-eq,
+               known.in_ok-before.is))
+            (grind only (legal, code-eq)) in
+      grind only (after-eq, known.in_err-after.is)
+pub log_record-decode_log_record-returns-clause-ok_encoding {𝓁} :
+    log_record-decode_log_record-returns-clause-ok_encoding-goal {𝓁}
+log_record-decode_log_record-returns-clause-ok_encoding known =
+    λ d result-eq.
+      elim known.match-record_type.branch
+        [ inl way ↦ grind only (way, result-eq, known.prove-2,
+            known.prove-3, known.total_len.is, known.body_end.is,
+            known.if-total-len.is,
+            known.len-else-total-gt9107.ensures.value,
+            known.len.ensures.value, known.ranges, lengths)
+        | inr way ↦ elim way
+            [ inl way2 ↦ grind only (way2, result-eq, known.prove-2,
+            known.prove-3, known.total_len.is, known.body_end.is,
+            known.if-total-len.is,
+            known.len-else-total-gt9107.ensures.value,
+            known.len.ensures.value, known.ranges, lengths,
+            log_body_length_update, image_bytes_length_none,
+            image_bytes_length_some)
+            | inr way2 ↦ elim way2
+                [ inl way3 ↦ grind only (way3, result-eq, known.prove-2,
+            known.prove-3, known.total_len.is, known.body_end.is,
+            known.if-total-len.is,
+            known.len-else-total-gt9107.ensures.value,
+            known.len.ensures.value, known.ranges, lengths,
+            log_body_length_update, image_bytes_length_none,
+            image_bytes_length_some)
+                | inr way3 ↦ grind only (way3, result-eq, known.prove-2,
+            known.prove-3, known.total_len.is, known.body_end.is,
+            known.if-total-len.is,
+            known.len-else-total-gt9107.ensures.value,
+            known.len.ensures.value, known.ranges, lengths,
+            log_body_length_update, image_bytes_length_none,
+            image_bytes_length_some) ] ] ]
+pub log_record-decode_log_record-returns-clause-round_trip {𝓁} :
+    log_record-decode_log_record-returns-clause-round_trip-goal {𝓁}
+log_record-decode_log_record-returns-clause-round_trip known =
+    λ code tx prev key before after ckpt legal b1 b2 b3 eq.
+      elim known.match-record_type.branch
+        [ inl way ↦ grind only (way, legal, eq, b1, b2, b3,
+            known.prove-2, known.prove-3, known.total_len.is,
+            known.body_end.is, known.if-total-len.is,
+            known.len-else-total-gt9107.ensures.value,
+            known.len.ensures.value, known.ranges,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            elements, byte_at_of_get_elem, lengths,
+            log_body_length_update, image_bytes_length_none,
+            image_bytes_length_some,
+            log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq,
+            log_slice_tx_prev known.args.bytes.now code tx prev
+              key before after ckpt b1 b2 eq)
+        | inr way ↦ elim way
+            [ inl way2 ↦ grind only (way2, legal, eq, b1, b2, b3,
+            known.prove-2, known.prove-3, known.total_len.is,
+            known.body_end.is, known.if-total-len.is,
+            known.len-else-total-gt9107.ensures.value,
+            known.len.ensures.value, known.ranges,
+            known.element-bytes.is,
+            known.from_byte.ensures.some_code, known.in-Some,
+            elements, byte_at_of_get_elem, lengths,
+            log_body_length_update, image_bytes_length_none,
+            image_bytes_length_some,
+            log_slice_total known.args.bytes.now code tx prev
+              key before after ckpt legal eq,
+            log_slice_tx_prev known.args.bytes.now code tx prev
+              key before after ckpt b1 b2 eq)
+            | inr way2 ↦ elim way2
+                [ inl way3 ↦
+                    let code-eq : code ≡ 4 =
+                        grind only (
+                          (log_slice_total known.args.bytes.now
+                            code tx prev key before after ckpt
+                            legal eq).1,
+                          known.element-bytes.is,
+                          known.from_byte.ensures.some_code,
+                          known.in-Some, way3.in-Checkpoint,
+                          elements, byte_at_of_get_elem) in
+                    let fields : key ≡ [] × before ≡ None
+                          × after ≡ None =
+                        grind only (legal, code-eq) in
+                    let total-eq : known.load_u32-total.result
+                          ≡ log_total code key before after
+                              ckpt =
+                        grind only (known.prove-3,
+                          (log_slice_total known.args.bytes.now
+                            code tx prev key before after ckpt
+                            legal eq).0) in
+                    let tx-eq : known.load_u64-tx_id.result
+                          ≡ tx =
+                        grind only (
+                          known.load_u64-tx_id.ensures.value,
+                          (log_slice_tx_prev
+                            known.args.bytes.now code tx prev
+                            key before after ckpt b1 b2 eq).0)
+                        in
+                    let prev-eq : known.load_u64-prev_lsn.result
+                          ≡ prev =
+                        grind only (
+                          known.load_u64-prev_lsn.ensures.value,
+                          (log_slice_tx_prev
+                            known.args.bytes.now code tx prev
+                            key before after ckpt b1 b2 eq).1)
+                        in
+                    let ckpt-eq : way3.load_u64.result ≡ ckpt =
+                        grind only (way3.load_u64.ensures.value,
+                          eq, code-eq, fields,
+                          log_checkpoint_body tx prev ckpt b3,
+                          load64_at_take known.args.bytes.now
+                            (log_total code key before after
+                              ckpt) 21,
+                          log_total_legal code tx prev key
+                            before after ckpt legal) in
+                    grind only (way3, code-eq, fields, total-eq,
+                      tx-eq, prev-eq, ckpt-eq, legal)
+                | inr way3 ↦
+                    let code-eq : code ≡ 1 =
+                        grind only (
+                          (log_slice_total known.args.bytes.now
+                            code tx prev key before after ckpt
+                            legal eq).1,
+                          known.element-bytes.is,
+                          known.from_byte.ensures.some_code,
+                          known.in-Some, way3.in-Update,
+                          elements, byte_at_of_get_elem) in
+                    let eq1 : take
+                            (log_total 1 key before after ckpt)
+                            known.args.bytes.now
+                          ≡ log_bytes 1 tx prev key before
+                              after ckpt =
+                        grind only (eq, code-eq) in
+                    let kl-eq : way3.key_len.result
+                          ≡ length key =
+                        grind only (
+                          way3.read_u16_body.ensures.ok_value,
+                          way3.in_ok-read_u16_body,
+                          way3.key_len.is,
+                          log_slice_key_len
+                            known.args.bytes.now tx prev key
+                            before after ckpt
+                            (grind only (legal, code-eq)) eq1)
+                        in
+                    let total-eq : known.body_end.result
+                          ≡ 21 + 2 + length key
+                            + length (image_bytes before)
+                            + length (image_bytes after) =
+                        grind only (known.prove-3,
+                          known.total_len.is, known.body_end.is,
+                          code-eq,
+                          (log_slice_total known.args.bytes.now
+                            code tx prev key before after ckpt
+                            legal eq).0,
+                          log_body_length_update key before
+                            after ckpt) in
+                    let key-eq : way3.in_ok-key.field-0
+                          ≡ key =
+                        grind only (
+                          way3.read_bytes_body-key.ensures.ok_value,
+                          way3.in_ok-key.is, way3.pos.is, kl-eq,
+                          take_drop_of_take_eq
+                            known.args.bytes.now
+                            (log_bytes 1 tx prev key before
+                              after ckpt) key
+                            (log_total 1 key before after ckpt)
+                            23 (length key) eq1
+                            (grind only
+                              (log_body_length_update key
+                                before after ckpt))
+                            (log_update_key tx prev key before
+                              after ckpt)) in
+                    let before-eq :
+                          way3.read_image_body-before.result
+                            ≡ Ok (before, way3.pos-2.result
+                                + length (image_bytes before)) =
+                        way3.read_image_body-before.ensures.of_bytes
+                          before
+                          (grind only (total-eq, way3.pos.is,
+                            way3.pos-2.is, kl-eq))
+                          (grind only (total-eq,
+                            (log_slice_total
+                              known.args.bytes.now code tx prev
+                              key before after ckpt legal eq).2,
+                            code-eq,
+                            log_body_length_update key before
+                              after ckpt))
+                          (let slice :
+                                take (length (image_bytes before))
+                                  (drop (23 + length key)
+                                    known.args.bytes.now)
+                                ≡ image_bytes before =
+                                take_drop_of_take_eq
+                                  known.args.bytes.now
+                                  (log_bytes 1 tx prev key
+                                    before after ckpt)
+                                  (image_bytes before)
+                                  (log_total 1 key before after
+                                    ckpt)
+                                  (23 + length key)
+                                  (length (image_bytes before))
+                                  eq1
+                                  (grind only
+                                    (log_body_length_update key
+                                      before after ckpt))
+                                  (log_update_before tx prev key
+                                    before after ckpt) in
+                           grind only (slice, way3.pos.is,
+                             way3.pos-2.is, kl-eq))
+                          (grind only (legal, code-eq)) in
+                    let after-eq :
+                          way3.read_image_body-after.result
+                            ≡ Ok (after,
+                                way3.in_ok-before.field-0.1
+                                + length (image_bytes after)) =
+                        way3.read_image_body-after.ensures.of_bytes
+                          after
+                          (grind only (total-eq, way3.pos.is,
+                            way3.pos-2.is, kl-eq, before-eq,
+                            way3.in_ok-before.is))
+                          (grind only (total-eq,
+                            (log_slice_total
+                              known.args.bytes.now code tx prev
+                              key before after ckpt legal eq).2,
+                            code-eq,
+                            log_body_length_update key before
+                              after ckpt))
+                          (let slice :
+                                take (length (image_bytes after))
+                                  (drop (23 + length key
+                                      + length
+                                          (image_bytes before))
+                                    known.args.bytes.now)
+                                ≡ image_bytes after =
+                                take_drop_of_take_eq
+                                  known.args.bytes.now
+                                  (log_bytes 1 tx prev key
+                                    before after ckpt)
+                                  (image_bytes after)
+                                  (log_total 1 key before after
+                                    ckpt)
+                                  (23 + length key
+                                    + length (image_bytes before))
+                                  (length (image_bytes after))
+                                  eq1
+                                  (grind only
+                                    (log_body_length_update key
+                                      before after ckpt))
+                                  (log_update_after tx prev key
+                                    before after ckpt) in
+                           grind only (slice, before-eq,
+                             way3.pos.is, way3.pos-2.is, kl-eq,
+                             way3.in_ok-before.is))
+                          (grind only (legal, code-eq)) in
+                    let total-result :
+                          known.load_u32-total.result
+                            ≡ log_total code key before after
+                                ckpt =
+                        grind only (known.prove-3,
+                          (log_slice_total known.args.bytes.now
+                            code tx prev key before after ckpt
+                            legal eq).0) in
+                    let tx-eq : known.load_u64-tx_id.result
+                          ≡ tx =
+                        grind only (
+                          known.load_u64-tx_id.ensures.value,
+                          (log_slice_tx_prev
+                            known.args.bytes.now code tx prev
+                            key before after ckpt b1 b2 eq).0)
+                        in
+                    let prev-eq : known.load_u64-prev_lsn.result
+                          ≡ prev =
+                        grind only (
+                          known.load_u64-prev_lsn.ensures.value,
+                          (log_slice_tx_prev
+                            known.args.bytes.now code tx prev
+                            key before after ckpt b1 b2 eq).1)
+                        in
+                    grind only (way3, code-eq, key-eq, before-eq,
+                      after-eq, total-result, tx-eq, prev-eq,
+                      legal) ] ] ]
+
+pub load16_at_slice0 : (xs ys : List ℕ) (off n : ℕ)
+    → 2 ≤ n
+    → take n (drop off xs) ≡ ys
+    → load16_at xs off ≡ load16_at ys 0
+load16_at_slice0 xs ys off n bound eq =
+    grind only (bound, eq, lengths,
+      drop_take xs n off,
+      take_take_le (drop off xs) 2 (n - 0))
+pub load16_at_slice2 : (xs ys : List ℕ) (off n : ℕ)
+    → 4 ≤ n
+    → take n (drop off xs) ≡ ys
+    → load16_at xs (off + 2) ≡ load16_at ys 2
+load16_at_slice2 xs ys off n bound eq =
+    grind only (bound, eq, lengths,
+      drop_take xs n off,
+      take_take_le (drop (off + 2) xs) 2 (n - 2),
+      drop_drop xs 2 off)
+pub page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding {𝓁} :
+    page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding-goal {𝓁}
+page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding known =
+    λ byte slotb arrayb off key value offeq kb vb bound slice.
+      grind only (known.in_err-content.is,
+        known.cell_content-content.ensures.of_leaf,
+        byte, slotb, arrayb, offeq, kb, vb, bound, slice,
+        leaf_key_len_at key value (grind only (kb)),
+        leaf_value_len_at key value (grind only (vb)),
+        load16_at_slice0 known.args.self.now.image
+          (leaf_cell_bytes key value) off
+          (4 + length key + length value) (grind) slice,
+        load16_at_slice2 known.args.self.now.image
+          (leaf_cell_bytes key value) off
+          (4 + length key + length value) (grind) slice,
+        lengths)
+pub page-impl-TreePage-leaf_cell-prove-2 {𝓁} :
+    page-impl-TreePage-leaf_cell-prove-2-goal {𝓁}
+page-impl-TreePage-leaf_cell-prove-2 known =
+    let ok : BytesOk known.in_ok-content.field-0 =
+        bytes_ok_of_get known.in_ok-content.field-0
+          (λ i b e. grind only
+            (known.ranges-value-field-0, e, elements)) in
+    let keylen-eq : length known.copy_span-key.result
+          ≡ known.k.result =
+        grind only (known.copy_span-key.ensures.value,
+          known.index-3.ensures.value,
+          known.deref-3.ensures.value, known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          lengths) in
+    let vallen-eq : length known.copy_span-value.result
+          ≡ known.v.result =
+        grind only (known.copy_span-value.ensures.value,
+          known.index-4.ensures.value,
+          known.deref-4.ensures.value, known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          keylen-eq, lengths) in
+    let slice : take (length
+            (le16 (length known.copy_span-key.result)
+             ++ le16 (length known.copy_span-value.result)
+             ++ known.copy_span-key.result
+             ++ known.copy_span-value.result))
+          (drop 0 known.in_ok-content.field-0)
+          ≡ le16 (length known.copy_span-key.result)
+            ++ le16 (length known.copy_span-value.result)
+            ++ known.copy_span-key.result
+            ++ known.copy_span-value.result =
+        body_slice4 known.in_ok-content.field-0
+        (le16 (length known.copy_span-key.result))
+        (le16 (length known.copy_span-value.result))
+        known.copy_span-key.result
+        known.copy_span-value.result 0
+        (let step : take 2 known.in_ok-content.field-0
+                ≡ le16 known.k.result =
+              grind only (known.prove, known.in_ok-content.is,
+                known.len.ensures.value, known.if-k-len.is,
+                known.k.is, known.load_u16.ensures.unnamed-2,
+                known.index.ensures.value,
+                known.deref.ensures.value, known.ranges, lengths, elements,
+                le_bytes_le_value
+                  (take 2 known.in_ok-content.field-0)
+                  (bytes_ok_take known.in_ok-content.field-0
+                    2 ok)) in
+         grind only (step, keylen-eq, lengths))
+        (grind only (vallen-eq, known.prove, known.in_ok-content.is, known.len.ensures.value, known.if-k-len.is, known.v.is, known.load_u16-2.ensures.unnamed-2,
+          known.index-2.ensures.value, known.deref-2.ensures.value,
+          known.copy_span-value.ensures.value, lengths,
+          le_bytes_le_value
+            (take 2 (drop 2 known.in_ok-content.field-0))
+            (bytes_ok_take
+              (drop 2 known.in_ok-content.field-0) 2
+              (bytes_ok_drop known.in_ok-content.field-0
+                2 ok))))
+        (grind only (keylen-eq,
+          known.copy_span-key.ensures.value,
+          known.index-3.ensures.value,
+          known.deref-3.ensures.value, known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          lengths))
+        (grind only (keylen-eq, vallen-eq,
+          known.copy_span-value.ensures.value,
+          known.copy_span-key.ensures.value,
+          known.index-4.ensures.value,
+          known.deref-4.ensures.value, known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          lengths)) in
+    let len-eq : length (le16
+            (length known.copy_span-key.result)
+            ++ le16 (length known.copy_span-value.result)
+            ++ known.copy_span-key.result
+            ++ known.copy_span-value.result)
+          ≡ length known.in_ok-content.field-0 =
+        grind only (known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          keylen-eq, vallen-eq, lengths) in
+    (let content-eq : known.in_ok-content.field-0
+            ≡ take (length known.in_ok-content.field-0)
+                known.in_ok-content.field-0 =
+          grind only (take_append_len
+            known.in_ok-content.field-0 [], append-nil) in
+     content-eq
+      ∙ ap (λ n. take n known.in_ok-content.field-0)
+          (sym len-eq)
+      ∙ slice)
+      ∙ append_assoc
+          (le16 (length known.copy_span-key.result)
+           ++ le16 (length known.copy_span-value.result))
+          known.copy_span-key.result
+          known.copy_span-value.result
+      ∙ ap (λ xs. xs ++ known.copy_span-value.result)
+          (append_assoc
+            (le16 (length known.copy_span-key.result))
+            (le16 (length known.copy_span-value.result))
+            known.copy_span-key.result)
+pub page-impl-TreePage-leaf_cell-returns-clause-ok_encoding {𝓁} :
+    page-impl-TreePage-leaf_cell-returns-clause-ok_encoding-goal {𝓁}
+page-impl-TreePage-leaf_cell-returns-clause-ok_encoding known =
+    λ c result-eq.
+      grind only (result-eq, known.prove-2, known.prove-3,
+        known.cell_content-content.ensures.ok_bytes,
+        known.in_ok-content.is,
+        known.page_type.ensures.ok_byte,
+        known.in_ok-page_type, known.eq, known.if-not-eq,
+        known.k.is, known.v.is, known.if-k-len.is,
+        known.copy_span-key.ensures.value,
+        known.copy_span-value.ensures.value, lengths,
+        leaf_cell_bytes_length)
+pub page-impl-TreePage-leaf_cell-returns-clause-of_encoding {𝓁} :
+    page-impl-TreePage-leaf_cell-returns-clause-of_encoding-goal {𝓁}
+page-impl-TreePage-leaf_cell-returns-clause-of_encoding known =
+    λ byte slotb arrayb off key value offeq kb vb bound slice.
+      grind only (known.prove-2, known.prove-3,
+        known.cell_content-content.ensures.of_leaf,
+        known.in_ok-content.is,
+        known.page_type.ensures.ok_byte,
+        known.in_ok-page_type, known.eq, known.if-not-eq,
+        byte, slotb, arrayb, offeq, kb, vb, bound, slice,
+        leaf_key_len_at key value (grind only (kb)),
+        leaf_value_len_at key value (grind only (vb)),
+        load16_at_slice0 known.args.self.now.image
+          (leaf_cell_bytes key value) off
+          (4 + length key + length value) (grind) slice,
+        load16_at_slice2 known.args.self.now.image
+          (leaf_cell_bytes key value) off
+          (4 + length key + length value) (grind) slice,
+        lengths, leaf_cell_bytes_length)
+pub page-impl-TreePage-internal_cell-prove-2 {𝓁} :
+    page-impl-TreePage-internal_cell-prove-2-goal {𝓁}
+page-impl-TreePage-internal_cell-prove-2 known =
+    let ok : BytesOk known.in_ok-content.field-0 =
+        bytes_ok_of_get known.in_ok-content.field-0
+          (λ i b e. grind only
+            (known.ranges-value-field-0, e, elements)) in
+    let keylen-eq : length known.copy_span-key.result
+          ≡ known.k.result =
+        grind only (known.copy_span-key.ensures.value,
+          known.index-2.ensures.value,
+          known.deref-2.ensures.value, known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          lengths) in
+    let slice : take (length
+            (le16 (length known.copy_span-key.result)
+             ++ le64 known.load_u64-child.result
+             ++ known.copy_span-key.result))
+          (drop 0 known.in_ok-content.field-0)
+          ≡ le16 (length known.copy_span-key.result)
+            ++ le64 known.load_u64-child.result
+            ++ known.copy_span-key.result =
+        slice_append2 known.in_ok-content.field-0
+        (le16 (length known.copy_span-key.result))
+        (le64 known.load_u64-child.result
+         ++ known.copy_span-key.result) 0
+        (let step : take 2 known.in_ok-content.field-0
+                ≡ le16 known.k.result =
+              grind only (known.prove, known.in_ok-content.is,
+                known.len.ensures.value, known.if-k-len.is,
+                known.k.is, known.load_u16.ensures.unnamed-2,
+                known.index.ensures.value,
+                known.deref.ensures.value, known.ranges, lengths, elements,
+                le_bytes_le_value
+                  (take 2 known.in_ok-content.field-0)
+                  (bytes_ok_take known.in_ok-content.field-0
+                    2 ok)) in
+         grind only (step, keylen-eq, lengths))
+        (grind only (known.load_u64-child.ensures.value,
+          known.copy_span-key.ensures.value, lengths,
+          append_assoc,
+          slice_append2 known.in_ok-content.field-0
+            (le64 known.load_u64-child.result)
+            known.copy_span-key.result 2
+            (grind only
+              (known.prove, known.in_ok-content.is,
+               known.len.ensures.value, known.if-k-len.is,
+               known.load_u64-child.ensures.value,
+               known.index-3.ensures.value,
+               known.deref-3.ensures.value, lengths, elements,
+               le_bytes_le_value
+                 (take 8 (drop 2 known.in_ok-content.field-0))
+                 (bytes_ok_take
+                   (drop 2 known.in_ok-content.field-0) 8
+                   (bytes_ok_drop known.in_ok-content.field-0
+                     2 ok))))
+            (grind only (keylen-eq,
+              known.copy_span-key.ensures.value,
+              known.index-2.ensures.value,
+              known.deref-2.ensures.value, known.if-k-len.is,
+              known.len.ensures.value, known.in_ok-content.is,
+              lengths)))) in
+    let len-eq : length (le16
+            (length known.copy_span-key.result)
+            ++ le64 known.load_u64-child.result
+            ++ known.copy_span-key.result)
+          ≡ length known.in_ok-content.field-0 =
+        grind only (known.if-k-len.is,
+          known.len.ensures.value, known.in_ok-content.is,
+          keylen-eq, lengths) in
+    (let content-eq : known.in_ok-content.field-0
+            ≡ take (length known.in_ok-content.field-0)
+                known.in_ok-content.field-0 =
+          grind only (take_append_len
+            known.in_ok-content.field-0 [], append-nil) in
+     content-eq
+      ∙ ap (λ n. take n known.in_ok-content.field-0)
+          (sym len-eq)
+      ∙ slice)
+      ∙ append_assoc
+          (le16 (length known.copy_span-key.result))
+          (le64 known.load_u64-child.result)
+          known.copy_span-key.result
+pub page-impl-TreePage-internal_cell-returns-clause-ok_encoding {𝓁} :
+    page-impl-TreePage-internal_cell-returns-clause-ok_encoding-goal {𝓁}
+page-impl-TreePage-internal_cell-returns-clause-ok_encoding known =
+    λ c result-eq.
+      grind only (result-eq, known.prove-2, known.prove-3,
+        known.cell_content-content.ensures.ok_bytes,
+        known.in_ok-content.is,
+        known.page_type.ensures.ok_byte,
+        known.in_ok-page_type, known.eq, known.if-not-eq,
+        lengths, internal_cell_bytes_length)
+pub page-encode_meta_page-prove-9 {𝓁} :
+    page-encode_meta_page-prove-9-goal {𝓁}
+page-encode_meta_page-prove-9 known =
+    known.crc32c-crc.ensures.unnamed-2
+      ∙ ap bytes_crc32c_spec known.index-7.ensures.value
+      ∙ ap bytes_crc32c_spec known.prove-8
+pub page-encode_meta_page-prove-10 {𝓁} :
+    page-encode_meta_page-prove-10-goal {𝓁}
+page-encode_meta_page-prove-10 known =
+    let step1 : known.borrow-index-7.new
+          ≡ known.borrow-7.new =
+        grind only (known.end-value-7,
+          known.index-8.ensures.value) in
+    let step2 : known.borrow-7.new
+          ≡ splice_bytes
+              (meta_prefix known.args.meta.now.root_page_id
+                known.args.meta.now.page_count
+                known.args.meta.now.next_tx_id
+                known.args.meta.now.created_with_version
+                ++ zeros 12) 4084 4
+              (le32 known.crc32c-crc.result) =
+        known.store_u32-3.ensures.unnamed-2
+          ∙ ap (λ xs. splice_bytes xs 4084 4
+                (le32 known.crc32c-crc.result))
+              (let old-eq : known.index-8.result.old
+                    ≡ known.borrow-index-6.new =
+                  grind only
+                    (known.index-8.ensures.value) in
+               old-eq ∙ known.prove-7) in
+    step1 ∙ step2
+      ∙ splice_prefix_zeros
+          (meta_prefix known.args.meta.now.root_page_id
+            known.args.meta.now.page_count
+            known.args.meta.now.next_tx_id
+            known.args.meta.now.created_with_version)
+          (le32 known.crc32c-crc.result) 4 8 (grind)
+      ∙ ap (λ v. meta_prefix known.args.meta.now.root_page_id
+              known.args.meta.now.page_count
+              known.args.meta.now.next_tx_id
+              known.args.meta.now.created_with_version
+            ++ le32 v ++ zeros 8) known.prove-9
+pub page-decode_meta_page-prove-3 {𝓁} :
+    page-decode_meta_page-prove-3-goal {𝓁}
+page-decode_meta_page-prove-3 known =
+    grind only (known.loop-i.invariant, known.loop-i-test.is,
+      known.ranges, lengths, elements)
+pub page-impl-TreePage-init-loop-i-preserved {𝓁} :
+    page-impl-TreePage-init-loop-i-preserved-goal {𝓁}
+page-impl-TreePage-init-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    (grind only (inv.0, known.i.is, known.loop-i-test.is, known.len-3.ensures.value, lengths),
+     grind only (inv.1, lengths, elements),
+     inv.2, inv.3, inv.4, inv.5,
+     grind only (inv.6, known.loop-i-test.is, lengths,
+       take_set_beyond known.loop-i.image
+         (64 + known.loop-i.i) 64 known.element-high_key.value
+         (grind)),
+     (let ys = drop 64 known.loop-i.image in
+      let step1 : take (known.loop-i.i + 1)
+            (drop 64 (set known.loop-i.image
+              (64 + known.loop-i.i)
+              known.element-high_key.value))
+          ≡ take known.loop-i.i ys
+            ++ [ known.element-high_key.value ] =
+          ap (λ xs. take (known.loop-i.i + 1) xs)
+              (drop_set_add known.loop-i.image 64 known.loop-i.i
+                known.element-high_key.value)
+            ∙ take_succ_set ys known.loop-i.i
+                known.element-high_key.value
+                (let len-ys : length ys ≡ 4096 - 64 =
+                     length_drop known.loop-i.image 64
+                       ∙ ap (λ n. n - 64) inv.1 in
+                 omega) in
+      ap (λ n. take n (drop 64 (set known.loop-i.image
+              (64 + known.loop-i.i)
+              known.element-high_key.value))) known.i.is
+        ∙ step1
+        ∙ ap (λ xs. xs ++ [ known.element-high_key.value ]) inv.7
+        ∙ sym (take_succ_get known.args.high_key.now
+              known.loop-i.i known.element-high_key.value
+              known.element-high_key.is)
+        ∙ ap (λ n. take n known.args.high_key.now)
+              (sym known.i.is)),
+     grind only (inv.8, inv.0, known.i.is, known.loop-i-test.is, known.len-3.ensures.value, lengths,
+       drop_set_beyond known.loop-i.image (64 + known.loop-i.i)
+         (64 + (known.loop-i.i + 1))
+         known.element-high_key.value (grind),
+       drop_drop known.loop-i.image 1 (64 + known.loop-i.i),
+       zeros_length))
+pub page-impl-TreePage-init-prove {𝓁} :
+    page-impl-TreePage-init-prove-goal {𝓁}
+page-impl-TreePage-init-prove known =
+    let inv = known.loop-i.invariant in
+    let i-eq : known.loop-i.i
+          ≡ length known.args.high_key.now =
+        grind only (inv.0, known.loop-i-test.is,
+          known.len-3.ensures.value) in
+    let take-hk : take (length known.args.high_key.now)
+          (drop 64 known.loop-i.image)
+        ≡ known.args.high_key.now =
+        sym (ap (λ n. take n (drop 64 known.loop-i.image)) i-eq)
+          ∙ inv.7
+          ∙ ap (λ n. take n known.args.high_key.now) i-eq
+          ∙ ap (λ xs. take (length known.args.high_key.now) xs)
+              (sym (append-nil known.args.high_key.now))
+          ∙ take_append_len known.args.high_key.now [] in
+    let drop-hk : drop (64 + length known.args.high_key.now)
+          known.loop-i.image
+        ≡ zeros (4032 - length known.args.high_key.now) =
+        sym (ap (λ n. drop (64 + n) known.loop-i.image) i-eq)
+          ∙ inv.8
+          ∙ ap (λ n. zeros (4032 - n)) i-eq in
+    (λ leaf-eq. init_page_bytes_eq known.loop-i.image 1
+       known.args.level known.args.high_key.now
+       inv.1
+       (grind only (known.if-len-gt1024.is, known.len.ensures.value))
+       (grind only (inv, leaf-eq))
+       take-hk
+       drop-hk,
+     λ internal-eq. init_page_bytes_eq known.loop-i.image 2
+       known.args.level known.args.high_key.now
+       inv.1
+       (grind only (known.if-len-gt1024.is, known.len.ensures.value))
+       (grind only (inv, internal-eq))
+       take-hk
+       drop-hk)
+pub buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read
+       : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → ⦃the-sync-arc-object-ArcDyn-read
+       : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄
+    → buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy-goal {𝓁}
+buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy
+    generics known =
+    λ v result-eq.
+      let occ = known.write_page.ensures.occupancy
+          known.in_ok-write_page.field-0
+          known.in_ok-write_page.is in
+      (occ.0, occ.1, known.in-Some-page_id.field-0,
+       occ.2, occ.3, occ.4)
+pub db-open_existing_once-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read
+       : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read
+       : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → ⦃the-sync-arc-object-ArcDyn-read
+       : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-goal {𝓁}
+db-open_existing_once-returns generics known =
+    record { plain = record { seed = λ inner result-eq.
+       let a = known.in-Ok-analyze_wal.field-0 in
+       grind only (result-eq, known.match-run_recovery,
+         known.end-diag,
+         known.analyze_wal.ensures.analysis a
+           known.in-Ok-analyze_wal.is,
+         known.seed_after_wal.ensures.value
+           known.in-Some.field-0 known.in-Some.is,
+         known.in-Some.is) };
+             io = tt }

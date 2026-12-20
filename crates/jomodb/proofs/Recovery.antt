@@ -1,0 +1,720 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Recovery ⦃this_target : ThisTarget⦄ where
+
+-- Lemmas for the WAL analysis abstraction (specs/Recovery.antt,
+-- section-5 proof program Phase 1c): the pure record-sequence
+-- facts behind analyze_wal's contract -- log_end / max_tx /
+-- last_checkpoint of a sequence extended by one record,
+-- max_tx as the true maximum, valid_prefix as the longest
+-- valid prefix, and the HashSet membership bridges the scan
+-- and classification loops step with.
+--
+-- Wiring (integrator), exact text:
+--   specs/Lib.antt, head:  pub mod Recovery
+--   proofs/Lib.antt, head: pub mod Recovery
+--   (No default_tactic change: the analyze_wal goals are
+--   answered explicitly at the end of this file.)
+--   proofs/Invariants.antt: import WalRec, ScanOk, InTxSet,
+--     ElemTx, tx_list, HasKind from Rattle.jomodb.specs.Recovery
+--     and replace the recovery-analyze_wal record with:
+--       recovery-analyze_wal generics = record {
+--         loop-disk = λ now. now.offset ≤ now.wal_size ×
+--           (records : List WalRec) ×
+--           ScanOk records now.offset
+--             now.analysis.last_checkpoint_lsn
+--             now.analysis.max_tx_id now.analysis.committed
+--             now.has_update ×
+--           now.analysis.valid_log_end ≡ 0 ×
+--           ((tx : ℕ) → ¬ InTxSet tx now.analysis.losers);
+--         loop-tx = λ now.
+--           (records : List WalRec) × (consumed : List ℕ) ×
+--           ScanOk records now.analysis.valid_log_end
+--             now.analysis.last_checkpoint_lsn
+--             now.analysis.max_tx_id now.analysis.committed
+--             now.has_update ×
+--           tx_list now.has_update ≡ consumed ++ now.tx-iterator ×
+--           ((tx : ℕ)
+--            → (InTxSet tx now.analysis.losers
+--               → ElemTx tx consumed
+--                 × ¬ HasKind 2 tx records)
+--              × (ElemTx tx consumed
+--                 → ¬ HasKind 2 tx records
+--                 → InTxSet tx now.analysis.losers));
+--       }
+--     (Verified in a probe copy with exactly this wiring:
+--     bazel build //crates/jomodb:jomodb green.)
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.specs.Recovery use
+    AllValid, AnalysisOk, ElemTx, HasKind, InRecs, InTxSet,
+    LongestValidPrefix, ScanOk, ValidRec, WalRec, ckpt_at,
+    last_checkpoint, log_end, max_tx, some_recs, tx_list,
+    valid_prefix, valid_rec
+from Rattle.std.specs.Collections.Hashed use Adds, has
+from Rattle.core.specs.Traits.Iterator.Counted use firsts
+use Rattle.jomodb.crate.needs as needs
+from Rattle.std.contracts use
+    collections-hash_set-HashSet-read-Hidden,
+    string-String-read-Hidden
+from Rattle.std.specs.Lemmas.Lookups use with_maps
+
+
+-- ---- ValidRec and the boolean test ----
+
+pub valid_rec_true : (r : WalRec) → valid_rec r ≡ true
+    → ValidRec r
+valid_rec_true r ok = grind (ok)
+
+pub valid_rec_of_valid : (r : WalRec) → ValidRec r
+    → valid_rec r ≡ true
+valid_rec_of_valid r ok = grind (ok)
+
+pub valid_rec_false : (r : WalRec) → ¬ ValidRec r
+    → valid_rec r ≡ false
+valid_rec_false r not-ok = grind (not-ok)
+
+-- ---- Extending a sequence by one record (snoc) ----
+
+pub all_valid_snoc : (records : List WalRec) (r : WalRec)
+    → AllValid records → ValidRec r
+    → AllValid (records ++ [ r ])
+all_valid_snoc [] _ _ ok = (ok, tt)
+all_valid_snoc (_ ∷ rest) r before ok =
+    (before.0, all_valid_snoc rest r before.1 ok)
+
+pub log_end_snoc : (records : List WalRec) (r : WalRec)
+    → log_end (records ++ [ r ]) ≡ log_end records + r.len
+log_end_snoc [] _ = grind
+log_end_snoc (_ ∷ rest) r = grind (log_end_snoc rest r)
+
+pub max_tx_snoc : (records : List WalRec) (r : WalRec)
+    → max_tx (records ++ [ r ]) ≡ max (max_tx records) r.tx
+max_tx_snoc [] _ = grind
+max_tx_snoc (_ ∷ rest) r = grind (max_tx_snoc rest r)
+
+pub has_kind_snoc_cases : (kind tx : ℕ)
+    (records : List WalRec) (r : WalRec)
+    → HasKind kind tx (records ++ [ r ])
+    → HasKind kind tx records
+      ⊎ (r.kind ≡ kind × r.tx ≡ tx)
+has_kind_snoc_cases _ _ [] _ found =
+    elim found
+      [ inl here ↦ inr here
+      | inr bot ↦ grind (bot) ]
+has_kind_snoc_cases kind tx (_ ∷ rest) r found =
+    elim found
+      [ inl here ↦ inl (inl here)
+      | inr there ↦
+          elim (has_kind_snoc_cases kind tx rest r there)
+            [ inl in-rest ↦ inl (inr in-rest)
+            | inr is-r ↦ inr is-r ] ]
+
+pub has_kind_snoc_left : (kind tx : ℕ)
+    (records : List WalRec) (r : WalRec)
+    → HasKind kind tx records
+    → HasKind kind tx (records ++ [ r ])
+has_kind_snoc_left _ _ [] _ found = grind (found)
+has_kind_snoc_left kind tx (_ ∷ rest) r found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦
+          inr (has_kind_snoc_left kind tx rest r there) ]
+
+pub has_kind_snoc_right : (kind tx : ℕ)
+    (records : List WalRec) (r : WalRec)
+    → r.kind ≡ kind → r.tx ≡ tx
+    → HasKind kind tx (records ++ [ r ])
+has_kind_snoc_right _ _ [] _ kind-eq tx-eq =
+    inl (kind-eq, tx-eq)
+has_kind_snoc_right kind tx (_ ∷ rest) r kind-eq tx-eq =
+    inr (has_kind_snoc_right kind tx rest r kind-eq tx-eq)
+
+pub in_recs_snoc_cases : (records : List WalRec)
+    (r found-r : WalRec)
+    → InRecs found-r (records ++ [ r ])
+    → InRecs found-r records ⊎ found-r ≡ r
+in_recs_snoc_cases [] _ _ found =
+    elim found
+      [ inl here ↦ inr here
+      | inr bot ↦ grind (bot) ]
+in_recs_snoc_cases (_ ∷ rest) r found-r found =
+    elim found
+      [ inl here ↦ inl (inl here)
+      | inr there ↦
+          elim (in_recs_snoc_cases rest r found-r there)
+            [ inl in-rest ↦ inl (inr in-rest)
+            | inr is-r ↦ inr is-r ] ]
+
+-- ---- max_tx is the true maximum ----
+
+pub max_tx_ge : (records : List WalRec) (r : WalRec)
+    → InRecs r records → r.tx ≤ max_tx records
+max_tx_ge [] _ found = grind (found)
+max_tx_ge (_ ∷ rest) r found =
+    elim found
+      [ inl here ↦ grind (here)
+      | inr there ↦ grind (max_tx_ge rest r there) ]
+
+pub max_tx_le : (records : List WalRec) (bound : ℕ)
+    → ((r : WalRec) → InRecs r records → r.tx ≤ bound)
+    → max_tx records ≤ bound
+max_tx_le [] _ _ = grind
+max_tx_le (head ∷ rest) bound all-le =
+    grind (all-le head (inl refl),
+           max_tx_le rest bound
+             (λ r found. all-le r (inr found)))
+
+pub max_tx_attained : (records : List WalRec)
+    → max_tx records ≡ 0
+      ⊎ (r : WalRec) × InRecs r records
+        × r.tx ≡ max_tx records
+max_tx_attained [] = inl refl
+max_tx_attained (head ∷ rest) =
+    elim (max_tx_attained rest)
+      [ inl zero-max ↦
+          let cases : (head.tx ≡ 0) ⊎ (0 < head.tx) = omega in
+          elim cases
+            [ inl tx-zero ↦ inl (grind (zero-max, tx-zero))
+            | inr tx-start ↦
+                inr (head, inl refl, grind (zero-max, tx-start)) ]
+      | inr witness ↦
+          let cases : (max_tx rest ≤ head.tx)
+                      ⊎ (head.tx < max_tx rest) = omega in
+          elim cases
+            [ inl head-max ↦
+                inr (head, inl refl, grind (head-max))
+            | inr rest-max ↦
+                inr (witness.0, inr witness.1,
+                     grind (witness.2, rest-max)) ] ]
+
+-- ---- last_checkpoint ----
+
+pub ckpt_at_snoc : (start cur : ℕ) (records : List WalRec)
+    (r : WalRec)
+    → ckpt_at start cur (records ++ [ r ])
+      ≡ cond (eqb r.kind 4) (start + log_end records)
+          (ckpt_at start cur records)
+ckpt_at_snoc _ _ [] _ = grind
+ckpt_at_snoc start cur (head ∷ rest) r =
+    grind (ckpt_at_snoc (start + head.len)
+             (cond (eqb head.kind 4) start cur) rest r)
+
+pub last_checkpoint_snoc : (records : List WalRec)
+    (r : WalRec)
+    → last_checkpoint (records ++ [ r ])
+      ≡ cond (eqb r.kind 4) (log_end records)
+          (last_checkpoint records)
+last_checkpoint_snoc records r =
+    grind (ckpt_at_snoc 0 0 records r)
+
+pub ckpt_at_le : (start cur : ℕ) (records : List WalRec)
+    → cur ≤ start
+    → ckpt_at start cur records ≤ start + log_end records
+ckpt_at_le _ _ [] cur-le = grind (cur-le)
+ckpt_at_le start cur (head ∷ rest) cur-le =
+    grind (ckpt_at_le (start + head.len)
+             (cond (eqb head.kind 4) start cur) rest
+             (grind (cur-le)))
+
+pub last_checkpoint_le : (records : List WalRec)
+    → last_checkpoint records ≤ log_end records
+last_checkpoint_le records = grind (ckpt_at_le 0 0 records (grind))
+
+-- ---- valid_prefix is the longest valid prefix ----
+
+pub valid_prefix_all_valid
+    : (candidates : List (Option WalRec))
+    → AllValid (valid_prefix candidates)
+valid_prefix_all_valid [] = tt
+valid_prefix_all_valid (None ∷ _) = tt
+valid_prefix_all_valid (Some r ∷ rest) =
+    let cases : (valid_rec r ≡ true)
+                ⊎ (valid_rec r ≡ false) = grind in
+    elim cases
+      [ inl ok ↦
+          grind (ok, valid_rec_true r ok,
+                 valid_prefix_all_valid rest)
+      | inr bad ↦ grind (bad) ]
+
+pub valid_prefix_some_recs : (records : List WalRec)
+    → AllValid records
+    → valid_prefix (some_recs records) ≡ records
+valid_prefix_some_recs [] _ = refl
+valid_prefix_some_recs (head ∷ rest) ok =
+    grind (valid_rec_of_valid head ok.0,
+           valid_prefix_some_recs rest ok.1)
+
+pub valid_prefix_terminal : (records : List WalRec)
+    → AllValid records
+    → valid_prefix (some_recs records ++ [ None ]) ≡ records
+valid_prefix_terminal [] _ = refl
+valid_prefix_terminal (head ∷ rest) ok =
+    grind (valid_rec_of_valid head ok.0,
+           valid_prefix_terminal rest ok.1)
+
+-- No longer all-valid sequence is a prefix of the candidates:
+-- any all-valid prefix of the candidates is a prefix of
+-- valid_prefix candidates.
+pub valid_prefix_maximal : (candidates : List (Option WalRec))
+    (longer : List WalRec) (rest : List (Option WalRec))
+    → AllValid longer
+    → candidates ≡ some_recs longer ++ rest
+    → (suffix : List WalRec)
+      × valid_prefix candidates ≡ longer ++ suffix
+valid_prefix_maximal candidates [] _ _ _ =
+    (valid_prefix candidates, grind)
+valid_prefix_maximal [] (_ ∷ _) _ _ eq = grind (eq)
+valid_prefix_maximal (None ∷ _) (_ ∷ _) _ _ eq = grind (eq)
+valid_prefix_maximal (Some r ∷ candidates) (head ∷ longer)
+    rest ok eq =
+    let head-eq : head ≡ r = grind (eq) in
+    let tail-eq : candidates ≡ some_recs longer ++ rest =
+        grind (eq) in
+    let witness = valid_prefix_maximal candidates longer rest
+            ok.1 tail-eq in
+    (witness.0,
+     grind (eq, head-eq, valid_rec_of_valid head ok.0,
+            witness.1))
+
+-- valid_prefix stops only at the end or at a missing/invalid
+-- candidate, and is a prefix of the candidates.
+pub valid_prefix_stops
+    : (candidates : List (Option WalRec))
+    → (rest : List (Option WalRec))
+      × candidates ≡ some_recs (valid_prefix candidates) ++ rest
+      × (rest ≡ []
+         ⊎ (bad : Option WalRec) × (rest2 : List (Option WalRec))
+           × rest ≡ bad ∷ rest2
+           × (bad ≡ None
+              ⊎ (r : WalRec) × bad ≡ Some r × ¬ ValidRec r))
+valid_prefix_stops [] = ([], refl, inl refl)
+valid_prefix_stops (None ∷ rest) =
+    (None ∷ rest, refl,
+     inr (None, rest, refl, inl refl))
+valid_prefix_stops (Some r ∷ rest) =
+    let cases : ValidRec r ⊎ ¬ ValidRec r = grind in
+    elim cases
+      [ inl ok ↦
+          let witness = valid_prefix_stops rest in
+          (witness.0,
+           grind (valid_rec_of_valid r ok, witness.1),
+           witness.2)
+      | inr not-ok ↦
+          (Some r ∷ rest,
+           grind (valid_rec_false r not-ok),
+           inr (Some r, rest, refl, inr (r, refl, not-ok))) ]
+
+-- ---- HashSet<TxId> membership bridges ----
+
+pub in_tx_set_elem : (set : List (ℕ × Unit {0})) (tx : ℕ)
+    → InTxSet tx set → ElemTx tx (tx_list set)
+in_tx_set_elem [] _ found = grind (found)
+in_tx_set_elem (_ ∷ rest) tx found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦ inr (in_tx_set_elem rest tx there) ]
+
+pub elem_in_tx_set : (set : List (ℕ × Unit {0})) (tx : ℕ)
+    → ElemTx tx (tx_list set) → InTxSet tx set
+elem_in_tx_set [] _ found = grind (found)
+elem_in_tx_set (_ ∷ rest) tx found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦ inr (elem_in_tx_set rest tx there) ]
+
+pub tx_list_firsts : (set : List (ℕ × Unit {0}))
+    → tx_list set ≡ firsts set
+tx_list_firsts [] = refl
+tx_list_firsts (_ ∷ rest) = grind (tx_list_firsts rest)
+
+pub elem_tx_append_cases : (tx : ℕ) (xs ys : List ℕ)
+    → ElemTx tx (xs ++ ys) → ElemTx tx xs ⊎ ElemTx tx ys
+elem_tx_append_cases _ [] _ found = inr found
+elem_tx_append_cases tx (_ ∷ rest) ys found =
+    elim found
+      [ inl here ↦ inl (inl here)
+      | inr there ↦
+          elim (elem_tx_append_cases tx rest ys there)
+            [ inl in-rest ↦ inl (inr in-rest)
+            | inr in-ys ↦ inr in-ys ] ]
+
+pub elem_tx_append_left : (tx : ℕ) (xs ys : List ℕ)
+    → ElemTx tx xs → ElemTx tx (xs ++ ys)
+elem_tx_append_left _ [] _ found = grind (found)
+elem_tx_append_left tx (_ ∷ rest) ys found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦
+          inr (elem_tx_append_left tx rest ys there) ]
+
+pub elem_tx_append_right : (tx : ℕ) (xs ys : List ℕ)
+    → ElemTx tx ys → ElemTx tx (xs ++ ys)
+elem_tx_append_right _ [] _ found = found
+elem_tx_append_right tx (_ ∷ rest) ys found =
+    inr (elem_tx_append_right tx rest ys found)
+
+-- The hashed-set `has` test for a transaction ID, in both
+-- directions, for any test that agrees pointwise with
+-- equality against tx. That is the shape Adds.members (the
+-- u64 PartialEq eq against the query) and HashSet::contains
+-- (against the borrowed query) produce; the pointwise
+-- agreement for the concrete u64 eq is discharged by grind
+-- at the call site.
+pub has_in_tx_set : (set : List (ℕ × Unit {0})) (tx : ℕ)
+    (test : ℕ → Bool)
+    → ((k : ℕ) → test k ≡ eqb tx k)
+    → has set test ≡ true → InTxSet tx set
+has_in_tx_set [] _ _ _ ok = grind (ok)
+has_in_tx_set (entry ∷ rest) tx test test-eq ok =
+    let cases : (entry.0 ≡ tx) ⊎ (entry.0 ≢ tx) = omega in
+    elim cases
+      [ inl here ↦ inl here
+      | inr ne ↦
+          inr (has_in_tx_set rest tx test test-eq
+                 (grind (ok, ne, test-eq entry.0))) ]
+
+pub in_tx_set_has : (set : List (ℕ × Unit {0})) (tx : ℕ)
+    (test : ℕ → Bool)
+    → ((k : ℕ) → test k ≡ eqb tx k)
+    → InTxSet tx set → has set test ≡ true
+in_tx_set_has [] _ _ _ found = grind (found)
+in_tx_set_has (entry ∷ rest) tx test test-eq found =
+    elim found
+      [ inl here ↦ grind (here, test-eq entry.0)
+      | inr there ↦
+          grind (in_tx_set_has rest tx test test-eq there,
+                 test-eq entry.0) ]
+
+pub not_in_tx_set_has : (set : List (ℕ × Unit {0})) (tx : ℕ)
+    (test : ℕ → Bool)
+    → ((k : ℕ) → test k ≡ eqb tx k)
+    → ¬ InTxSet tx set → has set test ≡ false
+not_in_tx_set_has [] _ _ _ _ = refl
+not_in_tx_set_has (entry ∷ rest) tx test test-eq absent =
+    let ne : entry.0 ≢ tx = λ here. absent (inl here) in
+    grind (not_in_tx_set_has rest tx test test-eq
+             (λ found. absent (inr found)), ne,
+           test-eq entry.0)
+
+-- One HashSet::insert step, as membership: the new set holds
+-- exactly the inserted key and what the old set held. (The
+-- IsFunction side condition of insert's contract is the
+-- default hasher's, discharged by with_maps at the call site;
+-- Adds is what remains.)
+pub adds_in_tx_set : {eq : ℕ → ℕ → Bool}
+    {hash : ℕ → ℕ → Type 0}
+    (key : ℕ) (old new : List (ℕ × Unit {0}))
+    → ((a b : ℕ) → eq a b ≡ eqb a b)
+    → Adds eq hash key old new
+    → (tx : ℕ)
+    → (InTxSet tx new → tx ≡ key ⊎ InTxSet tx old)
+      × ((tx ≡ key ⊎ InTxSet tx old) → InTxSet tx new)
+adds_in_tx_set {eq = eq} {hash = hash} key old new eq-eqb
+    adds tx =
+    (λ found.
+       let has-new : has new (eq tx) ≡ true =
+           in_tx_set_has new tx (eq tx) (eq-eqb tx) found in
+       grind (has-new, adds.members tx, eq-eqb tx key,
+              has_in_tx_set old tx (eq tx) (eq-eqb tx)),
+     λ either.
+       elim either
+         [ inl is-key ↦
+             has_in_tx_set new tx (eq tx) (eq-eqb tx)
+               (grind (adds.members tx, is-key, eq-eqb tx key))
+         | inr was-in ↦
+             has_in_tx_set new tx (eq tx) (eq-eqb tx)
+               (grind (adds.members tx,
+                       in_tx_set_has old tx (eq tx) (eq-eqb tx)
+                         was-in)) ])
+
+-- HashSet::contains answering true/false, as membership.
+pub contains_in_tx_set : (set : List (ℕ × Unit {0})) (tx : ℕ)
+    (test : ℕ → Bool) (answer : Bool)
+    → ((k : ℕ) → test k ≡ eqb tx k)
+    → answer ≡ has set test
+    → (answer ≡ true → InTxSet tx set)
+      × (answer ≡ false → ¬ InTxSet tx set)
+      × (InTxSet tx set → answer ≡ true)
+      × (¬ InTxSet tx set → answer ≡ false)
+contains_in_tx_set set tx test answer test-eq eq =
+    (λ ok. has_in_tx_set set tx test test-eq (grind (eq, ok)),
+     λ ok found.
+       grind (eq, ok, in_tx_set_has set tx test test-eq found),
+     λ found.
+       grind (eq, in_tx_set_has set tx test test-eq found),
+     λ absent.
+       grind (eq, not_in_tx_set_has set tx test test-eq absent))
+
+-- ---- Scan and classification steps ----
+
+-- One accepted record: ScanOk extends by the record, given
+-- the two sets' membership updates (insert on Commit /
+-- Update, unchanged otherwise -- the call site supplies the
+-- shape for the record's kind).
+pub scan_ok_step : (records : List WalRec)
+    (offset ckpt maxid : ℕ)
+    (committed has_update committed2 has_update2
+     : List (ℕ × Unit {0}))
+    (r : WalRec)
+    → ScanOk records offset ckpt maxid committed has_update
+    → ValidRec r
+    → ((tx : ℕ)
+       → (InTxSet tx committed2
+          → (r.kind ≡ 2 × r.tx ≡ tx) ⊎ InTxSet tx committed)
+         × (((r.kind ≡ 2 × r.tx ≡ tx) ⊎ InTxSet tx committed)
+            → InTxSet tx committed2))
+    → ((tx : ℕ)
+       → (InTxSet tx has_update2
+          → (r.kind ≡ 1 × r.tx ≡ tx) ⊎ InTxSet tx has_update)
+         × (((r.kind ≡ 1 × r.tx ≡ tx) ⊎ InTxSet tx has_update)
+            → InTxSet tx has_update2))
+    → ScanOk (records ++ [ r ]) (offset + r.len)
+        (cond (eqb r.kind 4) offset ckpt) (max maxid r.tx)
+        committed2 has_update2
+scan_ok_step records offset ckpt maxid committed has_update
+    committed2 has_update2 r before valid committed-step
+    has-update-step =
+    grind (before, valid,
+           all_valid_snoc records r before.0 valid,
+           log_end_snoc records r,
+           last_checkpoint_snoc records r,
+           max_tx_snoc records r,
+           committed-step, has-update-step,
+           has_kind_snoc_cases 2, has_kind_snoc_cases 1,
+           has_kind_snoc_left 2, has_kind_snoc_left 1,
+           has_kind_snoc_right 2, has_kind_snoc_right 1)
+
+-- The finished analysis from the scan state plus the losers
+-- characterization the classification loop establishes.
+pub analysis_ok_of_scan : (records : List WalRec)
+    (valid-end ckpt maxid : ℕ)
+    (committed has_update losers : List (ℕ × Unit {0}))
+    → ScanOk records valid-end ckpt maxid committed has_update
+    → ((tx : ℕ)
+       → (InTxSet tx losers
+          → HasKind 1 tx records × ¬ HasKind 2 tx records)
+         × (HasKind 1 tx records → ¬ HasKind 2 tx records
+            → InTxSet tx losers))
+    → AnalysisOk records valid-end ckpt maxid committed losers
+analysis_ok_of_scan records valid-end ckpt maxid committed
+    has_update losers scan losers-ok =
+    grind (scan, losers-ok)
+
+-- ---- analyze_wal goal answers ----
+-- The default tactic leaves the two loop-preserved goals and
+-- the two returns goals: each needs the invariant's record
+-- sequence destructured and extended / discharged with the
+-- step lemmas above, which grind does once given them by
+-- name together with with_maps (the default hasher's
+-- IsFunction, for the HashSet insert/contains contracts).
+
+pub recovery-analyze_wal-loop-disk-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read
+       : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → needs.recovery-analyze_wal-loop-disk-preserved-goal {𝓁}
+recovery-analyze_wal-loop-disk-preserved generics known =
+    let inv = known.loop-disk.invariant in
+    let d = known.in-Some.field-0 in
+    elim known.match-record_type.branch
+      [ inl way ↦
+          let r : WalRec = record { kind = 4; tx = d.record.tx_id;
+                           len = d.total_length } in
+          let step = scan_ok_step inv.1 known.loop-disk.offset
+                known.loop-disk.analysis-last_checkpoint_lsn
+                known.loop-disk.analysis-max_tx_id
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update r inv.2
+                (grind (known)) (λ tx. grind) (λ tx. grind) in
+          (grind (known, way),
+           inv.1 ++ [ r ],
+           grind (known, way, inv, step),
+           grind (known), grind (known, inv))
+      | inr (inl way) ↦
+          let r : WalRec = record { kind = 2; tx = d.record.tx_id;
+                           len = d.total_length } in
+          let step = scan_ok_step inv.1 known.loop-disk.offset
+                known.loop-disk.analysis-last_checkpoint_lsn
+                known.loop-disk.analysis-max_tx_id
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update
+                way.borrow-insert.new
+                known.loop-disk.has_update r inv.2
+                (grind (known))
+                (λ tx. grind (adds_in_tx_set d.record.tx_id
+                        known.loop-disk.analysis-committed
+                        way.borrow-insert.new (λ a b. grind)
+                        (way.insert.ensures.value
+                           (grind (with_maps))).1 tx))
+                (λ tx. grind) in
+          (grind (known, way),
+           inv.1 ++ [ r ],
+           grind (known, way, inv, step),
+           grind (known), grind (known, inv))
+      | inr (inr (inl way)) ↦
+          let r : WalRec = record { kind = 1; tx = d.record.tx_id;
+                           len = d.total_length } in
+          let step = scan_ok_step inv.1 known.loop-disk.offset
+                known.loop-disk.analysis-last_checkpoint_lsn
+                known.loop-disk.analysis-max_tx_id
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update
+                known.loop-disk.analysis-committed
+                way.borrow-insert-in-Update.new r inv.2
+                (grind (known)) (λ tx. grind)
+                (λ tx. grind (adds_in_tx_set d.record.tx_id
+                        known.loop-disk.has_update
+                        way.borrow-insert-in-Update.new
+                        (λ a b. grind)
+                        (way.insert-in-Update.ensures.value
+                           (grind (with_maps))).1 tx)) in
+          (grind (known, way),
+           inv.1 ++ [ r ],
+           grind (known, way, inv, step),
+           grind (known), grind (known, inv))
+      | inr (inr (inr way)) ↦
+          let r : WalRec = record { kind = 3; tx = d.record.tx_id;
+                           len = d.total_length } in
+          let step = scan_ok_step inv.1 known.loop-disk.offset
+                known.loop-disk.analysis-last_checkpoint_lsn
+                known.loop-disk.analysis-max_tx_id
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update r inv.2
+                (grind (known)) (λ tx. grind) (λ tx. grind) in
+          (grind (known, way),
+           inv.1 ++ [ r ],
+           grind (known, way, inv, step),
+           grind (known), grind (known, inv)) ]
+
+pub recovery-analyze_wal-loop-tx-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read
+       : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → needs.recovery-analyze_wal-loop-tx-preserved-goal {𝓁}
+recovery-analyze_wal-loop-tx-preserved generics known =
+    let inv = known.loop-tx.invariant in
+    elim known.if-not-contains.branch
+      [ inl way ↦
+          let key = known.in-Some-next.field-0.now in
+          let adds = adds_in_tx_set key
+                known.loop-tx.analysis-losers
+                way.borrow-insert-then-not-contains.new
+                (λ a b. grind)
+                (way.insert-then-not-contains.ensures.value
+                   (grind (with_maps))).1 in
+          let not-committed
+              : ¬ InTxSet key known.loop-disk.analysis-committed
+              = (contains_in_tx_set
+                   known.loop-disk.analysis-committed key _
+                   known.contains.result (λ k. grind)
+                   (known.contains.ensures.value
+                      (grind (with_maps)))).1
+                  way.if-not-contains.is in
+          let key-elem : ElemTx key
+                (tx_list known.loop-disk.has_update) =
+              grind (known, inv, way,
+                elem_tx_append_left key inv.1
+                  known.loop-tx.tx-iterator,
+                elem_tx_append_right key inv.1
+                  known.loop-tx.tx-iterator) in
+          let key-in : InTxSet key
+                known.loop-disk.has_update =
+              elem_in_tx_set known.loop-disk.has_update
+                key key-elem in
+          let key-kind : HasKind 1 key inv.0 =
+              (inv.2.5 key).0 key-in in
+          let key-not-commit : ¬ HasKind 2 key inv.0 =
+              λ h. not-committed ((inv.2.4 key).1 h) in
+          (inv.0, inv.1 ++ [ key ],
+           grind (known, inv),
+           grind (known, inv, append_assoc),
+           λ tx. grind (known, inv, way, inv.4 tx, inv.2.4 tx, inv.2.5 tx,
+                        in_tx_set_elem known.loop-disk.has_update tx,
+                        elem_in_tx_set known.loop-disk.has_update tx,
+                        adds tx, not-committed, key-kind, key-not-commit, key-in,
+                        elem_tx_append_cases tx inv.1
+                          [ known.in-Some-next.field-0.now ],
+                        elem_tx_append_left tx inv.1
+                          [ known.in-Some-next.field-0.now ],
+                        elem_tx_append_right tx inv.1
+                          [ known.in-Some-next.field-0.now ]))
+      | inr way ↦
+          let key = known.in-Some-next.field-0.now in
+          let is-committed
+              : InTxSet key known.loop-disk.analysis-committed
+              = (contains_in_tx_set
+                   known.loop-disk.analysis-committed key _
+                   known.contains.result (λ k. grind)
+                   (known.contains.ensures.value
+                      (grind (with_maps)))).0
+                  way.if-not-contains.is in
+          (inv.0, inv.1 ++ [ key ],
+           grind (known, inv),
+           grind (known, inv, append_assoc),
+           λ tx. grind (known, inv, way, inv.4 tx, inv.2.4 tx, inv.2.5 tx,
+                        in_tx_set_elem known.loop-disk.has_update tx,
+                        elem_in_tx_set known.loop-disk.has_update tx,
+                        is-committed,
+                        elem_tx_append_cases tx inv.1
+                          [ known.in-Some-next.field-0.now ],
+                        elem_tx_append_left tx inv.1
+                          [ known.in-Some-next.field-0.now ],
+                        elem_tx_append_right tx inv.1
+                          [ known.in-Some-next.field-0.now ])) ]
+
+pub recovery-analyze_wal-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read
+       : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → needs.recovery-analyze_wal-returns-goal {𝓁}
+recovery-analyze_wal-returns generics known =
+    grind (known, last_checkpoint_le)
+
+pub recovery-analyze_wal-returns-clause-analysis {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read
+       : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → needs.recovery-analyze_wal-returns-clause-analysis-goal {𝓁}
+recovery-analyze_wal-returns-clause-analysis generics known =
+    let inv = known.loop-tx.invariant in
+    λ a eq.
+      let losers-char
+          : (tx : ℕ)
+            → (InTxSet tx known.loop-tx.analysis-losers
+               → HasKind 1 tx inv.0 × ¬ HasKind 2 tx inv.0)
+              × (HasKind 1 tx inv.0 → ¬ HasKind 2 tx inv.0
+                 → InTxSet tx known.loop-tx.analysis-losers)
+          = λ tx. grind (known, inv, inv.4 tx, inv.2.4 tx,
+                         inv.2.5 tx,
+                         in_tx_set_elem known.loop-disk.has_update
+                           tx,
+                         elem_in_tx_set known.loop-disk.has_update
+                           tx,
+                         elem_tx_append_cases tx inv.1 [],
+                         elem_tx_append_left tx inv.1 [],
+                         elem_tx_append_right tx inv.1 []) in
+      (inv.0, some_recs inv.0 ++ [ None ],
+       grind (known, inv, eq,
+              analysis_ok_of_scan inv.0 known.loop-disk.offset
+                known.loop-disk.analysis-last_checkpoint_lsn
+                known.loop-disk.analysis-max_tx_id
+                known.loop-disk.analysis-committed
+                known.loop-disk.has_update
+                known.loop-tx.analysis-losers inv.2 losers-char),
+       grind (known, inv, eq, valid_prefix_terminal))
