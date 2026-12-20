@@ -347,6 +347,18 @@ cover.
       non-sticky LSN-overflow corner (practically
       unreachable), second `Db::open` / tx-id wrap /
       internal `pub` scope exclusions
+- [x] Abstract trace induction (`design/08` section 2.2):
+      `specs.KeyStep`/`KeyTrace` single-key model (grant /
+      deny / mark / release, hypotheses copied from the
+      code paths' ensures) and `proofs/Trace.antt`
+      (`step_preserves`, `trace_preserves`,
+      `pinned_trace_stable`, `other_trace_stable`) -- a
+      trace never releasing `T` keeps the pin and
+      committed-or-own provenance, marks necessarily
+      `T`'s own; other-transaction steps alone leave
+      provenance exactly unchanged. Model-to-program
+      correspondence informal (documented); phantoms out
+      of scope by construction
 - [x] Docs: `design/08` section 2.1, `design/09` status
       cross-reference, `docs/VERIFICATION.md` section 3,
       README proof summary; verified build + run-all

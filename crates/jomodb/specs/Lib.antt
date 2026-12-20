@@ -497,3 +497,106 @@ ScanObservedOk value_of me (own ∷ owns) (entry ∷ entries) =
     × ScanObservedOk value_of me owns entries
 ScanObservedOk _ _ [] (_ ∷ _) = ⊥
 ScanObservedOk _ _ (_ ∷ _) [] = ⊥
+
+-- Abstract trace model for pinned-key stability
+-- (design/08-repeatable-read.md section 2.2). This is a
+-- single-key state machine over exactly the state the
+-- proved per-step lemmas see: the key's holder list and
+-- its provenance ghost. Each constructor is one abstract
+-- step, with hypotheses copied from the ensures of the
+-- code path it models:
+--   grant (kind 0): merged_holders' ensures plus the
+--     NoConflict grant decision (grantable);
+--   deny (kind 1): grantable's false answer, naming a
+--     conflicting holder; the table is untouched;
+--   mark (kind 2): a mark_* provenance transition, whose
+--     runtime guard is the actor holding Exclusive, the
+--     resulting provenance committed or the actor's own
+--     uncommitted, version incremented;
+--   release (kind 3): without_holder's ensures, either to
+--     a non-empty remainder or, from a sole holder with
+--     committed provenance, to the empty list (the entry
+--     is removed; an absent entry is committed by
+--     definition).
+-- Steps on other keys -- including phantom keys a scan
+-- does not return -- are not steps of this model: the
+-- theorem is per pinned key. Cell movement (split,
+-- eviction, load) is likewise not a step: it changes no
+-- holder or provenance state (value preservation there
+-- is inspection + tests, design/08 section 2.1).
+-- The correspondence between these abstract steps and
+-- real program execution is informal: no contract ties a
+-- thread interleaving to a KeyTrace. What is
+-- machine-checked is the induction over this model
+-- (proofs/Trace.antt); see design/08 section 2.2 for
+-- exactly where the informal bridge sits.
+abbrev pub KeyState : {M : Type 0} → Type 0
+KeyState {M = M} = List (ℕ × M) × Prov
+
+pub data KeyStep {M : Type 0} (s x : M)
+    : ℕ → ℕ → KeyState {M = M} → KeyState {M = M} → Type 0 where
+  grant_step : (u : ℕ) (mode : M)
+      (holders new : List (ℕ × M)) (p : Prov)
+      → NoConflict s holders u mode
+      → HoldersOk x new
+      → ((h : ℕ) (m : M) → h ≢ u
+         → (Elem (h, m) new → Elem (h, m) holders)
+           × (Elem (h, m) holders → Elem (h, m) new))
+      → (mode ≡ x ⊎ Elem (u, x) holders → Elem (u, x) new)
+      → (mode ≡ s → ¬ Elem (u, x) holders → Elem (u, s) new)
+      → ((m : M) → Elem (u, m) new
+         → (m ≡ x × (mode ≡ x ⊎ Elem (u, x) holders))
+           ⊎ (m ≡ s × mode ≡ s × ¬ Elem (u, x) holders))
+      → (mode ≡ s ⊎ mode ≡ x)
+      → KeyStep s x u 0 (holders, p) (new, p)
+  deny_step : (u : ℕ) (mode : M)
+      (holders : List (ℕ × M)) (p : Prov)
+      → ConflictingHolder x holders u mode
+      → KeyStep s x u 1 (holders, p) (holders, p)
+  mark_step : (u : ℕ) (holders : List (ℕ × M)) (p p2 : Prov)
+      → MarkGuard x holders u
+      → u ≥ 1
+      → p2.status ≤ 1
+      → (p2.status ≡ 0 → p2.tx ≡ 0)
+      → (p2.status ≡ 1 → p2.tx ≡ u)
+      → p2.version ≡ p.version + 1
+      → KeyStep s x u 2 (holders, p) (holders, p2)
+  release_step : (u : ℕ)
+      (holders remaining : List (ℕ × M)) (p : Prov)
+      → HoldersOk x remaining
+      → ((m : M) → ¬ Elem (u, m) remaining)
+      → ((h : ℕ) (m : M) → h ≢ u
+         → (Elem (h, m) remaining → Elem (h, m) holders)
+           × (Elem (h, m) holders → Elem (h, m) remaining))
+      → length remaining ≥ 1
+      → KeyStep s x u 3 (holders, p) (remaining, p)
+  release_empty_step : (u : ℕ) (m : M) (p : Prov)
+      → p.status ≡ 0
+      → KeyStep s x u 3 ([ (u, m) ], p) ([], p)
+
+-- A trace is a finite sequence of abstract steps whose
+-- (actor, kind) pairs all satisfy `allowed`. The two
+-- instantiations proved in proofs/Trace.antt are
+-- "every step is by another transaction" (allowed =
+-- actor ≢ t) and "no step releases t" (allowed =
+-- kind ≢ 3 ⊎ actor ≢ t: t stays active, its own grants
+-- and marks allowed).
+pub data KeyTrace {M : Type 0} (s x : M)
+    (allowed : ℕ → ℕ → Type 0)
+    : KeyState {M = M} → KeyState {M = M} → Type 0 where
+  trace_nil : (st : KeyState {M = M})
+      → KeyTrace s x allowed st st
+  trace_cons : (actor kind : ℕ)
+      (st st2 st3 : KeyState {M = M})
+      → allowed actor kind
+      → KeyStep s x actor kind st st2
+      → KeyTrace s x allowed st2 st3
+      → KeyTrace s x allowed st st3
+
+-- A pin in one of the two real modes (the abstract mode
+-- type M could contain other values; holder entries the
+-- lock manager creates never do).
+abbrev pub PinnedSx : {M : Type 0} → M → M → List (ℕ × M)
+    → ℕ → Type 0
+PinnedSx {M = M} s x holders tx =
+    (m : M) × Elem (tx, m) holders × (m ≡ s ⊎ m ≡ x)

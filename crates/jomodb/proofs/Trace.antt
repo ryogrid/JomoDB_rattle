@@ -1,0 +1,254 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Trace ⦃this_target : ThisTarget⦄ where
+
+-- Abstract trace induction for pinned-key stability
+-- (design/08-repeatable-read.md section 2.2). The model
+-- is specs.KeyStep / specs.KeyTrace: one key's holder
+-- list and provenance ghost, steps grant / deny / mark /
+-- release with hypotheses copied from the ensures of
+-- merged_holders, grantable, mark_* and without_holder.
+-- The per-step facts are the proved lemmas of
+-- proofs/Pinned.antt; this file composes them by
+-- induction over trace length. The correspondence
+-- between abstract steps and real thread interleavings
+-- is informal (no contract quantifies over other
+-- threads' steps, design/08 section 3): what is
+-- machine-checked here is that every finite abstract
+-- trace in which t is never released keeps t pinned,
+-- keeps the entry invariant, and keeps the provenance
+-- committed-or-own; and that a trace of steps by other
+-- transactions alone leaves the provenance exactly
+-- unchanged -- no other transaction updates or deletes
+-- a pinned key. Phantom keys are other keys, hence
+-- other model instances, and carry no claim.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.proofs.Pinned use
+    mark_guard_actor_eq, mark_guard_sole,
+    pinned_committed_or_own, pinned_preserved_others,
+    pinned_stable_without
+from Rattle.jomodb.crate.proofs.Prov use prov_grant
+from Rattle.jomodb.crate.proofs.RepeatableRead use
+    nodup_tx_unique
+from Rattle.jomodb.specs use
+    CommittedOrOwn, Elem, KeyState, KeyStep, KeyTrace,
+    PinnedBy, PinnedSx, Prov, ProvHoldersOk, deny_step,
+    grant_step, mark_step, release_empty_step, release_step,
+    trace_cons, trace_nil
+
+-- One abstract step that does not release t preserves
+-- the entry invariant and t's pin, keeps the provenance
+-- committed-or-own, and -- if the actor is not t --
+-- leaves the provenance exactly unchanged. A mark step
+-- in such a step necessarily has actor t: the guard is
+-- unsatisfiable for anyone else while t pins the key.
+pub step_preserves : {M : Type 0} → (s x : M) → s ≢ x
+    → (t actor kind : ℕ) (st st2 : KeyState {M = M})
+    → KeyStep s x actor kind st st2
+    → ProvHoldersOk x st.0 st.1
+    → PinnedSx s x st.0 t
+    → (kind ≢ 3 ⊎ actor ≢ t)
+    → ProvHoldersOk x st2.0 st2.1
+      × PinnedSx s x st2.0 t
+      × CommittedOrOwn t st2.1
+      × (actor ≢ t → st2.1 ≡ st.1)
+      × (kind ≡ 2 → actor ≡ t)
+step_preserves s x sx t _ zero _ _
+    (grant_step u mode holders new p grant new-ok others
+      u-x u-s u-only mode-cases) ok pin cond =
+          let inv : ProvHoldersOk x new p =
+              prov_grant s x sx holders new u mode p ok grant
+                new-ok others u-x u-only mode-cases in
+          let pin2 : PinnedSx s x new t =
+              let cases : u ≡ t ⊎ u ≢ t = grind in
+              elim cases
+                [ inl u-t ↦
+                    elim mode-cases
+                      [ inl mode-s ↦
+                          elim pin.2
+                            [ inl pin-s ↦
+                                (s, let held : Elem (t, s) new =
+                                    grind only (let e :
+                                        Elem (u, s) new =
+                                        u-s mode-s
+                                      (λ h. sx (nodup_tx_unique
+                                        holders t s x ok.0.0
+                                        (let e : Elem (t, s)
+                                            holders =
+                                            grind only (pin.1,
+                                              pin-s) in e)
+                                        (let e : Elem (t, x)
+                                            holders =
+                                            grind only (h, u-t)
+                                            in e))) in e, u-t) in
+                                    held,
+                                 inl refl)
+                            | inr pin-x ↦
+                                (x, let held : Elem (t, x) new =
+                                    grind only (let e :
+                                        Elem (u, x) new =
+                                        u-x (inr
+                                          (let e2 : Elem (u, x)
+                                              holders =
+                                              grind only (pin.1,
+                                                pin-x, u-t)
+                                              in e2)) in e,
+                                      u-t) in
+                                    held,
+                                 inr refl) ]
+                      | inr mode-x ↦
+                          (x, let held : Elem (t, x) new =
+                              grind only (u-x (inl mode-x),
+                                u-t) in held,
+                           inr refl) ]
+                | inr u-ne ↦
+                    (pin.0,
+                     (others t pin.0
+                       (λ eq. u-ne (sym eq))).1 pin.1,
+                     pin.2) ] in
+          (inv, pin2,
+           pinned_committed_or_own s x sx new t p inv
+             (pin2.0, pin2.1) pin2.0 pin2.1 pin2.2,
+           λ _. refl, λ kind2. grind only (kind2))
+step_preserves s x sx t _ (suc zero) _ _
+    (deny_step u mode holders p conflict) ok pin cond =
+          (ok, pin,
+           pinned_committed_or_own s x sx holders t p ok
+             (pin.0, pin.1) pin.0 pin.1 pin.2,
+           λ _. refl, λ kind2. grind only (kind2))
+step_preserves s x sx t _ (suc (suc zero)) _ _
+    (mark_step u holders p p2 guard u-pos status-le
+      status0 status1 version) ok pin cond =
+          let u-t : u ≡ t =
+              mark_guard_actor_eq x holders t u p ok
+                (pin.0, pin.1) guard in
+          let inv : ProvHoldersOk x holders p2 =
+              (ok.0, status-le, status0,
+               λ st1. (grind only (u-pos, status1 st1, u-t),
+                 grind only (mark_guard_sole x holders u
+                   ok.0 guard, status1 st1))) in
+          (inv, pin,
+           elim (let cases : p2.status ≡ 0 ⊎ p2.status ≡ 1 =
+                     grind only (status-le) in cases)
+             [ inl st0 ↦ inl st0
+             | inr st1 ↦ inr (st1,
+                 grind only (status1 st1, u-t)) ],
+           λ actor-ne. grind only (actor-ne, u-t),
+           λ _. u-t)
+step_preserves s x sx t _ (suc (suc (suc zero))) _ _
+    (release_step u holders remaining p rem-ok absent
+      others nonempty) ok pin cond =
+          let u-ne : u ≢ t =
+              elim cond
+                [ inl kind-ne ↦ grind only (kind-ne)
+                | inr actor-ne ↦ actor-ne ] in
+          let stable = pinned_stable_without x holders
+              remaining u t p ok rem-ok absent others
+              nonempty (pin.0, pin.1)
+              (λ eq. u-ne (sym eq)) in
+          let pin2 : PinnedSx s x remaining t =
+              (pin.0,
+               (others t pin.0
+                 (λ eq. u-ne (sym eq))).1 pin.1,
+               pin.2) in
+          (stable.0, pin2,
+           pinned_committed_or_own s x sx remaining t p
+             stable.0 (pin2.0, pin2.1) pin2.0 pin2.1 pin2.2,
+           λ _. refl, λ kind2. grind only (kind2))
+step_preserves s x sx t _ (suc (suc (suc zero))) _ _
+    (release_empty_step u m p status0) ok pin cond =
+          let u-ne : u ≢ t =
+              elim cond
+                [ inl kind-ne ↦ grind only (kind-ne)
+                | inr actor-ne ↦ actor-ne ] in
+          grind only (u-ne, pin.1)
+
+step_preserves s x sx t actor (suc (suc (suc (suc _))))
+    st st2 step ok pin cond = elim step [ ]
+
+-- Induction over trace length: a trace in which no step
+-- releases t (t stays active; its own grants and marks
+-- are allowed) preserves the invariant and the pin
+-- throughout, and ends with provenance
+-- committed-or-own.
+pub trace_preserves : {M : Type 0} → (s x : M) → s ≢ x
+    → (t : ℕ) (allowed : ℕ → ℕ → Type 0)
+    → ((actor kind : ℕ) → allowed actor kind
+       → kind ≢ 3 ⊎ actor ≢ t)
+    → (st st2 : KeyState {M = M})
+    → KeyTrace s x allowed st st2
+    → ProvHoldersOk x st.0 st.1
+    → PinnedSx s x st.0 t
+    → ProvHoldersOk x st2.0 st2.1
+      × PinnedSx s x st2.0 t
+      × CommittedOrOwn t st2.1
+trace_preserves s x sx t allowed cond _ _
+    (trace_nil st) ok pin =
+    (ok, pin,
+     pinned_committed_or_own s x sx st.0 t st.1 ok
+       (pin.0, pin.1) pin.0 pin.1 pin.2)
+trace_preserves s x sx t allowed cond _ _
+    (trace_cons actor kind st st1 st3 allowed-ok step rest)
+    ok pin =
+    let first = step_preserves s x sx t actor kind
+        st st1 step ok pin
+        (cond actor kind allowed-ok) in
+    trace_preserves s x sx t allowed cond st1 st3
+      rest first.0 first.1
+
+-- The headline form: while t pins the key and is never
+-- released, every finite abstract interleaving of
+-- grants, denials, marks and releases on this key ends
+-- with t still pinned and the provenance
+-- committed-or-own. Marks in the trace are necessarily
+-- t's own (step_preserves), so no other transaction
+-- updates or deletes the pinned key.
+pub pinned_trace_stable : {M : Type 0} → (s x : M)
+    → s ≢ x → (t : ℕ) (st st2 : KeyState {M = M})
+    → KeyTrace s x (λ actor kind. kind ≢ 3 ⊎ actor ≢ t)
+        st st2
+    → ProvHoldersOk x st.0 st.1
+    → PinnedSx s x st.0 t
+    → ProvHoldersOk x st2.0 st2.1
+      × PinnedSx s x st2.0 t
+      × CommittedOrOwn t st2.1
+pinned_trace_stable s x sx t st st2 trace ok pin =
+    trace_preserves s x sx t
+      (λ actor kind. kind ≢ 3 ⊎ actor ≢ t)
+      (λ actor kind allowed-ok. allowed-ok)
+      st st2 trace ok pin
+
+-- Stronger form for steps by other transactions alone:
+-- the provenance is exactly unchanged at the end of the
+-- trace (same status, owner, presence and version), so
+-- no other transaction updated, deleted or
+-- insert-overwrote the pinned key at any point the
+-- model can see.
+pub other_trace_stable : {M : Type 0} → (s x : M)
+    → s ≢ x → (t : ℕ) (st st2 : KeyState {M = M})
+    → KeyTrace s x (λ actor kind. actor ≢ t) st st2
+    → ProvHoldersOk x st.0 st.1
+    → PinnedSx s x st.0 t
+    → ProvHoldersOk x st2.0 st2.1
+      × PinnedSx s x st2.0 t
+      × CommittedOrOwn t st2.1
+      × st2.1 ≡ st.1
+other_trace_stable s x sx t _ _ (trace_nil st) ok pin =
+    (ok, pin,
+     pinned_committed_or_own s x sx st.0 t st.1 ok
+       (pin.0, pin.1) pin.0 pin.1 pin.2,
+     refl)
+other_trace_stable s x sx t _ _
+    (trace_cons actor kind st st1 st3 actor-ne step rest)
+    ok pin =
+    let first = step_preserves s x sx t actor kind
+        st st1 step ok pin (inr actor-ne) in
+    let tail = other_trace_stable s x sx t st1 st3
+        rest first.0 first.1 in
+    (tail.0, tail.1, tail.2,
+     grind only (tail.3, first.3 actor-ne))

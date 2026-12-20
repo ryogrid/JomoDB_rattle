@@ -321,11 +321,11 @@ cell equal the provenance's value remains the abstract-map
 tie of section 3 / `09` section 2.3 step 3, unproved.
 Temporal composition -- "therefore every reread returns
 the same value" -- is the induction over interleavings
-that strict 2PL licenses informally: the per-step
-invariant above is exactly the step such an induction
-consumes, but no contract quantifies over other threads'
-steps (section 3), so the composed temporal statement is
-still not itself a proved contract. Substantively this is
+that strict 2PL licenses: section 2.2 writes that
+induction as a machine-checked theorem over an abstract
+trace model, with the model-to-program correspondence
+informal. The composed temporal statement is still not
+itself a proved contract on the API. Substantively this is
 repeatable read for point keys modulo the cell-byte tie:
 while pinned, no other transaction can be granted the
 lock writing requires, no provenance transition by another
@@ -340,6 +340,76 @@ not covered by the "poisoned Db answers `Io`" argument of
 section 1.4; it needs the WAL to reach the u64 LSN limit
 and is practically unreachable, but it is a stated
 residual, not a proved exclusion.
+
+### 2.2 Abstract trace induction (proved over a model)
+
+The per-step invariant of section 2.1 is the step an
+induction over interleavings consumes. That induction is
+now written down and machine-checked -- over an abstract
+model, not over program execution. `specs/Lib.antt`
+defines, for one key, the state the per-step lemmas see
+(the holder list and the provenance ghost, `KeyState`)
+and four abstract steps (`KeyStep`, kinds 0-3), whose
+hypotheses are copied from the ensures of the code paths
+they model:
+
+- **grant**: `NoConflict` (the `grantable` decision) plus
+  `merged_holders`' ensures (`others`, `tx_x`, `tx_s`,
+  `tx_only`, mode cases, holder invariant of the result);
+- **deny**: a named `ConflictingHolder`, state unchanged
+  (`grantable`'s false answer);
+- **mark**: a `mark_*` provenance transition -- guard is
+  the actor holding Exclusive, the resulting provenance
+  is committed or the actor's own uncommitted, version
+  incremented, actor id at least 1;
+- **release**: `without_holder`'s ensures, to a non-empty
+  remainder or, from a sole holder with committed
+  provenance, to the empty list (entry removal; an absent
+  entry is committed by definition).
+
+A `KeyTrace` is a finite sequence of such steps whose
+(actor, kind) pairs satisfy a predicate. Steps on other
+keys -- phantom keys a scan does not return included --
+are not steps of this model; the statement is per pinned
+key. Cell movement (split, eviction, load) is not a step
+either: it changes no holder or provenance state.
+
+`proofs/Trace.antt` proves, by induction over trace
+length (`step_preserves`, `trace_preserves`):
+
+> **Pinned trace stability.** If `T` pins key `k`
+> (Shared or Exclusive holder, entry invariant holds)
+> and a finite abstract trace on `k` contains no step
+> releasing `T` -- `T` stays active; its own grants and
+> marks are allowed -- then at the end of the trace `T`
+> still pins `k`, the entry invariant still holds, and
+> the provenance is committed-or-`T`'s-own
+> (`pinned_trace_stable`). Every mark step in such a
+> trace necessarily has actor `T` (`step_preserves`), so
+> no other transaction updates, deletes or
+> insert-overwrites the pinned key. In the stronger form
+> where every step is by another transaction, the
+> provenance at the end is exactly the provenance at
+> the start -- same status, owner, presence and version
+> (`other_trace_stable`).
+
+Where the informal bridge sits, precisely: the theorem
+above is machine-checked as a statement about
+`KeyTrace`. That a real execution's interleaving, cut
+down to the operations on one pinned key, is such a
+trace -- each grant/deny/mark/release on the key
+matching a constructor, with the constructor's
+hypotheses discharged by the corresponding ensures --
+is an informal correspondence, argued from the path
+audit of section 2.1 and the contract inventory, not
+machine-checked: no contract quantifies over other
+threads' steps (section 3), so nothing in the verified
+build ties a thread schedule to a `KeyTrace`. The
+induction itself, which was previously the informal
+"strict 2PL composes the per-step invariant" step, is
+now a checked proof; the trust has moved to the
+model-to-program correspondence, and the cell-byte tie
+remains unproved as before.
 
 ## 3. Boundary: what is not proved, and why
 
@@ -392,14 +462,16 @@ residual, not a proved exclusion.
   tie — cell bytes equal to the provenance value — is
   this same abstract-map gap, stated as `09` section
   2.3 step 3.
-- **No interleaving / trace theorem.** Nothing in the
-  contract vocabulary quantifies over other threads'
-  steps, so "for every interleaving …" has no statement
-  form here. Deadlock freedom is likewise not stated
-  (unlevelled mutexes; the No-Wait rule and the
-  never-wait-under-a-latch rule are design properties).
-  The exclusion lemmas are the per-step facts such a trace
-  proof would consume.
+- **No interleaving / trace theorem over program
+  execution.** Nothing in the contract vocabulary
+  quantifies over other threads' steps, so "for every
+  interleaving of this program …" has no statement form
+  here. The trace induction is proved over the abstract
+  model of section 2.2; its correspondence to real
+  interleavings is informal. Deadlock freedom is likewise
+  not stated (unlevelled mutexes; the No-Wait rule and
+  the never-wait-under-a-latch rule are design
+  properties).
 - **What could close the gap** (not done here, behaviour
   would need care to stay unchanged): thread ghost tokens
   through the API — a per-transaction token recording its
@@ -418,10 +490,11 @@ residual, not a proved exclusion.
 The claim of section 1 therefore stands as: protocol
 design (`03` section 1) + the proved compositional core of
 section 2, including the pinned-key stability per-step
-invariant of section 2.1, + tests (lock conflict, upgrade,
+invariant of section 2.1 and the abstract trace induction
+of section 2.2, + tests (lock conflict, upgrade,
 scan phantom, concurrency stress in `tests/run-all.sh`).
 For point keys that is substantively repeatable read
 modulo the cell-byte tie; it should still not be described
-as a formally verified temporal repeatable-read theorem,
-because the composition over interleavings and the
-cell-byte tie are not contracts.
+as a formally verified temporal repeatable-read theorem
+about program execution, because the model-to-program
+correspondence and the cell-byte tie are not contracts.

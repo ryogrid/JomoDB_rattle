@@ -194,9 +194,19 @@ the algorithms rely on:
   holder; each `mark_*` ensures states provenance version
   at least 1 with the entry's actual count as witness.
   This is the per-step invariant strict 2PL composes into
-  reread stability; the temporal composition itself and
-  the cell-byte tie remain unproved (below), and phantoms
-  (unreturned scan keys) carry no claim.
+  reread stability. That composition is also written as a
+  machine-checked induction over an abstract single-key
+  trace model (`specs.KeyStep`/`KeyTrace`,
+  `proofs/Trace.antt`: `pinned_trace_stable`,
+  `other_trace_stable` -- a trace that never releases `T`
+  ends with `T` still pinned and provenance
+  committed-or-own, marks in it necessarily `T`'s own; a
+  trace of other transactions' steps alone leaves the
+  provenance exactly unchanged). The correspondence
+  between abstract traces and real thread interleavings
+  is informal, not machine-checked, and the cell-byte tie
+  remains unproved (below); phantoms (unreturned scan
+  keys) carry no claim.
 - **CRC-32C.** Empty input leaves the state unchanged and
   checksums to 0; finalisation is the bitwise complement of
   the state. (That this equals the standard CRC-32C of the
@@ -329,16 +339,21 @@ parity with the C++ REPL is otherwise tested, not proved.
   the no-dirty-reads provenance-class claim and the
   pinned-key stability per-step invariant are proved
   (section 3; `design/08-repeatable-read.md` sections
-  2-2.1, `design/09-no-dirty-reads.md` section 2.2). What is not proved is the temporal
-  repeatable-read statement itself — successive reads on
-  one transaction returning the same value despite
-  concurrent commits — together with the lock-table
-  plumbing under the stripe mutexes, latch ordering, and
-  deadlock freedom. The temporal statement is
-  inexpressible as a contract on the current API
-  (transaction state behind `Arc<Mutex<..>>`, whose model
-  is `Unit`; no vocabulary over other threads'
-  interleavings), and neither is the exact value tie
+  2-2.1, `design/09-no-dirty-reads.md` section 2.2), as
+  is the induction composing the per-step invariant over
+  finite abstract traces of one key's grant/deny/mark/
+  release steps (`design/08` section 2.2). What is not
+  proved is the temporal repeatable-read statement about
+  program execution itself — successive reads on one
+  transaction returning the same value despite concurrent
+  commits — together with the lock-table plumbing under
+  the stripe mutexes, latch ordering, and deadlock
+  freedom. The temporal statement is inexpressible as a
+  contract on the current API (transaction state behind
+  `Arc<Mutex<..>>`, whose model is `Unit`; no vocabulary
+  over other threads' interleavings), so the abstract
+  trace theorem's correspondence to real interleavings
+  is informal; neither is the exact value tie
   behind the provenance-class claim (cell bytes equal
   to the provenance value; `design/09` section 2.3
   step 3), so repeatable read as a whole -- substantively

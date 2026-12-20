@@ -155,8 +155,11 @@ provenance class (committed under Shared, committed-or-own
 under Exclusive) survives other transactions' grants and
 releases -- repeatable read for point keys modulo the
 cell-byte tie (that cell bytes equal the provenance value),
-which, like the temporal reread-equality composition over
-interleavings, is not a proved contract; phantoms remain
+which is not a proved contract; the composition over
+interleavings is proved as an induction over an abstract
+trace model (`design/08-repeatable-read.md` section 2.2),
+with the model-to-program correspondence informal;
+phantoms remain
 possible for keys a scan does not return. The full
 inventory and boundaries are in
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
@@ -335,7 +338,8 @@ a minute.
 - [`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   — the repeatable-read claim stated precisely (pinned
   keys, phantoms explicit), the proved compositional core
-  including pinned-key stability (section 2.1), and the
+  including pinned-key stability (section 2.1) and the
+  abstract trace induction (section 2.2), and the
   boundary: temporal composition and the cell-byte tie
   are not proved contracts
 - [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
