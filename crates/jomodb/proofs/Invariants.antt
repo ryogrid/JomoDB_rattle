@@ -26,7 +26,13 @@ from Rattle.jomodb.crate.given use
     tree-impl-Tree-split_internal-given,
     tree-impl-Tree-split_internal_chain-given,
     lock_manager-grantable-given, lock_manager-merged_holders-given,
-    lock_manager-without_holder-given, tx-acquire_lock-given
+    lock_manager-without_holder-given, tx-acquire_lock-given,
+    lock_manager-holder_mode-given,
+    lock_manager-impl-LockEntry-transition-given,
+    lock_manager-impl-LockManager-mark_uncommitted-given,
+    lock_manager-impl-LockManager-mark_committed-given,
+    lock_manager-impl-LockManager-mark_committed_keep-given,
+    tx-mark_write_set_committed-given
 from Rattle.std.contracts use string-String-read-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
@@ -46,7 +52,7 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.jomodb.types use Exclusive, Shared, Write, lock_manager-LockMode
-from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv
+from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv, to_committed, to_committed_keep, to_uncommitted
 from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleLanguage.Options use all
 
@@ -356,4 +362,56 @@ tx-acquire_lock generics = record {
   loop-i = λ now. now.i ≤ length now.state.old.lock_keys
     × ((k : List ℕ) → Elem k (take now.i now.state.old.lock_keys)
        → k ≢ now.args.key.now);
+}
+
+-- ===== no-dirty-reads section (design/09) =====
+abbrev pub lock_manager-holder_mode {𝓁} :
+    lock_manager-holder_mode-given {𝓁, _}
+lock_manager-holder_mode = record {
+  loop-i = λ now. now.i ≤ length now.holders.now
+    × ((m : lock_manager-LockMode)
+       → ¬ Elem (now.tx, m) (take now.i now.holders.now));
+  loop-i-measure = λ now. length now.holders - now.i;
+}
+
+abbrev pub lock_manager-impl-LockEntry-transition {𝓁} :
+    (ghosts : _)
+    → lock_manager-impl-LockEntry-transition-given {𝓁} ghosts
+lock_manager-impl-LockEntry-transition ghosts = record {
+  update-ghosts = record { change = ghosts.change };
+}
+
+abbrev pub lock_manager-impl-LockManager-mark_uncommitted {𝓁} :
+    lock_manager-impl-LockManager-mark_uncommitted-given {𝓁}
+lock_manager-impl-LockManager-mark_uncommitted = record {
+  transition-ghosts = λ args. record {
+    change = to_uncommitted args.tx args.present;
+  };
+}
+
+abbrev pub lock_manager-impl-LockManager-mark_committed {𝓁} :
+    lock_manager-impl-LockManager-mark_committed-given {𝓁}
+lock_manager-impl-LockManager-mark_committed = record {
+  transition-ghosts = λ args. record {
+    change = to_committed args.present;
+  };
+}
+
+abbrev pub lock_manager-impl-LockManager-mark_committed_keep {𝓁} :
+    lock_manager-impl-LockManager-mark_committed_keep-given {𝓁}
+lock_manager-impl-LockManager-mark_committed_keep = record {
+  transition-ghosts = λ args. record {
+    change = to_committed_keep;
+  };
+}
+
+abbrev pub tx-mark_write_set_committed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tx-mark_write_set_committed-given {𝓁, _} generics
+tx-mark_write_set_committed generics = record {
+  loop-i = λ now. now.i ≤ length now.state.old.write_set
+    × now.state.old.write_set ≡ now.args.state.old.write_set
+    × now.state.old.lock_keys ≡ now.args.state.old.lock_keys
+    × now.state.old.phase ≡ now.args.state.old.phase
+    × now.state.old.id ≡ now.args.state.old.id;
 }

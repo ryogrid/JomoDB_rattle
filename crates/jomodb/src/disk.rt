@@ -548,6 +548,10 @@ impl DiskManager {
     /// for bytes it later flushes; see design/07 section 6).
     pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+        }
         ensures occupancy {
             (covered : _) → result ≡ Ok covered
             → (path : _) × (file : _) × (base : _)
@@ -634,6 +638,10 @@ impl DiskManager {
     /// (design/07 section 6 boundary).
     pub fn wal_flush(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+        }
         ensures occupancy {
             (v : _) → result ≡ Ok v
             → (path : _) × (file : _) × (base covered : _)

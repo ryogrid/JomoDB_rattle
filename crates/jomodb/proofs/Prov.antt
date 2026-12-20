@@ -1,0 +1,295 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Prov ⦃this_target : ThisTarget⦄ where
+
+-- Lemmas for the no-dirty-reads provenance-class claim
+-- (design/09-no-dirty-reads.md sections 2.2, 6): the Prov
+-- encoding round-trips, the entry invariant
+-- (Uncommitted(U) -> holders = [(U, Exclusive)]) is
+-- maintained by grant and by release, a grant classifies
+-- the provenance committed-or-own, and a holder's pinning
+-- observation is ObservedOk. The code-side connection is
+-- the LockEntry ghost invariant and the try_acquire /
+-- validate / mark_* ensures in lock_manager.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.proofs.RepeatableRead use nodup_tx_unique
+from Rattle.jomodb.specs use
+    CommittedOrOwn, Elem, HoldersOk, NoConflict, NoDupTx, ObservedOk, Prov,
+    ProvHoldersOk, committed, decode, encode, to_committed,
+    to_committed_keep, to_uncommitted, uncommitted
+
+pub decode_encode : (p : Prov) → p.status ≤ 1
+    → p.tx < 18446744073709551616 → p.value ≡ None
+    → decode (encode p) ≡ p
+decode_encode p hs ht hv = grind only (hs, ht, hv)
+
+pub decode_zero : decode 0 ≡ committed false 0
+decode_zero = grind
+
+pub decode_to_uncommitted : (tx : ℕ) (present : Bool) (n : ℕ)
+    → tx < 18446744073709551616
+    → decode (to_uncommitted tx present n)
+      ≡ uncommitted tx present ((decode n).version + 1)
+decode_to_uncommitted tx present n ht =
+    decode_encode (uncommitted tx present ((decode n).version + 1))
+      (grind) ht refl
+
+pub decode_to_committed : (present : Bool) (n : ℕ)
+    → decode (to_committed present n)
+      ≡ committed present ((decode n).version + 1)
+decode_to_committed present n =
+    decode_encode (committed present ((decode n).version + 1))
+      (grind) (grind) refl
+
+pub decode_to_committed_keep : (n : ℕ)
+    → decode (to_committed_keep n)
+      ≡ committed (decode n).present ((decode n).version + 1)
+decode_to_committed_keep n =
+    decode_encode (committed (decode n).present
+        ((decode n).version + 1)) (grind) (grind) refl
+
+-- A duplicate-free holder list whose every element is
+-- (tx, x), and which contains (tx, x), is exactly [(tx, x)].
+pub singleton_holders : {M : Type 0} → (holders : List (ℕ × M))
+    (tx : ℕ) (x : M)
+    → NoDupTx holders → Elem (tx, x) holders
+    → ((h : ℕ) (m : M) → Elem (h, m) holders → h ≡ tx × m ≡ x)
+    → holders ≡ [ (tx, x) ]
+singleton_holders [] tx x _ found _ = grind (found)
+singleton_holders ((h, m) ∷ []) tx x _ _ all =
+    grind (all h m (inl refl))
+singleton_holders ((h, m) ∷ (h2, m2) ∷ rest) tx x nodup _ all =
+    grind (nodup.0 m2 (inl (grind (all h m (inl refl),
+      all h2 m2 (inr (inl refl))))))
+
+pub holders_ok_singleton : {M : Type 0} → (tx : ℕ) (x : M)
+    → HoldersOk x [ (tx, x) ]
+holders_ok_singleton tx x = grind
+
+pub holders_ok_empty : {M : Type 0} → (x : M)
+    → HoldersOk x []
+holders_ok_empty x = grind
+
+-- Entry removal on release-to-empty is safe: empty holders
+-- force the provenance committed (design/09 section 6.1).
+pub empty_holders_committed : {M : Type 0} → (x : M) (p : Prov)
+    → ProvHoldersOk x [] p → p.status ≡ 0
+empty_holders_committed x p ok =
+    grind only (ok.1, ok.1, ok.2, ok.3)
+
+-- A grant (NoConflict) against an entry satisfying the
+-- invariant classifies its provenance committed-or-own:
+-- an Uncommitted(U) entry has holders [(U, Exclusive)], so
+-- a grant to tx ≠ U would conflict.
+pub committed_or_own_of_grant : {M : Type 0} → (s x : M)
+    → s ≢ x → (holders : List (ℕ × M)) (tx : ℕ) (mode : M)
+    (p : Prov)
+    → ProvHoldersOk x holders p
+    → NoConflict s holders tx mode
+    → CommittedOrOwn tx p
+committed_or_own_of_grant s x sx holders tx mode p ok grant =
+    let cases : p.status ≡ 0 ⊎ p.status ≡ 1 = grind only (ok.1) in
+    elim cases
+      [ inl st ↦ inl st
+      | inr st ↦ inr (st,
+          let held : Elem (p.tx, x) holders =
+              grind only ((ok.3 st).1) in
+          grind only ((ok.3 st).1, grant p.tx x held, sx)) ]
+
+-- Grant maintains the entry invariant. The hypotheses about
+-- `new` are exactly merged_holders' ensures.
+pub prov_grant : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders new : List (ℕ × M)) (tx : ℕ) (mode : M) (p : Prov)
+    → ProvHoldersOk x holders p
+    → NoConflict s holders tx mode
+    → HoldersOk x new
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) new → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) new))
+    → (mode ≡ x ⊎ Elem (tx, x) holders → Elem (tx, x) new)
+    → ((m : M) → Elem (tx, m) new
+       → (m ≡ x × (mode ≡ x ⊎ Elem (tx, x) holders))
+         ⊎ (m ≡ s × mode ≡ s × ¬ Elem (tx, x) holders))
+    → (mode ≡ s ⊎ mode ≡ x)
+    → ProvHoldersOk x new p
+prov_grant s x sx holders new tx mode p ok grant new-ok others
+    tx-x tx-only mode-cases =
+    (new-ok, ok.1, ok.2, λ st.
+      let old-single : holders ≡ [ (p.tx, x) ] = (ok.3 st).1 in
+      let held-old : Elem (p.tx, x) holders =
+          grind only old-single in
+      let tx-is : p.tx ≡ tx =
+          grind only (old-single, grant p.tx x held-old, sx) in
+      ((ok.3 st).0,
+       grind only (tx-is,
+         singleton_holders new tx x new-ok.0
+           (tx-x (inr (let held-tx : Elem (tx, x) holders =
+                          grind only (old-single, tx-is) in
+                        held-tx)))
+           (λ h m found.
+             let h-cases : h ≡ tx ⊎ h ≢ tx = grind only (found) in
+             elim h-cases
+               [ inl htx ↦
+                   elim (tx-only m (let found-tx : Elem (tx, m) new =
+                                       grind only (found, htx) in
+                                     found-tx))
+                     [ inl mx ↦ (htx, mx.0)
+                     | inr ms ↦ grind only (ms.1,
+                         ms.2, old-single, tx-is) ]
+               | inr htx ↦
+                   grind only ((others h m htx).0 found,
+                     old-single, tx-is, htx) ]))))
+
+pub head_elem : {M : Type 0} → (holders : List (ℕ × M))
+    → length holders ≥ 1
+    → (h : ℕ) × (m : M) × Elem (h, m) holders
+head_elem [] nonempty = grind only nonempty
+head_elem ((h, m) ∷ _) _ = (h, m, inl refl)
+
+-- Release (without_holder) maintains the entry invariant
+-- whenever the remainder is non-empty; the empty remainder
+-- removes the entry, and empty_holders_committed covers
+-- that case.
+pub prov_without : {M : Type 0} → (x : M)
+    → (holders remaining : List (ℕ × M)) (tx : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → HoldersOk x remaining
+    → ((m : M) → ¬ Elem (tx, m) remaining)
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) remaining → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) remaining))
+    → length remaining ≥ 1
+    → ProvHoldersOk x remaining p
+prov_without x holders remaining tx p ok rem-ok absent others
+    nonempty =
+    (rem-ok, ok.1, ok.2, λ st.
+      let old-single : holders ≡ [ (p.tx, x) ] = (ok.3 st).1 in
+      let owner-ne : p.tx ≢ tx = λ eq.
+          let some-elem = head_elem remaining nonempty in
+          let h-cases : some-elem.0 ≡ tx ⊎ some-elem.0 ≢ tx =
+              grind only (some-elem) in
+          elim h-cases
+            [ inl htx ↦
+                absent some-elem.1
+                  (let found-tx : Elem (tx, some-elem.1) remaining =
+                       grind only (some-elem.2, htx) in
+                   found-tx)
+            | inr htx ↦
+                grind only ((others some-elem.0 some-elem.1 htx).0
+                  some-elem.2, old-single, eq, htx) ] in
+      ((ok.3 st).0,
+       singleton_holders remaining p.tx x rem-ok.0
+         ((others p.tx x owner-ne).1
+           (let held-old : Elem (p.tx, x) holders =
+                grind only old-single in
+            held-old))
+         (λ h m found.
+           let h-cases : h ≡ tx ⊎ h ≢ tx = grind only (found) in
+           elim h-cases
+             [ inl htx ↦
+                 grind only (absent m
+                   (let found-tx : Elem (tx, m) remaining =
+                        grind only (found, htx) in
+                    found-tx))
+             | inr htx ↦
+                 grind only ((others h m htx).0 found,
+                   old-single) ])))
+
+-- A holder's pinning observation, X case (own write
+-- possible): the provenance is committed or its own.
+pub observed_x : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (p : Prov)
+    (v : Option (List ℕ))
+    → ProvHoldersOk x holders p
+    → Elem (tx, x) holders
+    → ObservedOk tx true v
+observed_x x holders tx p v ok held =
+    (record p { value = v }, refl,
+     let cases : p.status ≡ 0 ⊎ p.status ≡ 1 =
+         grind only (ok.1) in
+     elim cases
+       [ inl st ↦ inl st
+       | inr st ↦ inr (st,
+           grind only ((ok.3 st).1, held)) ],
+     λ is. grind only is)
+
+-- A holder's pinning observation, S case: an S holder
+-- forces the provenance committed (Uncommitted would make
+-- the sole holder Exclusive).
+pub observed_s : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (p : Prov)
+    (v : Option (List ℕ))
+    → ProvHoldersOk x holders p
+    → Elem (tx, s) holders
+    → ObservedOk tx false v
+observed_s s x sx holders tx p v ok held =
+    let st : p.status ≡ 0 =
+        grind only (ok.1, ok.3, held, sx) in
+    (record p { value = v }, refl, inl st, λ _. st)
+
+-- Transition targets satisfy the invariant under the holder
+-- facts the wrapper checks at runtime.
+pub prov_to_uncommitted : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (present : Bool)
+    (n : ℕ)
+    → holders ≡ [ (tx, x) ] → tx ≥ 1
+    → tx < 18446744073709551616
+    → ProvHoldersOk x holders (decode (to_uncommitted tx present n))
+prov_to_uncommitted x holders tx present n single tx1 txb =
+    grind only (single, tx1, decode_to_uncommitted tx present n txb,
+      holders_ok_singleton tx x)
+
+pub prov_to_committed : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (present : Bool) (n : ℕ)
+    → HoldersOk x holders
+    → ProvHoldersOk x holders (decode (to_committed present n))
+prov_to_committed x holders present n ok =
+    grind only (ok, decode_to_committed present n)
+
+pub prov_to_committed_keep : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (n : ℕ)
+    → HoldersOk x holders
+    → ProvHoldersOk x holders (decode (to_committed_keep n))
+prov_to_committed_keep x holders n ok =
+    grind only (ok, decode_to_committed_keep n)
+
+-- An Exclusive holder is the sole holder, as a list
+-- equality (the holder fact mark_uncommitted checks).
+pub sole_x_holders : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ)
+    → HoldersOk x holders → Elem (tx, x) holders
+    → holders ≡ [ (tx, x) ]
+sole_x_holders x holders tx ok held =
+    singleton_holders holders tx x ok.0 held
+      (λ h m found.
+        (ok.1 tx h m held found,
+         nodup_tx_unique holders tx m x ok.0
+           (let e : Elem (tx, m) holders =
+                grind only (found, ok.1 tx h m held found) in e)
+           held))
+
+-- Existential witnesses for the stripe wrappers' ensures.
+pub committed_or_own_witness : (tx : ℕ) (p : Prov)
+    → CommittedOrOwn tx p
+    → (q : Prov) × CommittedOrOwn tx q
+committed_or_own_witness tx p ok = (p, ok)
+
+pub uncommitted_witness : (tx : ℕ) (present : Bool)
+    → (p : Prov) × p.status ≡ 1 × p.tx ≡ tx
+      × p.present ≡ present
+uncommitted_witness tx present =
+    (uncommitted tx present 0, refl, refl, refl)
+
+pub committed_witness : (present : Bool)
+    → (p : Prov) × p.status ≡ 0 × p.present ≡ present
+committed_witness present =
+    (committed present 0, refl, refl)
+
+pub committed_keep_witness :
+    (p : Prov) × p.status ≡ 0
+committed_keep_witness = (committed false 0, refl)

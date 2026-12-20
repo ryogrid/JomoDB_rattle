@@ -27,6 +27,7 @@
 // and how it limits the repeatable-read claim, is
 // design/08-repeatable-read.md sections 2-3.
 
+use std::algebra::Half;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -70,13 +71,88 @@ pub fn stripe_index(key: &str) -> usize
 /// every entry in the table, and every entry read back out of
 /// it, satisfies HoldersOk (no transaction twice; an Exclusive
 /// holder is sole) and is non-empty (design/08 section 2).
-#[derive(Drop, Debug, PartialEq, Eq)]
+///
+/// The entry also carries the key's provenance-class ghost
+/// (design/09 sections 2.2, 6.1): both halves of a std Half
+/// pair live in the entry (created at first acquire, count 0
+/// = Committed(absent)), and the invariant ties the decoded
+/// provenance to the holder list — Uncommitted(U) implies
+/// holders is exactly [(U, Exclusive)]. The halves are
+/// zero-size; runtime semantics are unchanged. Entry removal
+/// on release-to-empty is safe because empty holders force
+/// the provenance committed (proofs/Prov.antt
+/// empty_holders_committed), so a re-created entry never
+/// resets an uncommitted provenance.
+#[derive(Drop)]
 struct LockEntry {
     holders: Vec<(TxId, LockMode)>,
+    half: Half,
+    other: Half,
     ghost ok: {
-        specs.HoldersOk types.lock_manager-LockMode.Exclusive holders
+        specs.ProvHoldersOk types.lock_manager-LockMode.Exclusive
+            holders (specs.decode (specs.count half))
+        × half.name ≡ other.name
+        × specs.count half ≡ specs.count other
         × length holders ≥ 1
     },
+}
+
+impl LockEntry {
+    /// Provenance transition: meet the two halves and set the
+    /// count to `change` of the old count. The caller (a
+    /// stripe wrapper below) instantiates `change` in
+    /// proofs/Invariants.antt and discharges the requires —
+    /// the new provenance must satisfy the entry invariant
+    /// against the unchanged holder list — so a transition to
+    /// the wrong provenance is a failed goal, not a
+    /// convention (design/09 section 6.2).
+    fn transition(&mut self)
+        ghost change: { ℕ → ℕ }
+        requires {
+            specs.ProvHoldersOk
+                types.lock_manager-LockMode.Exclusive
+                self.old.holders
+                (specs.decode
+                    (change (specs.count self.old.half)))
+        }
+        ensures {
+            specs.count self.new.half
+            ≡ change (specs.count self.old.half)
+        }
+        ensures { self.new.holders ≡ self.old.holders }
+    {
+        let half = &mut self.half;
+        let other = &mut self.other;
+        half.update(other);
+    }
+}
+
+/// The mode `tx` holds in `holders`, if any: Some(m) iff
+/// (tx, m) is a holder entry. The runtime holder check the
+/// provenance wrappers below validate against.
+#[total]
+pub fn holder_mode(
+    holders: &[(TxId, LockMode)],
+    tx: TxId,
+) -> Option<LockMode>
+    ensures {
+        (m : _) → result ≡ Some m
+        → specs.Elem (tx, m) holders.now
+    }
+    ensures {
+        result ≡ None
+        → (m : _) → ¬ specs.Elem (tx, m) holders.now
+    }
+{
+    let mut i = 0usize;
+    while i < holders.len() {
+        let (holder, held_mode) = holders[i];
+        if holder == tx {
+            return Some(held_mode);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The No-Wait grant decision over one key's holder list:
@@ -296,38 +372,197 @@ impl LockManager {
     // The grant rule is proved in `grantable` and the merged
     // holder list in `merged_holders`; the table transition
     // itself has no contract (Mutex model is Unit —
-    // design/08 section 3). On denial the map is not written.
-    pub fn try_acquire(&self, tx: TxId, key: &str, mode: LockMode) -> bool {
+    // design/08 section 3), so the grant's provenance-class
+    // fact is exported existentially over the return value:
+    // a granted request's key provenance at grant is
+    // committed-or-own (design/09 sections 2.2, 6.5). On
+    // denial the map is not written. An existing entry is
+    // mutated in place so its provenance halves survive the
+    // grant; a first acquire creates the pair at count 0
+    // (Committed(absent) as a class).
+    pub fn try_acquire(&self, tx: TxId, key: &str, mode: LockMode) -> bool
+        ensures {
+            result ≡ true
+            → (p : specs.Prov) × specs.CommittedOrOwn tx p
+        }
+    {
         let mut table = self.stripes[stripe_index(key)].lock();
-        // Decide on the entry's holder list in place; the map
-        // is written back only on grant. merged_holders'
-        // preconditions are the LockEntry invariant (or the
-        // empty list) and grantable's NoConflict ensures.
-        let granted: Option<Vec<(TxId, LockMode)>> =
-            match table.get(key) {
+        if table.contains_key(key) {
+            // Decide and record in place, so the entry's
+            // provenance halves survive the grant.
+            // merged_holders' preconditions are the LockEntry
+            // invariant and grantable's NoConflict ensures;
+            // the invariant after the assignment is
+            // prov_grant (design/09 section 6.1).
+            match table.get_mut(key) {
                 Some(entry) => {
                     if grantable(&entry.holders[..], tx, mode) {
-                        Some(merged_holders(
+                        entry.holders = merged_holders(
                             &entry.holders[..],
                             tx,
                             mode,
-                        ))
+                        );
+                        true
                     } else {
-                        None
+                        false
                     }
                 }
-                None => Some(merged_holders(&[], tx, mode)),
-            };
-        match granted {
-            // Conflict: denied, table untouched.
-            None => false,
-            Some(new_holders) => {
-                table.insert(
-                    String::from(key),
-                    LockEntry { holders: new_holders },
-                );
-                true
+                // contains_key just answered true; unreachable.
+                None => false,
             }
+        } else {
+            // First acquire: create the provenance pair at
+            // count 0, Committed(absent) as a class.
+            let (half, other) = Half::pair();
+            table.insert(
+                String::from(key),
+                LockEntry {
+                    holders: merged_holders(&[], tx, mode),
+                    half: half,
+                    other: other,
+                },
+            );
+            true
+        }
+    }
+
+    /// Pinning-observation validation (design/09 section
+    /// 6.3): under the stripe mutex, check `tx` actually
+    /// holds `key` and classify the observed `value` by the
+    /// entry's provenance. Some(own) carries the ObservedOk
+    /// ensures (own = the holder mode is Exclusive; own =
+    /// false forces the provenance committed). None means
+    /// no entry or not a holder — unreachable for a caller
+    /// that acquired the key and has not released it, and
+    /// mapped by callers to the existing abort path.
+    pub fn validate(
+        &self,
+        tx: TxId,
+        key: &str,
+        value: &Option<Vec<u8>>,
+    ) -> Option<bool>
+        ensures {
+            (own : _) → result ≡ Some own
+            → specs.ObservedOk tx own value.now
+        }
+    {
+        let table = self.stripes[stripe_index(key)].lock();
+        match table.get(key) {
+            Some(entry) => {
+                match holder_mode(&entry.holders[..], tx) {
+                    Some(LockMode::Exclusive) => {
+                        prove! {
+                            specs.ObservedOk tx true value.now
+                        };
+                        Some(true)
+                    }
+                    Some(LockMode::Shared) => {
+                        prove! {
+                            specs.ObservedOk tx false value.now
+                        };
+                        Some(false)
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Provenance transition to Uncommitted(tx, present)
+    /// after `tx`'s write to `key` has been applied through
+    /// the tree (design/09 section 6.2: put/delete apply Ok).
+    /// Transitions only if `tx` is the sole Exclusive holder
+    /// (the runtime check that discharges the transition
+    /// requires); false is unreachable on that path and the
+    /// caller ignores it — the entry invariant, hence every
+    /// later validation, holds either way.
+    pub fn mark_uncommitted(
+        &self,
+        tx: TxId,
+        key: &str,
+        present: bool,
+    ) -> bool
+        ensures {
+            result ≡ true
+            → (p : specs.Prov) × p.status ≡ 1 × p.tx ≡ tx
+              × p.present ≡ present
+        }
+    {
+        if tx == 0 {
+            return false;
+        }
+        let mut table = self.stripes[stripe_index(key)].lock();
+        match table.get_mut(key) {
+            Some(entry) => {
+                match holder_mode(&entry.holders[..], tx) {
+                    Some(LockMode::Exclusive) => {
+                        entry.transition();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            None => false,
+        }
+    }
+
+    /// Provenance transition to Committed(present) for a key
+    /// `tx` holds Exclusive: abort undo step Ok
+    /// (present = before-image existed), design/09
+    /// section 6.2. False is unreachable on that path, as
+    /// for mark_uncommitted.
+    pub fn mark_committed(
+        &self,
+        tx: TxId,
+        key: &str,
+        present: bool,
+    ) -> bool
+        ensures {
+            result ≡ true
+            → (p : specs.Prov) × p.status ≡ 0 × p.present ≡ present
+        }
+    {
+        let mut table = self.stripes[stripe_index(key)].lock();
+        match table.get_mut(key) {
+            Some(entry) => {
+                match holder_mode(&entry.holders[..], tx) {
+                    Some(LockMode::Exclusive) => {
+                        entry.transition();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            None => false,
+        }
+    }
+
+    /// Provenance transition to Committed with present
+    /// preserved, for a key `tx` holds Exclusive: commit
+    /// after the WAL flush, and the poisoned-commit path
+    /// before release (design/09 section 6.2 option (a):
+    /// the class after a poisoned commit is
+    /// committed-or-poisoned, and poisoned-Db observations
+    /// are excluded from the claim scope by check_usable).
+    /// False is unreachable on those paths, as above.
+    pub fn mark_committed_keep(&self, tx: TxId, key: &str) -> bool
+        ensures {
+            result ≡ true → (p : specs.Prov) × p.status ≡ 0
+        }
+    {
+        let mut table = self.stripes[stripe_index(key)].lock();
+        match table.get_mut(key) {
+            Some(entry) => {
+                match holder_mode(&entry.holders[..], tx) {
+                    Some(LockMode::Exclusive) => {
+                        entry.transition();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            None => false,
         }
     }
 
@@ -344,33 +579,37 @@ impl LockManager {
     // (tx removed, others preserved, invariant maintained,
     // empty remainder removes the entry); the table-level
     // statement has no contract (Mutex model is Unit —
-    // design/08 section 3).
+    // design/08 section 3). A surviving entry is mutated in
+    // place so its provenance halves survive the release;
+    // removal on empty is safe for the provenance class
+    // because empty holders force it committed (design/09
+    // section 6.1). Every caller transitions written keys to
+    // committed before release (commit, poisoned commit,
+    // abort undo), except read-only release, where the
+    // provenance is already committed, and pending-undo /
+    // writing-drop, which do not release at all
+    // (design/09 section 6.2).
     pub fn release_all(&self, tx: TxId, keys: &[String]) {
         let mut i = 0usize;
         while i < keys.len() {
             let key: &str = &keys[i][..];
             {
                 let mut table = self.stripes[stripe_index(key)].lock();
-                let remaining: Option<Vec<(TxId, LockMode)>> =
-                    match table.get(key) {
-                        Some(entry) => Some(without_holder(
+                // Take the entry out, release in place on the
+                // owned value (provenance halves preserved),
+                // and put it back iff holders remain.
+                match table.remove(key) {
+                    Some(mut entry) => {
+                        let remaining = without_holder(
                             &entry.holders[..],
                             tx,
-                        )),
-                        None => None,
-                    };
-                match remaining {
-                    None => {}
-                    Some(remaining) => {
-                        if remaining.len() == 0 {
-                            table.remove(key);
-                        } else {
-                            table.insert(
-                                String::from(key),
-                                LockEntry { holders: remaining },
-                            );
+                        );
+                        if remaining.len() > 0 {
+                            entry.holders = remaining;
+                            table.insert(String::from(key), entry);
                         }
                     }
+                    None => {}
                 }
                 // Stripe guard dropped here, before the next key.
             }

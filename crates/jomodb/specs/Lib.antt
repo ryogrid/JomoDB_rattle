@@ -32,6 +32,7 @@ pub from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Sessions use Log, no_calls, then_call
 pub from RattleDescriptions.Io.Known use HasMade
+pub from Rattle.core.specs.Threads.Algebra.Halves use count
 
 -- A database path fit to open, with room for the longest suffix
 -- (".rebuild", 8 bytes) under the path-length limit.
@@ -365,3 +366,93 @@ WithoutInv {M = M} holders tx i new =
     × ((h : ℕ) (m : M) → h ≢ tx
        → (Elem (h, m) new → Elem (h, m) (take i holders))
          × (Elem (h, m) (take i holders) → Elem (h, m) new))
+
+-- No-dirty-reads provenance-class vocabulary
+-- (design/09-no-dirty-reads.md sections 2.2, 6.1). A key's
+-- provenance class is carried by the count of a std Half pair
+-- inside its lock entry (both halves in the entry; no brand
+-- name, no user Owns). Prov.value is the existential witness
+-- field of ObservedOk only: encode ignores it and decode
+-- sets it to None, so no ensures ties the cell bytes to the
+-- provenance value (that page-content tie is design/09
+-- section 2.3 step 3, not proved). present is likewise a
+-- class field only: an absent entry is Committed(absent) by
+-- definition, and present must not be read as a value claim.
+pub record Prov : Type 0 where
+  pub status : ℕ
+  pub tx : ℕ
+  pub present : Bool
+  pub version : ℕ
+  pub value : Option (List ℕ)
+
+abbrev pub present_code : Bool → ℕ
+present_code true = 1
+present_code false = 0
+
+-- count encoding: ((version * 2^64 + tx) * 2 + status) * 2
+-- + present_code, with tx < 2^64 (a u64 TxId) and
+-- status ≤ 1, so decode inverts encode on such records
+-- (value must be None, as decode produces).
+abbrev pub encode : Prov → ℕ
+encode p =
+    ((p.version * 18446744073709551616 + p.tx) * 2 + p.status) * 2
+    + present_code p.present
+
+abbrev pub decode : ℕ → Prov
+decode n = record {
+  status = (n / 2) % 2;
+  tx = (n / 4) % 18446744073709551616;
+  present = eqb (n % 2) 1;
+  version = (n / 4) / 18446744073709551616;
+  value = None;
+}
+
+abbrev pub committed : Bool → ℕ → Prov
+committed present version = record {
+  status = 0; tx = 0; present = present; version = version;
+  value = None;
+}
+
+abbrev pub uncommitted : ℕ → Bool → ℕ → Prov
+uncommitted tx present version = record {
+  status = 1; tx = tx; present = present; version = version;
+  value = None;
+}
+
+abbrev pub CommittedOrOwn : ℕ → Prov → Type 0
+CommittedOrOwn me p =
+    (p.status ≡ 0) ⊎ (p.status ≡ 1 × p.tx ≡ me)
+
+-- What a pinning access may observe (class form): the
+-- observed value v is classified by a provenance p with
+-- p.value ≡ v (witness by construction, design/09
+-- section 2.2), CommittedOrOwn, and own ≡ false (only an S
+-- lock held) forces the provenance committed.
+abbrev pub ObservedOk : ℕ → Bool → Option (List ℕ) → Type 0
+ObservedOk me own v =
+    (p : Prov) × (p.value ≡ v) × CommittedOrOwn me p
+    × (own ≡ false → p.status ≡ 0)
+
+-- The lock-entry invariant tying provenance to holders:
+-- Uncommitted(U) implies holders is exactly [(U, Exclusive)].
+abbrev pub ProvHoldersOk : {M : Type 0} → M → List (ℕ × M)
+    → Prov → Type 0
+ProvHoldersOk {M = M} x holders p =
+    HoldersOk x holders
+    × p.status ≤ 1
+    × (p.status ≡ 0 → p.tx ≡ 0)
+    × (p.status ≡ 1 → p.tx ≥ 1 × holders ≡ [ (p.tx, x) ])
+
+-- Transition change functions on counts (version increments
+-- on every transition; present preserved where stated).
+abbrev pub to_uncommitted : ℕ → Bool → ℕ → ℕ
+to_uncommitted tx present n =
+    encode (uncommitted tx present ((decode n).version + 1))
+
+abbrev pub to_committed : Bool → ℕ → ℕ
+to_committed present n =
+    encode (committed present ((decode n).version + 1))
+
+abbrev pub to_committed_keep : ℕ → ℕ
+to_committed_keep n =
+    encode (committed (decode n).present ((decode n).version + 1))

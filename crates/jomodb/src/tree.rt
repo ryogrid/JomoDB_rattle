@@ -49,6 +49,10 @@ pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
     ensures { length key.now > 1024 → result ≢ Ok tt }
     ensures { result ≡ Ok tt → length key.now ≥ 1 ⊎ allow_empty ≡ true }
     ensures { length key.now ≡ 0 → allow_empty ≡ false → result ≢ Ok tt }
+    ensures {
+        (e : _) → result ≡ Err e
+        → e.error ≢ types.error-Error.NotFound
+    }
 {
     if key.len() == 0 {
         if allow_empty {

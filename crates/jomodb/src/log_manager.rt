@@ -97,6 +97,13 @@ struct LogState {
     sticky: Option<ErrorState>,
     // Watermark invariant (see header): flushed <= written <= next.
     ghost watermarks: { flushed_lsn ≤ written_lsn × written_lsn ≤ next_lsn },
+    // The sticky poison error is a WAL IO failure, never
+    // NotFound (design/09 phase 2: check_usable's error-kind
+    // ensures rests on this).
+    ghost sticky_kind: {
+        (e : _) → sticky ≡ Some e
+        → e.error ≢ types.error-Error.NotFound
+    },
     // Tier 2 occupancy invariant (design/07 section 6): every
     // byte of [base, written) was landed by a write exchange in
     // some made session opened on a WAL path (the session may
@@ -203,6 +210,10 @@ fn write_and_sync(
     bytes: &[u8],
 ) -> Result<u64>
     requires claim { specs.IsClaim File-ghosts.allows }
+    ensures {
+        (e : _) → result ≡ Err e
+        → e.error ≢ types.error-Error.NotFound
+    }
     ensures occupancy {
         (covered : _) → result ≡ Ok covered
         → specs.UnionCoverAny offset (offset + length bytes.now)
@@ -276,6 +287,10 @@ impl LogManager {
     // (ghost buffer contents under the mutex).
     pub fn append(&self, record: &[u8]) -> Result<Lsn>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+        }
         ensures occupancy {
             (lsn : _) → result ≡ Ok lsn
             → (base written : _) × base ≤ written × written ≤ lsn
@@ -484,6 +499,10 @@ impl LogManager {
     // mutex releases; see the section 6 boundary.
     pub fn flush_up_to(&self, target: Lsn) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+        }
         ensures occupancy {
             (v : _) → result ≡ Ok v
             → (base goal : _) × goal ≤ target
@@ -597,7 +616,12 @@ impl LogManager {
 
     /// The sticky I/O error poisoning the log, if any. The Db
     /// layer checks this to refuse new work until reopened.
-    pub fn sticky_error(&self) -> Option<ErrorState> {
+    pub fn sticky_error(&self) -> Option<ErrorState>
+        ensures {
+            (e : _) → result ≡ Some e
+            → e.error ≢ types.error-Error.NotFound
+        }
+    {
         let state = self.state.lock();
         state.sticky
     }

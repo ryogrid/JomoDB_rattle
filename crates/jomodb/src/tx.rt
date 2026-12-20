@@ -176,6 +176,28 @@ fn acquire_lock(
     true
 }
 
+// Provenance transition for every written key to Committed
+// (present preserved), before locks are released: commit
+// after the WAL flush, and the poisoned-commit paths before
+// release (design/09 section 6.2, option (a): after a
+// poisoned commit the class is committed-or-poisoned, and
+// check_usable excludes poisoned-Db observations from the
+// claim scope). Duplicate write-set keys transition more
+// than once; each is version-incrementing and class-stable.
+fn mark_write_set_committed(inner: &DbInner, state: &mut TxState)
+    ensures { state.new.lock_keys ≡ state.old.lock_keys }
+    ensures { state.new.write_set ≡ state.old.write_set }
+    ensures { state.new.phase ≡ state.old.phase }
+    ensures { state.new.id ≡ state.old.id }
+{
+    let mut i = 0usize;
+    while i < state.write_set.len() {
+        let key = state.write_set[i].key.clone();
+        let _ = inner.locks.mark_committed_keep(state.id, &key[..]);
+        i += 1;
+    }
+}
+
 fn release_locks(inner: &DbInner, state: &mut TxState)
     requires {
         state.old.write_set ≡ []
@@ -205,6 +227,10 @@ fn append_record(
     ensures { state.new.write_set ≡ state.old.write_set }
     ensures { state.new.phase ≡ state.old.phase }
     ensures { state.new.id ≡ state.old.id }
+    ensures {
+        (e : _) → result ≡ Err e
+        → e.error ≢ types.error-Error.NotFound
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     record.tx_id = state.id;
@@ -233,6 +259,10 @@ pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()>
     ensures {
         result ≡ Ok tt
         → state.now.phase ≡ types.tx-TxPhase.Active
+    }
+    ensures {
+        (e : _) → result ≡ Err e
+        → e.error ≢ types.error-Error.NotFound
     }
 {
     if inner.is_closing() || inner.is_closed() {
@@ -350,6 +380,18 @@ pub fn abort_transaction(
             };
             match applied {
                 Ok(()) => {
+                    // Undo applied: provenance back to
+                    // Committed(before existed) while the X
+                    // lock is still held (design/09
+                    // section 6.2). A pending-undo return
+                    // below transitions nothing for the
+                    // not-yet-undone keys: they stay
+                    // Uncommitted(id) with holders retained.
+                    let _ = inner.locks.mark_committed(
+                        state.id,
+                        &key[..],
+                        before.is_some(),
+                    );
                     state.write_set.pop();
                     break;
                 }
@@ -406,6 +448,20 @@ pub struct Tx {
     // since the write set itself sits behind the state mutex
     // (design/07 section 6).
     durable_end: u64,
+    // No-dirty-reads shadows (design/09 sections 2.2, 6.4):
+    // the transaction id as set by Db::begin (from_parts is
+    // internal and excluded from the claim scope; a lying
+    // shadow simply fails validation and aborts), and the
+    // last pinning observation / before-image with its own
+    // flag (own = Exclusive held at validation). Read
+    // nowhere else; they are what the get/put/delete_
+    // ObservedOk ensures name, the state itself sitting
+    // behind the mutex.
+    id_shadow: u64,
+    observed_value: Option<Vec<u8>>,
+    observed_own: bool,
+    before_value: Option<Vec<u8>>,
+    before_own: bool,
     _not_sync: PhantomData<*mut ()>,
 }
 
@@ -413,11 +469,19 @@ impl Tx {
     pub fn from_parts(
         inner: Arc<DbInner>,
         state: Arc<Mutex<TxState>>,
-    ) -> Tx {
+        id: TxId,
+    ) -> Tx
+        ensures { result.id_shadow ≡ id }
+    {
         Tx {
             inner: inner,
             state: state,
             durable_end: 0,
+            id_shadow: id,
+            observed_value: None,
+            observed_own: false,
+            before_value: None,
+            before_own: false,
             _not_sync: PhantomData,
         }
     }
@@ -443,6 +507,14 @@ impl Tx {
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures { length value.now > 4025 → result ≢ Ok tt }
+        ensures observed {
+            result ≡ Ok tt
+            → specs.ObservedOk self.new.id_shadow
+                self.new.observed_own (Some value.now)
+              × self.new.observed_value ≡ Some value.now
+              × specs.ObservedOk self.new.id_shadow
+                  self.new.before_own self.new.before_value
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
@@ -465,6 +537,24 @@ impl Tx {
                 return Err(e);
             }
         };
+        // Pinning validation of the before-image under the X
+        // lock (design/09 section 6.3): class committed-or-own
+        // at validation. None is unreachable (the lock was
+        // just granted to this tx) and aborts like a conflict.
+        match inner.locks.validate(
+            self.id_shadow,
+            key,
+            &lookup.value,
+        ) {
+            Some(own) => {
+                self.before_value = lookup.value.clone();
+                self.before_own = own;
+            }
+            None => {
+                let _ = abort_transaction(&inner, state);
+                return Err(ErrorState::new(Error::TxAborted));
+            }
+        }
         // lookup.high_key_length <= 1024 by Tree::lookup's ensures
         // (it returns Corrupt itself on a larger high key), so the
         // subtraction below cannot underflow: key <= 1024 too.
@@ -494,11 +584,41 @@ impl Tx {
             before: lookup.value,
         });
         match inner.tree.put(key, value, lsn + (size as u64)) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // Applied under the X lock: provenance to
+                // Uncommitted(id, present), then validate the
+                // read-your-writes observation against the
+                // entry (design/09 sections 6.2, 6.3). A
+                // validation None is unreachable and aborts;
+                // undo covers the write.
+                let _ = inner.locks.mark_uncommitted(
+                    self.id_shadow,
+                    key,
+                    true,
+                );
+                let observed = Some(value.to_vec());
+                match inner.locks.validate(
+                    self.id_shadow,
+                    key,
+                    &observed,
+                ) {
+                    Some(own) => {
+                        self.observed_value = observed;
+                        self.observed_own = own;
+                        Ok(())
+                    }
+                    None => {
+                        let _ = abort_transaction(&inner, state);
+                        Err(ErrorState::new(Error::TxAborted))
+                    }
+                }
+            }
             Err(e) => {
                 // Put atomicity: the Update is appended, so any
                 // apply failure aborts the whole tx; undo covers
-                // this operation's before-image.
+                // this operation's before-image. No provenance
+                // transition at the failure site: the undo
+                // transitions cover it (design/09 section 6.2).
                 let _ = abort_transaction(&inner, state);
                 Err(e)
             }
@@ -510,6 +630,19 @@ impl Tx {
     pub fn get(&mut self, key: &str) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
+        ensures observed {
+            (v : _) → result ≡ Ok v
+            → specs.ObservedOk self.new.id_shadow
+                self.new.observed_own (Some v)
+              × self.new.observed_value ≡ Some v
+        }
+        ensures observed_absent {
+            (e : _) → result ≡ Err e
+            → e.error ≡ types.error-Error.NotFound
+            → specs.ObservedOk self.new.id_shadow
+                self.new.observed_own None
+              × self.new.observed_value ≡ None
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
@@ -522,13 +655,53 @@ impl Tx {
             let _ = abort_transaction(&inner, state);
             return Err(ErrorState::new(Error::TxAborted));
         }
+        // Pinning validation after the tree read, under the
+        // S (or previously acquired X) lock: the observed
+        // value is classified committed-or-own, and
+        // own = false forces committed (design/09
+        // sections 2.2, 6.3). Validation None is unreachable
+        // and aborts like a conflict.
         match inner.tree.get(key) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                if e.error != Error::NotFound {
-                    let _ = abort_transaction(&inner, state);
+            Ok(v) => {
+                let observed = Some(v.clone());
+                match inner.locks.validate(
+                    self.id_shadow,
+                    key,
+                    &observed,
+                ) {
+                    Some(own) => {
+                        self.observed_value = observed;
+                        self.observed_own = own;
+                        Ok(v)
+                    }
+                    None => {
+                        let _ = abort_transaction(&inner, state);
+                        Err(ErrorState::new(Error::TxAborted))
+                    }
                 }
-                Err(e)
+            }
+            Err(e) => {
+                if e.error == Error::NotFound {
+                    let observed: Option<Vec<u8>> = None;
+                    match inner.locks.validate(
+                        self.id_shadow,
+                        key,
+                        &observed,
+                    ) {
+                        Some(own) => {
+                            self.observed_value = observed;
+                            self.observed_own = own;
+                            Err(e)
+                        }
+                        None => {
+                            let _ = abort_transaction(&inner, state);
+                            Err(ErrorState::new(Error::TxAborted))
+                        }
+                    }
+                } else {
+                    let _ = abort_transaction(&inner, state);
+                    Err(e)
+                }
             }
         }
     }
@@ -538,6 +711,22 @@ impl Tx {
     pub fn delete_(&mut self, key: &str) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        ensures observed {
+            result ≡ Ok tt
+            → specs.ObservedOk self.new.id_shadow
+                self.new.observed_own None
+              × self.new.observed_value ≡ None
+              × specs.ObservedOk self.new.id_shadow
+                  self.new.before_own self.new.before_value
+        }
+        ensures observed_absent {
+            (e : _) → result ≡ Err e
+            → e.error ≡ types.error-Error.NotFound
+            → self.new.before_value ≡ None
+            → specs.ObservedOk self.new.id_shadow
+                self.new.before_own self.new.before_value
+              × self.new.before_value ≡ None
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
@@ -557,6 +746,22 @@ impl Tx {
                 return Err(e);
             }
         };
+        // Pinning validation of the before-image under the X
+        // lock, as in put (design/09 section 6.3).
+        match inner.locks.validate(
+            self.id_shadow,
+            key,
+            &lookup.value,
+        ) {
+            Some(own) => {
+                self.before_value = lookup.value.clone();
+                self.before_own = own;
+            }
+            None => {
+                let _ = abort_transaction(&inner, state);
+                return Err(ErrorState::new(Error::TxAborted));
+            }
+        }
         if lookup.value.is_none() {
             return Err(ErrorState::new(Error::NotFound));
         }
@@ -579,14 +784,46 @@ impl Tx {
             before: lookup.value,
         });
         match inner.tree.erase(key, lsn + (size as u64)) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // Applied under the X lock: provenance to
+                // Uncommitted(id, absent), then validate the
+                // absent observation (design/09 sections
+                // 6.2, 6.3), as in put.
+                let _ = inner.locks.mark_uncommitted(
+                    self.id_shadow,
+                    key,
+                    false,
+                );
+                let observed: Option<Vec<u8>> = None;
+                match inner.locks.validate(
+                    self.id_shadow,
+                    key,
+                    &observed,
+                ) {
+                    Some(own) => {
+                        self.observed_value = observed;
+                        self.observed_own = own;
+                        return Ok(())
+                    }
+                    None => {
+                        let _ = abort_transaction(&inner, state);
+                        return Err(ErrorState::new(Error::TxAborted))
+                    }
+                }
+            }
             Err(e) => {
                 let _ = abort_transaction(&inner, state);
-                Err(e)
+                return Err(e)
             }
         }
     }
 
+    // TODO(proof): scan pinning ensures (design/09 phase 3):
+    // per returned key, ObservedOk over the observed shadow.
+    // The grant half is available (try_acquire ensures
+    // CommittedOrOwn at grant); the visitor closure must
+    // record per-key own flags in a shadow list, which is
+    // the next phase. Ensures below are unchanged for now.
     /// Entries with start <= key < end, ascending, owned copies.
     /// Empty start = from first key; empty end = unbounded;
     /// start >= end (both non-empty) is empty success. Every
@@ -678,6 +915,16 @@ impl Tx {
                 match append_record(&inner, state, &mut record) {
                     Ok(pair) => pair,
                     Err(e) => {
+                        // Poisoned commit (design/09
+                        // section 6.2 option (a)): transition
+                        // written keys to Committed before
+                        // release, so the entry invariant
+                        // holds; the class is then
+                        // committed-or-poisoned, and
+                        // check_usable excludes poisoned-Db
+                        // observations from the claim scope.
+                        // No runtime undo, as before.
+                        mark_write_set_committed(&inner, state);
                         state.phase = TxPhase::Aborted;
                         release_locks(&inner, state);
                         return Err(e);
@@ -688,12 +935,20 @@ impl Tx {
                     self.durable_end = lsn + (size as u64);
                 }
                 Err(e) => {
+                    // Poisoned commit: as at the append
+                    // failure above (design/09 section 6.2
+                    // option (a), committed-or-poisoned).
+                    mark_write_set_committed(&inner, state);
                     state.phase = TxPhase::Aborted;
                     release_locks(&inner, state);
                     return Err(e);
                 }
             }
         }
+        // WAL flush succeeded (or read-only): written keys
+        // transition to Committed (present preserved) before
+        // holders are released (design/09 section 6.2).
+        mark_write_set_committed(&inner, state);
         state.phase = TxPhase::Committed;
         release_locks(&inner, state);
         Ok(())
@@ -737,6 +992,11 @@ impl Drop for Tx {
         //   - a transaction with no pending undo (read-only)
         //     releases its locks and finishes in memory, exactly
         //     as a rollback would;
+        //   Provenance (design/09 section 6.2): read-only
+        //   release transitions nothing (the provenance is
+        //   already committed, or the key was only X-locked
+        //   without a write); a writing transaction keeps
+        //   Uncommitted(id) with its holders retained below.
         //   - a writing transaction is marked pending-undo
         //     (TxPhase::Aborting, Abort record owed, stamp
         //     initialized as abort_transaction would) and keeps

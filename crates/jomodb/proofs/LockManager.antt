@@ -19,6 +19,12 @@ from Rattle.jomodb.crate.needs use
     lock_manager-without_holder-loop-i-preserved-goal,
     lock_manager-without_holder-returns-clause-others-goal,
     lock_manager-without_holder-returns-clause-unnamed-3-goal,
+    lock_manager-holder_mode-loop-i-preserved-goal,
+    lock_manager-holder_mode-returns-clause-unnamed-2-goal,
+    lock_manager-impl-LockManager-try_acquire-invariant_of-entry-goal,
+    lock_manager-impl-LockManager-validate-prove-goal,
+    lock_manager-impl-LockManager-validate-prove-in-Shared-goal,
+    lock_manager-impl-LockManager-release_all-invariant_of-entry-goal,
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -32,7 +38,10 @@ from Rattle.jomodb.crate.proofs.RepeatableRead use
     merged_step_other, merged_step_tx, no_conflict_contra,
     no_conflict_succ, take_all, without_final, without_step_other,
     without_step_tx
-from Rattle.jomodb.specs use Elem, Xsole
+from Rattle.jomodb.specs use Elem, Xsole, count, decode
+from Rattle.jomodb.crate.proofs.Prov use
+    observed_s, observed_x, prov_grant, prov_without
+from Rattle.jomodb.crate.proofs.RepeatableRead use elem_take_succ
 from Rattle.core.specs.Lemmas.Traits.Clone use
     equal_clones, exact_clones, exact_copies
 from Rattle.jomodb.types use Exclusive, Shared
@@ -414,3 +423,100 @@ lock_manager-without_holder-returns-clause-unnamed-3 known =
     (grind (known.loop-i-test.is, known.len.ensures.value))).2
 
 
+
+
+-- ===== no-dirty-reads manual answers (design/09) =====
+
+pub lock_manager-holder_mode-loop-i-preserved {𝓁} :
+    lock_manager-holder_mode-loop-i-preserved-goal {𝓁}
+lock_manager-holder_mode-loop-i-preserved known =
+  (grind (known.loop-i.invariant.0, known.loop-i-test.is,
+     known.len.ensures.value, known.i.is)
+  , λ m found.
+      elim (elem_take_succ known.args.holders.now known.loop-i.i
+          known.element-holders.value (known.args.tx, m)
+          known.element-holders.is
+          (grind (found, known.i.is)))
+        [ inl in-take ↦ known.loop-i.invariant.1 m in-take
+        | inr eq ↦ known.if-holder-tx.is (grind (eq)) ])
+
+pub lock_manager-holder_mode-returns-clause-unnamed-2 {𝓁} :
+    lock_manager-holder_mode-returns-clause-unnamed-2-goal {𝓁}
+lock_manager-holder_mode-returns-clause-unnamed-2 known =
+  λ _ m found.
+    known.loop-i.invariant.1 m
+      (grind (found,
+        take_all known.args.holders.now known.loop-i.i
+          (grind (known.loop-i-test.is, known.len.ensures.value))))
+
+pub lock_manager-impl-LockManager-try_acquire-invariant_of-entry {𝓁} :
+    lock_manager-impl-LockManager-try_acquire-invariant_of-entry-goal {𝓁}
+lock_manager-impl-LockManager-try_acquire-invariant_of-entry known =
+  record { ok = (prov_grant Shared Exclusive (λ eq. grind (eq))
+     known.in-Some.field-0.old.holders
+     known.merged_holders-holders.result
+     known.args.tx known.args.mode
+     (decode (count known.in-Some.field-0.old.half))
+     known.ranges-entry.entry-invariant.ok.0
+     (grind (known.grantable.ensures.value known.if-grantable.is,
+        known.index.ensures.value, known.deref-in-Some.ensures.value))
+     known.merged_holders-holders.ensures.value
+     (λ h m htx. grind
+        (known.merged_holders-holders.ensures.others h m htx,
+         known.index-then-grantable.ensures.value,
+         known.deref-then-grantable.ensures.value))
+     (grind (known.merged_holders-holders.ensures.tx_x,
+        known.index-then-grantable.ensures.value,
+        known.deref-then-grantable.ensures.value))
+     (λ m found. grind
+        (known.merged_holders-holders.ensures.tx_only m found,
+         known.index-then-grantable.ensures.value,
+         known.deref-then-grantable.ensures.value))
+     grind
+  , known.ranges-entry.entry-invariant.ok.1
+  , known.ranges-entry.entry-invariant.ok.2
+  , known.merged_holders-holders.ensures.unnamed-2) }
+
+pub lock_manager-impl-LockManager-validate-prove {𝓁} :
+    lock_manager-impl-LockManager-validate-prove-goal {𝓁}
+lock_manager-impl-LockManager-validate-prove known =
+  observed_x Exclusive known.in-Some.field-0.now.holders
+    known.args.tx
+    (decode (count known.in-Some.field-0.now.half))
+    known.args.value.now
+    known.ranges-entry.entry-invariant.ok.0
+    (grind (known.holder_mode.ensures.value,
+       known.in-Some-holder_mode.is, known.in-Exclusive.is,
+       known.index.ensures.value, known.deref-in-Some.ensures.value))
+
+pub lock_manager-impl-LockManager-validate-prove-in-Shared {𝓁} :
+    lock_manager-impl-LockManager-validate-prove-in-Shared-goal {𝓁}
+lock_manager-impl-LockManager-validate-prove-in-Shared known =
+  observed_s Shared Exclusive (λ eq. grind (eq))
+    known.in-Some.field-0.now.holders
+    known.args.tx
+    (decode (count known.in-Some.field-0.now.half))
+    known.args.value.now
+    known.ranges-entry.entry-invariant.ok.0
+    (grind (known.holder_mode.ensures.value,
+       known.in-Some-holder_mode.is, known.in-Shared.is,
+       known.index.ensures.value, known.deref-in-Some.ensures.value))
+
+pub lock_manager-impl-LockManager-release_all-invariant_of-entry {𝓁} :
+    lock_manager-impl-LockManager-release_all-invariant_of-entry-goal {𝓁}
+lock_manager-impl-LockManager-release_all-invariant_of-entry known =
+  record { ok = (prov_without Exclusive
+     known.in-Some.field-0.holders
+     known.without_holder-remaining.result
+     known.args.tx
+     (decode (count known.in-Some.field-0.half))
+     known.ranges-value-field-0.entry-invariant.ok.0
+     known.without_holder-remaining.ensures.unnamed-3
+     known.without_holder-remaining.ensures.value
+     (λ h m htx. grind
+        (known.without_holder-remaining.ensures.others h m htx,
+         known.index.ensures.value, known.deref-in-Some.ensures.value))
+     (grind (known.if-len-gt0.is, known.len-in-Some.ensures.value))
+  , known.ranges-value-field-0.entry-invariant.ok.1
+  , known.ranges-value-field-0.entry-invariant.ok.2
+  , grind (known.if-len-gt0.is, known.len-in-Some.ensures.value)) }

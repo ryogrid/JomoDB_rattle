@@ -19,6 +19,7 @@ pub log_manager-impl-LogManager-append-invariant_of-state-2 {𝓁} :
 log_manager-impl-LogManager-append-invariant_of-state-2 generics known =
     let inv = known.deref-state-5.range-invariant in
     record { watermarks = grind (known, inv);
+      sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
@@ -33,6 +34,7 @@ log_manager-impl-LogManager-append-invariant_of-state-then-claim_begin-written_l
         _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-then-claim_begin-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
+      sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), elim occ.4
           [ inl e ↦ grind (known, inv, e, occ)
@@ -55,6 +57,7 @@ pub log_manager-impl-LogManager-append-invariant_of-state-then-len-eq0 {𝓁} :
 log_manager-impl-LogManager-append-invariant_of-state-then-len-eq0 generics known =
     let inv = known.deref-state-then-len-eq0-3.range-invariant in
     record { watermarks = grind (known, inv);
+      sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
@@ -69,6 +72,7 @@ log_manager-impl-LogManager-append-invariant_of-state-then-lsn-written_lsn gener
         _ known.in-Ok.is in
     let inv = known.deref_mut-state-then-lsn-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
+      sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), elim occ.4
           [ inl e ↦ grind (known, inv, e, occ)
@@ -91,6 +95,7 @@ log_manager-impl-LogManager-flush_up_to-invariant_of-state-then-copy_base-writte
     let occ = known.write_and_sync-result.ensures.occupancy _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-then-copy_base-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
+      sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), (let cases : (known.max_lsn-written_lsn.result ≤ known.deref-state-7.result.now.buffer_base_lsn + length known.index-2.result.now) ⊎ (known.deref-state-7.result.now.buffer_base_lsn + length known.index-2.result.now < known.max_lsn-written_lsn.result) = omega in
           elim cases
@@ -109,6 +114,7 @@ log_manager-impl-LogManager-flush_up_to-invariant_of-state-2 generics known =
     let occ = known.write_and_sync-result.ensures.occupancy _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-2.range-invariant in
     record { watermarks = grind (known, inv);
+      sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
         inr occ.1, grind (known, inv),

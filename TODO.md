@@ -281,3 +281,30 @@ cover.
       Literal same-session durability / WAL-rule statements
       not proved — boundary and future route in
       `design/07-io-claims.md` section 6
+
+### No dirty reads, provenance-class claim (`design/09-no-dirty-reads.md`)
+
+- [x] Phase 1 — specs `Prov` encoding (status/tx/present/
+      version, value existential only), `LockEntry` Half
+      pair + invariant (`Uncommitted(U)` →
+      holders = [(U, Exclusive)]), `transition` helper with
+      ghost `change`, stripe wrappers `validate` /
+      `mark_uncommitted` / `mark_committed` /
+      `mark_committed_keep`, `try_acquire` grant ensures
+      `CommittedOrOwn`; lemmas in `proofs/Prov.antt`.
+      Release-without-transition audit: poisoned commit is
+      the only such path, handled by transition-to-committed
+      under poison (design/09 section 6.2 option (a))
+- [x] Phase 2 — `Tx` id/observed/before shadows,
+      `get`/`put`/`delete_` pinning `ObservedOk` ensures
+      (before-image and read-your-writes included),
+      transitions on put/delete apply, commit, poisoned
+      commit, abort undo (pending-undo and writing-drop
+      retain `Uncommitted(id)` + holders; shutdown via
+      force-abort undo). Verified build exit 0, no axioms,
+      no user `Owns`, no `#[unconfined]` added; run-all
+      green (239 unit checks). Exact value tie remains the
+      design/09 section 2.3 step-3 boundary
+- [ ] Phase 3 — scan visitor validation + shadow ensures
+- [ ] Phase 4 — claim wording in `design/08`,
+      `docs/VERIFICATION.md`, README

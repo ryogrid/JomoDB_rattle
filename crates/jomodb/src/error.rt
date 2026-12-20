@@ -133,6 +133,10 @@ impl Display for ErrorState {
 }
 
 impl From<io::Error> for ErrorState {
+    ghost from_gives = {
+        λ value result. result.error ≡ types.error-Error.Io
+    };
+
     fn from(e: io::Error) -> ErrorState {
         ErrorState::io(&e)
     }

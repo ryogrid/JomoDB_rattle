@@ -6,6 +6,7 @@ pub mod ErrCrc
 pub mod LockManager
 pub mod LogManager
 pub mod Page
+pub mod Prov
 pub mod RepeatableRead
 pub mod Tier2
 pub mod Tree
@@ -14,6 +15,25 @@ pub mod Tx
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.jomodb.crate.proofs.RepeatableRead use
     elem_of_get, no_conflict_contra, no_conflict_succ, take_all
+from Rattle.jomodb.crate.proofs.Prov use
+    committed_or_own_of_grant, decode_encode, decode_to_committed,
+    decode_to_committed_keep, decode_to_uncommitted, decode_zero,
+    empty_holders_committed, holders_ok_empty, holders_ok_singleton,
+    committed_keep_witness, committed_or_own_witness,
+    committed_witness, committed_keep_witness, committed_or_own_witness,
+     committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
+    prov_to_committed_keep, prov_to_uncommitted, prov_without,
+    singleton_holders, sole_x_holders,
+    uncommitted_witness
 
 pub ruleset default_tactic =
-    (auto, elem_of_get, no_conflict_contra, no_conflict_succ, take_all)
+    (auto, elem_of_get, no_conflict_contra, no_conflict_succ, take_all,
+     committed_or_own_of_grant, decode_encode, decode_to_committed,
+     decode_to_committed_keep, decode_to_uncommitted, decode_zero,
+     empty_holders_committed, holders_ok_empty, holders_ok_singleton,
+     committed_keep_witness, committed_or_own_witness,
+    committed_witness, committed_keep_witness, committed_or_own_witness,
+     committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
+     prov_to_committed_keep, prov_to_uncommitted, prov_without,
+     singleton_holders, sole_x_holders,
+     uncommitted_witness)
