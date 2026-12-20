@@ -2,6 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.jomodb.crate.given use
+    disk-is_db_path-given, disk-db_file_exists-given, disk-wal_file_exists-given,
+    disk-sync_parent_dir-given, disk-rename_rebuild-given,
+    disk-remove_rebuild_if_exists-given, db-rebuild_from_log-given,
     tx-abort_transaction-given, db-impl-DbInner-active_tx_count-given,
     recovery-analyze_wal-given, recovery-redo_pass-given,
     crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given,
@@ -40,6 +43,9 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.jomodb.types use Write
+from Rattle.jomodb.specs use AllExpected
+from Rattle.std.specs.Lemmas.Fs use ghost_for
+from RattleLanguage.Options use all
 
 abbrev pub page-impl-TreePage-live_content_bytes {𝓁} :
     page-impl-TreePage-live_content_bytes-given {𝓁, _}
@@ -260,3 +266,35 @@ buffer_pool-impl-BufferPool-pick_victim_locked generics = record {
     × 1 ≤ now.frame_count × now.state.old.clock_hand < now.frame_count;
 }
 -- ===== end storage section =====
+
+-- ===== disk IO claim section (design/07 Phase 1) =====
+-- Path-only disk functions mention no File in their signature, so
+-- the claim ghost is instantiated here, as for an entry function.
+abbrev pub disk-db_file_exists {𝓁} : disk-db_file_exists-given {𝓁}
+disk-db_file_exists = record { File-ghosts = record { allows = ghost_for AllExpected } }
+
+abbrev pub disk-wal_file_exists {𝓁} : disk-wal_file_exists-given {𝓁}
+disk-wal_file_exists = record { File-ghosts = record { allows = ghost_for AllExpected } }
+
+abbrev pub disk-sync_parent_dir {𝓁} : disk-sync_parent_dir-given {𝓁}
+disk-sync_parent_dir = record { File-ghosts = record { allows = ghost_for AllExpected } }
+
+abbrev pub disk-rename_rebuild {𝓁} : disk-rename_rebuild-given {𝓁}
+disk-rename_rebuild = record { File-ghosts = record { allows = ghost_for AllExpected } }
+
+abbrev pub disk-remove_rebuild_if_exists {𝓁} :
+    disk-remove_rebuild_if_exists-given {𝓁}
+disk-remove_rebuild_if_exists =
+    record { File-ghosts = record { allows = ghost_for AllExpected } }
+
+abbrev pub db-rebuild_from_log {𝓁} : db-rebuild_from_log-given {𝓁}
+db-rebuild_from_log =
+    record { File-ghosts = record { allows = ghost_for AllExpected } }
+
+
+abbrev pub disk-is_db_path {𝓁} : disk-is_db_path-given {𝓁, _}
+disk-is_db_path = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now
+    × ((j x : ℕ) → j < now.i → get_elem? now.bytes.now j ≡ Some x
+        → 0 < x);
+}

@@ -43,8 +43,10 @@ pub enum TxPhase {
     /// Abort started but undo did not finish (H1): the write
     /// set still holds the not-yet-undone entries, the key
     /// locks are still held, and a later abort attempt
-    /// (rollback retry, Tx drop, shutdown force-abort) resumes
-    /// the undo. User operations answer TxNotActive (DbClosed
+    /// (rollback retry, shutdown force-abort) resumes the
+    /// undo. Dropping a writing Tx also lands here, without
+    /// attempting the undo (Drop does no IO; see the Drop
+    /// impl). User operations answer TxNotActive (DbClosed
     /// after shutdown begins), exactly as for Aborted.
     Aborting,
 }
@@ -142,7 +144,6 @@ fn release_locks(inner: &DbInner, state: &mut TxState) {
 // Appends one record for this transaction, chaining prev_lsn, and
 // advances the chain head. Returns (record LSN, encoded length);
 // the page stamp is their sum (the record's end offset).
-#[unconfined]
 fn append_record(
     inner: &DbInner,
     state: &mut TxState,
@@ -150,6 +151,7 @@ fn append_record(
 ) -> Result<(Lsn, usize)>
     ensures { (p : _) → result ≡ Ok p → p.0 + p.1 < 2 ^ 64 }
     ensures { (p : _) → result ≡ Ok p → p.1 ≥ 25 }
+    requires claim { specs.IsClaim File-ghosts.allows }
 {
     record.tx_id = state.id;
     record.prev_lsn = state.last_lsn;
@@ -208,12 +210,13 @@ pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()> {
 /// with undo completing is reported (first error) but does not
 /// block completion: the WAL then holds Updates with no Commit,
 /// i.e. a loser, and recovery undoes it — the same end state.
-#[unconfined]
 pub fn abort_transaction(
     inner: &DbInner,
     state: &mut TxState,
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
+    requires claim { specs.IsClaim File-ghosts.allows }
+    always io { specs.Kept specs.AllExpected io.log }
 {
     if state.phase == TxPhase::Aborted {
         return Ok(());
@@ -301,7 +304,12 @@ pub fn abort_transaction(
                             None => Err(ErrorState::corrupt()),
                         };
                     }
-                    thread::sleep(Duration::from_micros(backoff_us));
+                    // park_timeout, not sleep: sleep has no
+                    // claimed form, park_timeout is confined
+                    // (design/07 section 7). A spurious wakeup
+                    // or an unpark token only shortens the
+                    // backoff; the deadline loop bounds it.
+                    thread::park_timeout(Duration::from_micros(backoff_us));
                     backoff_us = if backoff_us * 2 > 2000 {
                         2000
                     } else {
@@ -321,7 +329,10 @@ pub fn abort_transaction(
 
 /// A transaction handle: move-only, Send, not Sync (one thread
 /// drives it at a time; design/04 section 1). Dropping a
-/// still-active Tx rolls it back.
+/// still-active Tx does no IO (see the Drop impl): a read-only
+/// tx releases its locks, a writing tx is left pending-undo for
+/// shutdown force-abort / recovery, its keys still locked.
+/// Call `rollback` for immediate undo.
 pub struct Tx {
     inner: Arc<DbInner>,
     state: Arc<Mutex<TxState>>,
@@ -354,11 +365,12 @@ impl Tx {
     // ValueTooLarge) leave the phase Active and the write set
     // unchanged, every other Err leaves it Aborted or Aborting
     // (pending undo, design/04 section 1.1).
-    #[unconfined]
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures { length value.now > 4025 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -421,10 +433,11 @@ impl Tx {
 
     /// The value for `key` (owned copy), or Error::NotFound (tx
     /// continues). An empty value is success with length 0.
-    #[unconfined]
     pub fn get(&mut self, key: &str) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -448,10 +461,11 @@ impl Tx {
 
     /// Delete `key`. Missing key is Error::NotFound and the tx
     /// continues; nothing is logged in that case.
-    #[unconfined]
     pub fn delete_(&mut self, key: &str) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -505,7 +519,6 @@ impl Tx {
     /// returned key is S-locked under the leaf read latch via the
     /// tree visitor; phantoms are possible (design/03 section 1).
     /// Mid-scan conflict discards the partial result and aborts.
-    #[unconfined]
     pub fn scan_range(
         &mut self,
         start: &str,
@@ -513,6 +526,8 @@ impl Tx {
     ) -> Result<Vec<Entry>>
         ensures { length start.now > 1024 → (v : _) → result ≢ Ok v }
         ensures { length end.now > 1024 → (v : _) → result ≢ Ok v }
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -563,8 +578,9 @@ impl Tx {
     // durable (flushed_lsn >= commit record end) and the phase
     // is Committed; Err leaves the phase Aborted with locks
     // released and no runtime undo.
-    #[unconfined]
-    pub fn commit(&mut self) -> Result<()> {
+    pub fn commit(&mut self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
@@ -600,8 +616,10 @@ impl Tx {
     /// may retry rollback to resume the undo.
     // TODO(proof): ensures Ok implies phase Aborted, locks
     // released, and no write of this tx is visible afterwards.
-    #[unconfined]
-    pub fn rollback(&mut self) -> Result<()> {
+    pub fn rollback(&mut self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
@@ -617,18 +635,41 @@ impl Tx {
 }
 
 impl Drop for Tx {
-    #[unconfined]
     fn drop(&mut self) {
-        // Best-effort rollback of a still-active tx; errors are
-        // discarded, recovery finishes any incomplete undo.
-        // Serializes with shutdown force-abort on the state mutex:
-        // whichever runs second observes the finished phase.
+        // Drop has no precondition, so it cannot discharge the
+        // `requires claim` that abort_transaction (tree undo +
+        // WAL append) needs: the generic File ghost is not known
+        // to be the claim here (design/07 section 4, option (b)).
+        // Explicit rollback is the claimed path. Drop therefore
+        // does no IO:
+        //   - a transaction with no pending undo (read-only)
+        //     releases its locks and finishes in memory, exactly
+        //     as a rollback would;
+        //   - a writing transaction is marked pending-undo
+        //     (TxPhase::Aborting, Abort record owed, stamp
+        //     initialized as abort_transaction would) and keeps
+        //     its write set and key locks. Shutdown force-abort
+        //     finishes the undo; if the Db is dropped first, the
+        //     WAL holds Updates with no Commit, so recovery
+        //     undoes it as a loser. Until then its keys stay
+        //     locked, so the uncommitted writes are never
+        //     observable (No-Wait conflict aborts the reader).
+        // Serializes with shutdown force-abort on the state
+        // mutex: whichever runs second observes the phase the
+        // first left.
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         if guard.phase == TxPhase::Active
             || guard.phase == TxPhase::Aborting
         {
-            let _ = abort_transaction(&inner, &mut *guard);
+            if guard.write_set.len() == 0 && !guard.abort_record_owed {
+                release_locks(&inner, &mut *guard);
+                guard.phase = TxPhase::Aborted;
+            } else if guard.phase == TxPhase::Active {
+                guard.abort_stamp = guard.last_record_end;
+                guard.abort_record_owed = guard.write_set.len() > 0;
+                guard.phase = TxPhase::Aborting;
+            }
         }
     }
 }

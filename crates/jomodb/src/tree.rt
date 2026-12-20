@@ -560,7 +560,6 @@ pub struct Tree {
 impl Tree {
     /// `root_page_id` is the meta page's root at open; the meta
     /// allocator must already hold the same meta state.
-    #[unconfined]
     pub fn new(
         pool: Arc<BufferPool>,
         disk: Arc<DiskManager>,
@@ -601,7 +600,7 @@ impl Tree {
 
     /// Marks the tree closed: further operations fail with
     /// `Error::DbClosed` (after argument validation, as in the
-    /// original). Called by the shutdown/internal-close protocol
+    /// original). Called by the shutdown protocol
     /// once the abort pass is done.
     pub fn set_closed(&self) {
         self.closed.store(true, Ordering::SeqCst);
@@ -626,12 +625,13 @@ impl Tree {
     // ok(true) if the swap happened, ok(false) if the root had
     // already changed. Lock order is root latch -> allocator
     // mutex; no path takes them in the reverse order.
-    #[unconfined]
     fn swap_root_page_id(
         &self,
         expected: PageId,
         new_root: PageId,
-    ) -> Result<bool> {
+    ) -> Result<bool>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut guard = self.root_latch.write();
         if *guard != expected {
             return Ok(false);
@@ -656,7 +656,6 @@ impl Tree {
     // descent always takes the leftmost child.
     // TODO(proof): ensures the returned page's range contains key
     // (low <= key < high key) and its level is stop_level.
-    #[unconfined]
     fn locate(
         &self,
         key: &[u8],
@@ -665,6 +664,7 @@ impl Tree {
         leaf_mode: LatchMode,
     ) -> Result<PageGuard<'_>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ leaf_mode }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut page_id = self.root_page_id();
         // Coupling: the page we came from, held while the next
@@ -727,10 +727,10 @@ impl Tree {
     /// is success with length 0, distinct from missing.
     // TODO(proof): ensures Ok value is the abstract map's value
     // for key; NotFound iff key is absent from the map.
-    #[unconfined]
     pub fn get(&self, key: &str) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -747,11 +747,11 @@ impl Tree {
 
     /// Before-image read for the transaction layer: current value
     /// (or `None`) plus the target leaf's high-key length.
-    #[unconfined]
     pub fn lookup(&self, key: &str) -> Result<Lookup>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.high_key_length ≤ 1024 }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -792,11 +792,11 @@ impl Tree {
     /// can hold the cell; the transaction layer aborts on it).
     // TODO(proof): ensures Ok implies the abstract map afterwards
     // maps key to value and is otherwise unchanged.
-    #[unconfined]
     pub fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures { length value.now > 4025 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         if self.fail_next_put.swap(false, Ordering::SeqCst) {
             return Err(ErrorState::new(Error::Io));
@@ -886,7 +886,6 @@ impl Tree {
     // in key order), then posts the separator. The guard is
     // consumed: both split pages are unlatched before the posting
     // re-descent begins.
-    #[unconfined]
     fn split_leaf(
         &self,
         mut leaf: PageGuard<'_>,
@@ -894,6 +893,7 @@ impl Tree {
         stamp: Lsn,
     ) -> Result<()>
         requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         let old_high = leaf.page().high_key()?;
         let old_right = leaf.page().right_link();
@@ -974,7 +974,6 @@ impl Tree {
     // merged[starts[g], starts[g + 1])), one page per group,
     // chained by right links, with one separator posted per new
     // page.
-    #[unconfined]
     fn split_leaf_chain(
         &self,
         mut leaf: PageGuard<'_>,
@@ -985,6 +984,7 @@ impl Tree {
         stamp: Lsn,
     ) -> Result<()>
         requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         let leaf_id = leaf.page_id();
         // A chain partition has at least two groups by
@@ -1127,7 +1127,6 @@ impl Tree {
     // installation if that node is still the root, otherwise by a
     // coupled re-descent to its parent. The exclusive latch is
     // taken only on the target internal node.
-    #[unconfined]
     fn post_separator(
         &self,
         split_key: Vec<u8>,
@@ -1135,7 +1134,9 @@ impl Tree {
         split_page: PageId,
         split_level: u16,
         stamp: Lsn,
-    ) -> Result<()> {
+    ) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         if split_level == u16::MAX {
             return Err(ErrorState::corrupt());
         }
@@ -1197,7 +1198,6 @@ impl Tree {
     // Splits the write-latched internal node at `level` so that it
     // holds the merged separator sequence, then posts the
     // separator that moves up.
-    #[unconfined]
     fn split_internal(
         &self,
         mut node: PageGuard<'_>,
@@ -1207,6 +1207,7 @@ impl Tree {
         stamp: Lsn,
     ) -> Result<()>
         requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         let old_high = node.page().high_key()?;
         let old_right = node.page().right_link();
@@ -1291,7 +1292,6 @@ impl Tree {
     // separator groups as in partition_internal (group g =
     // merged[starts[g], starts[g + 1] - 1); the separator at
     // starts[g + 1] - 1 moves up between groups g and g + 1).
-    #[unconfined]
     fn split_internal_chain(
         &self,
         mut node: PageGuard<'_>,
@@ -1304,6 +1304,7 @@ impl Tree {
         stamp: Lsn,
     ) -> Result<()>
         requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         let node_id = node.page_id();
         if starts.len() < 3 {
@@ -1460,7 +1461,6 @@ impl Tree {
     // the root latch. Ok(true) if installed, Ok(false) if the
     // root changed meanwhile (the prepared page is then
     // unreachable, exactly as the original prescribes).
-    #[unconfined]
     fn install_root(
         &self,
         split_key: &[u8],
@@ -1468,7 +1468,9 @@ impl Tree {
         split_page: PageId,
         split_level: u16,
         stamp: Lsn,
-    ) -> Result<bool> {
+    ) -> Result<bool>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         if split_level == u16::MAX {
             return Err(ErrorState::corrupt());
         }
@@ -1512,10 +1514,10 @@ impl Tree {
     /// `stamp` is as in `put`.
     // TODO(proof): ensures Ok implies key absent from the abstract
     // map afterwards and the map otherwise unchanged.
-    #[unconfined]
     pub fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
         prove! { length key.now ≥ 1 };
@@ -1538,10 +1540,10 @@ impl Tree {
 
     /// Alias matching the public API name (the transaction layer
     /// exposes `Tx::delete_`).
-    #[unconfined]
     pub fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         self.erase(key, stamp)
     }
@@ -1567,7 +1569,6 @@ impl Tree {
     /// is not a snapshot: phantoms are possible.
     // TODO(proof): ensures visited keys are strictly ascending,
     // each in [start, end), none repeated.
-    #[unconfined]
     pub fn scan_range_visit<F>(
         &self,
         start: &str,
@@ -1580,6 +1581,7 @@ impl Tree {
             (state : F) (k v : List ℕ)
             → F-FnMut.pre state (record { now = k }, record { now = v })
         }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(start, true)?;
         validate_key_arg(end, true)?;
@@ -1663,8 +1665,9 @@ impl Tree {
     /// All entries with `start <= key < end`, in ascending key
     /// order, materialized as owned copies. Bounds and error
     /// behaviour are `scan_range_visit`'s.
-    #[unconfined]
-    pub fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>> {
+    pub fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut out: Vec<Entry> = Vec::new();
         let mut collect = |key: &str, value: &[u8]| -> Result<bool> {
             out.push(Entry {

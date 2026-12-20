@@ -337,7 +337,9 @@ impl FakeWal {
 
 impl WalFlusher for FakeWal {
     #[unconfined]
-    fn flush_up_to(&self, lsn: u64) -> DbResult<()> {
+    fn flush_up_to(&self, _disk: &jomodb::disk::DiskManager, lsn: u64)
+        -> DbResult<()>
+    {
         let mut state = self.state.lock();
         state.calls.push(lsn);
         if state.fail {
@@ -1321,7 +1323,13 @@ fn test_tx(c: &mut Checks) {
     }
     tx.commit().unwrap();
 
-    // Rollback and drop-rollback.
+    // Rollback, and drop of a writing tx: drop does no IO
+    // (design/07 section 4, option (b)), so the undo is left
+    // pending for shutdown force-abort and the key stays
+    // locked meanwhile — the uncommitted value is never
+    // observable, a reader aborts on the lock conflict. The
+    // pending undo is finished by this suite's db.shutdown()
+    // below; explicit rollback is the immediate-undo path.
     let mut tx = db.begin().unwrap();
     tx.put("temp", b"1").unwrap();
     tx.rollback().unwrap();
@@ -1330,7 +1338,19 @@ fn test_tx(c: &mut Checks) {
     tx.put("temp2", b"2").unwrap();
     drop(tx);
     let mut tx = db.begin().unwrap();
-    c.check("tx drop rolls back", tx.get("temp2").is_err());
+    match tx.get("temp2") {
+        Err(e) => c.check("tx drop defers undo, key locked",
+            e.error == Error::TxAborted),
+        Ok(_) => c.check("tx drop defers undo, key locked", false),
+    }
+    drop(tx); // finished by the conflict abort
+    // Dropping a read-only tx releases its locks in memory.
+    let mut tx = db.begin().unwrap();
+    let _ = tx.get("banana").unwrap();
+    drop(tx);
+    let mut tx = db.begin().unwrap();
+    c.check("tx drop read-only releases locks",
+        tx.put("banana", b"yellow").is_ok());
     tx.rollback().unwrap();
 
     // Delete flow.
@@ -1682,8 +1702,9 @@ fn test_db(c: &mut Checks) {
 // ---- Phase 5 suite: recovery + torn-page rebuild ----
 //
 // Crash states are simulated two ways: dropping the Db without
-// shutdown (internal close: write-back + sync + WAL flush, no
-// Checkpoint), and crafting WAL records / file corruption
+// shutdown (drop does no IO, so this is crash-equivalent: no
+// write-back, no sync, no Checkpoint; only commit-flushed WAL
+// survives), and crafting WAL records / file corruption
 // directly (loser updates whose pages were stolen to disk,
 // torn tails, dd-style page corruption).
 
@@ -1747,8 +1768,8 @@ fn test_recovery(c: &mut Checks) {
         tx.commit().unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("b", b"2").unwrap();
-        drop(tx); // runtime rollback
-        drop(db); // internal close, no Checkpoint
+        drop(tx); // pending undo; WAL has Updates, no Commit
+        drop(db); // crash-equivalent: no flush, no Checkpoint
     }
     {
         let db = Db::open(&db_path[..]).unwrap();

@@ -114,9 +114,33 @@ Notes and deliberate mappings:
 - **`shutdown` is idempotent on success, retryable on failure**
   (first error reported, files left open, no Checkpoint unless
   write-back + sync succeeded; poisoned Db still runs the steps
-  it can and returns the error). Dropping the last handle without
-  shutdown runs the internal close protocol best-effort
-  (write-back + sync + WAL flush, **no Checkpoint**).
+  it can and returns the error). It is the only checkpoint
+  path.
+- **Drop performs no I/O** (`07-io-claims.md` section 4,
+  option (b): a `Drop` impl has no precondition, so it cannot
+  discharge the `requires claim` of the shutdown/rollback
+  protocols). Dropping the last `Db` handle without shutdown
+  is crash-equivalent: field drop closes the files, dirty
+  pool pages and unflushed WAL buffer bytes are lost, no
+  Checkpoint, and the next open recovers from the WAL exactly
+  as after a crash. Dropping a read-only `Tx` releases its
+  locks in memory; dropping a writing `Tx` marks it
+  pending-undo (`TxPhase::Aborting`, Abort record owed, write
+  set and key locks retained) for shutdown force-abort, or
+  for recovery as a loser if the `Db` is dropped first. Its
+  keys stay locked until then, so uncommitted writes are
+  never observable (No-Wait conflict aborts the reader);
+  `rollback` is the immediate-undo path. This is a deliberate
+  deviation from the C++ original's drop behaviour.
+- **Claim preconditions in proved code** (`07-io-claims.md`):
+  `Db::open`/`open_with_options` carry `requires claim`,
+  `requires path` (`IsDbPath`: no NUL byte, length + 8 < 4096)
+  and `always io`; `Tx` operations and `Db::shutdown` carry
+  `requires claim`, plus `always io` where the abort backoff
+  clock can run. `jomodb::disk::is_db_path` checks a runtime
+  path for the `IsDbPath` precondition. Runtime behaviour for
+  unproved callers is unchanged, except that a path failing
+  `IsDbPath` previously failed in the OS at open.
 - **`Error` displays as its enumerator name** (`"TxAborted"`), for
   logging and the REPL. `ErrorState` displays the name plus the OS
   error when present.
@@ -153,8 +177,10 @@ bounds. After shutdown begins, every `Tx` operation returns
 `DbClosed`, taking precedence over `TxNotActive` for an
 already-finished transaction.
 
-Usage example (must compile and run as written, and is included in
-the README; plain rattle, so `main` is `#[unconfined]`):
+Usage example (must compile and run as written under
+`build.sh`'s unproved build, and is included in the README;
+plain rattle, so `main` is `#[unconfined]` — a proved caller
+instead carries the claim clauses above):
 
 ```rust
 use jomodb::{Db, Error};

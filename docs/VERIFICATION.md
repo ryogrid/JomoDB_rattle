@@ -151,8 +151,15 @@ the algorithms rely on:
 
 ## 4. Durability-adjacent clauses that are proved
 
-I/O-performing functions are `#[unconfined]` (see below), so
-durability itself is not proved. A few arithmetic facts
+The library's I/O is confined under the Tier 1 IO claim
+(`design/07-io-claims.md`): every system call it makes is
+proved to have one of the listed shapes (opens of the
+database/WAL/rebuild paths with the stated flags, rename
+`.rebuild` over the database file, removal of `.rebuild`,
+positioned reads/writes, fsync, ftruncate, fstat, close,
+clock reads). That is a call-shape claim only — ordering,
+offsets, contents and durability are not proved. A few
+arithmetic facts
 that the durability argument depends on are:
 
 - A successfully appended WAL record occupies
@@ -174,24 +181,29 @@ itself a proved statement.
 
 ## 5. REPL / CLI
 
-The CLI crate is in the verified build, so section 1's
-safety result covers it, including the tokeniser loop
-invariants (`begin ≤ end ≤ len` throughout). Its I/O
-(printing, reading lines, calling the library) is
-`#[unconfined]`; exact output wording parity with the C++
-REPL is tested, not proved.
+The CLI crate was in the verified build before the IO
+claim (section 1's safety result covered it, including the
+tokeniser loop invariants). Its terminal I/O (printing,
+reading lines) is `#[unconfined]`, and a function with IO
+clauses may not call unconfined code, so the CLI's proved
+build currently fails at the library call sites and returns
+in Phase 3 of `design/07-io-claims.md` (claimed stdin/stdout
+sessions, status return). The REPL runs unchanged via
+`build.sh`; exact output wording parity with the C++ REPL
+is tested, not proved.
 
 ## Not proved
 
-- **I/O content and durability.** Functions that perform
-  I/O are `#[unconfined]`: their contracts cover validation,
-  error classification, state transitions, and bounds, but
-  the proofs say nothing about what bytes reach the file,
-  whether `sync` made them durable, or what a crash leaves
-  behind. "Commit succeeded ⇒ data survives a crash" is
-  tested (crash harness), not proved. Threading std's I/O
-  claims (`Logged` trait sessions) through the storage
-  layer is the planned next step.
+- **I/O content and durability.** The Tier 1 claim proves
+  call shapes only (section 4): the proofs say nothing about
+  what bytes reach the file, in what order, whether `sync`
+  made them durable, or what a crash leaves behind. "Commit
+  succeeded ⇒ data survives a crash" is tested (crash
+  harness), not proved; stating it is Tier 2 of
+  `design/07-io-claims.md` (session-history occupancy and
+  the flush watermark). No library function is
+  `#[unconfined]`; the CLI's terminal I/O still is, and its
+  proved build awaits Phase 3.
 - **Abstract-map equivalence.** That `get` returns the
   value `put` stored, that scans return keys in ascending
   order within range without repeats, that locate returns

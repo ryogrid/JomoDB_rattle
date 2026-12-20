@@ -113,8 +113,8 @@ No-Wait acquisition never blocks, so neither order can deadlock.
   (no-force), only the WAL. Recovery (section 4) is what makes this
   sound.
 - The pool spawns no background writer thread. Write-back happens
-  on eviction, at shutdown, and in the internal close protocol, on
-  the calling thread.
+  on eviction and at shutdown, on the calling thread. (Drop
+  performs no write-back; see `07-io-claims.md` section 4.)
 
 `BufferFull` aborts the requesting transaction (rollback, locks
 released), like a lock conflict but with its own error code.
@@ -229,8 +229,10 @@ must not remain visible in-process because undo could not get a
 frame. Any other undo failure leaves the transaction in a
 **pending-undo** state (`TxPhase::Aborting`): the not-yet-undone
 write-set entries are retained, key locks stay held, and a later
-abort attempt (rollback retry, drop, shutdown force-abort)
-resumes the undo; the Abort record is appended at most once.
+abort attempt (rollback retry, shutdown force-abort) resumes
+the undo; the Abort record is appended at most once. Dropping
+a writing `Tx` also lands in pending-undo, without attempting
+the undo (drop does no I/O; `07-io-claims.md` section 4).
 Release locks only once undo completes.
 
 **Shutdown:** enter closing (`DbClosed` from here on, taking

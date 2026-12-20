@@ -3,3 +3,119 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- Tier 1 IO claim (design/07-io-claims.md section 3): every session
+-- may do the same things, in any order. No constructor mentions a
+-- session number, so a File taken out of a Mutex needs no identity
+-- to discharge MayDo; paths are suffix-shaped with a per-call
+-- existential base (the database path is a runtime value). This
+-- restricts call shapes only: no ordering, offsets, contents or
+-- durability is claimed (that is Tier 2).
+
+pub from Rattle.std.specs.System.Files use Kept
+from Rattle.std.specs.System.Fs.Clauses use Ghost, IsClose, IsOpen
+pub from Rattle.std.specs.System.Fs.Clauses use IsPath
+from Rattle.std.specs.System.Fs.Control use
+    IsOpenBy, IsReadAt, IsResize, IsSync, IsWriteAt, Options, clock
+from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename, IsStatusOf
+from Rattle.std.specs.System.Fs.Status use IsStatus
+from Rattle.std.specs.System.Linux use IsCall
+from Rattle.std.specs.Lemmas.Fs use Means
+pub from Rattle.std.specs.Lemmas.Fs use ghost_for
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Sessions use Log, no_calls, then_call
+
+-- A database path fit to open, with room for the longest suffix
+-- (".rebuild", 8 bytes) under the path-length limit.
+abbrev pub IsDbPath : List ℕ → Type 0
+IsDbPath text = IsPath text × length text + 8 < 4096
+
+-- The three OpenOptions records the disk layer uses: read+write,
+-- with create / plain / create+truncate; default mode, no custom
+-- flags.
+abbrev pub rw_create : Options
+rw_create = record {
+  read = true;
+  write = true;
+  append = false;
+  truncate = false;
+  create = true;
+  create_new = false;
+  mode = 0x1b6;
+  custom = 0;
+}
+
+abbrev pub rw_existing : Options
+rw_existing = record {
+  read = true;
+  write = true;
+  append = false;
+  truncate = false;
+  create = false;
+  create_new = false;
+  mode = 0x1b6;
+  custom = 0;
+}
+
+abbrev pub rw_create_trunc : Options
+rw_create_trunc = record {
+  read = true;
+  write = true;
+  append = false;
+  truncate = true;
+  create = true;
+  create_new = false;
+  mode = 0x1b6;
+  custom = 0;
+}
+
+pub data IsNext (call : Exchange) : (session : ℕ) → Type 0 where
+  opens_data : (session : ℕ) (base : List ℕ)
+      → IsOpenBy rw_create (base ++ [ 0 ]) call → IsNext call session
+  opens_existing : (session : ℕ) (base : List ℕ)
+      → IsOpenBy rw_existing (base ++ [ 0 ]) call → IsNext call session
+  opens_wal : (session : ℕ) (base : List ℕ)
+      → IsOpenBy rw_create ((base ++ [ 46, 119, 97, 108 ]) ++ [ 0 ]) call
+      → IsNext call session
+  opens_wal_existing : (session : ℕ) (base : List ℕ)
+      → IsOpenBy rw_existing ((base ++ [ 46, 119, 97, 108 ]) ++ [ 0 ]) call
+      → IsNext call session
+  opens_rebuild : (session : ℕ) (base : List ℕ)
+      → IsOpenBy rw_create_trunc
+          ((base ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ]) ++ [ 0 ]) call
+      → IsNext call session
+  -- The containing directory, opened read-only to sync it. Its
+  -- path shape is not pinned (design/07 section 3).
+  opens_dir : (session : ℕ) (path : List ℕ)
+      → IsOpen (path ++ [ 0 ]) call → IsNext call session
+  renames : (session : ℕ) (base : List ℕ)
+      → IsRename ((base ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ]) ++ [ 0 ])
+          (base ++ [ 0 ]) call
+      → IsNext call session
+  removes : (session : ℕ) (base : List ℕ)
+      → IsRemoval ((base ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ]) ++ [ 0 ]) call
+      → IsNext call session
+  status_of : (session : ℕ) (base : List ℕ)
+      → IsStatusOf (base ++ [ 0 ]) call → IsNext call session
+  status_of_wal : (session : ℕ) (base : List ℕ)
+      → IsStatusOf ((base ++ [ 46, 119, 97, 108 ]) ++ [ 0 ]) call
+      → IsNext call session
+  writes_at : (session descriptor : ℕ) (bytes : List ℕ) (offset : ℕ)
+      → IsWriteAt descriptor bytes offset call → IsNext call session
+  reads_at : (session descriptor size offset : ℕ)
+      → IsReadAt descriptor size offset call → IsNext call session
+  syncs : (session descriptor : ℕ) → IsSync descriptor call → IsNext call session
+  resizes : (session descriptor size : ℕ)
+      → IsResize descriptor size call → IsNext call session
+  statuses : (session descriptor : ℕ)
+      → IsStatus descriptor call → IsNext call session
+  closes : (session descriptor : ℕ) → IsClose descriptor call → IsNext call session
+  -- Instant::now in the abort retry (Phase 2 threads it).
+  clocks : (session : ℕ) → IsCall (clock true) call → IsNext call session
+
+abbrev pub AllExpected : Log → Type 0
+AllExpected no_calls = Unit {0}
+AllExpected (then_call earlier session call) = AllExpected earlier × IsNext call session
+
+abbrev pub IsClaim {κ} : Ghost {κ} → Type κ
+IsClaim ghost = Means ghost AllExpected

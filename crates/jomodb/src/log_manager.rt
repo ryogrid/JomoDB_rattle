@@ -169,8 +169,8 @@ impl LogManager {
     /// recovery scan's valid log end when reopening). All
     /// watermarks start at `start_lsn`: the caller guarantees
     /// the prefix below it is already written and durable.
-    #[unconfined]
-    pub fn new(disk: Arc<DiskManager>, start_lsn: Lsn) -> LogManager {
+    pub fn new(disk: Arc<DiskManager>, start_lsn: Lsn) -> LogManager
+    {
         LogManager::new_with_capacity(disk, start_lsn, DEFAULT_LOG_BUFFER_SIZE)
     }
 
@@ -180,12 +180,12 @@ impl LogManager {
     /// spill and oversized-record paths with short records. A
     /// record longer than the capacity is oversized and is
     /// written directly, bypassing the buffer.
-    #[unconfined]
     pub fn new_with_capacity(
         disk: Arc<DiskManager>,
         start_lsn: Lsn,
         capacity: usize,
-    ) -> LogManager {
+    ) -> LogManager
+    {
         LogManager {
             disk: disk,
             capacity: if capacity == 0 { 1 } else { capacity },
@@ -220,8 +220,9 @@ impl LogManager {
     // TODO(proof): Ok(lsn) implies the record occupies
     // [lsn, lsn + record.len()) and next_lsn advanced past it
     // (ghost buffer contents under the mutex).
-    #[unconfined]
-    pub fn append(&self, record: &[u8]) -> Result<Lsn> {
+    pub fn append(&self, record: &[u8]) -> Result<Lsn>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut state = self.state.lock();
         loop {
             if let Some(e) = state.sticky {
@@ -348,8 +349,9 @@ impl LogManager {
     // TODO(proof): Ok(()) implies flushed_lsn >= min(target,
     // next_lsn at entry) and flushed <= written <= next still
     // holds (ghost watermarks under the mutex).
-    #[unconfined]
-    pub fn flush_up_to(&self, target: Lsn) -> Result<()> {
+    pub fn flush_up_to(&self, target: Lsn) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         // Held for the whole call, including the condvar wait
         // (which releases only the append mutex), as in the
         // original: flushers are fully serialized, appends are
@@ -497,8 +499,7 @@ impl LogManager {
 /// a dirty page is written back, flush the WAL up to the page's
 /// page LSN.
 impl WalFlusher for LogManager {
-    #[unconfined]
-    fn flush_up_to(&self, lsn: Lsn) -> Result<()> {
+    fn flush_up_to(&self, _disk: &DiskManager, lsn: Lsn) -> Result<()> {
         LogManager::flush_up_to(self, lsn)
     }
 }

@@ -63,7 +63,6 @@ pub struct WalAnalysis {
 /// buffer is one record (bounded: legal records are at most
 /// 9,107 bytes, and a length field claiming more than the file
 /// holds is torn tail, not an allocation).
-#[unconfined]
 fn read_record_at(
     disk: &DiskManager,
     wal_size: u64,
@@ -72,6 +71,7 @@ fn read_record_at(
     requires { offset ≤ wal_size }
     ensures { (d : _) → result ≡ Ok (Some d) → offset + d.total_length ≤ wal_size }
     ensures { (d : _) → result ≡ Ok (Some d) → d.total_length ≥ 25 }
+    requires claim { specs.IsClaim File-ghosts.allows }
 {
     // offset <= wal_size, so the subtraction cannot wrap.
     if wal_size - offset < LOG_RECORD_MIN_SIZE as u64 {
@@ -125,10 +125,10 @@ fn read_record_at(
 // committed/loser tx ID is witnessed by a record in that
 // prefix; last_checkpoint_lsn is the offset of its last
 // Checkpoint record (or 0).
-#[unconfined]
 pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
     ensures { (a : _) → result ≡ Ok a → a.last_checkpoint_lsn ≤ a.valid_log_end }
     ensures { (a : _) → result ≡ Ok a → a.valid_log_end ≤ wal_size }
+    requires claim { specs.IsClaim File-ghosts.allows }
 {
     let mut analysis = WalAnalysis {
         valid_log_end: 0,
@@ -192,13 +192,14 @@ pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
 /// that can (H4; see design/02 section 6 on the weakened 1978
 /// guarantee). A key that is not valid UTF-8 cannot have been
 /// written by a legal transaction: Corrupt.
-#[unconfined]
 fn apply_image(
     tree: &Tree,
     key: &[u8],
     image: &Option<Vec<u8>>,
     stamp: Lsn,
-) -> Result<()> {
+) -> Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+{
     let key_str = match std::str::from_utf8(key) {
         Ok(s) => s,
         Err(_) => return Err(ErrorState::corrupt()),
@@ -250,7 +251,6 @@ struct RedoFacts {
 /// tree losers never touched, so it needs no undo facts.
 /// Pages are stamped with the applied record's end offset, the
 /// same convention as runtime application.
-#[unconfined]
 fn redo_pass(
     tree: &Tree,
     disk: &DiskManager,
@@ -259,6 +259,7 @@ fn redo_pass(
     replay_start: Lsn,
 ) -> Result<()>
     requires { replay_start ≤ analysis.now.valid_log_end }
+    requires claim { specs.IsClaim File-ghosts.allows }
 {
     let wal_size = analysis.valid_log_end;
     let mut offset = replay_start;
@@ -304,12 +305,13 @@ fn redo_pass(
 /// so no undo phase exists here — the rebuilt file's logical
 /// content is exactly the committed state of the analyzed
 /// prefix.
-#[unconfined]
 pub fn replay_committed(
     tree: &Tree,
     disk: &DiskManager,
     analysis: &WalAnalysis,
-) -> Result<()> {
+) -> Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+{
     let mut no_facts: Option<RedoFacts> = None;
     redo_pass(tree, disk, analysis, &mut no_facts, 0)
 }
@@ -340,12 +342,13 @@ pub fn replay_committed(
 // committed state of the WAL valid prefix (for keys written
 // only before the checkpoint: by the checkpoint certificate;
 // for keys written in the segment: by redo + per-key undo).
-#[unconfined]
 pub fn run_recovery(
     tree: &Tree,
     disk: &DiskManager,
     analysis: &WalAnalysis,
-) -> Result<()> {
+) -> Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+{
     if analysis.last_checkpoint_lsn > analysis.valid_log_end {
         // Analysis never produces this (the checkpoint offset
         // is inside the valid prefix); a caller-built analysis

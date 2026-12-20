@@ -17,12 +17,19 @@ file and its append-only WAL file (`<dbfile>.wal`, never truncated).
 The port is complete: all phases in [`TODO.md`](TODO.md) are
 implemented and the full test suite passes (see Tests below).
 
-- **Plain rattle with contracts; verification complete.** The
-  code is written in plain (non-dialect) rattle with
+- **Plain rattle with contracts; library verification
+  complete, including the Tier 1 IO claim.** The code is
+  written in plain (non-dialect) rattle with
   `requires`/`ensures` contracts on the public API and internal
-  components, and every contract in the library and the CLI is
-  discharged: the verified Bazel build below succeeds with no
-  open goals and no axioms. The `no-verification` branch
+  components, and every contract in the library is discharged:
+  the verified Bazel build below succeeds with no open goals
+  and no axioms, and no library function is `#[unconfined]` —
+  every system call the library makes is proved to have one of
+  the shapes in the IO claim (`design/07-io-claims.md`). The
+  CLI's proved build is pending Phase 3 of that design (its
+  terminal I/O has no claimed form yet, and a caller with IO
+  clauses may not call unconfined code); the REPL itself runs
+  unchanged via `build.sh`. The `no-verification` branch
   preserves the pre-verification state. `build.sh` remains an
   `--unproved` build (same sources, no proof checking).
   Contracts insert no runtime checks, so the implementation
@@ -33,7 +40,10 @@ implemented and the full test suite passes (see Tests below).
   or go out of bounds on any path the contracts cover.
 - **Behavioural parity** with the C++ implementation: same API
   semantics, error taxonomy, isolation level (SS2PL No-Wait,
-  phantoms possible), durability, recovery, and REPL.
+  phantoms possible), durability, recovery, and REPL — with
+  one deliberate exception forced by the IO claim: `Drop`
+  performs no I/O (see Library API notes). Explicit
+  `rollback`/`shutdown` are the claimed paths.
 - **On-disk byte compatibility** with the C++ build (decision D1):
   page, meta, and WAL layouts are identical, and databases are
   interchangeable between implementations — demonstrated by the
@@ -78,33 +88,40 @@ points at the tree with an **absolute** `local_path_override`
 elsewhere.
 
 ```sh
-bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
+bazelisk build //crates/jomodb
 bazelisk run //crates/jomodb:jomodb.dev -- --only page-   # open goals
 ```
 
 (`bazel` works too if Bazel 9.3.1 is installed directly;
 bazelisk fetches the version pinned in `.bazelversion`.)
 
-`crates/jomodb` (library) and `crates/jomodb-cli` are the
-verification targets, with `specs/` and `proofs/` (AnTT) beside
-each crate; both build with every goal discharged and no
-axioms. `crates/jomodb-test-helper` is deliberately
+`crates/jomodb` (library) is the verification target, with
+`specs/` and `proofs/` (AnTT) beside the crate; it builds with
+every goal discharged and no axioms. `crates/jomodb-cli` was
+in the verified build before the IO claim; it returns in
+Phase 3 (`design/07-io-claims.md`), when its terminal I/O gets
+claimed forms — until then its proved build fails at the
+library call sites, by design, while `build.sh` builds and
+runs it as before. `crates/jomodb-test-helper` is deliberately
 `proved = False`: it is a test driver, not part of the verified
 surface.
 
-One caveat on what "proved" covers: functions that perform I/O
-(file access, WAL append, locking waits, the REPL) are
-`#[unconfined]`, because confinement would forbid the effects
-themselves. Their contracts are still stated and discharged —
-argument validation, error classification, state transitions,
-bounds — but the proofs say nothing about the outside world:
-that a write reached the disk, that `sync_all` made it durable,
-or that another process is not touching the files. Durability
-and recovery behaviour rest on the design
-(`design/03-concurrency-and-recovery.md`) and the crash tests,
-not on the proofs. Stronger functional claims (abstract-map
-semantics, lock grant rule, WAL round-trip) are likewise not
-yet stated; they are marked `TODO(proof)` in the sources.
+What the IO claim proves, and what it does not: every system
+call the library makes is one of the listed shapes — opens of
+`<dbfile>`, `<dbfile>.wal`, `<dbfile>.rebuild` with the stated
+flags, rename only `.rebuild` over the database file, removal
+only of `.rebuild`, positioned reads/writes, fsync, ftruncate,
+fstat, close, and clock reads in the abort backoff — on
+descriptors obtained from those opens. It is a call-shape
+claim only: no ordering (WAL-before-data), offsets, contents,
+or durability is proved. That a write reached the disk, that
+`sync_all` made it durable, or that another process is not
+touching the files still rests on the design
+(`design/03-concurrency-and-recovery.md`) and the crash tests.
+Stronger functional claims (abstract-map semantics, lock grant
+rule, WAL round-trip, commit durability) are likewise not yet
+stated; they are marked `TODO(proof)` in the sources, and
+commit durability is Tier 2 of `design/07-io-claims.md`.
 
 ## REPL
 
@@ -189,13 +206,37 @@ Notes:
   `Io`, `Corrupt`. Only success, `NotFound`, and validation errors
   leave the transaction alive.
 - `Db` is a cheap-to-clone, thread-safe handle; `Tx` is move-only,
-  `Send` but not `Sync`, and rolls back on drop if still active.
-  Distinct transactions are the unit of parallelism; a lock
-  conflict aborts the requester immediately (No-Wait).
+  `Send` but not `Sync`. Distinct transactions are the unit of
+  parallelism; a lock conflict aborts the requester immediately
+  (No-Wait).
+- **Drop performs no I/O** (the IO claim leaves it no
+  precondition to discharge; `design/07-io-claims.md` section
+  4). Dropping a read-only `Tx` releases its locks; dropping a
+  writing `Tx` leaves its undo pending — write set and key
+  locks retained, so its uncommitted writes stay unobservable
+  (a reader aborts on the lock conflict) — for `shutdown()`'s
+  force-abort, or for recovery if the `Db` is dropped first.
+  Call `rollback()` for immediate undo. Dropping the last `Db`
+  handle without `shutdown()` is crash-equivalent: files
+  close, dirty pages and unflushed WAL buffer bytes are lost,
+  no Checkpoint is written, and the next open recovers from
+  the WAL. Committed transactions are unaffected (commit
+  flushed the WAL).
 - `shutdown()` is the only termination operation: it aborts active
   transactions, writes back dirty pages, appends a Checkpoint
   record, and closes the files. It is idempotent on success and
   retryable on failure.
+- In proved code the I/O-performing entry points carry claim
+  preconditions: `Db::open`/`open_with_options` require the
+  Tier 1 claim ghost, `always io`, and an `IsDbPath`
+  precondition on the path (no NUL byte, room for the
+  `.rebuild` suffix under the path-length limit;
+  `jomodb::disk::is_db_path` checks a runtime path and its
+  contract discharges the precondition). `Tx` operations and
+  `Db::shutdown` likewise carry `requires claim` (and
+  `always io` where the abort backoff clock can run).
+  Unproved callers (`build.sh`, the test helper) are
+  unaffected at runtime.
 - `Db::open_with_options` takes `Options { frame_count }` for the
   buffer-pool size (default 1024 frames = 4 MiB).
 
@@ -205,7 +246,7 @@ Notes:
 ./tests/run-all.sh
 ```
 
-Runs, in order: the unit suite (238 checks: page surgery, CRC
+Runs, in order: the unit suite (239 checks: page surgery, CRC
 vectors, buffer pool, tree model tests, lock/log/tx/db,
 recovery), the REPL transcript suite, the crash harness
 (`kill -9` loop plus torn-page rebuild and gate cases), a
@@ -231,6 +272,9 @@ a minute.
   build script and test strategy
 - [`design/06-open-decisions.md`](design/06-open-decisions.md) —
   decisions D1–D9 and their outcomes
+- [`design/07-io-claims.md`](design/07-io-claims.md) — the IO
+  claim: Tier 1 call shapes (proved for the library), Tier 2
+  occupancy/durability (planned), CLI Phase 3
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
   formal verification proves, and what it does not
 
@@ -253,9 +297,11 @@ Inherited from the original design, plus port-specific notes:
 - Contracts are proved (verified build above) but insert no
   runtime checks; plain rattle arithmetic/indexing is unchecked,
   so safety rests on the proofs plus the explicit bounds-checking
-  discipline. I/O-performing functions are `#[unconfined]` (see
-  "Verified build"), and the stronger functional properties
-  marked `TODO(proof)` are not yet stated, let alone proved.
+  discipline. The library's I/O is confined under the Tier 1
+  call-shape claim (see "Verified build"); ordering and
+  durability are not proved, and the stronger functional
+  properties marked `TODO(proof)` are not yet stated, let
+  alone proved. The CLI's proved build awaits Phase 3.
 - Paths are `&str`; a non-UTF-8 filesystem path cannot be named
   through the API.
 - x86_64 Linux only (`#![targets("x86_64-linux")]`).

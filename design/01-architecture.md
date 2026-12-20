@@ -126,11 +126,15 @@ owning thread serialize; whichever runs second observes the
 finished status. A `Tx` is `Send` (it may move between threads)
 but not `Sync` (one thread drives it at a time), enforced by the
 `PhantomData<*mut ()>` field — the same contract as the original.
-Dropping a still-active `Tx` rolls it back: rattle's `Drop` impl
-runs the rollback protocol best-effort, mirroring the C++ destructor.
-Because panic is abort (no unwinding) in rattle, `Drop` is *not* a
-panic-safety mechanism; it only covers ordinary scope exit, which is
-all the original guarantees too.
+Dropping a still-active `Tx` does no I/O (IO claim,
+`07-io-claims.md` section 4 option (b) — a deviation from the
+C++ destructor): a read-only tx releases its locks in memory; a
+writing tx is marked pending-undo with write set and key locks
+retained, for shutdown force-abort or recovery, so its
+uncommitted writes stay unobservable until then. `rollback` is
+the immediate-undo path. Because panic is abort (no unwinding)
+in rattle, `Drop` is *not* a panic-safety mechanism; it only
+covers ordinary scope exit.
 
 ## 3. Threading and latching model
 
@@ -282,19 +286,16 @@ release before re-acquiring).
   attempt) and returns the error — it does not silently succeed
   and does not write a Checkpoint over a failed flush.
 - Dropping the last `Db` handle (and last `Tx`) without shutdown
-  runs the internal close protocol best-effort in `Drop` for
-  `DbInner`: force-rollback of registered transactions, dirty
-  write-back, DB file sync, WAL flush, close files — and **no
-  Checkpoint record** (a checkpoint certifies a graceful shutdown
-  flush; the internal close must not fabricate one). Errors are
-  discarded. This mirrors the original's destructor behaviour,
-  including the failed-open path: if open triggers the torn-page
-  rebuild and then fails, the internal close flushes any
-  redo-dirtied pages of the (possibly rebuilt) file before
-  releasing it, as the original does. Note the ordering subtlety:
-  `DbInner::drop` runs when the last `Arc` goes away, which may be
-  on any thread; the protocol must therefore not assume it runs on
-  the thread that opened the database.
+  does no I/O in `Drop` for `DbInner` (IO claim,
+  `07-io-claims.md` section 4 option (b); a deviation from the
+  original's destructor): field drop closes the files, dirty
+  write-back and WAL flush do not happen, and **no Checkpoint
+  record** is written. It is crash-equivalent — the next open
+  recovers from the WAL. The failed-open path likewise drops
+  the constructed inner unflushed; the rebuild / next open
+  replays the same WAL prefix. `DbInner::drop` runs when the
+  last `Arc` goes away, on any thread, but since it only
+  releases fields it assumes nothing about that thread.
 
 ## 6. Error handling model
 

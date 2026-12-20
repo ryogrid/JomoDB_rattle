@@ -2,7 +2,8 @@
 // and 5, design/03-concurrency-and-recovery.md sections 4-5,
 // design/04-api-and-repl.md section 1; original
 // src/db_inner.cpp): open/create with recovery and torn-page
-// rebuild, begin, shutdown, internal close.
+// rebuild, begin, shutdown. Drop does no IO (design/07
+// section 4, option (b)): shutdown is the only checkpoint path.
 //
 // Plain rattle with contracts (D8); proofs deferred.
 
@@ -10,10 +11,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::buffer_pool::{BufferPool, WalFlusher};
+// IO claim (design/07): every IO-performing function carries
+// `requires claim`; the open path additionally threads
+// `requires path` (IsDbPath) and `always io` up to Db::open,
+// and shutdown threads `always io` (the abort backoff clock).
 use crate::disk::{
-    create_rebuild_disk, file_exists, open_existing_disk,
-    open_or_create_files, rebuild_path_for, rename_file, sync_parent_dir,
-    wal_path_for, DiskManager, MetaAllocator,
+    create_rebuild_disk, db_file_exists, open_existing_disk,
+    open_or_create_files, rename_rebuild, sync_parent_dir, wal_file_exists,
+    DiskManager, MetaAllocator,
 };
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockManager;
@@ -80,7 +85,7 @@ pub struct DbInner {
     pub tree: Arc<Tree>,
     pub locks: LockManager,
     lifecycle: Mutex<Lifecycle>,
-    // Serializes shutdown vs internal close.
+    // Serializes concurrent shutdown calls.
     close_mutex: Mutex<()>,
     closing_flag: AtomicBool,
     closed_flag: AtomicBool,
@@ -169,8 +174,10 @@ impl DbInner {
     // Force-abort every still-active registered tx; returns the
     // first error. Each abort serializes with the owning thread's
     // operations on the TxState mutex.
-    #[unconfined]
-    fn force_abort_all(&self) -> Option<ErrorState> {
+    fn force_abort_all(&self) -> Option<ErrorState>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let snapshot = self.registry_snapshot();
         let mut first_error: Option<ErrorState> = None;
         let mut i = 0usize;
@@ -203,8 +210,10 @@ impl DbInner {
     /// later step, so a retry resumes pending undo. On a
     /// poisoned Db the abort pass still runs; its failure is
     /// returned the same way.
-    #[unconfined]
-    pub fn shutdown(&self) -> Result<()> {
+    pub fn shutdown(&self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let _close_guard = self.close_mutex.lock();
         {
             let life = self.lifecycle.lock();
@@ -212,9 +221,10 @@ impl DbInner {
                 return Ok(());
             }
             if life.close_attempted {
-                // Internal close already ran; the verified
-                // protocol (and its Checkpoint) can no longer
-                // be performed.
+                // Files already closed by a completed shutdown
+                // (shutdown_done above normally catches this);
+                // the verified protocol (and its Checkpoint)
+                // can no longer be performed.
                 return Err(ErrorState::new(Error::DbClosed));
             }
         }
@@ -287,60 +297,22 @@ impl DbInner {
         }
     }
 
-    // Internal close protocol (last-handle drop): force-rollback,
-    // write-back, sync DB, flush WAL, close files, NO Checkpoint.
-    // Idempotent; best-effort.
-    #[unconfined]
-    fn internal_close(&self) -> Result<()> {
-        let _close_guard = self.close_mutex.lock();
-        {
-            let mut life = self.lifecycle.lock();
-            if life.close_attempted {
-                return Ok(());
-            }
-            life.close_attempted = true;
-        }
-        self.set_closing();
-        let mut first_error = self.force_abort_all();
-        self.set_closed();
-        match self.pool.flush_all_dirty() {
-            Ok(()) => {}
-            Err(e) => {
-                if first_error.is_none() {
-                    first_error = Some(e);
-                }
-            }
-        }
-        match self.disk.sync_db() {
-            Ok(()) => {}
-            Err(e) => {
-                if first_error.is_none() {
-                    first_error = Some(e);
-                }
-            }
-        }
-        match self.wal.flush_up_to(self.wal.next_lsn()) {
-            Ok(()) => {}
-            Err(e) => {
-                if first_error.is_none() {
-                    first_error = Some(e);
-                }
-            }
-        }
-        self.disk.close_files();
-        match first_error {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
-    }
 }
 
 impl Drop for DbInner {
-    #[unconfined]
     fn drop(&mut self) {
-        // Best-effort internal close; errors discarded. Runs on
-        // whichever thread drops the last Arc.
-        let _ = self.internal_close();
+        // No IO (design/07 section 4, option (b)): drop has no
+        // precondition, so it cannot discharge the
+        // `requires claim` of the shutdown protocol (force-
+        // abort, write-back, sync, Checkpoint). Explicit
+        // `Db::shutdown` is the claimed path and the only way
+        // to checkpoint. Dropping the last handle without
+        // shutdown is crash-equivalent: field drop closes the
+        // files (closing is always claim-allowed), dirty pool
+        // pages and unflushed WAL buffer bytes are lost, and
+        // the next open recovers from the WAL exactly as after
+        // a crash. Committed transactions are unaffected:
+        // commit flushed the WAL past its Commit record.
     }
 }
 
@@ -352,7 +324,6 @@ impl Drop for DbInner {
 /// starts at `log_start` (0 fresh, valid_log_end after
 /// analysis) with written/flushed watermarks there; the caller
 /// has synced the WAL so that claim is durable.
-#[unconfined]
 fn build_inner(
     disk: DiskManager,
     meta: MetaPage,
@@ -360,7 +331,8 @@ fn build_inner(
     log_start: Lsn,
     tx_seed: u64,
     filepath: &str,
-) -> Result<Arc<DbInner>> {
+) -> Result<Arc<DbInner>>
+{
     if meta.root_page_id == 0 {
         // Page 0 is the meta page; no caller constructs this
         // (open checks it, create/rebuild write root 1), but
@@ -428,15 +400,18 @@ struct OpenDiagnostics {
 /// meta checks (Corrupt, not triggers), WAL sync, then
 /// recovery phases 2-3 (a Corrupt there is also a torn page).
 /// On failure the files are closed — for a recovery failure
-/// the constructed inner is dropped, running the internal
-/// close protocol over whatever redo already dirtied, exactly
-/// as the original's shared_ptr destruction does.
-#[unconfined]
+/// the constructed inner is dropped, which closes the files
+/// without flushing whatever redo already dirtied (drop does
+/// no IO; the rebuild / next open replays from the WAL).
 fn open_existing_once(
     filepath: &str,
     options: &Options,
     diag: &mut OpenDiagnostics,
-) -> Result<Arc<DbInner>> {
+) -> Result<Arc<DbInner>>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
     let disk = open_existing_disk(filepath)?;
     let db_size = match disk.db_file_size() {
         Ok(s) => s,
@@ -582,9 +557,10 @@ fn open_existing_once(
                 diag.torn_page = true;
             }
             diag.analysis = Some(analysis);
-            // Dropping inner runs the internal close protocol
-            // (flush of redo-dirtied pages, sync, WAL flush, no
-            // Checkpoint) before the caller decides on rebuild.
+            // Dropping inner closes the files without flushing
+            // redo-dirtied pages (drop does no IO) before the
+            // caller decides on rebuild; the WAL is untouched,
+            // so the rebuild replays the same prefix.
             drop(inner);
             Err(e)
         }
@@ -598,12 +574,21 @@ fn open_existing_once(
 /// then reopens normally (full recovery over the rebuilt
 /// file). A crash before the rename leaves the original file
 /// untouched and the next open retries the rebuild.
-#[unconfined]
 fn rebuild_from_log(
     filepath: &str,
     options: &Options,
     analysis: &WalAnalysis,
-) -> Result<()> {
+) -> Result<()>
+    // No File in this signature, so the claim is stated over
+    // the ghost instantiation itself (proofs/Invariants.antt
+    // gives File-ghosts = ghost_for AllExpected here, as for
+    // the disk layer's path-only functions).
+    requires claim {
+        specs.IsClaim (specs.ghost_for {0} specs.AllExpected)
+    }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
     // Initialize the fresh file exactly as the create path
     // does. The meta's next_tx_id is seeded past the WAL's
     // maximum: the rebuilt database's history is the WAL's, so
@@ -646,8 +631,9 @@ fn rebuild_from_log(
     )?;
     let replayed = replay_committed(&inner.tree, &inner.disk, analysis);
     if let Err(e) = replayed {
-        // Dropping inner runs the benign internal close over
-        // the rebuild file; the original stands untouched.
+        // Dropping inner closes the rebuild file unflushed;
+        // the original stands untouched and the leftover
+        // rebuild file is discarded by the next attempt.
         drop(inner);
         return Err(e);
     }
@@ -659,14 +645,14 @@ fn rebuild_from_log(
         drop(inner);
         return Err(e);
     }
-    // Release both files before the rename. Dropping the temp
-    // inner runs the close protocol over the rebuild file — a
-    // flush of an already-clean pool and a WAL flush up to
-    // valid_log_end, both no-ops in effect.
+    // Release both files before the rename. The pool is
+    // already flushed and synced above and replay appended
+    // nothing to the WAL, so dropping the temp inner (which
+    // only closes the files) loses nothing.
     drop(inner);
     // The atomic swap, then a directory sync so the swap itself
     // is durable.
-    rename_file(&rebuild_path_for(filepath)[..], filepath)?;
+    rename_rebuild(filepath)?;
     sync_parent_dir(filepath)?;
     Ok(())
 }
@@ -678,11 +664,14 @@ fn rebuild_from_log(
 /// committed state at all, and a rebuild could only fabricate
 /// an empty database over a file whose corruption says it may
 /// have held data — refuse, and the original Corrupt stands.
-#[unconfined]
 fn open_existing(
     filepath: &str,
     options: &Options,
-) -> Result<Arc<DbInner>> {
+) -> Result<Arc<DbInner>>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
     let mut diag = OpenDiagnostics { torn_page: false, analysis: None };
     match open_existing_once(filepath, options, &mut diag) {
         Ok(inner) => Ok(inner),
@@ -725,21 +714,26 @@ impl Db {
     /// exist: recovery (design/03 section 4), with torn-page
     /// rebuild (section 5) when a DB page is corrupt and the
     /// WAL valid prefix is non-empty. Exactly one: Corrupt.
-    #[unconfined]
-    pub fn open(filepath: &str) -> Result<Db> {
+    pub fn open(filepath: &str) -> Result<Db>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        requires path { specs.IsDbPath filepath.now }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         Db::open_with_options(filepath, Options::default())
     }
 
-    #[unconfined]
     pub fn open_with_options(
         filepath: &str,
         options: Options,
     ) -> Result<Db>
         ensures { options.frame_count ≡ 0 → (v : _) → result ≢ Ok v }
+        requires claim { specs.IsClaim File-ghosts.allows }
+        requires path { specs.IsDbPath filepath.now }
+        always io { specs.Kept specs.AllExpected io.log }
     {
         check_options(&options)?;
-        let db_exists = file_exists(filepath);
-        let wal_exists = file_exists(&wal_path_for(filepath)[..]);
+        let db_exists = db_file_exists(filepath);
+        let wal_exists = wal_file_exists(filepath);
         if db_exists != wal_exists {
             return Err(ErrorState::corrupt());
         }
@@ -764,8 +758,8 @@ impl Db {
     /// Begin a transaction. Always succeeds on an open, healthy
     /// Db; DbClosed after shutdown begins; Error::Io once
     /// poisoned.
-    #[unconfined]
-    pub fn begin(&self) -> Result<Tx> {
+    pub fn begin(&self) -> Result<Tx>
+    {
         if self.inner.is_closing() || self.inner.is_closed() {
             return Err(ErrorState::new(Error::DbClosed));
         }
@@ -787,8 +781,10 @@ impl Db {
 
     /// Graceful shutdown; see DbInner::shutdown. The only public
     /// termination operation.
-    #[unconfined]
-    pub fn shutdown(&self) -> Result<()> {
+    pub fn shutdown(&self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         self.inner.shutdown()
     }
 

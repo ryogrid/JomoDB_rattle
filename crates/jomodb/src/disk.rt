@@ -5,19 +5,23 @@
 // record encode/decode, buffering and LSN assignment are the log
 // manager's job (Phase 4).
 //
-// Each file is held as Mutex<Option<File>>: positioned I/O goes
-// through &self on the handle (pread/pwrite), and close takes the
-// File out and calls the consuming File::close(self), which
-// shutdown(&self) could not otherwise do through Arc<DbInner>.
-// After close, operations observe None and fail with DbClosed.
-// Note: sync_all/set_len here are the inherent unconfined File
-// methods (the Logged trait versions would need a MayDo claim on
-// the stored file's session); syncs still run under the file
-// mutex, read_at/write_at take &self.
+// Each file is held as Mutex<Option<File>>: positioned I/O runs
+// under that file's mutex (the Logged trait forms take &mut), and
+// close takes the File out and calls the consuming
+// File::close(self), which shutdown(&self) could not otherwise do
+// through Arc<DbInner>. After close, operations observe None and
+// fail with DbClosed.
+//
+// IO claim (design/07-io-claims.md): this layer is confined
+// under the Tier 1 claim in specs/Lib.antt. Descriptor methods
+// carry `requires claim`; path calls and openers also carry
+// `always io` and an IsDbPath precondition on the database
+// path. Phase 2 threaded the claim through every caller above
+// this layer; every library function is confined.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::logged::Logged;
+use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -32,21 +36,142 @@ use crate::page::{
 #[total]
 pub fn wal_path_for(filepath: &str) -> String
     ensures { length result > length filepath.now }
+    ensures text { result ≡ filepath.now ++ [ 46, 119, 97, 108 ] }
 {
     let mut s = String::from(filepath);
     s.push_str(".wal");
     s
 }
 
-#[unconfined]
-pub fn file_exists(path: &str) -> bool {
-    Path::new(path).exists()
+/// The transient rebuild file path for a database path.
+#[total]
+pub fn rebuild_path_for(filepath: &str) -> String
+    ensures { length result > length filepath.now }
+    ensures text {
+        result ≡ filepath.now ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ]
+    }
+{
+    let mut s = String::from(filepath);
+    s.push_str(".rebuild");
+    s
+}
+
+/// Positioned exact read over Logged::read_at: loops over short
+/// reads and Interrupted, as FileExt::read_exact_at did; a 0 read
+/// before the buffer fills is UnexpectedEof.
+fn read_exact_at_logged(
+    file: &mut File,
+    buffer: &mut [u8],
+    offset: usize,
+) -> io::Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+{
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match Logged::read_at(
+            file,
+            &mut buffer[filled..],
+            offset.saturating_add(filled),
+        ) {
+            Ok(0) => {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+            }
+            Ok(count) => {
+                filled += count;
+            }
+            Err(e) => {
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Positioned exact write over Logged::write_at: loops over short
+/// writes and Interrupted, as FileExt::write_all_at did; a 0 write
+/// before the bytes are out is WriteZero.
+fn write_all_at_logged(
+    file: &mut File,
+    bytes: &[u8],
+    offset: usize,
+) -> io::Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+{
+    let mut written = 0;
+    while written < bytes.len() {
+        match Logged::write_at(
+            file,
+            &bytes[written..],
+            offset.saturating_add(written),
+        ) {
+            Ok(0) => {
+                return Err(io::Error::from(io::ErrorKind::WriteZero));
+            }
+            Ok(count) => {
+                written += count;
+            }
+            Err(e) => {
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `filepath` satisfies the IsDbPath precondition of
+/// the open path (no NUL byte, room for the ".rebuild" suffix
+/// under the path-length limit). Callers with a runtime path
+/// (argv) check this first and discharge `requires path` from
+/// the ensures; a false answer is a usage error, where opening
+/// would previously have failed in the OS.
+pub fn is_db_path(filepath: &str) -> bool
+    ensures { result ≡ true → specs.IsDbPath filepath.now }
+{
+    if filepath.len() + 8 >= 4096 {
+        return false;
+    }
+    let bytes = filepath.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn db_file_exists(filepath: &str) -> bool
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    match File::metadata_of(filepath) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+pub fn wal_file_exists(filepath: &str) -> bool
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let wal_path = wal_path_for(filepath);
+    match File::metadata_of(&wal_path) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
 }
 
 /// Syncs the containing directory of `path` so creation/rename is
 /// durable. A bare filename's containing directory is ".".
-#[unconfined]
-pub fn sync_parent_dir(path: &str) -> Result<()> {
+pub fn sync_parent_dir(path: &str) -> Result<()>
+    requires path { specs.IsDbPath path.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
     let parent = match Path::new(path).parent() {
         Some(p) => match p.to_str() {
             Some(s) => {
@@ -60,45 +185,30 @@ pub fn sync_parent_dir(path: &str) -> Result<()> {
         },
         None => String::from("."),
     };
-    let mut dir = File::open(&parent[..])?;
-    dir.sync_all()?;
+    let mut dir = File::open(&parent)?;
+    Logged::sync_all(&mut dir)?;
     Ok(())
 }
 
-#[unconfined]
-pub fn rename_file(from: &str, to: &str) -> Result<()> {
-    fs::rename(from, to)?;
+/// The atomic swap of the rebuilt file over the database file.
+pub fn rename_rebuild(filepath: &str) -> Result<()>
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let rebuild_path = rebuild_path_for(filepath);
+    File::rename(&rebuild_path, filepath)?;
     Ok(())
 }
 
-#[unconfined]
-fn open_rw(path: &str, create: bool) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(create)
-        .truncate(false)
-        .open(path)?;
-    Ok(file)
-}
-
-#[unconfined]
-fn open_rw_truncate(path: &str) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
-    Ok(file)
-}
-
-/// Removes a file if it exists; a missing file is not an error
-/// (leftover `.rebuild` discard, Phase 5). Other I/O errors
+/// Removes the leftover `.rebuild` file if it exists; a missing
+/// file is not an error (Phase 5 discard). Other I/O errors
 /// propagate.
-#[unconfined]
-pub fn remove_file_if_exists(path: &str) -> Result<()> {
-    match fs::remove_file(path) {
+pub fn remove_rebuild_if_exists(filepath: &str) -> Result<()>
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let rebuild_path = rebuild_path_for(filepath);
+    match File::remove(&rebuild_path) {
         Ok(()) => Ok(()),
         Err(e) => {
             if e.kind() == io::ErrorKind::NotFound {
@@ -110,14 +220,62 @@ pub fn remove_file_if_exists(path: &str) -> Result<()> {
     }
 }
 
-/// The transient rebuild file path for a database path.
-#[total]
-pub fn rebuild_path_for(filepath: &str) -> String
-    ensures { length result > length filepath.now }
+fn open_data_create(filepath: &str) -> Result<File>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
 {
-    let mut s = String::from(filepath);
-    s.push_str(".rebuild");
-    s
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    let file = options.open(filepath)?;
+    Ok(file)
+}
+
+fn open_data_existing(filepath: &str) -> Result<File>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    let file = options.open(filepath)?;
+    Ok(file)
+}
+
+fn open_wal_create(filepath: &str) -> Result<File>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    let wal_path = wal_path_for(filepath);
+    let file = options.open(&wal_path)?;
+    Ok(file)
+}
+
+fn open_wal_existing(filepath: &str) -> Result<File>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    let wal_path = wal_path_for(filepath);
+    let file = options.open(&wal_path)?;
+    Ok(file)
+}
+
+fn open_rebuild_truncate(filepath: &str) -> Result<File>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(true);
+    let rebuild_path = rebuild_path_for(filepath);
+    let file = options.open(&rebuild_path)?;
+    Ok(file)
 }
 
 #[derive(Drop)]
@@ -140,7 +298,6 @@ pub struct DiskManager {
 impl DiskManager {
     /// Takes ownership of both files. `wal_end` is the current WAL
     /// size (0 for a fresh database, the file size when reopening).
-    #[unconfined]
     pub fn new(db_path: &str, db_file: File, wal_file: File, wal_end: u64)
         -> DiskManager
     {
@@ -155,15 +312,16 @@ impl DiskManager {
         }
     }
 
-    #[unconfined]
-    pub fn read_page(&self, id: PageId) -> Result<PageImage> {
+    pub fn read_page(&self, id: PageId) -> Result<PageImage>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let offset = match id.checked_mul(PAGE_SIZE as u64) {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
         let mut image: PageImage = [0u8; PAGE_SIZE];
-        let guard = self.db_file.lock();
-        match &*guard {
+        let mut guard = self.db_file.lock();
+        match &mut *guard {
             Some(file) => {
                 // A short read (the page is wholly or partly
                 // past EOF) is Error::Corrupt, not Io: a split
@@ -174,7 +332,7 @@ impl DiskManager {
                 // so the WAL rebuild triggers instead of the
                 // open failing forever on Io (C1). Genuine I/O
                 // errors stay Error::Io.
-                match file.read_exact_at(&mut image[..], offset) {
+                match read_exact_at_logged(file, &mut image[..], offset as usize) {
                     Ok(()) => Ok(image),
                     Err(e) => {
                         if e.kind() == io::ErrorKind::UnexpectedEof {
@@ -189,39 +347,42 @@ impl DiskManager {
         }
     }
 
-    #[unconfined]
-    pub fn write_page(&self, id: PageId, data: &PageImage) -> Result<()> {
+    pub fn write_page(&self, id: PageId, data: &PageImage) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let offset = match id.checked_mul(PAGE_SIZE as u64) {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
-        let guard = self.db_file.lock();
-        match &*guard {
-            Some(file) => {
-                file.write_all_at(&data[..], offset)?;
-                Ok(())
-            }
-            None => Err(ErrorState::new(Error::DbClosed)),
-        }
-    }
-
-    #[unconfined]
-    pub fn sync_db(&self) -> Result<()> {
         let mut guard = self.db_file.lock();
         match &mut *guard {
             Some(file) => {
-                file.sync_all()?;
+                write_all_at_logged(file, &data[..], offset as usize)?;
                 Ok(())
             }
             None => Err(ErrorState::new(Error::DbClosed)),
         }
     }
 
-    #[unconfined]
-    pub fn db_file_size(&self) -> Result<u64> {
-        let guard = self.db_file.lock();
-        match &*guard {
-            Some(file) => Ok(file.metadata()?.len()),
+    pub fn sync_db(&self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        let mut guard = self.db_file.lock();
+        match &mut *guard {
+            Some(file) => {
+                Logged::sync_all(file)?;
+                Ok(())
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    pub fn db_file_size(&self) -> Result<u64>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        let mut guard = self.db_file.lock();
+        match &mut *guard {
+            Some(file) => Ok(Logged::metadata(file)?.len()),
             None => Err(ErrorState::new(Error::DbClosed)),
         }
     }
@@ -229,10 +390,11 @@ impl DiskManager {
     /// Appends at the current end of the WAL and returns the offset
     /// the bytes occupy (LSN = byte offset). Callers are serialized
     /// by the log manager (Phase 4).
-    #[unconfined]
     // TODO(proof): Ok(offset) implies the bytes occupy
     // [offset, offset + length data) and wal_end >= that end.
-    pub fn wal_append(&self, data: &[u8]) -> Result<u64> {
+    pub fn wal_append(&self, data: &[u8]) -> Result<u64>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let offset = self.wal_end.load(Ordering::SeqCst);
         self.wal_write_at(offset, data)?;
         Ok(offset)
@@ -252,8 +414,9 @@ impl DiskManager {
     /// Positioned WAL write at an explicit offset (the log
     /// manager's claim / flush / direct writes). Advances the
     /// tracked end if the write extends the file.
-    #[unconfined]
-    pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+    pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         if self.fail_wal_writes.load(Ordering::SeqCst) {
             return Err(ErrorState {
                 error: Error::Io,
@@ -268,10 +431,10 @@ impl DiskManager {
             None => return Err(ErrorState::new(Error::InvalidArgument)),
         };
         {
-            let guard = self.wal_file.lock();
-            match &*guard {
+            let mut guard = self.wal_file.lock();
+            match &mut *guard {
                 Some(file) => {
-                    file.write_all_at(data, offset)?;
+                    write_all_at_logged(file, data, offset as usize)?;
                 }
                 None => return Err(ErrorState::new(Error::DbClosed)),
             }
@@ -296,20 +459,22 @@ impl DiskManager {
     /// Positioned WAL read (the recovery scanner). A read past
     /// the end of the file is Error::Io (the scanner bounds its
     /// reads by the file size, so this is a genuine failure).
-    #[unconfined]
-    pub fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
-        let guard = self.wal_file.lock();
-        match &*guard {
+    pub fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        let mut guard = self.wal_file.lock();
+        match &mut *guard {
             Some(file) => {
-                file.read_exact_at(out, offset)?;
+                read_exact_at_logged(file, out, offset as usize)?;
                 Ok(())
             }
             None => Err(ErrorState::new(Error::DbClosed)),
         }
     }
 
-    #[unconfined]
-    pub fn wal_flush(&self) -> Result<()> {
+    pub fn wal_flush(&self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         if self.fail_wal_flush.load(Ordering::SeqCst) {
             return Err(ErrorState {
                 error: Error::Io,
@@ -322,7 +487,7 @@ impl DiskManager {
         let mut guard = self.wal_file.lock();
         match &mut *guard {
             Some(file) => {
-                file.sync_all()?;
+                Logged::sync_all(file)?;
                 Ok(())
             }
             None => Err(ErrorState::new(Error::DbClosed)),
@@ -332,12 +497,13 @@ impl DiskManager {
     /// Truncates/extends the WAL file and resets the tracked end.
     /// Used by recovery setup and tests; normal operation never
     /// truncates the WAL.
-    #[unconfined]
-    pub fn wal_set_len(&self, len: u64) -> Result<()> {
+    pub fn wal_set_len(&self, len: u64) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut guard = self.wal_file.lock();
         match &mut *guard {
             Some(file) => {
-                file.set_len(len)?;
+                Logged::set_len(file, len as usize)?;
                 self.wal_end.store(len, Ordering::SeqCst);
                 Ok(())
             }
@@ -360,7 +526,8 @@ impl DiskManager {
 
     /// Closes both files. Idempotent; errors are discarded (the
     /// shutdown protocol reports errors from its earlier steps).
-    #[unconfined]
+    /// Closing needs no claim: the claim allows closing any open
+    /// file at any time.
     pub fn close_files(&self) {
         {
             let mut guard = self.db_file.lock();
@@ -391,20 +558,22 @@ pub struct OpenedFiles {
 /// root, sync files and containing directory; both exist => open
 /// and decode the meta page; exactly one exists => Error::Corrupt.
 /// `created_with_version` is written into a fresh meta page.
-#[unconfined]
 pub fn open_or_create_files(
     filepath: &str,
     created_with_version: u64,
-) -> Result<OpenedFiles> {
-    let wal_path = wal_path_for(filepath);
-    let db_exists = file_exists(filepath);
-    let wal_exists = file_exists(&wal_path[..]);
+) -> Result<OpenedFiles>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let db_exists = db_file_exists(filepath);
+    let wal_exists = wal_file_exists(filepath);
     if db_exists != wal_exists {
         return Err(ErrorState::corrupt());
     }
     if !db_exists {
-        let db_file = open_rw(filepath, true)?;
-        let wal_file = open_rw(&wal_path[..], true)?;
+        let db_file = open_data_create(filepath)?;
+        let wal_file = open_wal_create(filepath)?;
         let disk = DiskManager::new(filepath, db_file, wal_file, 0);
         let meta = MetaPage {
             root_page_id: 1,
@@ -421,9 +590,9 @@ pub fn open_or_create_files(
         sync_parent_dir(filepath)?;
         return Ok(OpenedFiles { disk: disk, meta: meta, created: true });
     }
-    let db_file = open_rw(filepath, false)?;
-    let wal_file = open_rw(&wal_path[..], false)?;
-    let wal_end = wal_file.metadata()?.len();
+    let db_file = open_data_existing(filepath)?;
+    let mut wal_file = open_wal_existing(filepath)?;
+    let wal_end = Logged::metadata(&mut wal_file)?.len();
     let disk = DiskManager::new(filepath, db_file, wal_file, wal_end);
     let meta_image = disk.read_page(0)?;
     let meta = decode_meta_page(&meta_image)?;
@@ -447,12 +616,14 @@ pub fn open_or_create_files(
 /// raw DiskManager first. The tracked WAL end starts at the
 /// file size; the caller resets it to valid_log_end after
 /// analysis (set_wal_end).
-#[unconfined]
-pub fn open_existing_disk(filepath: &str) -> Result<DiskManager> {
-    let wal_path = wal_path_for(filepath);
-    let db_file = open_rw(filepath, false)?;
-    let wal_file = open_rw(&wal_path[..], false)?;
-    let wal_end = wal_file.metadata()?.len();
+pub fn open_existing_disk(filepath: &str) -> Result<DiskManager>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let db_file = open_data_existing(filepath)?;
+    let mut wal_file = open_wal_existing(filepath)?;
+    let wal_end = Logged::metadata(&mut wal_file)?.len();
     Ok(DiskManager::new(filepath, db_file, wal_file, wal_end))
 }
 
@@ -467,16 +638,18 @@ pub fn open_existing_disk(filepath: &str) -> Result<DiskManager> {
 /// replay stamps and the WAL rule behave exactly as in
 /// recovery. `db_path` stays the database path: the rename
 /// target and WAL path derivation depend on it.
-#[unconfined]
 pub fn create_rebuild_disk(
     filepath: &str,
     meta: &MetaPage,
     wal_end: u64,
-) -> Result<DiskManager> {
-    let rebuild_path = rebuild_path_for(filepath);
-    remove_file_if_exists(&rebuild_path[..])?;
-    let rebuild_file = open_rw_truncate(&rebuild_path[..])?;
-    let wal_file = open_rw(&wal_path_for(filepath)[..], false)?;
+) -> Result<DiskManager>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires path { specs.IsDbPath filepath.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    remove_rebuild_if_exists(filepath)?;
+    let rebuild_file = open_rebuild_truncate(filepath)?;
+    let wal_file = open_wal_existing(filepath)?;
     let disk = DiskManager::new(filepath, rebuild_file, wal_file, wal_end);
     disk.write_page(0, &encode_meta_page(meta))?;
     let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
@@ -506,8 +679,9 @@ impl MetaAllocator {
         *guard
     }
 
-    #[unconfined]
-    pub fn write_meta(&self, disk: &DiskManager) -> Result<()> {
+    pub fn write_meta(&self, disk: &DiskManager) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let meta = self.snapshot();
         disk.write_page(0, &encode_meta_page(&meta))
     }
@@ -515,11 +689,12 @@ impl MetaAllocator {
     /// Allocates the next PageID: take page_count, increment,
     /// rewrite the meta page, release. The new page itself is
     /// installed via the buffer pool's fetch_new (Phase 2).
-    #[unconfined]
     // TODO(proof): Ok(id) implies id was the previous
     // page_count, page_count advanced by one, and the meta page
     // on disk carries the new count (ids are never reused).
-    pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId> {
+    pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut guard = self.meta.lock();
         let id = guard.page_count;
         guard.page_count = match id.checked_add(1) {
@@ -540,8 +715,9 @@ impl MetaAllocator {
         }
     }
 
-    #[unconfined]
-    pub fn set_root(&self, disk: &DiskManager, root: PageId) -> Result<()> {
+    pub fn set_root(&self, disk: &DiskManager, root: PageId) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut guard = self.meta.lock();
         let old_root = guard.root_page_id;
         guard.root_page_id = root;

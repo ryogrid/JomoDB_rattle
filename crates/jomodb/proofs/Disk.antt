@@ -1,0 +1,441 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Disk ⦃this_target : ThisTarget⦄ where
+
+-- Tier 1 IO claim answers for the disk layer (design/07 Phase 1).
+-- The claim is session-uniform, so one lemma discharges every
+-- descriptor call and every path call; only the constructor
+-- differs.
+
+use Rattle.jomodb.crate.needs as needs
+from Rattle.jomodb.specs use
+    AllExpected, IsDbPath, IsNext, closes, opens_data, opens_dir,
+    opens_existing, opens_rebuild, opens_wal, opens_wal_existing,
+    clocks, reads_at, removes, renames, resizes, rw_create, rw_create_trunc,
+    rw_existing, status_of, status_of_wal, statuses, syncs, writes_at
+from Rattle.std.contracts use string-String-read-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden,
+    sync-arc-object-ArcDyn-read-Hidden
+from Rattle.std.specs.System.Fs.Clauses use
+    Ghost, IsOpen, IsPath, MayDo, MayStart, next, progress
+from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename, IsStatusOf
+from Rattle.std.specs.System.Fs.Control use IsOpenBy, Options, are_valid, clock, no_options
+from Rattle.std.specs.Lemmas.Files use may_ask
+from Rattle.std.specs.Lemmas.Fs use Means, ghost_for, may_do, may_start, means_it, within_claim
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use Session
+from RattleLanguage.Options use all
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use get_elem?
+from native.Bool use ltb
+from native.List use length, length-append
+from Prim.Native.Nat use suc, ℕ
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, max, min, not, pos, refl, take, true, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {𝓁} (ghost : Ghost {𝓁}) (means : Means ghost AllExpected) where
+  expected : (session : Session) (Is : Exchange → Type 0)
+      → ((call : Exchange) → Is call → IsNext call session.id)
+      → MayDo ghost session Is
+  expected session Is each =
+      may_do ghost AllExpected means session Is
+        λ call it _ _ kept _. (kept.1, each call it)
+
+  starts : MayStart ghost
+  starts =
+      may_start ghost AllExpected means tt
+        λ _ file descriptor _ kept _ is. (kept.1, closes file descriptor (sym is))
+
+-- IsPath under suffix append and prefix take.
+all_append : (xs ys : List ℕ)
+    → all (ltb 0) (xs ++ ys) ≡ all (ltb 0) xs && all (ltb 0) ys
+all_append [] _ = refl
+all_append (x ∷ xs) ys = grind (all_append xs ys)
+
+is_path_suffix : (base suffix : List ℕ)
+    → all (ltb 0) suffix ≡ true
+    → length suffix ≤ 8
+    → IsDbPath base
+    → IsPath (base ++ suffix)
+is_path_suffix base suffix suffix_ok suffix_len path =
+    (grind only (all_append base suffix, path.0.0, suffix_ok),
+     grind only (length-append base suffix, suffix_len, path.1))
+
+is_path_prefix : (parent rest : List ℕ)
+    → IsDbPath (parent ++ rest)
+    → IsPath parent
+is_path_prefix parent rest path =
+    (grind only (all_append parent rest, path.0.0),
+     grind only (length-append parent rest, path.0.1))
+
+-- The OpenOptions records the setters build.
+are_rw_create : {first second third fourth a b c last : Options}
+    → first ≡ no_options
+    → (second ≡ record first { read = true }) × (last ≡ a)
+    → (third ≡ record second { write = true }) × (a ≡ b)
+    → (fourth ≡ record third { create = true }) × (b ≡ c)
+    → c ≡ fourth
+    → last ≡ rw_create
+are_rw_create new one two three ends = grind only (new, one, two, three, ends)
+
+are_rw_existing : {first second third a b last : Options}
+    → first ≡ no_options
+    → (second ≡ record first { read = true }) × (last ≡ a)
+    → (third ≡ record second { write = true }) × (a ≡ b)
+    → b ≡ third
+    → last ≡ rw_existing
+are_rw_existing new one two ends = grind only (new, one, two, ends)
+
+are_rw_create_trunc :
+    {first second third fourth fifth a b c d last : Options}
+    → first ≡ no_options
+    → (second ≡ record first { read = true }) × (last ≡ a)
+    → (third ≡ record second { write = true }) × (a ≡ b)
+    → (fourth ≡ record third { create = true }) × (b ≡ c)
+    → (fifth ≡ record fourth { truncate = true }) × (c ≡ d)
+    → d ≡ fifth
+    → last ≡ rw_create_trunc
+are_rw_create_trunc new one two three four ends =
+    grind only (new, one, two, three, four, ends)
+
+-- Descriptor calls.
+pub disk-read_exact_at_logged-read_at-requires {𝓁} :
+    needs.disk-read_exact_at_logged-read_at-requires-goal {𝓁}
+disk-read_exact_at_logged-read_at-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.loop-filled.file.session _ λ call is. reads_at _ _ _ _ is
+
+pub disk-write_all_at_logged-write_at-requires {𝓁} :
+    needs.disk-write_all_at_logged-write_at-requires-goal {𝓁}
+disk-write_all_at_logged-write_at-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.loop-written.file.session _ λ call is. writes_at _ _ _ _ is
+
+pub disk-impl-DiskManager-sync_db-sync_all-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-sync_db-sync_all-requires-goal {𝓁}
+disk-impl-DiskManager-sync_db-sync_all-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.in-Some.field-0.session _ λ call is. syncs _ _ is
+
+pub disk-impl-DiskManager-db_file_size-metadata-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-db_file_size-metadata-requires-goal {𝓁}
+disk-impl-DiskManager-db_file_size-metadata-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.in-Some.field-0.session _ λ call is. statuses _ _ is
+
+pub disk-impl-DiskManager-wal_flush-sync_all-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_flush-sync_all-requires-goal {𝓁}
+disk-impl-DiskManager-wal_flush-sync_all-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.in-Some.field-0.session _ λ call is. syncs _ _ is
+
+pub disk-impl-DiskManager-wal_set_len-set_len-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_set_len-set_len-requires-goal {𝓁}
+disk-impl-DiskManager-wal_set_len-set_len-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.in-Some.field-0.session _ λ call is. resizes _ _ _ is
+
+pub disk-open_or_create_files-metadata-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-open_or_create_files-metadata-requires-goal {𝓁}
+disk-open_or_create_files-metadata-requires generics known =
+    expected generics.File-ghosts.allows known.requires.plain.claim
+      known.in_ok-wal_file-2.field-0.session _ λ call is. statuses _ _ is
+
+pub disk-open_existing_disk-metadata-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-open_existing_disk-metadata-requires-goal {𝓁}
+disk-open_existing_disk-metadata-requires generics known =
+    expected generics.File-ghosts.allows known.requires.plain.claim
+      known.in_ok-wal_file.field-0.session _ λ call is. statuses _ _ is
+
+-- Opens.
+pub disk-open_data_create-open-file-requires {𝓁} :
+    needs.disk-open_data_create-open-file-requires-goal {𝓁}
+disk-open_data_create-open-file-requires generics known = record {
+  plain = tt;
+  io = (subst (λ it. are_valid it ≡ true)
+          (sym (are_rw_create known.new-options.ensures.value
+            known.read.ensures.value known.write.ensures.value
+            known.create.ensures.value known.end-value)) refl,
+        known.requires.plain.path.0,
+        (starts generics.File-ghosts.allows known.requires.plain.claim,
+         expected generics.File-ghosts.allows known.requires.plain.claim
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. opens_data _ _
+             (subst (λ it. IsOpenBy it (known.args.filepath.now ++ [ 0 ]) call)
+               (are_rw_create known.new-options.ensures.value
+                 known.read.ensures.value known.write.ensures.value
+                 known.create.ensures.value known.end-value) is)));
+}
+
+pub disk-open_data_existing-open-file-requires {𝓁} :
+    needs.disk-open_data_existing-open-file-requires-goal {𝓁}
+disk-open_data_existing-open-file-requires generics known = record {
+  plain = tt;
+  io = (subst (λ it. are_valid it ≡ true)
+          (sym (are_rw_existing known.new-options.ensures.value
+            known.read.ensures.value known.write.ensures.value
+            known.end-value)) refl,
+        known.requires.plain.path.0,
+        (starts generics.File-ghosts.allows known.requires.plain.claim,
+         expected generics.File-ghosts.allows known.requires.plain.claim
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. opens_existing _ _
+             (subst (λ it. IsOpenBy it (known.args.filepath.now ++ [ 0 ]) call)
+               (are_rw_existing known.new-options.ensures.value
+                 known.read.ensures.value known.write.ensures.value
+                 known.end-value) is)));
+}
+
+pub disk-open_wal_create-open-file-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-open_wal_create-open-file-requires-goal {𝓁}
+disk-open_wal_create-open-file-requires generics known = record {
+  plain = tt;
+  io = (subst (λ it. are_valid it ≡ true)
+          (sym (are_rw_create known.new-options.ensures.value
+            known.read.ensures.value known.write.ensures.value
+            known.create.ensures.value known.end-value)) refl,
+        subst IsPath (sym known.wal_path_for-wal_path.ensures.text)
+          (is_path_suffix _ _ refl omega known.requires.plain.path),
+        (starts generics.File-ghosts.allows known.requires.plain.claim,
+         expected generics.File-ghosts.allows known.requires.plain.claim
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. opens_wal _ _
+             (subst (λ it. IsOpenBy rw_create (it ++ [ 0 ]) call)
+               known.wal_path_for-wal_path.ensures.text
+               (subst (λ it. IsOpenBy it (known.wal_path_for-wal_path.result ++ [ 0 ]) call)
+                 (are_rw_create known.new-options.ensures.value
+                   known.read.ensures.value known.write.ensures.value
+                   known.create.ensures.value known.end-value) is))));
+}
+
+pub disk-open_wal_existing-open-file-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-open_wal_existing-open-file-requires-goal {𝓁}
+disk-open_wal_existing-open-file-requires generics known = record {
+  plain = tt;
+  io = (subst (λ it. are_valid it ≡ true)
+          (sym (are_rw_existing known.new-options.ensures.value
+            known.read.ensures.value known.write.ensures.value
+            known.end-value)) refl,
+        subst IsPath (sym known.wal_path_for-wal_path.ensures.text)
+          (is_path_suffix _ _ refl omega known.requires.plain.path),
+        (starts generics.File-ghosts.allows known.requires.plain.claim,
+         expected generics.File-ghosts.allows known.requires.plain.claim
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. opens_wal_existing _ _
+             (subst (λ it. IsOpenBy rw_existing (it ++ [ 0 ]) call)
+               known.wal_path_for-wal_path.ensures.text
+               (subst (λ it. IsOpenBy it (known.wal_path_for-wal_path.result ++ [ 0 ]) call)
+                 (are_rw_existing known.new-options.ensures.value
+                   known.read.ensures.value known.write.ensures.value
+                   known.end-value) is))));
+}
+
+pub disk-open_rebuild_truncate-open-file-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-open_rebuild_truncate-open-file-requires-goal {𝓁}
+disk-open_rebuild_truncate-open-file-requires generics known = record {
+  plain = tt;
+  io = (subst (λ it. are_valid it ≡ true)
+          (sym (are_rw_create_trunc known.new-options.ensures.value
+            known.read.ensures.value known.write.ensures.value
+            known.create.ensures.value known.truncate.ensures.value
+            known.end-value)) refl,
+        subst IsPath (sym known.rebuild_path_for-rebuild_path.ensures.text)
+          (is_path_suffix _ _ refl omega known.requires.plain.path),
+        (starts generics.File-ghosts.allows known.requires.plain.claim,
+         expected generics.File-ghosts.allows known.requires.plain.claim
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. opens_rebuild _ _
+             (subst (λ it. IsOpenBy rw_create_trunc (it ++ [ 0 ]) call)
+               known.rebuild_path_for-rebuild_path.ensures.text
+               (subst (λ it. IsOpenBy it (known.rebuild_path_for-rebuild_path.result ++ [ 0 ]) call)
+                 (are_rw_create_trunc known.new-options.ensures.value
+                   known.read.ensures.value known.write.ensures.value
+                   known.create.ensures.value known.truncate.ensures.value
+                   known.end-value) is))));
+}
+
+-- Path calls. These functions mention no File in their signature,
+-- so their ghost is the given instantiation (Invariants.antt).
+pub disk-db_file_exists-metadata_of-requires {𝓁} :
+    needs.disk-db_file_exists-metadata_of-requires-goal {𝓁}
+disk-db_file_exists-metadata_of-requires known = record {
+  plain = tt;
+  io = (known.requires.plain.path.0,
+        (starts (ghost_for AllExpected) (means_it AllExpected),
+         expected (ghost_for AllExpected) (means_it AllExpected)
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. status_of _ _ is));
+}
+
+pub disk-db_file_exists-metadata_of-always {𝓁} :
+    needs.disk-db_file_exists-metadata_of-always-goal {𝓁}
+disk-db_file_exists-metadata_of-always _ =
+    within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
+
+pub disk-wal_file_exists-metadata_of-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-wal_file_exists-metadata_of-requires-goal {𝓁}
+disk-wal_file_exists-metadata_of-requires known = record {
+  plain = tt;
+  io = (subst IsPath (sym known.wal_path_for-wal_path.ensures.text)
+          (is_path_suffix _ _ refl omega known.requires.plain.path),
+        (starts (ghost_for AllExpected) (means_it AllExpected),
+         expected (ghost_for AllExpected) (means_it AllExpected)
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. status_of_wal _ _
+             (subst (λ it. IsStatusOf (it ++ [ 0 ]) call)
+               known.wal_path_for-wal_path.ensures.text is)));
+}
+
+pub disk-wal_file_exists-metadata_of-always {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-wal_file_exists-metadata_of-always-goal {𝓁}
+disk-wal_file_exists-metadata_of-always _ =
+    within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
+
+pub disk-rename_rebuild-rename-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-rename_rebuild-rename-requires-goal {𝓁}
+disk-rename_rebuild-rename-requires known = record {
+  plain = tt;
+  io = (subst IsPath (sym known.rebuild_path_for-rebuild_path.ensures.text)
+          (is_path_suffix _ _ refl omega known.requires.plain.path),
+        known.requires.plain.path.0,
+        (starts (ghost_for AllExpected) (means_it AllExpected),
+         expected (ghost_for AllExpected) (means_it AllExpected)
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. renames _ _
+             (subst (λ it. IsRename (it ++ [ 0 ])
+                 (known.args.filepath.now ++ [ 0 ]) call)
+               known.rebuild_path_for-rebuild_path.ensures.text is)));
+}
+
+pub disk-rename_rebuild-rename-always {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-rename_rebuild-rename-always-goal {𝓁}
+disk-rename_rebuild-rename-always _ =
+    within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
+
+pub disk-remove_rebuild_if_exists-remove-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-remove_rebuild_if_exists-remove-requires-goal {𝓁}
+disk-remove_rebuild_if_exists-remove-requires known = record {
+  plain = tt;
+  io = (subst IsPath (sym known.rebuild_path_for-rebuild_path.ensures.text)
+          (is_path_suffix _ _ refl omega known.requires.plain.path),
+        (starts (ghost_for AllExpected) (means_it AllExpected),
+         expected (ghost_for AllExpected) (means_it AllExpected)
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. removes _ _
+             (subst (λ it. IsRemoval (it ++ [ 0 ]) call)
+               known.rebuild_path_for-rebuild_path.ensures.text is)));
+}
+
+pub disk-remove_rebuild_if_exists-remove-always {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-remove_rebuild_if_exists-remove-always-goal {𝓁}
+disk-remove_rebuild_if_exists-remove-always _ =
+    within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
+
+parent_is_path : (path parent rest : List ℕ)
+    → IsDbPath path → path ≡ parent ++ rest → IsPath parent
+parent_is_path _ parent rest path is =
+    is_path_prefix parent rest (subst IsDbPath is path)
+
+pub disk-sync_parent_dir-open-dir-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-sync_parent_dir-open-dir-requires-goal {𝓁}
+disk-sync_parent_dir-open-dir-requires known = record {
+  plain = tt;
+  io = (elim known.match-parent.branch
+          [ inl way ↦
+              elim way.match-to_str.branch
+                [ inl way2 ↦
+                    elim way2.if-len-eq0.branch
+                      [ inl way3 ↦ grind only
+                          (way.parent-is, way2.parent-is, way3.parent-is,
+                           way3.from-parent.ensures.value)
+                      | inr way3 ↦ grind
+                          (known.parent.ensures.value, known.new.ensures.value,
+                           known.requires.plain.path, way.in-Some.is,
+                           way2.in-Some-to_str.is, way.to_str.ensures.value,
+                           way.parent-is, way2.parent-is, way3.parent-is,
+                           way3.from-parent-else-len-eq0.ensures.value,
+                           parent_is_path, all_append) ]
+                | inr way2 ↦ grind only
+                    (way.parent-is, way2.parent-is,
+                     way2.from-parent-in-None.ensures.value) ]
+          | inr way ↦ grind only
+              (way.parent-is, way.from-parent-in-None-2.ensures.value) ],
+        (starts (ghost_for AllExpected) (means_it AllExpected),
+         expected (ghost_for AllExpected) (means_it AllExpected)
+           (next (progress known.this-call.ends known.io.old)) _
+           λ call is. opens_dir _ _ is));
+}
+
+pub disk-sync_parent_dir-open-dir-always {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-sync_parent_dir-open-dir-always-goal {𝓁}
+disk-sync_parent_dir-open-dir-always _ =
+    within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
+
+pub disk-sync_parent_dir-sync_all-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-sync_parent_dir-sync_all-requires-goal {𝓁}
+disk-sync_parent_dir-sync_all-requires known =
+    expected (ghost_for AllExpected) (means_it AllExpected)
+      known.in_ok-dir.field-0.session _ λ call is. syncs _ _ is
+
+-- The abort backoff clock (Instant::now) keeps the claim: its
+-- always clause is the Own/Appends form, the caller's is Kept.
+pub tx-abort_transaction-now-always {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    needs.tx-abort_transaction-now-always-goal {𝓁}
+tx-abort_transaction-now-always generics known =
+    may_ask {𝓁, 0} AllExpected (clock true) _ (λ call. grind) tt
+      (λ log call is kept. (kept, clocks 0 is))
+
+pub tx-abort_transaction-now-else-not-eq-always {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    needs.tx-abort_transaction-now-else-not-eq-always-goal {𝓁}
+tx-abort_transaction-now-else-not-eq-always generics known =
+    may_ask {𝓁, 0} AllExpected (clock true) _ (λ call. grind) tt
+      (λ log call is kept. (kept, clocks 0 is))
+
+pub db-open_existing-rebuild_from_log-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    needs.db-open_existing-rebuild_from_log-requires-goal {𝓁}
+db-open_existing-rebuild_from_log-requires generics known =
+    grind (means_it AllExpected, known.requires.plain.path)
+
+-- is_db_path: no NUL byte, from the scan invariant.
+all_positive : (xs : List ℕ)
+    → ((j x : ℕ) → get_elem? xs j ≡ Some x → 0 < x)
+    → all (ltb 0) xs ≡ true
+all_positive [] _ = refl
+all_positive (x ∷ rest) each =
+    grind (all_positive rest (λ j y found. each (suc j) y found),
+      each 0 x refl)
+
+pub disk-is_db_path-returns {𝓁} : needs.disk-is_db_path-returns-goal {𝓁}
+disk-is_db_path-returns generics known = grind (all_positive, at_bound)

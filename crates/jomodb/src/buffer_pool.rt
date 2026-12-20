@@ -27,8 +27,16 @@ use crate::page::{Lsn, PageId, TreePage, PAGE_SIZE};
 /// the log manager's `flush_up_to` in behind this trait, so the
 /// pool never depends on the WAL module directly.
 pub trait WalFlusher {
-    #[unconfined]
-    fn flush_up_to(&self, lsn: Lsn) -> Result<()>;
+    // The claim is stated over the File ghost, which a trait
+    // signature otherwise cannot name (no File in scope, and a
+    // ghost member on a `dyn` has no generated proof): the
+    // caller passes its DiskManager, whose type brings
+    // File-ghosts into scope (design/07 section 4). The
+    // production implementation flushes through that same
+    // disk manager's WAL file; the parameter is otherwise
+    // unused.
+    fn flush_up_to(&self, disk: &DiskManager, lsn: Lsn) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows };
 }
 
 /// Flush hook that does nothing. Correct only while no WAL records
@@ -40,8 +48,7 @@ pub struct NoopWalFlusher;
 // cannot add clauses and the trait must allow failure; state via a
 // ghost member or spec predicate if a caller ever needs it.
 impl WalFlusher for NoopWalFlusher {
-    #[unconfined]
-    fn flush_up_to(&self, _lsn: Lsn) -> Result<()>
+    fn flush_up_to(&self, _disk: &DiskManager, _lsn: Lsn) -> Result<()>
     {
         Ok(())
     }
@@ -196,7 +203,6 @@ impl BufferPool {
     /// `Error::InvalidArgument` (design/01 section 4: in plain
     /// rattle an allocation failure would abort, so validation is
     /// load-bearing).
-    #[unconfined]
     pub fn new(
         disk: Arc<DiskManager>,
         frame_count: usize,
@@ -247,11 +253,11 @@ impl BufferPool {
     /// torn-page rebuild trigger, design/03 section 5).
     // TODO(proof): ensures Ok guard names page_id and the frame is
     // pinned for the guard's whole lifetime (ghost pin count).
-    #[unconfined]
     pub fn fetch(&self, page_id: PageId, mode: LatchMode)
         -> Result<PageGuard<'_>>
         requires { page_id ≥ 1 }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         self.get_frame(page_id, mode, false)
     }
@@ -260,12 +266,12 @@ impl BufferPool {
     /// zero-filled and starts dirty; the caller is about to
     /// overwrite the page (split allocation). Write latch only —
     /// any other mode is `Error::InvalidArgument`.
-    #[unconfined]
     pub fn fetch_new(&self, page_id: PageId, mode: LatchMode)
         -> Result<PageGuard<'_>>
         requires { page_id ≥ 1 }
         ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         if mode != LatchMode::Write {
             return Err(ErrorState::new(Error::InvalidArgument));
@@ -273,12 +279,13 @@ impl BufferPool {
         self.get_frame(page_id, mode, true)
     }
 
-    /// Writes back every dirty frame (shutdown / internal close).
+    /// Writes back every dirty frame (shutdown; rebuild).
     /// Attempts all frames; returns the first error encountered.
     /// Frames being loaded or evicted are skipped: their write-back
     /// is owned by the fetch in progress.
-    #[unconfined]
-    pub fn flush_all_dirty(&self) -> Result<()> {
+    pub fn flush_all_dirty(&self) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let mut first_error: Option<ErrorState> = None;
         let mut frame = 0usize;
         while frame < self.frames.len() {
@@ -328,8 +335,9 @@ impl BufferPool {
     /// page durable before the meta page is persisted pointing
     /// at it (C1 ordering). The WAL rule applies inside
     /// write_back_frame as usual.
-    #[unconfined]
-    pub fn flush_page(&self, page_id: PageId) -> Result<()> {
+    pub fn flush_page(&self, page_id: PageId) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let frame = {
             let mut state = self.state.lock();
             match state.table.get(&page_id) {
@@ -420,8 +428,9 @@ impl BufferPool {
     // under the latch is safe: no path holds the state mutex while
     // acquiring a latch (fetch pins under the mutex, latches after
     // releasing it), so latch -> state mutex has no cycle.
-    #[unconfined]
-    fn write_back_frame(&self, frame: usize) -> Result<()> {
+    fn write_back_frame(&self, frame: usize) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
         let page_id = {
             let state = self.state.lock();
             match state.meta.get(frame) {
@@ -441,7 +450,7 @@ impl BufferPool {
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
         let lsn = TreePage::from_image(copy).page_lsn();
-        self.wal.flush_up_to(lsn)?;
+        self.wal.flush_up_to(&self.disk, lsn)?;
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
@@ -472,10 +481,10 @@ impl BufferPool {
         }
     }
 
-    #[unconfined]
     fn get_frame(&self, page_id: PageId, mode: LatchMode, create: bool)
         -> Result<PageGuard<'_>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
+        requires claim { specs.IsClaim File-ghosts.allows }
     {
         loop {
             // Phase A, under the state mutex: hit, wait, or claim.

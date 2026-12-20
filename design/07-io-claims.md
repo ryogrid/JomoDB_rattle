@@ -1,11 +1,19 @@
 # 07 — IO claim threading design
 
-Status: design, not yet implemented. Master at 0268f5f is proved with
-IO `#[unconfined]`: safety and contracts are discharged, but nothing
-is claimed about which system calls the program makes. This document
-designs the move to a rattle IO claim, so the proved build also
-states — and checks — the shape of every system call JomoDB makes,
-and, in a second tier, occupancy facts about the WAL and data files.
+Status: Phases 1–2 implemented. The library is proved under the
+Tier 1 claim with zero `#[unconfined]` (`bazelisk build
+//crates/jomodb` exit 0, no axioms; run-all green): every system
+call the library makes is checked to have one of the shapes in
+section 3. Drop took option (b) of section 4 (the experiment
+confirmed a `Drop` impl cannot discharge `requires claim` over
+the generic File ghost), sleep is `thread::park_timeout`
+(section 7), and the CLI proved build awaits Phase 3 — a
+function with IO clauses may not call unconfined terminal IO,
+so minimal CLI threading is not separable from Phase 3. This
+document designs the move to a rattle IO claim, so the proved
+build also states — and checks — the shape of every system call
+JomoDB makes, and, in a second tier, occupancy facts about the
+WAL and data files.
 
 The riskiest piece was prototyped before writing this (see §9):
 a permissive claim over `Mutex<Option<File>>` shared by spawned
@@ -184,9 +192,16 @@ preconditions:
   check. This is an API-visible change and should be stated in the
   README/design 04.
 - `WalFlusher` trait: `flush_up_to` gains the `requires claim`
-  clause (trait clauses live on the trait). `NoopWalFlusher`
-  discharges trivially. The `dyn WalFlusher` coercion carries the
-  ghost like any other value; no token is stored.
+  clause (trait clauses live on the trait). As implemented, the
+  signature also takes `&DiskManager`: a trait signature
+  otherwise cannot name `File-ghosts` (no `File` in scope), and
+  a ghost member on a `dyn` has no generated proof ("no proof
+  can be generated yet for a `dyn` whose ghost members nothing
+  gives" at the coercion, the store, and the call). The
+  caller's disk manager brings the ghost into scope; the
+  production implementation flushes through that same disk
+  manager's WAL file and ignores the parameter otherwise.
+  `NoopWalFlusher` discharges trivially; no token is stored.
 - `Mutex<Option<File>>` stays exactly as-is. No wrapper invariant,
   brand, keyed mutex or IO thread is needed for Tier 1: the
   session-uniform claim makes the unknown session irrelevant.
@@ -211,8 +226,19 @@ preconditions:
   on by tests); (c) leave drop unconfined, which forfeits the
   claim for the whole program (an unconfined function can do
   anything, so `always` on main becomes unprovable if drop is
-  reachable). (a) is expected to work; it is the second-riskiest
-  piece after §9 and should be prototyped early in Phase 2.
+  reachable). The Phase 2 experiment settled it: (a) does not
+  work — drop cannot discharge `requires claim` over the
+  generic File ghost — so (b) is implemented. `DbInner` drop
+  is a no-op (field drop closes the files; dropping the last
+  handle without shutdown is crash-equivalent, recovery on
+  next open). `Tx` drop does no IO: a read-only tx releases
+  its locks in memory, a writing tx is marked pending-undo
+  (`TxPhase::Aborting`, Abort record owed, write set and key
+  locks retained) for shutdown force-abort or recovery, so
+  its uncommitted writes stay unobservable until then. The
+  internal-close protocol was deleted; tests that relied on
+  drop-rollback / checkpoint-on-drop now assert the new
+  semantics or call `shutdown`.
 
 ## 5. Code changes forced by the claim
 
@@ -301,7 +327,14 @@ recommended — Tier 2 ensures give the same usable facts locally.
   Recommendation: check (b) first; fall back to (a) with a short
   spin + `thread::yield_now` if that is claim-compatible, else
   (c) with the retry budget preserved as attempt count. This is a
-  behaviour decision for the owner, flagged in §10.
+  behaviour decision for the owner, flagged in §10. Resolved in
+  Phase 2: `Condvar::wait_timeout` does not exist and
+  `yield_now` is confined, but `thread::park_timeout` is
+  claim-compatible, so the abort backoff is a deadline loop
+  (`Instant::now`, admitted by the claim's `clocks` constructor;
+  the `always io` conversion is std's `may_ask` lemma) with
+  `park_timeout` waits. A spurious wakeup or unpark token only
+  shortens a backoff step; the 10 s deadline still bounds it.
 - `Instant::now` (panicking) is claim-compatible; `try_now` is
   not. Abort deadline already uses `now`.
 - What legitimately remains unconfined: nothing in the library or
@@ -363,7 +396,19 @@ tree, tx, db, recovery; remove `#[unconfined]` everywhere in the
 library; prototype drop (§4) first — if (a) fails, stop and
 re-decide before proceeding. Sleep replacement (§7) lands here.
 Gate: library builds proved with zero `#[unconfined]`; run-all
-green.
+green. **Done**: gate met as stated. Notes: `always io` also
+threads through every caller of `abort_transaction` (the
+backoff clock), not only the open path; `rebuild_from_log`
+states its claim over the instantiated ghost
+(`ghost_for AllExpected`, given in `proofs/Invariants.antt`)
+since its signature mentions no `File`; `disk::is_db_path`
+was added so runtime-path callers can discharge `IsDbPath`.
+The CLI caller is affected exactly as feared: `Db::open`'s IO
+clauses make the unconfined CLI fail its proved build, and
+threading the Repl methods then forbids their unconfined
+printing — minimal CLI threading is inseparable from Phase 3,
+so the CLI is left unconfined (runtime unchanged via
+`build.sh`) until then.
 
 Phase 3 — CLI (est. 50–100 goals): stdin/stdout sessions, status
 return, `is_terminal` removal, claim extension for fds 0/1/2,
