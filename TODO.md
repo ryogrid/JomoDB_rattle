@@ -364,3 +364,54 @@ cover.
       README proof summary; verified build + run-all
       green, evidence re-captured in
       `docs/verification-build-output.txt`
+
+## Section-5 proof program (Lean PROOF_ABSTRACT_JA section 5 scope)
+
+Pre-program master preserved as branch `pre-section5-proof`
+(e183eb0, local + origin). Behaviour, file format and API
+semantics stay compatible; verified build green at each commit.
+
+### Phase 1: pure functions (contracts/specs/proofs only)
+- [ ] Byte load/store round-trips (2/4/8-byte split/join)
+- [ ] CRC-32C spec definition, implementation = spec,
+      test vector "123456789" -> E3069283
+- [ ] Page codec round-trips (meta/tree page/cell,
+      checksum seal = verify)
+- [ ] Log record codec round-trip (encode->decode identity;
+      decoded bytes are an encoding)
+- [ ] compare_bytes total order (reflexive/antisymmetric/
+      transitive, sign = dictionary order)
+- [ ] Next tx id: analyze_wal max_tx_id is the true maximum;
+      seed exceeds it
+- [ ] Log analysis: valid_log_end = longest valid prefix end;
+      committed/loser classification per rule
+
+### Phase 2: page-unit ghost
+- [ ] Page abstract key sequence ghost + page invariant
+      (sorted, no duplicates, below high key) preserved by
+      insert/erase/split
+- [ ] Split partition: two pages exactly partition the
+      original key range/sequence
+- [ ] Leaf binary search = lower_bound, connected to the
+      page invariant at call sites
+
+### Phase 3: abstract model theorems (bridge informal)
+- [ ] Scan completeness/order on abstract tree model
+- [ ] Whole-tree invariant on abstract model (no duplicate
+      keys, leaves ascending, preserved by insert/erase/
+      split/root split, locate landing)
+- [ ] Theorem B recovery on abstract model (recovered
+      content = committed state, both paths)
+- [ ] Redo idempotence at content level on abstract model
+
+### Phase 4: brand/token redesign (design doc + review first)
+- [ ] design/10 English design doc + agent review,
+      review findings incorporated
+- [ ] Abstract map connected to real code (cell bytes =
+      provenance value)
+- [ ] WAL rule (page write-back only after WAL flushed to
+      page LSN), session identity
+- [ ] Scan/tree/recovery content theorems on real code
+      where the redesign makes them statable
+- [ ] Docs: VERIFICATION/README/design updated, evidence
+      re-captured (redacted)
