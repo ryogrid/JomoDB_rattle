@@ -14,7 +14,7 @@ use std::thread;
 
 use std::collections::BTreeMap;
 
-use jomodb::buffer_pool::{BufferPool, LatchMode, NoopWalFlusher, WalFlusher};
+use jomodb::buffer_pool::{BufferPool, LatchMode, WalFlusher};
 use jomodb::tree::{validate_key_arg, Tree};
 use jomodb::crc32c::{crc32c, Crc32c};
 use jomodb::disk::{open_or_create_files, wal_path_for, MetaAllocator};
@@ -337,8 +337,8 @@ impl FakeWal {
 
 impl WalFlusher for FakeWal {
     #[unconfined]
-    fn flush_up_to(&self, _disk: &jomodb::disk::DiskManager, lsn: u64)
-        -> DbResult<()>
+    fn flush_exact(&self, _disk: &jomodb::disk::DiskManager, lsn: u64)
+        -> DbResult<u64>
     {
         let mut state = self.state.lock();
         state.calls.push(lsn);
@@ -348,7 +348,7 @@ impl WalFlusher for FakeWal {
         if lsn > state.watermark {
             state.watermark = lsn;
         }
-        Ok(())
+        Ok(state.watermark)
     }
 }
 
@@ -438,7 +438,7 @@ fn test_pool(c: &mut Checks) {
     }
 
     // Clock eviction order + dirty write-back honouring the WAL
-    // rule (flush_up_to(page_lsn) before the page reaches disk),
+    // rule (flush_exact(page_lsn) before the page reaches disk),
     // and WAL failure unwinding the claim.
     {
         let (disk, fake, pool, db_path) = pool_fixture("clock", 3);
@@ -644,7 +644,7 @@ fn tree_fixture(tag: &str, frame_count: usize) -> TreeFixture {
     let disk = Arc::new(opened.disk);
     let meta = Arc::new(MetaAllocator::new(opened.meta));
     let wal: Arc<dyn WalFlusher + Send + Sync + Drop> =
-        Arc::new(NoopWalFlusher);
+        FakeWal::new();
     let pool =
         Arc::new(BufferPool::new(disk.clone(), frame_count, wal).unwrap());
     let tree = Arc::new(Tree::new(
@@ -904,7 +904,7 @@ fn test_tree(c: &mut Checks) {
         c.check("tree meta root updated",
             meta_snapshot.root_page_id == t.root_page_id());
         let wal: Arc<dyn WalFlusher + Send + Sync + Drop> =
-            Arc::new(NoopWalFlusher);
+            FakeWal::new();
         let pool2 =
             Arc::new(BufferPool::new(f.disk.clone(), 64, wal).unwrap());
         let tree2 = Tree::new(
@@ -1208,6 +1208,28 @@ fn test_log(c: &mut Checks) {
         lsn3 == 80 && wm.next == 280 && wm.written == 280);
     log.flush_up_to(280).unwrap();
     c.check("log oversized flush", log.flushed_lsn() == 280);
+    // Exact flush: Ok implies synced >= target.
+    match log.flush_exact(280) {
+        Ok(synced) => c.check("log flush_exact bound", synced >= 280),
+        Err(_) => c.check("log flush_exact bound", false),
+    }
+    // Exact flush past next_lsn errors and poisons (no clamp).
+    {
+        let db_path2 = phase4_db_path("logexact");
+        let opened2 = open_or_create_files(&db_path2[..], 1).unwrap();
+        let disk2 = Arc::new(opened2.disk);
+        let log2 = LogManager::new_with_capacity(disk2.clone(), 0, 64);
+        let _ = log2.append(&r1[..]).unwrap();
+        match log2.flush_exact(1_000_000) {
+            Err(e) => c.check("log flush_exact past next Corrupt",
+                e.error == Error::Corrupt),
+            Ok(_) => c.check("log flush_exact past next Corrupt", false),
+        }
+        c.check("log flush_exact short poisons",
+            log2.sticky_error().is_some());
+        disk2.close_files();
+        phase4_cleanup(&db_path2[..]);
+    }
     // Sticky error: injected WAL flush failure poisons the log.
     disk.inject_wal_flush_failure(true);
     let _ = log.append(&r1[..]).unwrap();
@@ -1262,6 +1284,46 @@ fn test_lock(c: &mut Checks) {
         locks.try_acquire(3, "b", LockMode::Exclusive));
     locks.release_all(2, &vec![String::from("a")][..]);
     locks.release_all(3, &vec![String::from("b")][..]);
+    // Exact provenance (design/10 Tier A): first validate
+    // learns, mismatch under a live entry is refused, mark
+    // returns the exact value, release/recreate relearns.
+    let locks2 = LockManager::new();
+    c.check("prov acquire", locks2.try_acquire(1, "k", LockMode::Shared));
+    let v1: Option<Vec<u8>> = Some(b"one".to_vec());
+    match locks2.validate(1, "k", &v1, true) {
+        Some((own, prov)) => c.check("prov learn exact",
+            !own && prov == v1),
+        None => c.check("prov learn exact", false),
+    }
+    let v2: Option<Vec<u8>> = Some(b"two".to_vec());
+    c.check("prov mismatch refused",
+        locks2.validate(1, "k", &v2, true).is_none());
+    c.check("prov absent mismatch refused",
+        locks2.validate(1, "k", &None, false).is_none());
+    locks2.release_all(1, &vec![String::from("k")][..]);
+    c.check("prov reacquire", locks2.try_acquire(2, "k", LockMode::Exclusive));
+    match locks2.validate(2, "k", &v2, true) {
+        Some((own, prov)) => c.check("prov relearn after release",
+            own && prov == v2),
+        None => c.check("prov relearn after release", false),
+    }
+    let v3: Option<Vec<u8>> = Some(b"three".to_vec());
+    match locks2.mark_uncommitted(2, "k", &v3, &v2, true) {
+        Some(prov) => c.check("prov mark exact", prov == v3),
+        None => c.check("prov mark exact", false),
+    }
+    c.check("prov stale cell refused after mark",
+        locks2.validate(2, "k", &v2, true).is_none());
+    match locks2.mark_committed(2, "k", &v2, true) {
+        Some(prov) => c.check("prov undo mark exact", prov == v2),
+        None => c.check("prov undo mark exact", false),
+    }
+    match locks2.validate(2, "k", &v2, true) {
+        Some((_, prov)) => c.check("prov validate after undo",
+            prov == v2),
+        None => c.check("prov validate after undo", false),
+    }
+    locks2.release_all(2, &vec![String::from("k")][..]);
 }
 
 fn test_tx(c: &mut Checks) {
@@ -1457,7 +1519,48 @@ fn test_tx(c: &mut Checks) {
     c.check("tx concurrent disjoint commits", entries.len() == 800);
     tx.rollback().unwrap();
 
+    // Phase 4 pinned shadow: successive observations in one
+    // tx agree; own put/delete update the pinned view; scan
+    // returns ascending in-range entries only.
+    let mut tx = db.begin().unwrap();
+    c.check("tx pinned reread same",
+        tx.get("apple").unwrap() == tx.get("apple").unwrap());
+    tx.put("pinned", b"1").unwrap();
+    c.check("tx pinned put then get",
+        tx.get("pinned").unwrap() == b"1".to_vec());
+    tx.put("pinned", b"2").unwrap();
+    c.check("tx pinned overwrite then get",
+        tx.get("pinned").unwrap() == b"2".to_vec());
+    tx.delete_("pinned").unwrap();
+    match tx.get("pinned") {
+        Err(e) => c.check("tx pinned delete then NotFound",
+            e.error == Error::NotFound),
+        Ok(_) => c.check("tx pinned delete then NotFound",
+            false),
+    }
+    tx.put("pinned", b"3").unwrap();
+    let entries = tx.scan_range("s-b", "s-d").unwrap();
+    c.check("tx scan ascending in-range",
+        entries.len() == 2
+            && entries[0].key == "s-b"
+            && entries[1].key == "s-c");
+    tx.rollback().unwrap();
+    match tx.get("apple") {
+        Err(e) => c.check("tx rollback finished",
+            e.error == Error::TxNotActive),
+        Ok(_) => c.check("tx rollback finished", false),
+    }
+    let mut live = db.begin().unwrap();
+    let _ = live.get("apple").unwrap();
+
     db.shutdown().unwrap();
+    match live.get("apple") {
+        Err(e) => c.check("tx shutdown force-abort finished",
+            e.error == Error::DbClosed
+                || e.error == Error::TxNotActive),
+        Ok(_) => c.check("tx shutdown force-abort finished",
+            false),
+    }
     phase4_cleanup(&db_path[..]);
 }
 

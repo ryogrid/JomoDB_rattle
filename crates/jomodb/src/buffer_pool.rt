@@ -22,10 +22,14 @@ use crate::error::{Error, ErrorState, Result};
 use crate::page::{Lsn, PageId, TreePage, PAGE_SIZE};
 
 /// The WAL-rule hook: before a dirty page is written back, the WAL
-/// must be flushed up to the page's page LSN (design/03 section 2).
-/// Phase 2 injects `NoopWalFlusher` (or a test fake); Phase 4 wires
-/// the log manager's `flush_up_to` in behind this trait, so the
-/// pool never depends on the WAL module directly.
+/// must be flushed up to the page's page LSN (design/03 section 2,
+/// design/10 section 3.2 no-brand fallback). `flush_exact` is the
+/// exact-bound form: Ok implies the returned synced watermark is
+/// at least `lsn` (a short/clamped flush is an error, never a
+/// silent Ok), plus the Tier 2 occupancy statement. The literal
+/// same-session identity of the sync remains existential
+/// (design/10 section 3.1 placement (iii) not taken; no public
+/// brand API).
 pub trait WalFlusher {
     // The claim is stated over the File ghost, which a trait
     // signature otherwise cannot name (no File in scope, and a
@@ -35,26 +39,18 @@ pub trait WalFlusher {
     // production implementation flushes through that same
     // disk manager's WAL file; the parameter is otherwise
     // unused.
-    fn flush_up_to(&self, disk: &DiskManager, lsn: Lsn) -> Result<()>
-        requires claim { specs.IsClaim File-ghosts.allows };
-}
-
-/// Flush hook that does nothing. Correct only while no WAL records
-/// exist yet (page LSNs are all 0); replaced in Phase 4.
-#[derive(Clone, Copy, Debug)]
-pub struct NoopWalFlusher;
-
-// NoopWalFlusher always returns Ok without flushing, so the
-// WalFlusher trait carries no occupancy ensures: a trait clause
-// "Ok implies WAL synced covering lsn" would be false here, and
-// a ghost member on `dyn` has no generated proof (design/07
-// sections 4 and 6). Write-back therefore proves page-write
-// occupancy only, not the WAL rule.
-impl WalFlusher for NoopWalFlusher {
-    fn flush_up_to(&self, _disk: &DiskManager, _lsn: Lsn) -> Result<()>
-    {
-        Ok(())
-    }
+    fn flush_exact(&self, disk: &DiskManager, lsn: Lsn)
+        -> Result<u64>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (synced : _) → result ≡ Ok synced → synced ≥ lsn
+        }
+        ensures occupancy {
+            (synced : _) → result ≡ Ok synced
+            → (base goal : _) × goal ≤ lsn
+              × specs.UnionCoverAny base goal
+              × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
+        };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +307,7 @@ impl BufferPool {
             };
             if pinned {
                 match self.write_back_frame(frame) {
-                    Ok(()) => {}
+                    Ok(_) => {}
                     Err(e) => {
                         if first_error.is_none() {
                             first_error = Some(e);
@@ -368,7 +364,10 @@ impl BufferPool {
                 if let Some(meta) = state.meta.get_mut(frame) {
                     meta.pin_count = meta.pin_count.saturating_sub(1);
                 }
-                written
+                match written {
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(e),
+                }
             }
         }
     }
@@ -431,11 +430,12 @@ impl BufferPool {
     // under the latch is safe: no path holds the state mutex while
     // acquiring a latch (fetch pins under the mutex, latches after
     // releasing it), so latch -> state mutex has no cycle.
-    fn write_back_frame(&self, frame: usize) -> Result<()>
+    fn write_back_frame(&self, frame: usize) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
-            (v : _) → result ≡ Ok v
-            → (path : _) × (file : _) × (id : _)
+            (synced : _) → result ≡ Ok synced
+            → (path : _) × (file : _) × (id : _) × (lsn : _)
+              × synced ≥ lsn
               × specs.DbOpened path file
               × specs.HasMade file.session
               × specs.CoveredBy file.descriptor file.session.calls
@@ -461,7 +461,7 @@ impl BufferPool {
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
         let lsn = TreePage::from_image(copy).page_lsn();
-        self.wal.flush_up_to(&self.disk, lsn)?;
+        let synced = self.wal.flush_exact(&self.disk, lsn)?;
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
@@ -475,7 +475,7 @@ impl BufferPool {
             }
         }
         drop(read_guard);
-        Ok(())
+        Ok(synced)
     }
 
     fn unpin(&self, frame: usize, mark_dirty: bool) {
@@ -599,7 +599,7 @@ impl BufferPool {
             // dirty (WAL rule inside write_back_frame).
             if old_page.is_some() && old_dirty {
                 match self.write_back_frame(frame) {
-                    Ok(()) => {}
+                    Ok(_) => {}
                     Err(e) => {
                         // Unwind the claim; the old page stays
                         // mapped and dirty, waiters wake to retry.

@@ -1,16 +1,25 @@
 # 10. Brand/token redesign: connecting the abstract map to the code
 
-Status: design only, revised after agent review. No code in
-this round changes. The review found five Critical defects in
+Status: implemented in part (phase 4, stages (a)-(c),
+Tier A / no-brand fallback). Prototypes spot 2 (counted
+pin-fragment algebra, reduced one-key/two-view form;
+writer-denied and duplicate-auth negatives refused) and
+spot 3 (force-abort bundle; shadow-check removal refused)
+passed. Landed: `flush_exact` bound + commit synced
+watermark + write-back exact flush; exact in-entry
+provenance with validate compare/learn (relearn after
+entry removal/reopen scoped out); Tx pinned shadow +
+generation invalidation with temporal ensures, scan
+ascending/in-range/pinned-shadow ensures, rollback
+restored-list runtime check. Not landed: public brand
+API `Db<B>`/`Tx<B>` (owner decision, section 14),
+dynamic Tier B pin-fragment algebra, lock-table
+transition in exchange form, whole-tree abstract map,
+recovery content fold on real code, literal same-session
+WAL identity. The review found five Critical defects in
 the first version of this document; this revision resolves
 each by redesign or explicitly scopes the affected claim
-out, and gates implementation on three scratch prototypes
-(section 15), session token first. The session prototype has
-been run; its result and limits are in section 15.1. Do not
-implement phase 4 from the pre-review text: in particular
-the original pin-token, session-token placement, algebra,
-load-boundary and public-API statements were wrong in the
-ways section 0 lists.
+out. Do not implement from the pre-review text.
 
 The question is what redesign would let contracts state, and
 the verified build prove, the statements that

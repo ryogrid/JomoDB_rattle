@@ -192,24 +192,29 @@ the algorithms rely on:
   in `lock_keys`; a successful abort leaves the phase
   `Aborted` with `lock_keys` empty (`design/08` section
   2).
-- **No dirty reads (provenance-class claim).** Each lock
-  entry carries a per-key provenance ghost (committed /
-  uncommitted-by-T) with the invariant that
-  uncommitted-by-U implies U is the sole Exclusive
-  holder; every write/commit/undo path carries the
-  provenance transition, and every pinning access
-  states `ObservedOk` — the observed value is
-  classified committed-or-own, and holding only Shared
-  forces committed. This covers `get`, `put`/`delete_`
-  before-images and read-your-writes, and each key
-  `scan_range` returns (validated under the leaf read
-  latch; per-entry ensures over the recorded own
-  flags; phantom/unreturned keys excluded)
-  (`design/09-no-dirty-reads.md` section 2.2). The
-  exact value tie — that the bytes read equal the
-  provenance's value — is not proved; it is the
-  abstract-map gap below (`design/09` section 2.3
-  step 3).
+- **No dirty reads (exact provenance, Tier A).** Each
+  lock entry carries a per-key provenance ghost
+  (committed / uncommitted-by-T) plus the exact
+  provenance value (and before-image) in the entry
+  itself. Every pinning access states `ObservedExact`:
+  the observed value is classified committed-or-own,
+  holding only Shared forces committed, and the
+  returned provenance equals the observed bytes.
+  `validate` runtime-compares the cell bytes against
+  the stored exact value while the entry is alive and
+  refuses (caller aborts) on mismatch; a fresh or
+  re-created entry learns its first pinning observation
+  as committed provenance. This covers `get`,
+  `put`/`delete_` before-images and read-your-writes,
+  and each key `scan_range` returns (phantom /
+  unreturned keys excluded). Boundary: after entry
+  removal or reopen, the first validate relearns from
+  the cell, so a stale checksum-valid image at that
+  point is scoped out (defined as current committed
+  content), and the `ObservedExact` witness itself is
+  existential — the teeth are the entry invariant, the
+  runtime compare/learn, and the returned provenance
+  equality (`design/10` stage (b)).
 - **Pinned-key stability.** While a transaction `T` holds
   Shared or Exclusive on a key, no other transaction holds
   or can be granted Exclusive on it (nor Shared, if `T`
@@ -234,9 +239,19 @@ the algorithms rely on:
   trace of other transactions' steps alone leaves the
   provenance exactly unchanged). The correspondence
   between abstract traces and real thread interleavings
-  is informal, not machine-checked, and the cell-byte tie
-  remains unproved (below); phantoms (unreturned scan
-  keys) carry no claim.
+  is informal, not machine-checked; phantoms
+  (unreturned scan keys) carry no claim. On top of the
+  per-step invariant, the Tx handle now carries a
+  pinned-view shadow with generation invalidation
+  (force-abort / commit / rollback clear it): successful
+  `get`/`put`/`delete_` temporal ensures state the new
+  shadow entry and that a previously pinned view of the
+  key equals the before-image / observed value, with
+  runtime correspondence checks aborting on mismatch;
+  `scan_range` ensures ascending, in-range, duplicate-
+  free returned entries each matching the pinned
+  shadow. Scan completeness / phantom-freedom is not
+  claimed (`design/10` stage (c)).
 - **CRC-32C.** Empty input leaves the state unchanged and
   checksums to 0; finalisation is the bitwise complement of
   the state. (That this equals the standard CRC-32C of the
@@ -282,15 +297,25 @@ terms:
   byte), and once `flushed > base` some such session synced
   after covering writes. `flush_up_to(target)` succeeding
   implies union cover up to some `goal ≤ target`, with a
-  synced session once `goal > base`.
+  synced session once `goal > base`. `flush_exact(target)`
+  (phase 4 stage (a)) additionally runtime-checks the
+  synced watermark: Ok implies `synced ≥ target`; a short
+  sync (target past appended WAL) errors and poisons
+  instead of silently clamping.
 - **Commit.** A writing commit that succeeds leaves the
   transaction's `durable_end` shadow at the Commit record
-  end, with union cover up to some `goal ≤ durable_end` and
-  a synced WAL session. A read-only commit leaves
-  `durable_end = 0`.
-- **Write-back.** A successful frame write-back implies a
-  made DB-opened session recorded writes covering the page's
-  byte range.
+  end, `synced_shadow ≥ durable_end`, with union cover up
+  to some `goal ≤ durable_end` and a synced WAL session.
+  A read-only commit leaves `durable_end = 0`.
+- **Write-back.** Frame write-back calls
+  `flush_exact(page_lsn)` before sealing/writing the page
+  (trait bound: Ok implies synced ≥ page LSN; a corrupt
+  page LSN past the WAL now fails write-back), and a
+  successful write-back implies a made DB-opened session
+  recorded writes covering the page's byte range. The
+  write-back ensures' synced component is existential
+  over the LSN; the bound's teeth are the trait contract
+  and the call sequence.
 - A successfully appended WAL record occupies
   `[lsn, lsn + size)` with `lsn + size < 2^64` and
   `size ≥ 25`, so commit/abort LSN arithmetic cannot wrap.
@@ -301,19 +326,17 @@ terms:
 - The checkpoint LSN written at shutdown is computed with
   checked addition.
 
-The boundary is precise and is stated in full in
-`design/07-io-claims.md` section 6: session identity is lost
-across the plain mutexes, so above the disk layer cover is a
+The boundary is precise: literal same-session identity
+is still lost across the plain mutexes (no public brand
+API was introduced), so above the disk layer cover is a
 per-byte union over any WAL-opened session and the synced
-component is "some session, some base"; the flush clamp
-(`goal = min(target, next_lsn at entry)`, `flushed ≥ goal`,
-`synced ≥ goal`) is not contract-visible; occupancy compares
+component is "some session, some base"; what phase 4
+stage (a) adds is the proved `flush_exact` bound over
+returned watermarks. Occupancy compares
 offsets/counts/results, never bytes, so no statement about
-the commit record's contents is proved; WAL-sync-before-
-page-write order across the two sessions is inexpressible;
-and the write-back WAL rule goes through `dyn WalFlusher`,
-whose no-op implementation makes a trait-level sync ensures
-false. The protocol itself — WAL rule, flush before
+the commit record's contents or WAL byte contents in the
+synced prefix is proved, and physical crash durability is
+not proved. The protocol itself — WAL rule, flush before
 write-back, checkpoint only after successful force-abort,
 rebuild on torn pages — is implemented as designed and
 covered by crash tests (kill -9, torn-page rebuild, mutual
@@ -339,30 +362,28 @@ parity with the C++ REPL is otherwise tested, not proved.
 ## Not proved
 
 - **I/O content and durability.** Tier 1 proves call shapes
-  and Tier 2 proves occupancy (section 4), but neither
-  proves what bytes reach the file, that a sync postdates
-  the commit record's write in the same session above the
-  disk layer, that the synced prefix reaches a commit's end,
-  WAL-before-data order, or what a crash leaves behind.
+  and Tier 2 proves occupancy plus the `flush_exact`
+  watermark bound (section 4), but neither proves what
+  bytes reach the file, literal same-session sync identity
+  above the disk layer, WAL byte contents in the synced
+  prefix, or what a crash leaves behind.
   "Commit succeeded ⇒ data survives a crash" is tested
   (crash harness), not proved; the exact boundary and the
   redesign that could recover the literal statement are in
   `design/07-io-claims.md` section 6. No library or CLI
   function is `#[unconfined]`.
-- **Abstract-map equivalence.** That `get` returns the
-  value `put` stored, that scans return keys in ascending
-  order within range without repeats, that locate returns
-  the page whose range contains the key, and that recovery
-  restores exactly the committed state are all
-  `TODO(proof)` (23 such stronger claims are marked in the
-  sources). These properties are tested — unit tests,
-  concurrency stress, and byte-level cross-compatibility
-  with the C++ implementation in both directions — but no
-  abstract specification of the database contents exists in
-  `specs/` yet: the tree takes `&self` with pages behind
-  `RwLock`s whose model is `Unit`, so there is no
-  contract-visible value to state an abstract map over
-  (`design/08-repeatable-read.md` section 3).
+- **Abstract-map equivalence.** Scan ascending /
+  in-range / duplicate-free order and the pinned-shadow
+  correspondence are now proved (section 3), but that
+  `get` returns the value `put` stored as a whole-tree
+  abstract map, locate returns the page whose range
+  contains the key, split preserves the map on real
+  pages, and recovery restores exactly the fold of
+  committed records on real code remain unproved
+  (abstract-model theorems only, bridge informal).
+  These properties are tested — unit tests, concurrency
+  stress, and byte-level cross-compatibility with the
+  C++ implementation in both directions.
 - **Concurrency correctness.** The lock-grant rule, the
   holder-list transitions, the lock-entry invariant, the
   exclusion lemmas, the transaction lock bookkeeping,
@@ -373,26 +394,17 @@ parity with the C++ REPL is otherwise tested, not proved.
   is the induction composing the per-step invariant over
   finite abstract traces of one key's grant/deny/mark/
   release steps (`design/08` section 2.2). What is not
-  proved is the temporal repeatable-read statement about
-  program execution itself — successive reads on one
-  transaction returning the same value despite concurrent
-  commits — together with the lock-table plumbing under
-  the stripe mutexes, latch ordering, and deadlock
-  freedom. The temporal statement is inexpressible as a
-  contract on the current API (transaction state behind
-  `Arc<Mutex<..>>`, whose model is `Unit`; no vocabulary
-  over other threads' interleavings), so the abstract
-  trace theorem's correspondence to real interleavings
-  is informal; neither is the exact value tie
-  behind the provenance-class claim (cell bytes equal
-  to the provenance value; `design/09` section 2.3
-  step 3), so repeatable read as a whole -- substantively
-  established for point keys by the pinned-key invariant
-  modulo that cell-byte tie -- remains short of a proved
-  temporal theorem, and is tested under stress;
-  `design/08` section 3 states the boundary and the
-  redesign that could close it. Unlevelled `Mutex`/`RwLock` contracts
-  do not even state deadlock freedom.
+  proved is the lock-table transition in exchange /
+  algebra form (Tier B), latch ordering, and deadlock
+  freedom. The temporal statement now proved is the
+  handle-shadow form (section 3): successive operations
+  on one `Tx` handle compose through its pinned shadow,
+  with correspondence mismatches aborting; it is not a
+  literal interleaving-level theorem over other threads'
+  steps, and the abstract trace theorem's correspondence
+  to real interleavings remains informal. Unlevelled
+  `Mutex`/`RwLock` contracts do not even state deadlock
+  freedom.
 - **The 1978-byte value guarantee** does not hold
   unconditionally in mixed workloads (a large value followed
   by a maximum-length key can make a 1978-byte value

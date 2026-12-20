@@ -2717,8 +2717,8 @@ buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy
       let occ = known.write_page.ensures.occupancy
           known.in_ok-write_page.field-0
           known.in_ok-write_page.is in
-      (occ.0, occ.1, known.in-Some-page_id.field-0,
-       occ.2, occ.3, occ.4)
+      (occ.0, occ.1, known.in-Some-page_id.field-0, 0,
+       grind, occ.2, occ.3, occ.4)
 pub db-open_existing_once-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
     → ⦃the-collections-hash_set-HashSet-read

@@ -10,6 +10,7 @@ pub mod LockManager
 pub mod LogManager
 pub mod Page
 pub mod Pinned
+pub mod PinnedShadow
 pub mod Prov
 pub mod Recovery
 pub mod RepeatableRead
@@ -25,6 +26,8 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use
 from Rattle.jomodb.crate.proofs.Bytes use
     byte_at_of_get_elem, byte_at_set, crc_table_entry_eq,
     lex_sign_prefix_gt, lex_sign_prefix_len, lex_sign_prefix_lt,
+     lex_le_refl, lex_le_trans, lex_lt_irrefl, lex_lt_of_sign_neg, lex_lt_trans, eq_of_sign_zero, sign_neg_of_lex_lt,
+    lex_le_refl, lex_le_trans, lex_lt_irrefl, lex_lt_of_sign_neg, lex_lt_trans, eq_of_sign_zero, sign_neg_of_lex_lt,
     crc32c_bit_step_even, crc32c_bit_step_odd,
     crc32c_bits_succ_right, crc32c_byte_state_bound,
     crc32c_byte_state_table, crc32c_state_take_succ,
@@ -67,15 +70,19 @@ from Rattle.jomodb.crate.proofs.Codec use
 from native.List use elements, lengths
 from Rattle.jomodb.crate.proofs.RepeatableRead use
     elem_of_get, no_conflict_contra, no_conflict_succ, take_all
+from Rattle.jomodb.crate.proofs.PinnedShadow use
+    key_eq_false, key_eq_refl, pinned_lookup_append, pinned_lookup_snoc,
+    pinned_lookup_snoc_none, pinned_lookup_snoc_other,
+    pinned_lookup_take_all, ascending_push, inrange_push, last_key_of_snoc, scan_pinned_snoc, scan_pinned_snoc_frame
 from Rattle.jomodb.crate.proofs.Prov use
     committed_or_own_of_grant, decode_encode, decode_to_committed,
     decode_to_committed_keep, decode_to_uncommitted, decode_zero,
     empty_holders_committed, holders_ok_empty, holders_ok_singleton,
     committed_keep_witness, committed_or_own_witness,
-    committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
+    committed_witness, observed_exact_s, observed_exact_x, observed_ok_of_exact, observed_s, observed_x, prov_grant, prov_to_committed,
     prov_to_committed_keep, prov_to_uncommitted, prov_without,
     singleton_holders, sole_x_holders,
-    scan_observed_snoc, uncommitted_witness
+    scan_exact_snoc, scan_observed_snoc, uncommitted_witness
 
 -- Phase 1 (section-5 proof program) lemmas deliberately stay
 -- out of the default tactic: adding the byte/codec lemma set
@@ -128,7 +135,10 @@ pub ruleset default_tactic =
      decode_to_committed_keep, decode_to_uncommitted, decode_zero,
      empty_holders_committed, holders_ok_empty, holders_ok_singleton,
      committed_keep_witness, committed_or_own_witness,
-     committed_witness, observed_s, observed_x, prov_grant, prov_to_committed,
+     committed_witness, observed_exact_s, observed_exact_x, observed_ok_of_exact, observed_s, observed_x, prov_grant, prov_to_committed,
      prov_to_committed_keep, prov_to_uncommitted, prov_without,
      singleton_holders, sole_x_holders,
-     scan_observed_snoc, uncommitted_witness)
+     scan_exact_snoc, scan_observed_snoc, uncommitted_witness,
+     pinned_lookup_append, pinned_lookup_snoc,
+     pinned_lookup_snoc_none, pinned_lookup_snoc_other,
+     pinned_lookup_take_all, ascending_push, inrange_push, last_key_of_snoc, scan_pinned_snoc, scan_pinned_snoc_frame)

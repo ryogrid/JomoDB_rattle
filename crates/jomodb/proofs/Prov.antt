@@ -19,8 +19,8 @@ from RattleGenerated.Prelude use
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.jomodb.crate.proofs.RepeatableRead use nodup_tx_unique
 from Rattle.jomodb.specs use
-    CommittedOrOwn, Elem, HoldersOk, NoConflict, NoDupTx, ObservedOk, Prov,
-    ProvHoldersOk, ScanObservedOk, committed, decode, encode, to_committed,
+    CommittedOrOwn, Elem, HoldersOk, NoConflict, NoDupTx, ObservedExact, ObservedOk, Prov,
+    ProvHoldersOk, ScanObservedExact, ScanObservedOk, present_of, committed, decode, encode, to_committed,
     to_committed_keep, to_uncommitted, uncommitted
 
 pub decode_encode : (p : Prov) → p.status ≤ 1
@@ -283,16 +283,16 @@ pub uncommitted_witness : (tx : ℕ) (present : Bool)
     → (p : Prov) × p.status ≡ 1 × p.tx ≡ tx
       × p.present ≡ present
 uncommitted_witness tx present =
-    (uncommitted tx present 0, refl, refl, refl)
+    (uncommitted tx present 1, refl, refl, refl)
 
 pub committed_witness : (present : Bool)
     → (p : Prov) × p.status ≡ 0 × p.present ≡ present
 committed_witness present =
-    (committed present 0, refl, refl)
+    (committed present 1, refl, refl)
 
 pub committed_keep_witness :
     (p : Prov) × p.status ≡ 0
-committed_keep_witness = (committed false 0, refl)
+committed_keep_witness = (committed false 1, refl)
 
 -- Scan observation accumulation (design/09 section 6.3):
 -- appending one validated entry and its own flag preserves
@@ -313,3 +313,52 @@ scan_observed_snoc value_of me (o ∷ owns) (e ∷ entries) own entry
        ok.1 observed)
 scan_observed_snoc _ _ [] (_ ∷ _) _ _ ok _ = absurd ok
 scan_observed_snoc _ _ (_ ∷ _) [] _ _ ok _ = absurd ok
+
+-- Exact observation forms (design/10 Tier A): as
+-- observed_x / observed_s, with the entry's present/version
+-- facts the exact in-entry provenance invariant supplies.
+pub observed_exact_x : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (p : Prov)
+    (v : Option (List ℕ))
+    → ProvHoldersOk x holders p
+    → Elem (tx, x) holders
+    → p.present ≡ present_of v → p.version ≥ 1
+    → ObservedExact tx true v
+unfolding observed_x
+observed_exact_x x holders tx p v ok held present version =
+    let base = observed_x x holders tx p v ok held in
+    (base.0, base.1, base.2, base.3, present, version)
+
+pub observed_exact_s : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (p : Prov)
+    (v : Option (List ℕ))
+    → ProvHoldersOk x holders p
+    → Elem (tx, s) holders
+    → p.present ≡ present_of v → p.version ≥ 1
+    → ObservedExact tx false v
+unfolding observed_s
+observed_exact_s s x sx holders tx p v ok held present version =
+    let base = observed_s s x sx holders tx p v ok held in
+    (base.0, base.1, base.2, base.3, present, version)
+
+pub observed_ok_of_exact : (me : ℕ) (own : Bool)
+    (v : Option (List ℕ))
+    → ObservedExact me own v → ObservedOk me own v
+observed_ok_of_exact me own v exact =
+    (exact.0, exact.1, exact.2, exact.3)
+
+pub scan_exact_snoc : {E : Type 0} → (value_of : E → List ℕ)
+    (me : ℕ) (owns : List Bool) (entries : List E)
+    (own : Bool) (entry : E)
+    → ScanObservedExact value_of me owns entries
+    → ObservedExact me own (Some (value_of entry))
+    → ScanObservedExact value_of me (owns ++ [ own ])
+        (entries ++ [ entry ])
+scan_exact_snoc _ _ [] [] _ _ _ observed = (observed, tt)
+scan_exact_snoc value_of me (o ∷ owns) (e ∷ entries) own entry
+    ok observed =
+    (ok.0,
+     scan_exact_snoc value_of me owns entries own entry
+       ok.1 observed)
+scan_exact_snoc _ _ [] (_ ∷ _) _ _ ok _ = absurd ok
+scan_exact_snoc _ _ (_ ∷ _) [] _ _ ok _ = absurd ok

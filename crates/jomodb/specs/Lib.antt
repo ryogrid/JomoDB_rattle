@@ -442,6 +442,27 @@ ObservedOk me own v =
     (p : Prov) × (p.value ≡ v) × CommittedOrOwn me p
     × (own ≡ false → p.status ≡ 0)
 
+abbrev pub present_of : Option (List ℕ) → Bool
+present_of None = false
+present_of (Some _) = true
+
+-- Exact form (design/10 Tier A): the provenance witness
+-- carries the observed value bytes themselves and a
+-- transition version ≥ 1 (learned/marked, not the initial
+-- unknown entry). The lock entry stores the exact value
+-- in-entry and `validate` runtime-compares the observed
+-- cell bytes against it (or learns them on first pinning
+-- observation of a fresh/re-created entry), so a stale
+-- loaded cell under a live entry aborts instead of being
+-- observed. After entry removal/reopen the value is
+-- re-learned from the cell: that relearn boundary is
+-- scoped out (design/10 section 5).
+abbrev pub ObservedExact : ℕ → Bool → Option (List ℕ) → Type 0
+ObservedExact me own v =
+    (p : Prov) × (p.value ≡ v) × CommittedOrOwn me p
+    × (own ≡ false → p.status ≡ 0)
+    × p.present ≡ present_of v × p.version ≥ 1
+
 -- The lock-entry invariant tying provenance to holders:
 -- Uncommitted(U) implies holders is exactly [(U, Exclusive)].
 abbrev pub ProvHoldersOk : {M : Type 0} → M → List (ℕ × M)
@@ -506,6 +527,16 @@ ScanObservedOk value_of me (own ∷ owns) (entry ∷ entries) =
     × ScanObservedOk value_of me owns entries
 ScanObservedOk _ _ [] (_ ∷ _) = ⊥
 ScanObservedOk _ _ (_ ∷ _) [] = ⊥
+
+abbrev pub ScanObservedExact
+    : {E : Type 0} → (E → List ℕ) → ℕ → List Bool → List E
+    → Type 0
+ScanObservedExact _ _ [] [] = ⊤
+ScanObservedExact value_of me (own ∷ owns) (entry ∷ entries) =
+    ObservedExact me own (Some (value_of entry))
+    × ScanObservedExact value_of me owns entries
+ScanObservedExact _ _ [] (_ ∷ _) = ⊥
+ScanObservedExact _ _ (_ ∷ _) [] = ⊥
 
 -- Abstract trace model for pinned-key stability
 -- (design/08-repeatable-read.md section 2.2). This is a
@@ -609,3 +640,84 @@ abbrev pub PinnedSx : {M : Type 0} → M → M → List (ℕ × M)
     → ℕ → Type 0
 PinnedSx {M = M} s x holders tx =
     (m : M) × Elem (tx, m) holders × (m ≡ s ⊎ m ≡ x)
+
+-- Pinned-view shadow (design/10 section 4, spot3 shape):
+-- association list key -> (value, own) recording every
+-- pinning observation of a transaction. The authoritative
+-- bundle lives in TxState (force-abort clears it); the Tx
+-- handle carries a shadow copy with a validity flag and
+-- generation, correspondence-checked on every access.
+-- Temporal ensures are stated over the handle shadow.
+abbrev pub key_eq : List ℕ → List ℕ → Bool
+key_eq [] [] = true
+key_eq [] (_ ∷ _) = false
+key_eq (_ ∷ _) [] = false
+key_eq (x ∷ xs) (y ∷ ys) = eqb x y && key_eq xs ys
+
+abbrev pub pinned_lookup
+    : List (List ℕ × Option (List ℕ) × Bool) → List ℕ
+      → Option (Option (List ℕ) × Bool)
+pinned_lookup [] _ = None
+pinned_lookup ((k, v, own) ∷ rest) key =
+    cond (key_eq k key) (Some (v, own)) (pinned_lookup rest key)
+
+abbrev pub pinned_is_none
+    : Option (Option (List ℕ) × Bool) → Bool
+pinned_is_none None = true
+pinned_is_none (Some _) = false
+
+abbrev pub ScanPinnedShadow
+    : {E : Type 0} → (E → List ℕ) → (E → List ℕ)
+      → List Bool → List E
+      → List (List ℕ × Option (List ℕ) × Bool) → Type 0
+ScanPinnedShadow _ _ [] [] _ = ⊤
+ScanPinnedShadow key_of value_of (own ∷ owns) (entry ∷ entries)
+    shadow =
+    pinned_lookup shadow (key_of entry)
+      ≡ Some (Some (value_of entry), own)
+    × ScanPinnedShadow key_of value_of owns entries shadow
+ScanPinnedShadow _ _ [] (_ ∷ _) _ = ⊥
+ScanPinnedShadow _ _ (_ ∷ _) [] _ = ⊥
+
+-- Scan content order/range (design/10 section 6): returned
+-- keys strictly ascending (hence no duplicates) and inside
+-- [start, end), empty bound = unbounded on that side.
+-- Completeness/phantoms are not claimed.
+abbrev pub Ascending
+    : {E : Type 0} → (E → List ℕ) → List E → Type 0
+Ascending _ [] = ⊤
+Ascending _ [ _ ] = ⊤
+Ascending key_of (a ∷ b ∷ rest) =
+    LexLt (key_of a) (key_of b)
+    × Ascending key_of (b ∷ rest)
+
+abbrev pub InRange
+    : {E : Type 0} → (E → List ℕ) → List ℕ → List ℕ
+      → List E → Type 0
+InRange _ _ _ [] = ⊤
+InRange key_of start end (entry ∷ entries) =
+    (start ≡ [] ⊎ LexLe start (key_of entry))
+    × (end ≡ [] ⊎ LexLt (key_of entry) end)
+    × InRange key_of start end entries
+
+abbrev pub ScanOrdered
+    : {E : Type 0} → (E → List ℕ) → List ℕ → List ℕ
+      → List E → Type 0
+ScanOrdered key_of start end entries =
+    Ascending key_of entries × InRange key_of start end entries
+
+-- Rollback restored content: every write-set entry's
+-- before-image is recorded in the restored list.
+abbrev pub restored_lookup
+    : List (List ℕ × Option (List ℕ)) → List ℕ
+      → Option (Option (List ℕ))
+restored_lookup [] _ = None
+restored_lookup ((k, v) ∷ rest) key =
+    cond (key_eq k key) (Some v) (restored_lookup rest key)
+
+abbrev pub last_key_of
+    : {E : Type 0} → (E → List ℕ) → List E → Option (List ℕ)
+last_key_of _ [] = None
+last_key_of key_of [ entry ] = Some (key_of entry)
+last_key_of key_of (_ ∷ entry ∷ entries) =
+    last_key_of key_of (entry ∷ entries)

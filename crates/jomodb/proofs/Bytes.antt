@@ -733,3 +733,19 @@ page-compare_bytes-returns-then-len-len-2-clause-unnamed-2
                 known.loop-i.invariant.2,
                 known.loop-i-test.is))
             done)
+
+pub lex_le_of_sign_nonpos : (a b : List ℕ)
+    → lex_sign a b ≤ℤ pos 0 → LexLe a b
+lex_le_of_sign_nonpos a b h =
+    elim (lex_trichotomy a b)
+      [ inl lt ↦ inl lt
+      | inr rest ↦ elim rest
+          [ inl eq ↦ inr eq
+          | inr gt ↦ grind (h, sign_pos_of_lex_lt a b gt) ] ]
+
+pub lex_lt_le_irrefl : (a b : List ℕ)
+    → LexLt a b → LexLe b a → ⊥
+lex_lt_le_irrefl a b lt le =
+    elim le
+      [ inl gt ↦ lex_lt_irrefl a (lex_lt_trans a b a lt gt)
+      | inr eq ↦ grind (lt, eq, lex_lt_irrefl a) ]

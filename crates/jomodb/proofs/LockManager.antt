@@ -23,7 +23,7 @@ from Rattle.jomodb.crate.needs use
     lock_manager-holder_mode-returns-clause-unnamed-2-goal,
     lock_manager-impl-LockManager-try_acquire-invariant_of-entry-goal,
     lock_manager-impl-LockManager-validate-prove-goal,
-    lock_manager-impl-LockManager-validate-prove-in-Shared-goal,
+    lock_manager-impl-LockManager-validate-prove-else-own-goal,
     lock_manager-impl-LockManager-release_all-invariant_of-entry-goal,
     lock_manager-impl-LockManager-mark_uncommitted-returns-goal,
     lock_manager-impl-LockManager-mark_committed-returns-goal,
@@ -41,10 +41,11 @@ from Rattle.jomodb.crate.proofs.RepeatableRead use
     merged_step_other, merged_step_tx, no_conflict_contra,
     no_conflict_succ, take_all, without_final, without_step_other,
     without_step_tx
-from Rattle.jomodb.specs use Elem, Xsole, count, decode
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.jomodb.specs use Elem, Xsole, committed, count, decode, uncommitted
 from Rattle.jomodb.crate.proofs.Prov use
     decode_to_committed, decode_to_committed_keep,
-    decode_to_uncommitted, observed_s, observed_x, prov_grant,
+    decode_to_uncommitted, observed_exact_s, observed_exact_x, observed_s, observed_x, prov_grant,
     prov_without
 from Rattle.jomodb.crate.proofs.RepeatableRead use elem_take_succ
 from Rattle.core.specs.Lemmas.Traits.Clone use
@@ -480,32 +481,9 @@ lock_manager-impl-LockManager-try_acquire-invariant_of-entry known =
      grind
   , known.ranges-entry.entry-invariant.ok.1
   , known.ranges-entry.entry-invariant.ok.2
-  , known.merged_holders-holders.ensures.unnamed-2) }
-
-pub lock_manager-impl-LockManager-validate-prove {𝓁} :
-    lock_manager-impl-LockManager-validate-prove-goal {𝓁}
-lock_manager-impl-LockManager-validate-prove known =
-  observed_x Exclusive known.in-Some.field-0.now.holders
-    known.args.tx
-    (decode (count known.in-Some.field-0.now.half))
-    known.args.value.now
-    known.ranges-entry.entry-invariant.ok.0
-    (grind (known.holder_mode.ensures.value,
-       known.in-Some-holder_mode.is, known.in-Exclusive.is,
-       known.index.ensures.value, known.deref-in-Some.ensures.value))
-
-pub lock_manager-impl-LockManager-validate-prove-in-Shared {𝓁} :
-    lock_manager-impl-LockManager-validate-prove-in-Shared-goal {𝓁}
-lock_manager-impl-LockManager-validate-prove-in-Shared known =
-  observed_s Shared Exclusive (λ eq. grind (eq))
-    known.in-Some.field-0.now.holders
-    known.args.tx
-    (decode (count known.in-Some.field-0.now.half))
-    known.args.value.now
-    known.ranges-entry.entry-invariant.ok.0
-    (grind (known.holder_mode.ensures.value,
-       known.in-Some-holder_mode.is, known.in-Shared.is,
-       known.index.ensures.value, known.deref-in-Some.ensures.value))
+  , known.merged_holders-holders.ensures.unnamed-2
+  , known.ranges-entry.entry-invariant.ok.4
+  , known.ranges-entry.entry-invariant.ok.5) }
 
 pub lock_manager-impl-LockManager-release_all-invariant_of-entry {𝓁} :
     lock_manager-impl-LockManager-release_all-invariant_of-entry-goal {𝓁}
@@ -524,7 +502,9 @@ lock_manager-impl-LockManager-release_all-invariant_of-entry known =
      (grind (known.if-len-gt0.is, known.len-in-Some.ensures.value))
   , known.ranges-value-field-0.entry-invariant.ok.1
   , known.ranges-value-field-0.entry-invariant.ok.2
-  , grind (known.if-len-gt0.is, known.len-in-Some.ensures.value)) }
+  , grind (known.if-len-gt0.is, known.len-in-Some.ensures.value)
+  , known.ranges-value-field-0.entry-invariant.ok.4
+  , known.ranges-value-field-0.entry-invariant.ok.5) }
 
 -- The mark_* ensures' provenance witness is the entry's
 -- actual decoded count after the transition (whose version
@@ -539,11 +519,13 @@ lock_manager-impl-LockManager-release_all-invariant_of-entry known =
 pub lock_manager-impl-LockManager-mark_uncommitted-returns {𝓁} :
     lock_manager-impl-LockManager-mark_uncommitted-returns-goal {𝓁}
 lock_manager-impl-LockManager-mark_uncommitted-returns known =
-  λ result-true.
+  λ prov result-true.
     elim known.match-get_mut.branch
       [ inl way ↦ elim way.after-match-holder_mode.branch
           [ inl fired ↦
-              (decode (count way.in-Some.field-0.new.half)
+              (grind (result-true, way.value-is, fired,
+                  equal_clones)
+              , decode (count way.in-Some.field-0.new.half)
               , grind (fired.transition.ensures.value,
                   decode_to_uncommitted known.args.tx
                     known.args.present
@@ -558,7 +540,7 @@ lock_manager-impl-LockManager-mark_uncommitted-returns known =
                   decode_to_uncommitted known.args.tx
                     known.args.present
                     (count way.in-Some.field-0.old.half)
-                    known.ranges.tx)
+                    known.ranges.tx, known)
               , grind (fired.transition.ensures.value,
                   decode_to_uncommitted known.args.tx
                     known.args.present
@@ -571,17 +553,20 @@ lock_manager-impl-LockManager-mark_uncommitted-returns known =
 pub lock_manager-impl-LockManager-mark_committed-returns {𝓁} :
     lock_manager-impl-LockManager-mark_committed-returns-goal {𝓁}
 lock_manager-impl-LockManager-mark_committed-returns known =
-  λ result-true.
+  λ prov result-true.
     elim known.match-get_mut.branch
       [ inl way ↦ elim way.after-match-holder_mode.branch
           [ inl fired ↦
-              (decode (count way.in-Some.field-0.new.half)
+              (grind (result-true, way.value-is, fired,
+                  equal_clones)
+              , decode (count way.in-Some.field-0.new.half)
               , grind (fired.transition.ensures.value,
                   decode_to_committed known.args.present
                     (count way.in-Some.field-0.old.half))
               , grind (fired.transition.ensures.value,
                   decode_to_committed known.args.present
-                    (count way.in-Some.field-0.old.half))
+                    (count way.in-Some.field-0.old.half),
+                  known)
               , grind (fired.transition.ensures.value,
                   decode_to_committed known.args.present
                     (count way.in-Some.field-0.old.half)))
@@ -593,17 +578,39 @@ pub lock_manager-impl-LockManager-mark_committed_keep-returns {𝓁} :
     lock_manager-impl-LockManager-mark_committed_keep-returns-goal
       {𝓁}
 lock_manager-impl-LockManager-mark_committed_keep-returns known =
-  λ result-true.
+  λ prov result-true.
     elim known.match-get_mut.branch
       [ inl way ↦ elim way.after-match-holder_mode.branch
           [ inl fired ↦
               (decode (count way.in-Some.field-0.new.half)
-              , grind (fired.transition.ensures.value,
+              , grind (fired.transition-in-Exclusive.ensures.value,
                   decode_to_committed_keep
                     (count way.in-Some.field-0.old.half))
-              , grind (fired.transition.ensures.value,
+              , grind (result-true, way.value-is, fired,
+                  equal_clones,
+                  fired.transition-in-Exclusive.ensures.value,
+                  decode_to_committed_keep
+                    (count way.in-Some.field-0.old.half))
+              , grind (fired.transition-in-Exclusive.ensures.value,
                   decode_to_committed_keep
                     (count way.in-Some.field-0.old.half)))
           | inr denied ↦ grind (result-true, way.value-is,
               denied.value-is) ]
       | inr absent ↦ grind (result-true, absent.value-is) ]
+
+
+pub lock_manager-impl-LockManager-validate-prove {𝓁} :
+    lock_manager-impl-LockManager-validate-prove-goal {𝓁}
+lock_manager-impl-LockManager-validate-prove known =
+  (record (uncommitted known.args.tx known.args.present 1)
+      { value = known.args.value.now },
+   refl, inr (refl, refl), λ is. grind (is),
+   grind (known), grind)
+
+pub lock_manager-impl-LockManager-validate-prove-else-own {𝓁} :
+    lock_manager-impl-LockManager-validate-prove-else-own-goal {𝓁}
+lock_manager-impl-LockManager-validate-prove-else-own known =
+  (record (committed known.args.present 1)
+      { value = known.args.value.now },
+   refl, inl refl, λ _. refl,
+   grind (known), grind)

@@ -1,0 +1,234 @@
+from RattleGenerated.Prelude use ThisTarget
+mod PinnedShadow ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use elements, get_elem?, lengths
+from Rattle.jomodb.specs use Ascending, Elem, InRange, LexLe, LexLt, ScanPinnedShadow, key_eq, last_key_of, pinned_is_none, pinned_lookup
+from Rattle.jomodb.crate.proofs.RepeatableRead use take_all
+from Rattle.jomodb.crate.proofs.Bytes use
+    lex_le_refl, lex_le_trans, lex_lt_irrefl, lex_lt_trans
+
+pub key_eq_refl : (k : List ℕ) → key_eq k k ≡ true
+key_eq_refl [] = refl
+key_eq_refl (_ ∷ rest) = grind (key_eq_refl rest)
+
+pub key_eq_false : (a b : List ℕ) → a ≢ b → key_eq a b ≡ false
+key_eq_false [] [] ne = grind (ne)
+key_eq_false [] (_ ∷ _) _ = refl
+key_eq_false (_ ∷ _) [] _ = refl
+key_eq_false (x ∷ xs) (y ∷ ys) ne =
+    grind (key_eq_false xs ys, ne)
+
+pub pinned_lookup_append
+    : (xs ys : List (List ℕ × Option (List ℕ) × Bool))
+      (key : List ℕ)
+    → pinned_lookup (xs ++ ys) key
+      ≡ cond (pinned_is_none (pinned_lookup xs key))
+          (pinned_lookup ys key) (pinned_lookup xs key)
+pinned_lookup_append [] ys key = grind
+pinned_lookup_append ((k, v, own) ∷ rest) ys key =
+    grind (pinned_lookup_append rest ys key)
+
+pub pinned_lookup_snoc
+    : (xs : List (List ℕ × Option (List ℕ) × Bool))
+      (key : List ℕ) (v : Option (List ℕ)) (own : Bool)
+    → pinned_lookup (xs ++ [ (key, v, own) ]) key
+      ≡ cond (pinned_is_none (pinned_lookup xs key))
+          (Some (v, own)) (pinned_lookup xs key)
+pinned_lookup_snoc xs key v own =
+    grind (pinned_lookup_append xs [ (key, v, own) ] key, key_eq_refl key)
+
+pub pinned_lookup_snoc_none
+    : (xs : List (List ℕ × Option (List ℕ) × Bool))
+      (key : List ℕ) (v : Option (List ℕ)) (own : Bool)
+    → pinned_lookup xs key ≡ None
+    → pinned_lookup (xs ++ [ (key, v, own) ]) key
+      ≡ Some (v, own)
+pinned_lookup_snoc_none xs key v own none =
+    grind (pinned_lookup_snoc xs key v own, none)
+
+pub pinned_lookup_snoc_other
+    : (xs : List (List ℕ × Option (List ℕ) × Bool))
+      (key other : List ℕ) (v : Option (List ℕ)) (own : Bool)
+    → other ≢ key
+    → pinned_lookup (xs ++ [ (key, v, own) ]) other
+      ≡ pinned_lookup xs other
+pinned_lookup_snoc_other xs key other v own ne =
+    grind (pinned_lookup_append xs [ (key, v, own) ] other, ne, key_eq_false key other (λ eq. grind (ne, eq)))
+
+pub pinned_lookup_take_all
+    : (xs : List (List ℕ × Option (List ℕ) × Bool))
+      (key : List ℕ)
+    → pinned_lookup (take (length xs) xs) key
+      ≡ pinned_lookup xs key
+pinned_lookup_take_all xs key = grind (take_all xs (length xs) (grind))
+
+
+pub ascending_push
+    : {E : Type 0} → (key_of : E → List ℕ) (xs : List E)
+      (entry : E)
+    → Ascending key_of xs
+    → (last_key_of key_of xs ≡ None
+       ⊎ (last : List ℕ) × last_key_of key_of xs ≡ Some last
+         × LexLt last (key_of entry))
+    → Ascending key_of (xs ++ [ entry ])
+ascending_push key_of [] entry _ _ = tt
+ascending_push key_of [ a ] entry _ last =
+    grind (last)
+ascending_push key_of (a ∷ b ∷ rest) entry ok last =
+    (ok.0,
+     ascending_push key_of (b ∷ rest) entry ok.1 last)
+
+pub inrange_push
+    : {E : Type 0} → (key_of : E → List ℕ)
+      (start end : List ℕ) (xs : List E) (entry : E)
+    → InRange key_of start end xs
+    → (start ≡ [] ⊎ LexLe start (key_of entry))
+    → (end ≡ [] ⊎ LexLt (key_of entry) end)
+    → InRange key_of start end (xs ++ [ entry ])
+inrange_push key_of start end [] entry _ lo hi = (lo, hi, tt)
+inrange_push key_of start end (a ∷ rest) entry ok lo hi =
+    (ok.0, ok.1,
+     inrange_push key_of start end rest entry ok.2 lo hi)
+
+pub pinned_lookup_nil : (key : List ℕ)
+    → pinned_lookup [] key ≡ None
+pinned_lookup_nil key = refl
+
+pub pinned_lookup_cons_eq
+    : (key : List ℕ) (v : Option (List ℕ)) (own : Bool)
+      (rest : List (List ℕ × Option (List ℕ) × Bool))
+    → pinned_lookup ((key, v, own) ∷ rest) key ≡ Some (v, own)
+pinned_lookup_cons_eq key v own rest =
+    grind (key_eq_refl key)
+
+pub pinned_lookup_cons_ne
+    : (k key : List ℕ) (v : Option (List ℕ)) (own : Bool)
+      (rest : List (List ℕ × Option (List ℕ) × Bool))
+    → k ≢ key
+    → pinned_lookup ((k, v, own) ∷ rest) key
+      ≡ pinned_lookup rest key
+pinned_lookup_cons_ne k key v own rest ne =
+    grind (key_eq_false k key ne)
+
+
+pub pinned_lookup_at_eq
+    : (xs : List (List ℕ × Option (List ℕ) × Bool)) (i : ℕ)
+      (key : List ℕ) (v : Option (List ℕ)) (own : Bool)
+    → pinned_lookup (take i xs) key ≡ None
+    → get_elem? xs i ≡ Some (key, v, own)
+    → pinned_lookup xs key ≡ Some (v, own)
+pinned_lookup_at_eq [] _ _ _ _ _ at = grind (at)
+pinned_lookup_at_eq ((k, v0, own0) ∷ rest) zero key v own
+    _ at =
+    grind (at, key_eq_refl key)
+pinned_lookup_at_eq ((k, v0, own0) ∷ rest) (suc i) key v own
+    none at =
+    let rest-none : pinned_lookup (take i rest) key ≡ None =
+        grind (none, key_eq_false k key) in
+    grind (pinned_lookup_at_eq rest i key v own rest-none at,
+      key_eq_false k key)
+
+pub pinned_lookup_at_ne
+    : (xs : List (List ℕ × Option (List ℕ) × Bool)) (i : ℕ)
+      (k key : List ℕ) (v : Option (List ℕ)) (own : Bool)
+    → pinned_lookup (take i xs) key ≡ None
+    → get_elem? xs i ≡ Some (k, v, own)
+    → k ≢ key
+    → pinned_lookup (take (suc i) xs) key ≡ None
+pinned_lookup_at_ne [] _ _ _ _ _ _ at _ = grind (at)
+pinned_lookup_at_ne ((k0, v0, own0) ∷ rest) zero k key v own
+    _ at ne =
+    grind (at, ne, key_eq_false k key ne)
+pinned_lookup_at_ne ((k0, v0, own0) ∷ rest) (suc i) k key v own
+    none at ne =
+    let rest-none : pinned_lookup (take i rest) key ≡ None =
+        grind (none, key_eq_false k0 key) in
+    grind (pinned_lookup_at_ne rest i k key v own rest-none
+      at ne, key_eq_false k0 key)
+
+pub take_succ_at
+    : {A : Type 0} → (xs : List A) (i : ℕ) (a : A)
+    → get_elem? xs i ≡ Some a
+    → take (suc i) xs ≡ take i xs ++ [ a ]
+take_succ_at [] _ _ at = grind (at)
+take_succ_at (x ∷ rest) zero a at = grind (at)
+take_succ_at (x ∷ rest) (suc i) a at =
+    grind (take_succ_at rest i a at)
+
+
+pub scan_pinned_snoc
+    : {E : Type 0} → (key_of value_of : E → List ℕ)
+      (owns : List Bool) (entries : List E)
+      (shadow : List (List ℕ × Option (List ℕ) × Bool))
+      (own : Bool) (entry : E)
+    → ScanPinnedShadow key_of value_of owns entries shadow
+    → pinned_lookup shadow (key_of entry)
+      ≡ Some (Some (value_of entry), own)
+    → ScanPinnedShadow key_of value_of (owns ++ [ own ])
+        (entries ++ [ entry ]) shadow
+scan_pinned_snoc _ _ [] [] _ _ _ _ lookup = (lookup, tt)
+scan_pinned_snoc key_of value_of (o ∷ owns) (e ∷ entries)
+    shadow own entry ok lookup =
+    (ok.0,
+     scan_pinned_snoc key_of value_of owns entries shadow
+       own entry ok.1 lookup)
+scan_pinned_snoc _ _ [] (_ ∷ _) _ _ _ ok _ = absurd ok
+scan_pinned_snoc _ _ (_ ∷ _) [] _ _ _ ok _ = absurd ok
+
+pub last_key_of_snoc
+    : {E : Type 0} → (key_of : E → List ℕ) (xs : List E)
+      (entry : E)
+    → last_key_of key_of (xs ++ [ entry ])
+      ≡ Some (key_of entry)
+last_key_of_snoc _ [] _ = refl
+last_key_of_snoc key_of [ a ] entry = refl
+last_key_of_snoc key_of (a ∷ b ∷ rest) entry =
+    last_key_of_snoc key_of (b ∷ rest) entry
+
+
+pub scan_pinned_snoc_frame
+    : {E : Type 0} → (key_of value_of : E → List ℕ)
+      (owns : List Bool) (entries : List E)
+      (old new : List (List ℕ × Option (List ℕ) × Bool))
+      (own : Bool) (entry : E)
+    → ScanPinnedShadow key_of value_of owns entries old
+    → ((e : E) → Elem e entries → key_of e ≢ key_of entry)
+    → ((k : List ℕ) → k ≢ key_of entry
+       → pinned_lookup new k ≡ pinned_lookup old k)
+    → pinned_lookup new (key_of entry)
+      ≡ Some (Some (value_of entry), own)
+    → ScanPinnedShadow key_of value_of (owns ++ [ own ])
+        (entries ++ [ entry ]) new
+scan_pinned_snoc_frame _ _ [] [] _ _ _ _ _ _ frame lookup =
+    (lookup, tt)
+scan_pinned_snoc_frame key_of value_of (o ∷ owns)
+    (e ∷ entries) old new own entry ok ne frame lookup =
+    (grind (ok.0, frame (key_of e)
+        (ne e (inl refl))),
+     scan_pinned_snoc_frame key_of value_of owns entries
+       old new own entry ok.1
+       (λ e2 elem. ne e2 (inr elem)) frame lookup)
+scan_pinned_snoc_frame _ _ [] (_ ∷ _) _ _ _ _ ok _ _ _ =
+    absurd ok
+scan_pinned_snoc_frame _ _ (_ ∷ _) [] _ _ _ _ ok _ _ _ =
+    absurd ok
+
+pub last_key_of_none
+    : {E : Type 0} → (key_of : E → List ℕ) (xs : List E)
+    → last_key_of key_of xs ≡ None → xs ≡ []
+last_key_of_none _ [] _ = refl
+last_key_of_none _ [ a ] none = grind (none)
+last_key_of_none key_of (a ∷ b ∷ rest) none =
+    grind (last_key_of_none key_of (b ∷ rest) none)
+
+pub last_key_of_none_elem
+    : {E : Type 0} → (key_of : E → List ℕ) (xs : List E)
+      (e : E)
+    → last_key_of key_of xs ≡ None → Elem e xs → ⊥
+last_key_of_none_elem key_of xs e none elem =
+    grind (last_key_of_none key_of xs none, elem)

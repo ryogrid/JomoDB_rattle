@@ -29,12 +29,14 @@ from Rattle.jomodb.crate.given use
     tree-impl-Tree-split_internal-given,
     tree-impl-Tree-split_internal_chain-given,
     lock_manager-grantable-given, lock_manager-merged_holders-given,
-    lock_manager-without_holder-given, tx-acquire_lock-given,
+    lock_manager-without_holder-given, tx-acquire_lock-given, tx-lookup_pinned-given,
+    tx-update_pinned-given,
     lock_manager-holder_mode-given,
     lock_manager-impl-LockEntry-transition-given,
     lock_manager-impl-LockManager-mark_uncommitted-given,
     lock_manager-impl-LockManager-mark_committed-given,
     lock_manager-impl-LockManager-mark_committed_keep-given,
+    lock_manager-impl-LockManager-validate-given,
     tx-mark_write_set_committed-given,
     page-encode_meta_page-given, page-decode_meta_page-given,
     page-impl-TreePage-init-given, page-copy_span-given
@@ -71,7 +73,7 @@ from Rattle.jomodb.specs.Page use
     slot_bytes, slot_off,
     slots_begin_of, sum_sizes_from,
     val_len_at
-from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv, to_committed, to_committed_keep, to_uncommitted
+from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv, pinned_lookup, present_of, to_committed, to_committed_keep, to_uncommitted
 from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleLanguage.Options use all
 from Rattle.jomodb.specs.Codec use init_page_bytes, meta_magic, zeros
@@ -543,7 +545,9 @@ tx-abort_transaction generics = record {
   loop-state = λ now. NoDup now.state.old.lock_keys
     × ((e : _) → Elem e now.state.old.write_set
        → Elem e.key now.state.old.lock_keys)
-    × now.state.old.id ≥ 1;
+    × now.state.old.id ≥ 1
+    × now.state.old.generation
+      ≡ now.args.state.old.generation;
   loop-applied = λ now. now.backoff_us ≤ 2000;
 }
 
@@ -756,6 +760,9 @@ lock_manager-impl-LockManager-mark_committed_keep = record {
   transition-ghosts = λ args. record {
     change = to_committed_keep;
   };
+  transition-in-Exclusive-ghosts = λ args. record {
+    change = to_committed_keep;
+  };
 }
 
 abbrev pub tx-mark_write_set_committed {𝓁} :
@@ -805,4 +812,36 @@ abbrev pub page-copy_span {𝓁} : page-copy_span-given {𝓁, _}
 page-copy_span = record {
   loop-i = λ now. now.i ≤ now.args.len
     × now.out ≡ take now.i (drop now.args.start now.args.img.now);
+}
+
+abbrev pub lock_manager-impl-LockManager-validate {𝓁} :
+    lock_manager-impl-LockManager-validate-given {𝓁}
+lock_manager-impl-LockManager-validate = record {
+  transition-ghosts = λ args. record {
+    change = to_committed args.present;
+  };
+}
+
+abbrev pub tx-lookup_pinned {𝓁} :
+    tx-lookup_pinned-given {𝓁, _}
+tx-lookup_pinned = record {
+  loop-i = λ now. now.i ≤ length now.entries.now
+    × pinned_lookup (take now.i now.entries.now) now.key.now
+      ≡ None;
+  loop-i-measure = λ now. length now.entries - now.i;
+}
+
+abbrev pub tx-update_pinned {𝓁} :
+    tx-update_pinned-given {𝓁, _}
+tx-update_pinned = record {
+  loop-i = λ now. now.i ≤ length now.entries.now
+    × (now.found ≡ true
+       → pinned_lookup now.out now.key.now
+         ≡ Some (now.value.now, now.own))
+    × (now.found ≡ false
+       → pinned_lookup now.out now.key.now ≡ None)
+    × ((other : List ℕ) → other ≢ now.key.now
+       → pinned_lookup now.out other
+         ≡ pinned_lookup (take now.i now.entries.now) other);
+  loop-i-measure = λ now. length now.entries - now.i;
 }

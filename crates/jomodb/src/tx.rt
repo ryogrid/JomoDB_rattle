@@ -31,7 +31,7 @@ use crate::lock_manager::LockMode;
 use crate::log_record::{
     encode_log_record, LogRecord, LOG_RECORD_MIN_SIZE,
 };
-use crate::page::{Lsn, TxId, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
+use crate::page::{compare_bytes, Lsn, TxId, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
                   LEAF_CELL_OVERHEAD, PAGE_SIZE, SLOT_SIZE};
 use crate::tree::{validate_key_arg, Entry};
 
@@ -84,6 +84,16 @@ pub struct TxState {
     /// abort start): an Abort record is owed even if undo has
     /// since drained the write set.
     pub abort_record_owed: bool,
+    /// Authoritative pinned-view bundle (design/10
+    /// section 4): every pinning observation, key ->
+    /// (value, own). Force-abort/abort clears it and bumps
+    /// `generation`; the handle shadow is correspondence-
+    /// checked against observations on every access.
+    pub pinned: Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    pub generation: u64,
+    /// Before-images restored by abort undo, in undo order
+    /// (rollback content shadow).
+    pub restored: Vec<(String, Option<Vec<u8>>)>,
     // Repeatable-read bookkeeping invariant (design/08
     // section 2): locked keys are recorded once each, and
     // while active or aborting, every write-set key is a
@@ -121,6 +131,9 @@ impl TxState {
             abort_stamp: 0,
             abort_record_done: false,
             abort_record_owed: false,
+            pinned: Vec::new(),
+            generation: 0,
+            restored: Vec::new(),
         }
     }
 
@@ -208,6 +221,9 @@ fn release_locks(inner: &DbInner, state: &mut TxState)
     ensures { state.new.phase ≡ state.old.phase }
     ensures { state.new.write_set ≡ state.old.write_set }
     ensures { state.new.id ≡ state.old.id }
+    ensures { state.new.generation ≡ state.old.generation }
+    ensures { state.new.pinned ≡ state.old.pinned }
+    ensures { state.new.restored ≡ state.old.restored }
 {
     inner.locks.release_all(state.id, &state.lock_keys[..]);
     state.lock_keys.clear();
@@ -227,6 +243,9 @@ fn append_record(
     ensures { state.new.write_set ≡ state.old.write_set }
     ensures { state.new.phase ≡ state.old.phase }
     ensures { state.new.id ≡ state.old.id }
+    ensures { state.new.generation ≡ state.old.generation }
+    ensures { state.new.pinned ≡ state.old.pinned }
+    ensures { state.new.restored ≡ state.old.restored }
     ensures {
         (e : _) → result ≡ Err e
         → e.error ≢ types.error-Error.NotFound
@@ -277,6 +296,162 @@ pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()>
     Ok(())
 }
 
+
+// Pinned-view association-list helpers (design/10 section 4).
+// Lookup/update are exact against specs.pinned_lookup: update
+// installs (value, own) at key and frames every other key.
+#[total]
+pub fn lookup_pinned(
+    entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    key: &str,
+) -> Option<(Option<Vec<u8>>, bool)>
+    ensures {
+        result ≡ specs.pinned_lookup entries.now key.now
+    }
+{
+    let mut i = 0usize;
+    while i < entries.len() {
+        if compare_bytes(&entries[i].0[..], key.as_bytes()) == 0 {
+            return Some((entries[i].1.clone(), entries[i].2));
+        }
+        i += 1;
+    }
+    None
+}
+
+#[total]
+pub fn update_pinned(
+    entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    key: &str,
+    value: &Option<Vec<u8>>,
+    own: bool,
+) -> Vec<(Vec<u8>, Option<Vec<u8>>, bool)>
+    ensures {
+        specs.pinned_lookup result key.now
+        ≡ Some (value.now, own)
+    }
+    ensures frame {
+        (other : _) → other ≢ key.now
+        → specs.pinned_lookup result other
+          ≡ specs.pinned_lookup entries.now other
+    }
+{
+    let mut out: Vec<(Vec<u8>, Option<Vec<u8>>, bool)> =
+        Vec::new();
+    let mut found = false;
+    let mut i = 0usize;
+    while i < entries.len() {
+        if compare_bytes(&entries[i].0[..], key.as_bytes()) == 0 {
+            found = true;
+            out.push((
+                key.as_bytes().to_vec(),
+                value.clone(),
+                own,
+            ));
+        } else {
+            out.push((
+                entries[i].0.clone(),
+                entries[i].1.clone(),
+                entries[i].2,
+            ));
+        }
+        i += 1;
+    }
+    if !found {
+        out.push((key.as_bytes().to_vec(), value.clone(), own));
+    }
+    out
+}
+
+#[total]
+pub fn pinned_corresponds(
+    entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    key: &str,
+    value: &Option<Vec<u8>>,
+    valid: bool,
+) -> bool
+    ensures {
+        result ≡ true
+        → valid ≡ true
+        → (oldv : _) (own : _)
+        → specs.pinned_lookup entries.now key.now
+          ≡ Some (oldv, own)
+        → oldv ≡ value.now
+    }
+{
+    match lookup_pinned(entries, key) {
+        Some((oldv, _own)) => !valid || oldv == *value,
+        None => true,
+    }
+}
+
+#[total]
+pub fn pinned_scan_corresponds(
+    entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    key: &str,
+    value: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ true
+        → specs.pinned_lookup entries.now key.now ≡ None
+          ⊎ (oldown : _)
+            × specs.pinned_lookup entries.now key.now
+              ≡ Some (value.now, oldown)
+    }
+{
+    match lookup_pinned(entries, key) {
+        Some((Some(oldv), _own)) => match value {
+            Some(v) => {
+                compare_bytes(&oldv[..], &v[..]) == 0
+            }
+            None => false,
+        },
+        Some((None, _own)) => value.is_none(),
+        None => true,
+    }
+}
+
+#[total]
+pub fn scan_ascending_ok(
+    last_key: &Option<String>,
+    key: &str,
+) -> bool
+    ensures {
+        result ≡ true
+        → last_key.now ≡ None
+          ⊎ (last : _) × last_key.now ≡ Some last
+            × specs.LexLt last key.now
+    }
+{
+    match last_key {
+        Some(last) => {
+            compare_bytes(&last.as_bytes()[..], key.as_bytes())
+                < 0
+        }
+        None => true,
+    }
+}
+
+#[total]
+pub fn scan_in_range_ok(
+    start: &str,
+    end: &str,
+    key: &str,
+) -> bool
+    ensures {
+        result ≡ true
+        → (start.now ≡ [] ⊎ specs.LexLe start.now key.now)
+          × (end.now ≡ [] ⊎ specs.LexLt key.now end.now)
+    }
+{
+    (start.is_empty()
+        || compare_bytes(&start.as_bytes()[..], key.as_bytes())
+            <= 0)
+        && (end.is_empty()
+            || compare_bytes(key.as_bytes(), &end.as_bytes()[..])
+                < 0)
+}
+
 /// The abort procedure (design/03 section 3): append the Abort
 /// record first (only if the transaction ever wrote; a read-only
 /// tx wrote no records and needs none), undo the write set in
@@ -305,6 +480,12 @@ pub fn abort_transaction(
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
     ensures { result ≡ Ok tt → state.new.lock_keys ≡ [] }
+    ensures { result ≡ Ok tt → state.new.write_set ≡ [] }
+    ensures { result ≡ Ok tt → state.new.pinned ≡ [] }
+    ensures {
+        result ≡ Ok tt
+        → state.new.generation ≢ state.old.generation
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -313,6 +494,9 @@ pub fn abort_transaction(
         // reachable state (its lock list is empty) and makes
         // the Ok ensures below hold unconditionally.
         release_locks(inner, state);
+        state.write_set.clear();
+        state.pinned.clear();
+        state.generation = state.generation.wrapping_add(1);
         return Ok(());
     }
     if state.phase == TxPhase::Committed {
@@ -387,11 +571,41 @@ pub fn abort_transaction(
                     // below transitions nothing for the
                     // not-yet-undone keys: they stay
                     // Uncommitted(id) with holders retained.
-                    let _ = inner.locks.mark_committed(
+                    match inner.locks.mark_committed(
                         state.id,
                         &key[..],
+                        &before,
                         before.is_some(),
-                    );
+                    ) {
+                        Some(prov) => {
+                            if prov != before {
+                                if first_error.is_none() {
+                                    first_error =
+                                        Some(ErrorState::corrupt());
+                                }
+                                return match first_error {
+                                    Some(e) => Err(e),
+                                    None => {
+                                        Err(ErrorState::corrupt())
+                                    }
+                                };
+                            }
+                        }
+                        None => {
+                            if first_error.is_none() {
+                                first_error =
+                                    Some(ErrorState::corrupt());
+                            }
+                            return match first_error {
+                                Some(e) => Err(e),
+                                None => Err(ErrorState::corrupt()),
+                            };
+                        }
+                    }
+                    state.restored.push((
+                        key.clone(),
+                        before.clone(),
+                    ));
                     state.write_set.pop();
                     break;
                 }
@@ -426,6 +640,8 @@ pub fn abort_transaction(
         }
     }
     release_locks(inner, state);
+    state.pinned.clear();
+    state.generation = state.generation.wrapping_add(1);
     state.phase = TxPhase::Aborted;
     match first_error {
         Some(e) => Err(e),
@@ -449,33 +665,87 @@ struct ScanAcc {
     out: Vec<Entry>,
     owns: Vec<bool>,
     denied: bool,
+    pinned: Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    start: String,
+    end: String,
+    last_key: Option<String>,
     ghost ok: {
-        specs.ScanObservedOk (λ e. e.value) me owns out
+        specs.ScanObservedExact (λ e. e.value) me owns out
+        × specs.ScanPinnedShadow (λ e. e.key) (λ e. e.value)
+            owns out pinned
+        × specs.Ascending (λ e. e.key) out
+        × specs.InRange (λ e. e.key) start end out
+        × specs.last_key_of (λ e. e.key) out ≡ last_key
+        × ((e : _) → specs.Elem e out
+           → (last : _) → last_key ≡ Some last
+           → specs.LexLe e.key last)
     },
 }
 
 impl ScanAcc {
-    fn new(me: u64) -> ScanAcc
+    fn new(
+        me: u64,
+        pinned: Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+        start: &str,
+        end: &str,
+    ) -> ScanAcc
         ensures { result.me ≡ me }
         ensures { result.out ≡ [] }
         ensures { result.owns ≡ [] }
         ensures { result.denied ≡ false }
+        ensures { result.pinned ≡ pinned }
+        ensures { result.start ≡ start.now }
+        ensures { result.end ≡ end.now }
     {
         ScanAcc {
             me: me,
             out: Vec::new(),
             owns: Vec::new(),
             denied: false,
+            pinned: pinned,
+            start: String::from(start),
+            end: String::from(end),
+            last_key: None,
         }
     }
 
     fn push_validated(&mut self, own: bool, entry: Entry)
         requires {
-            specs.ObservedOk self.old.me own (Some entry.value)
+            specs.ObservedExact self.old.me own (Some entry.value)
+            × (specs.pinned_lookup self.old.pinned entry.key
+                 ≡ None
+               ⊎ (oldown : _)
+                 × specs.pinned_lookup self.old.pinned
+                     entry.key
+                   ≡ Some (Some entry.value, oldown))
+            × (self.old.last_key ≡ None
+               ⊎ (last : _) × self.old.last_key ≡ Some last
+                 × specs.LexLt last entry.key)
+            × (self.old.start ≡ []
+               ⊎ specs.LexLe self.old.start entry.key)
+            × (self.old.end ≡ []
+               ⊎ specs.LexLt entry.key self.old.end)
         }
         ensures { self.new.me ≡ self.old.me }
         ensures { self.new.denied ≡ self.old.denied }
+        ensures {
+            specs.pinned_lookup self.new.pinned entry.key
+            ≡ Some (Some entry.value, own)
+            × ((other : _) → other ≢ entry.key
+               → specs.pinned_lookup self.new.pinned other
+                 ≡ specs.pinned_lookup self.old.pinned other)
+        }
+        ensures { self.new.start ≡ self.old.start }
+        ensures { self.new.end ≡ self.old.end }
     {
+        let observed = Some(entry.value.clone());
+        self.pinned = update_pinned(
+            &self.pinned,
+            &entry.key[..],
+            &observed,
+            own,
+        );
+        self.last_key = Some(entry.key.clone());
         self.owns.push(own);
         self.out.push(entry);
     }
@@ -496,6 +766,7 @@ pub struct Tx {
     // since the write set itself sits behind the state mutex
     // (design/07 section 6).
     durable_end: u64,
+    synced_shadow: u64,
     // No-dirty-reads shadows (design/09 sections 2.2, 6.4):
     // the transaction id as set by Db::begin (from_parts is
     // internal and excluded from the claim scope; a lying
@@ -514,7 +785,17 @@ pub struct Tx {
     // scan_range, in returned order (design/09 section
     // 6.3): what the scan ObservedOk ensures names.
     scan_own: Vec<bool>,
+    // Pinned-view handle shadow (design/10 section 4):
+    // correspondence-checked against every observation;
+    // cleared on commit/rollback/check-usable failure and
+    // on generation mismatch (force-abort).
+    pinned_shadow: Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    shadow_valid: bool,
+    generation_shadow: u64,
     _not_sync: PhantomData<*mut ()>,
+    ghost durable_bound: {
+        durable_end ≡ 0 ⊎ synced_shadow ≥ durable_end
+    },
 }
 
 impl Tx {
@@ -529,15 +810,20 @@ impl Tx {
             inner: inner,
             state: state,
             durable_end: 0,
+            synced_shadow: 0,
             id_shadow: id,
             observed_value: None,
             observed_own: false,
             before_value: None,
             before_own: false,
             scan_own: Vec::new(),
+            pinned_shadow: Vec::new(),
+            shadow_valid: false,
+            generation_shadow: 0,
             _not_sync: PhantomData,
         }
     }
+
 
     pub fn id(&self) -> TxId {
         self.state.lock().id
@@ -562,11 +848,24 @@ impl Tx {
         ensures { length value.now > 4025 → result ≢ Ok tt }
         ensures observed {
             result ≡ Ok tt
-            → specs.ObservedOk self.new.id_shadow
+            → specs.ObservedExact self.new.id_shadow
                 self.new.observed_own (Some value.now)
               × self.new.observed_value ≡ Some value.now
-              × specs.ObservedOk self.new.id_shadow
+              × specs.ObservedExact self.new.id_shadow
                   self.new.before_own self.new.before_value
+        }
+        ensures temporal {
+            result ≡ Ok tt
+            → specs.pinned_lookup self.new.pinned_shadow key.now
+              ≡ Some (Some value.now, true)
+              × self.new.shadow_valid ≡ true
+              × ((oldv : _) (own : _) →
+                 self.old.shadow_valid ≡ true
+                 → self.new.generation_shadow
+                   ≡ self.old.generation_shadow
+                 → specs.pinned_lookup self.old.pinned_shadow
+                     key.now ≡ Some (oldv, own)
+                 → oldv ≡ self.new.before_value)
         }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
@@ -574,7 +873,19 @@ impl Tx {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        check_usable(&inner, state)?;
+        if self.generation_shadow != state.generation {
+            self.pinned_shadow.clear();
+            self.shadow_valid = false;
+            self.generation_shadow = state.generation;
+        }
+        match check_usable(&inner, state) {
+            Ok(()) => {}
+            Err(e) => {
+                self.pinned_shadow.clear();
+                self.shadow_valid = false;
+                return Err(e);
+            }
+        }
         validate_key_arg(key, false)?;
         if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
             return Err(ErrorState::new(Error::ValueTooLarge));
@@ -598,10 +909,45 @@ impl Tx {
             self.id_shadow,
             key,
             &lookup.value,
+            lookup.value.is_some(),
         ) {
-            Some(own) => {
+            Some((own, _prov)) => {
+                if !pinned_corresponds(
+                    &self.pinned_shadow,
+                    key,
+                    &lookup.value,
+                    self.shadow_valid,
+                ) {
+                    let _ = abort_transaction(&inner, state);
+                    self.pinned_shadow.clear();
+                    self.shadow_valid = false;
+                    return Err(ErrorState::new(
+                        Error::TxAborted,
+                    ));
+                }
+                prove! {
+                    (oldv : _) (own : _)
+                    → self.old.shadow_valid ≡ true
+                    → specs.pinned_lookup self.old.pinned_shadow
+                        key.now ≡ Some (oldv, own)
+                    → oldv ≡ lookup.value
+                };
                 self.before_value = lookup.value.clone();
                 self.before_own = own;
+                let before_record = lookup.value.clone();
+                state.pinned = update_pinned(
+                    &state.pinned,
+                    key,
+                    &before_record,
+                    own,
+                );
+                self.pinned_shadow = update_pinned(
+                    &self.pinned_shadow,
+                    key,
+                    &before_record,
+                    own,
+                );
+                self.shadow_valid = true;
             }
             None => {
                 let _ = abort_transaction(&inner, state);
@@ -644,9 +990,12 @@ impl Tx {
                 // entry (design/09 sections 6.2, 6.3). A
                 // validation None is unreachable and aborts;
                 // undo covers the write.
+                let observed_mark = Some(value.to_vec());
                 let _ = inner.locks.mark_uncommitted(
                     self.id_shadow,
                     key,
+                    &observed_mark,
+                    &self.before_value,
                     true,
                 );
                 let observed = Some(value.to_vec());
@@ -654,10 +1003,30 @@ impl Tx {
                     self.id_shadow,
                     key,
                     &observed,
+                    true,
                 ) {
-                    Some(own) => {
-                        self.observed_value = observed;
+                    Some((own, _prov)) => {
+                        self.observed_value = observed.clone();
                         self.observed_own = own;
+                        state.pinned = update_pinned(
+                            &state.pinned,
+                            key,
+                            &observed,
+                            true,
+                        );
+                        self.pinned_shadow = update_pinned(
+                            &self.pinned_shadow,
+                            key,
+                            &observed,
+                            true,
+                        );
+                        self.shadow_valid = true;
+                        prove! {
+                            specs.pinned_lookup
+                                self.old.pinned_shadow key.now
+                            ≡ Some (Some value.now, true)
+                            × self.old.shadow_valid ≡ true
+                        };
                         Ok(())
                     }
                     None => {
@@ -685,16 +1054,43 @@ impl Tx {
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures observed {
             (v : _) → result ≡ Ok v
-            → specs.ObservedOk self.new.id_shadow
+            → specs.ObservedExact self.new.id_shadow
                 self.new.observed_own (Some v)
               × self.new.observed_value ≡ Some v
         }
         ensures observed_absent {
             (e : _) → result ≡ Err e
             → e.error ≡ types.error-Error.NotFound
-            → specs.ObservedOk self.new.id_shadow
+            → specs.ObservedExact self.new.id_shadow
                 self.new.observed_own None
               × self.new.observed_value ≡ None
+        }
+        ensures temporal {
+            (v : _) → result ≡ Ok v
+            → specs.pinned_lookup self.new.pinned_shadow key.now
+              ≡ Some (Some v, self.new.observed_own)
+              × self.new.shadow_valid ≡ true
+              × ((oldv : _) (own : _) →
+                 self.old.shadow_valid ≡ true
+                 → self.new.generation_shadow
+                   ≡ self.old.generation_shadow
+                 → specs.pinned_lookup self.old.pinned_shadow
+                     key.now ≡ Some (oldv, own)
+                 → oldv ≡ Some v)
+        }
+        ensures temporal_absent {
+            (e : _) → result ≡ Err e
+            → e.error ≡ types.error-Error.NotFound
+            → specs.pinned_lookup self.new.pinned_shadow key.now
+              ≡ Some (None, self.new.observed_own)
+              × self.new.shadow_valid ≡ true
+              × ((oldv : _) (own : _) →
+                 self.old.shadow_valid ≡ true
+                 → self.new.generation_shadow
+                   ≡ self.old.generation_shadow
+                 → specs.pinned_lookup self.old.pinned_shadow
+                     key.now ≡ Some (oldv, own)
+                 → oldv ≡ None)
         }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
@@ -702,7 +1098,19 @@ impl Tx {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        check_usable(&inner, state)?;
+        if self.generation_shadow != state.generation {
+            self.pinned_shadow.clear();
+            self.shadow_valid = false;
+            self.generation_shadow = state.generation;
+        }
+        match check_usable(&inner, state) {
+            Ok(()) => {}
+            Err(e) => {
+                self.pinned_shadow.clear();
+                self.shadow_valid = false;
+                return Err(e);
+            }
+        }
         validate_key_arg(key, false)?;
         if !acquire_lock(&inner, state, key, LockMode::Shared) {
             let _ = abort_transaction(&inner, state);
@@ -721,10 +1129,53 @@ impl Tx {
                     self.id_shadow,
                     key,
                     &observed,
+                    true,
                 ) {
-                    Some(own) => {
-                        self.observed_value = observed;
+                    Some((own, _prov)) => {
+                        if !pinned_corresponds(
+                            &self.pinned_shadow,
+                            key,
+                            &observed,
+                            self.shadow_valid,
+                        ) {
+                            let _ = abort_transaction(
+                                &inner, state,
+                            );
+                            self.pinned_shadow.clear();
+                            self.shadow_valid = false;
+                            return Err(ErrorState::new(
+                                Error::TxAborted,
+                            ));
+                        }
+                        prove! {
+                            (oldv : _) (own2 : _)
+                            → self.old.shadow_valid ≡ true
+                            → specs.pinned_lookup
+                                self.old.pinned_shadow key.now
+                              ≡ Some (oldv, own2)
+                            → oldv ≡ observed
+                        };
+                        self.observed_value = observed.clone();
                         self.observed_own = own;
+                        state.pinned = update_pinned(
+                            &state.pinned,
+                            key,
+                            &observed,
+                            own,
+                        );
+                        self.pinned_shadow = update_pinned(
+                            &self.pinned_shadow,
+                            key,
+                            &observed,
+                            own,
+                        );
+                        self.shadow_valid = true;
+                        prove! {
+                            specs.pinned_lookup
+                                self.old.pinned_shadow key.now
+                            ≡ Some (observed, own)
+                            × self.old.shadow_valid ≡ true
+                        };
                         Ok(v)
                     }
                     None => {
@@ -740,10 +1191,48 @@ impl Tx {
                         self.id_shadow,
                         key,
                         &observed,
+                        false,
                     ) {
-                        Some(own) => {
-                            self.observed_value = observed;
+                        Some((own, _prov)) => {
+                            if !pinned_corresponds(
+                                &self.pinned_shadow,
+                                key,
+                                &observed,
+                                self.shadow_valid,
+                            ) {
+                                let _ = abort_transaction(
+                                    &inner, state,
+                                );
+                                self.pinned_shadow.clear();
+                                self.shadow_valid = false;
+                                return Err(ErrorState::new(
+                                    Error::TxAborted,
+                                ));
+                            }
+                            prove! {
+                                (oldv : _) (own2 : _)
+                                → self.old.shadow_valid ≡ true
+                                → specs.pinned_lookup
+                                    self.old.pinned_shadow
+                                    key.now
+                                  ≡ Some (oldv, own2)
+                                → oldv ≡ observed
+                            };
+                            self.observed_value = observed.clone();
                             self.observed_own = own;
+                            state.pinned = update_pinned(
+                                &state.pinned,
+                                key,
+                                &observed,
+                                own,
+                            );
+                            self.pinned_shadow = update_pinned(
+                                &self.pinned_shadow,
+                                key,
+                                &observed,
+                                own,
+                            );
+                            self.shadow_valid = true;
                             Err(e)
                         }
                         None => {
@@ -766,17 +1255,30 @@ impl Tx {
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures observed {
             result ≡ Ok tt
-            → specs.ObservedOk self.new.id_shadow
+            → specs.ObservedExact self.new.id_shadow
                 self.new.observed_own None
               × self.new.observed_value ≡ None
-              × specs.ObservedOk self.new.id_shadow
+              × specs.ObservedExact self.new.id_shadow
                   self.new.before_own self.new.before_value
+        }
+        ensures temporal {
+            result ≡ Ok tt
+            → specs.pinned_lookup self.new.pinned_shadow key.now
+              ≡ Some (None, true)
+              × self.new.shadow_valid ≡ true
+              × ((oldv : _) (own : _) →
+                 self.old.shadow_valid ≡ true
+                 → self.new.generation_shadow
+                   ≡ self.old.generation_shadow
+                 → specs.pinned_lookup self.old.pinned_shadow
+                     key.now ≡ Some (oldv, own)
+                 → oldv ≡ self.new.before_value)
         }
         ensures observed_absent {
             (e : _) → result ≡ Err e
             → e.error ≡ types.error-Error.NotFound
             → self.new.before_value ≡ None
-            → specs.ObservedOk self.new.id_shadow
+            → specs.ObservedExact self.new.id_shadow
                 self.new.before_own self.new.before_value
               × self.new.before_value ≡ None
         }
@@ -786,7 +1288,19 @@ impl Tx {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        check_usable(&inner, state)?;
+        if self.generation_shadow != state.generation {
+            self.pinned_shadow.clear();
+            self.shadow_valid = false;
+            self.generation_shadow = state.generation;
+        }
+        match check_usable(&inner, state) {
+            Ok(()) => {}
+            Err(e) => {
+                self.pinned_shadow.clear();
+                self.shadow_valid = false;
+                return Err(e);
+            }
+        }
         validate_key_arg(key, false)?;
         if !acquire_lock(&inner, state, key, LockMode::Exclusive) {
             let _ = abort_transaction(&inner, state);
@@ -805,10 +1319,45 @@ impl Tx {
             self.id_shadow,
             key,
             &lookup.value,
+            lookup.value.is_some(),
         ) {
-            Some(own) => {
+            Some((own, _prov)) => {
+                if !pinned_corresponds(
+                    &self.pinned_shadow,
+                    key,
+                    &lookup.value,
+                    self.shadow_valid,
+                ) {
+                    let _ = abort_transaction(&inner, state);
+                    self.pinned_shadow.clear();
+                    self.shadow_valid = false;
+                    return Err(ErrorState::new(
+                        Error::TxAborted,
+                    ));
+                }
+                prove! {
+                    (oldv : _) (own : _)
+                    → self.old.shadow_valid ≡ true
+                    → specs.pinned_lookup self.old.pinned_shadow
+                        key.now ≡ Some (oldv, own)
+                    → oldv ≡ lookup.value
+                };
                 self.before_value = lookup.value.clone();
                 self.before_own = own;
+                let before_record = lookup.value.clone();
+                state.pinned = update_pinned(
+                    &state.pinned,
+                    key,
+                    &before_record,
+                    own,
+                );
+                self.pinned_shadow = update_pinned(
+                    &self.pinned_shadow,
+                    key,
+                    &before_record,
+                    own,
+                );
+                self.shadow_valid = true;
             }
             None => {
                 let _ = abort_transaction(&inner, state);
@@ -842,9 +1391,12 @@ impl Tx {
                 // Uncommitted(id, absent), then validate the
                 // absent observation (design/09 sections
                 // 6.2, 6.3), as in put.
+                let absent_mark: Option<Vec<u8>> = None;
                 let _ = inner.locks.mark_uncommitted(
                     self.id_shadow,
                     key,
+                    &absent_mark,
+                    &self.before_value,
                     false,
                 );
                 let observed: Option<Vec<u8>> = None;
@@ -852,10 +1404,30 @@ impl Tx {
                     self.id_shadow,
                     key,
                     &observed,
+                    false,
                 ) {
-                    Some(own) => {
-                        self.observed_value = observed;
+                    Some((own, _prov)) => {
+                        self.observed_value = observed.clone();
                         self.observed_own = own;
+                        state.pinned = update_pinned(
+                            &state.pinned,
+                            key,
+                            &observed,
+                            true,
+                        );
+                        self.pinned_shadow = update_pinned(
+                            &self.pinned_shadow,
+                            key,
+                            &observed,
+                            true,
+                        );
+                        self.shadow_valid = true;
+                        prove! {
+                            specs.pinned_lookup
+                                self.old.pinned_shadow key.now
+                            ≡ Some (None, true)
+                            × self.old.shadow_valid ≡ true
+                        };
                         return Ok(())
                     }
                     None => {
@@ -893,8 +1465,14 @@ impl Tx {
         ensures { length end.now > 1024 → (v : _) → result ≢ Ok v }
         ensures observed {
             (entries : _) → result ≡ Ok entries
-            → specs.ScanObservedOk (λ e. e.value)
+            → specs.ScanObservedExact (λ e. e.value)
                 self.new.id_shadow self.new.scan_own entries
+              × specs.ScanPinnedShadow (λ e. e.key)
+                  (λ e. e.value) self.new.scan_own entries
+                  self.new.pinned_shadow
+              × specs.ScanOrdered (λ e. e.key) start.now end.now
+                  entries
+              × self.new.shadow_valid ≡ true
         }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
@@ -902,10 +1480,27 @@ impl Tx {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        check_usable(&inner, state)?;
+        if self.generation_shadow != state.generation {
+            self.pinned_shadow.clear();
+            self.shadow_valid = false;
+            self.generation_shadow = state.generation;
+        }
+        match check_usable(&inner, state) {
+            Ok(()) => {}
+            Err(e) => {
+                self.pinned_shadow.clear();
+                self.shadow_valid = false;
+                return Err(e);
+            }
+        }
         validate_key_arg(start, true)?;
         validate_key_arg(end, true)?;
-        let mut acc = ScanAcc::new(self.id_shadow);
+        let mut acc = ScanAcc::new(
+            self.id_shadow,
+            self.pinned_shadow.clone(),
+            start,
+            end,
+        );
         let scanned = {
             let inner_ref = &*inner;
             // The accumulator's ghost invariant (per-key
@@ -925,8 +1520,33 @@ impl Tx {
                 // this tx) and discards the scan like a
                 // conflict.
                 let observed = Some(value.to_vec());
-                match inner_ref.locks.validate(acc.me, key, &observed) {
-                    Some(own) => {
+                // Correspondence + order/range runtime checks
+                // (design/10 section 6): a returned key must
+                // agree with the pinned shadow, ascend past
+                // the previous returned key, and lie in
+                // [start, end); otherwise discard + abort.
+                if !pinned_scan_corresponds(
+                    &acc.pinned,
+                    key,
+                    &observed,
+                ) || !scan_ascending_ok(&acc.last_key, key)
+                    || !scan_in_range_ok(
+                        &acc.start[..],
+                        &acc.end[..],
+                        key,
+                    )
+                {
+                    acc.denied = true;
+                    return Ok(false);
+                }
+                match inner_ref.locks.validate(acc.me, key, &observed, true) {
+                    Some((own, _prov)) => {
+                        state.pinned = update_pinned(
+                            &state.pinned,
+                            key,
+                            &observed,
+                            own,
+                        );
                         acc.push_validated(own, Entry {
                             key: String::from(key),
                             value: value.to_vec(),
@@ -945,8 +1565,13 @@ impl Tx {
             Ok(_complete) => {
                 if acc.denied {
                     let _ = abort_transaction(&inner, state);
+                    self.pinned_shadow.clear();
+                self.shadow_valid = false;
                     Err(ErrorState::new(Error::TxAborted))
-                } else if acc.me != self.id_shadow {
+                } else if acc.me != self.id_shadow
+                    || acc.start != start
+                    || acc.end != end
+                {
                     // Unreachable: acc.me is set from
                     // id_shadow at construction and no code
                     // path assigns it. The check is what
@@ -957,7 +1582,22 @@ impl Tx {
                     let _ = abort_transaction(&inner, state);
                     Err(ErrorState::new(Error::TxAborted))
                 } else {
+                    prove! {
+                        specs.ScanOrdered (λ e. e.key)
+                            start.now end.now acc.out
+                    };
+                    prove! {
+                        specs.ScanObservedExact (λ e. e.value)
+                            acc.me acc.owns acc.out
+                    };
+                    prove! {
+                        specs.ScanPinnedShadow (λ e. e.key)
+                            (λ e. e.value) acc.owns acc.out
+                            acc.pinned
+                    };
                     self.scan_own = acc.owns;
+                    self.pinned_shadow = acc.pinned;
+                    self.shadow_valid = true;
                     Ok(acc.out)
                 }
             }
@@ -985,10 +1625,15 @@ impl Tx {
     // section 3).
     pub fn commit(&mut self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            self.new.pinned_shadow ≡ []
+            × self.new.shadow_valid ≡ false
+        }
         ensures occupancy {
             (v : _) → result ≡ Ok v
             → self.new.durable_end ≡ 0
               ⊎ (base goal : _) × goal ≤ self.new.durable_end
+                × self.new.synced_shadow ≥ self.new.durable_end
                 × specs.UnionCoverAny base goal
                 × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
         }
@@ -996,7 +1641,19 @@ impl Tx {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
-        check_usable(&inner, state)?;
+        if self.generation_shadow != state.generation {
+            self.pinned_shadow.clear();
+            self.shadow_valid = false;
+            self.generation_shadow = state.generation;
+        }
+        match check_usable(&inner, state) {
+            Ok(()) => {}
+            Err(e) => {
+                self.pinned_shadow.clear();
+                self.shadow_valid = false;
+                return Err(e);
+            }
+        }
         if state.write_set.len() > 0 {
             let mut record = LogRecord::commit(state.id, state.last_lsn);
             let (lsn, size) =
@@ -1015,12 +1672,19 @@ impl Tx {
                         mark_write_set_committed(&inner, state);
                         state.phase = TxPhase::Aborted;
                         release_locks(&inner, state);
+                        state.pinned.clear();
+                        state.generation =
+                            state.generation.wrapping_add(1);
+                        self.pinned_shadow.clear();
+                self.shadow_valid = false;
                         return Err(e);
                     }
                 };
-            match inner.wal.flush_up_to(lsn + (size as u64)) {
-                Ok(()) => {
+            match inner.wal.flush_exact(lsn + (size as u64)) {
+                Ok(synced) => {
+                    prove! { synced ≥ lsn + size };
                     self.durable_end = lsn + (size as u64);
+                    self.synced_shadow = synced;
                 }
                 Err(e) => {
                     // Poisoned commit: as at the append
@@ -1029,6 +1693,11 @@ impl Tx {
                     mark_write_set_committed(&inner, state);
                     state.phase = TxPhase::Aborted;
                     release_locks(&inner, state);
+                    state.pinned.clear();
+                    state.generation =
+                        state.generation.wrapping_add(1);
+                    self.pinned_shadow.clear();
+                self.shadow_valid = false;
                     return Err(e);
                 }
             }
@@ -1039,6 +1708,10 @@ impl Tx {
         mark_write_set_committed(&inner, state);
         state.phase = TxPhase::Committed;
         release_locks(&inner, state);
+        state.pinned.clear();
+        state.generation = state.generation.wrapping_add(1);
+        self.pinned_shadow.clear();
+                self.shadow_valid = false;
         Ok(())
     }
 
@@ -1053,18 +1726,36 @@ impl Tx {
     // in design/08 section 3).
     pub fn rollback(&mut self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            self.new.pinned_shadow ≡ []
+            × self.new.shadow_valid ≡ false
+        }
         always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
+        self.pinned_shadow.clear();
+                self.shadow_valid = false;
         if state.phase == TxPhase::Aborting
             && !inner.is_closing()
             && !inner.is_closed()
         {
             return abort_transaction(&inner, state);
         }
-        check_usable(&inner, state)?;
+        if self.generation_shadow != state.generation {
+            self.pinned_shadow.clear();
+            self.shadow_valid = false;
+            self.generation_shadow = state.generation;
+        }
+        match check_usable(&inner, state) {
+            Ok(()) => {}
+            Err(e) => {
+                self.pinned_shadow.clear();
+                self.shadow_valid = false;
+                return Err(e);
+            }
+        }
         abort_transaction(&inner, state)
     }
 }
@@ -1104,6 +1795,9 @@ impl Drop for Tx {
         {
             if guard.write_set.len() == 0 && !guard.abort_record_owed {
                 release_locks(&inner, &mut *guard);
+                guard.pinned.clear();
+                guard.generation =
+                    guard.generation.wrapping_add(1);
                 guard.phase = TxPhase::Aborted;
             } else if guard.phase == TxPhase::Active {
                 guard.abort_stamp = guard.last_record_end;

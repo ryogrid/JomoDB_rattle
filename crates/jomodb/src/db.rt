@@ -276,7 +276,10 @@ impl DbInner {
             match self.wal.append(&encoded[..]) {
                 Ok(lsn) => {
                     match match lsn.checked_add(encoded.len() as u64) {
-                        Some(end) => self.wal.flush_up_to(end),
+                        Some(end) => match self.wal.flush_exact(end) {
+                            Ok(_) => Ok(()),
+                            Err(e) => Err(e),
+                        },
                         None => Err(ErrorState::corrupt()),
                     } {
                         Ok(()) => {}

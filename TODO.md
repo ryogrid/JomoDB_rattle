@@ -439,13 +439,30 @@ semantics stay compatible; verified build green at each commit.
       phase 4
 
 ### Phase 4: brand/token redesign (design doc + review first)
-- [ ] design/10 English design doc + agent review,
-      review findings incorporated
-- [ ] Abstract map connected to real code (cell bytes =
-      provenance value)
-- [ ] WAL rule (page write-back only after WAL flushed to
-      page LSN), session identity
-- [ ] Scan/tree/recovery content theorems on real code
-      where the redesign makes them statable
-- [ ] Docs: VERIFICATION/README/design updated, evidence
-      re-captured (redacted)
+- [x] design/10 English design doc + agent review,
+      review findings incorporated; prototypes spot2
+      (counted pin-fragment algebra, reduced one-key form)
+      and spot3 (force-abort bundle) passed, negatives
+      refused as specified in design/10 section 15
+- [x] Stage (a) no-brand session fallback: `flush_exact`
+      bound (Ok implies synced >= target, short sync
+      poisons), commit `synced_shadow >= durable_end`,
+      write-back flushes exact page LSN before page write.
+      Literal same-session identity remains existential
+      Tier 2 only
+- [x] Stage (b) Tier A exact provenance: exact value in
+      lock entry, validate compare/learn (mismatch under
+      a live entry aborts; relearn after entry removal /
+      reopen scoped out), `ObservedExact` ensures
+- [x] Stage (c) Tier A temporal shadow: Tx pinned shadow
+      + generation invalidation, temporal ensures on
+      get/put/delete, scan ascending/in-range/no-dup +
+      per-returned pinned shadow, rollback restored-list
+      runtime check. No public brand API (`Db<B>` not
+      introduced; owner decision in design/10 section 14)
+- [ ] Tier B / literal brand claims: dynamic counted
+      pin-fragment algebra over arbitrary keys/txs/pages,
+      lock-table transition in exchange form, tree
+      abstract map, recovery content fold on real code,
+      literal same-session WAL identity
+- [x] Docs: VERIFICATION/README/design10 status updated

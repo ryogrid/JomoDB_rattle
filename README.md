@@ -2,7 +2,7 @@
 
 A port of [JomoDB](https://github.com/ryogrid/JomoDB) — a simple
 embedded on-disk key-value store — from C++23 to the
-[Rattle](https://github.com/anthropics/rattle) programming language.
+[rattle](https://github.com/ryogrid/rattle) programming language.
 
 JomoDB stores key/value pairs in a single namespace on top of a
 concurrent B-link tree whose nodes are 4 KiB pages, managed by a
@@ -31,10 +31,16 @@ implemented and the full test suite passes (see Tests below).
   Tier 2 occupancy ensures of section 6 there are proved:
   WAL/page write cover, same-session sync-after-cover at the
   disk layer, the log manager's union-cover watermark
-  invariant, commit `durable_end` cover, and write-back page
-  cover — with the precise boundary section 6 states (no
-  same-session durability statement above the disk layer, no
-  byte contents, no WAL-before-data order). The one
+  invariant, commit `durable_end` cover with
+  `synced_shadow >= durable_end` via the phase-4
+  `flush_exact` bound, write-back flushing the exact page
+  LSN before the page write, exact in-entry provenance
+  with validate compare/learn, and Tx pinned-shadow
+  temporal ensures with scan ascending/in-range order —
+  with the precise boundaries `docs/VERIFICATION.md`
+  states (no literal same-session identity above the disk
+  layer, no WAL byte contents, no whole-tree abstract map
+  or recovery fold on real code, no public brand API). The one
   deliberate REPL behaviour change: the prompt is printed by
   default and suppressed with `--no-prompt` (`is_terminal` has
   no claimed form), where the original printed it only on a

@@ -88,12 +88,32 @@ struct LockEntry {
     holders: Vec<(TxId, LockMode)>,
     half: Half,
     other: Half,
+    // Exact provenance (design/10 Tier A): the current
+    // value bytes and the before-image of the in-flight
+    // write, stored in-entry. `prov_known` false = fresh /
+    // re-created entry whose value has not been learned
+    // yet (first pinning validate learns it from the cell;
+    // relearn after removal/reopen is the scoped load
+    // boundary). `prov_pending` is true only inside a
+    // mark/learn sequence under the stripe mutex, while
+    // the fields and the count are being brought into
+    // agreement; a stored entry never has it set.
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>,
+    prov_known: bool,
+    prov_pending: bool,
     ghost ok: {
         specs.ProvHoldersOk types.lock_manager-LockMode.Exclusive
             holders (specs.decode (specs.count half))
         × half.name ≡ other.name
         × specs.count half ≡ specs.count other
         × length holders ≥ 1
+        × (prov_known ≡ false
+           → prov_value ≡ None × prov_before ≡ None)
+        × (prov_pending ≡ false → prov_known ≡ true
+           → (specs.decode (specs.count half)).present
+             ≡ specs.present_of prov_value
+             × (specs.decode (specs.count half)).version ≥ 1)
     },
 }
 
@@ -114,12 +134,26 @@ impl LockEntry {
                 self.old.holders
                 (specs.decode
                     (change (specs.count self.old.half)))
+            × (self.old.prov_pending ≡ false
+               → self.old.prov_known ≡ true
+               → (specs.decode
+                      (change (specs.count self.old.half))).present
+                 ≡ specs.present_of self.old.prov_value
+                 × (specs.decode
+                        (change (specs.count self.old.half))).version
+                   ≥ 1)
         }
         ensures {
             specs.count self.new.half
             ≡ change (specs.count self.old.half)
         }
         ensures { self.new.holders ≡ self.old.holders }
+        ensures {
+            self.new.prov_value ≡ self.old.prov_value
+            × self.new.prov_before ≡ self.old.prov_before
+            × self.new.prov_known ≡ self.old.prov_known
+            × self.new.prov_pending ≡ self.old.prov_pending
+        }
     {
         let half = &mut self.half;
         let other = &mut self.other;
@@ -435,6 +469,10 @@ impl LockManager {
                     holders: merged_holders(&[], tx, mode),
                     half: half,
                     other: other,
+                    prov_value: None,
+                    prov_before: None,
+                    prov_known: false,
+                    prov_pending: false,
                 },
             );
             true
@@ -455,30 +493,57 @@ impl LockManager {
         tx: TxId,
         key: &str,
         value: &Option<Vec<u8>>,
-    ) -> Option<bool>
+        present: bool,
+    ) -> Option<(bool, Option<Vec<u8>>)>
+        requires { present ≡ specs.present_of value.now }
         ensures {
-            (own : _) → result ≡ Some own
-            → specs.ObservedOk tx own value.now
+            (own : _) (prov : _) → result ≡ Some (own, prov)
+            → prov ≡ value.now
+              × specs.ObservedExact tx own value.now
         }
     {
-        let table = self.stripes[stripe_index(key)].lock();
-        match table.get(key) {
+        let mut table = self.stripes[stripe_index(key)].lock();
+        match table.get_mut(key) {
             Some(entry) => {
-                match holder_mode(&entry.holders[..], tx) {
-                    Some(LockMode::Exclusive) => {
-                        prove! {
-                            specs.ObservedOk tx true value.now
-                        };
-                        Some(true)
-                    }
-                    Some(LockMode::Shared) => {
-                        prove! {
-                            specs.ObservedOk tx false value.now
-                        };
-                        Some(false)
-                    }
-                    None => None,
+                if entry.prov_pending {
+                    return None;
                 }
+                let own = match holder_mode(&entry.holders[..], tx) {
+                    Some(LockMode::Exclusive) => true,
+                    Some(LockMode::Shared) => false,
+                    None => return None,
+                };
+                if !entry.prov_known {
+                    // Learn: a fresh/re-created entry's first
+                    // pinning observation is the committed
+                    // cell content (no other tx can hold an
+                    // uncommitted write to it: that would
+                    // retain this entry X-held). Record the
+                    // exact bytes and transition the count
+                    // to Committed(present_of value).
+                    entry.prov_pending = true;
+                    entry.prov_value = value.clone();
+                    entry.prov_before = None;
+                    entry.prov_known = true;
+                    entry.transition();
+                    entry.prov_pending = false;
+                } else if entry.prov_value != *value {
+                    // Cell bytes disagree with the exact
+                    // provenance under a live entry (stale
+                    // loaded page / corruption): refuse the
+                    // observation; caller aborts.
+                    return None;
+                }
+                if own {
+                    prove! {
+                        specs.ObservedExact tx true value.now
+                    };
+                } else {
+                    prove! {
+                        specs.ObservedExact tx false value.now
+                    };
+                }
+                Some((own, entry.prov_value.clone()))
             }
             None => None,
         }
@@ -503,32 +568,45 @@ impl LockManager {
         &self,
         tx: TxId,
         key: &str,
+        value: &Option<Vec<u8>>,
+        before: &Option<Vec<u8>>,
         present: bool,
-    ) -> bool
+    ) -> Option<Option<Vec<u8>>>
+        requires { present ≡ specs.present_of value.now }
         ensures {
-            result ≡ true
-            → (p : specs.Prov) × p.status ≡ 1 × p.tx ≡ tx
-              × p.present ≡ present × p.version ≥ 1
+            (prov : _) → result ≡ Some prov
+            → prov ≡ value.now
+              × (p : specs.Prov) × p.status ≡ 1 × p.tx ≡ tx
+              × p.present ≡ specs.present_of value.now
+              × p.version ≥ 1
         }
         ensures actor {
-            result ≡ true → tx ≥ 1
+            (prov : _) → result ≡ Some prov → tx ≥ 1
         }
     {
         if tx == 0 {
-            return false;
+            return None;
         }
         let mut table = self.stripes[stripe_index(key)].lock();
         match table.get_mut(key) {
             Some(entry) => {
                 match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => {
+                        if entry.prov_pending {
+                            return None;
+                        }
+                        entry.prov_pending = true;
+                        entry.prov_value = value.clone();
+                        entry.prov_before = before.clone();
+                        entry.prov_known = true;
                         entry.transition();
-                        true
+                        entry.prov_pending = false;
+                        Some(entry.prov_value.clone())
                     }
-                    _ => false,
+                    _ => None,
                 }
             }
-            None => false,
+            None => None,
         }
     }
 
@@ -541,11 +619,15 @@ impl LockManager {
         &self,
         tx: TxId,
         key: &str,
+        value: &Option<Vec<u8>>,
         present: bool,
-    ) -> bool
+    ) -> Option<Option<Vec<u8>>>
+        requires { present ≡ specs.present_of value.now }
         ensures {
-            result ≡ true
-            → (p : specs.Prov) × p.status ≡ 0 × p.present ≡ present
+            (prov : _) → result ≡ Some prov
+            → prov ≡ value.now
+              × (p : specs.Prov) × p.status ≡ 0
+              × p.present ≡ specs.present_of value.now
               × p.version ≥ 1
         }
     {
@@ -554,13 +636,21 @@ impl LockManager {
             Some(entry) => {
                 match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => {
+                        if entry.prov_pending {
+                            return None;
+                        }
+                        entry.prov_pending = true;
+                        entry.prov_value = value.clone();
+                        entry.prov_before = None;
+                        entry.prov_known = true;
                         entry.transition();
-                        true
+                        entry.prov_pending = false;
+                        Some(entry.prov_value.clone())
                     }
-                    _ => false,
+                    _ => None,
                 }
             }
-            None => false,
+            None => None,
         }
     }
 
@@ -572,9 +662,15 @@ impl LockManager {
     /// committed-or-poisoned, and poisoned-Db observations
     /// are excluded from the claim scope by check_usable).
     /// False is unreachable on those paths, as above.
-    pub fn mark_committed_keep(&self, tx: TxId, key: &str) -> bool
+    pub fn mark_committed_keep(
+        &self,
+        tx: TxId,
+        key: &str,
+    ) -> Option<Option<Vec<u8>>>
         ensures {
-            result ≡ true → (p : specs.Prov) × p.status ≡ 0
+            (prov : _) → result ≡ Some prov
+            → (p : specs.Prov) × p.status ≡ 0
+              × p.present ≡ specs.present_of prov
               × p.version ≥ 1
         }
     {
@@ -583,13 +679,21 @@ impl LockManager {
             Some(entry) => {
                 match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => {
+                        if entry.prov_pending || !entry.prov_known {
+                            // Unknown provenance (write never
+                            // validated/applied): still
+                            // transition the class, but there
+                            // is no exact value to return.
+                            entry.transition();
+                            return None;
+                        }
                         entry.transition();
-                        true
+                        Some(entry.prov_value.clone())
                     }
-                    _ => false,
+                    _ => None,
                 }
             }
-            None => false,
+            None => None,
         }
     }
 
