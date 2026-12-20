@@ -1,0 +1,270 @@
+// jomodb-test-helper — unit/integration harness driver
+// (design/05-build-and-test.md section 3.1, decision D9).
+// Usage: jomodb-test-helper unit [crc|page|disk|all]
+// Exit code 0 iff every check passes.
+
+#![targets("x86_64-linux")]
+
+use std::env;
+use std::fs;
+use std::process;
+
+use jomodb::crc32c::{crc32c, Crc32c};
+use jomodb::disk::{open_or_create_files, wal_path_for, MetaAllocator};
+use jomodb::error::Error;
+use jomodb::page::{
+    decode_meta_page, encode_meta_page, MetaPage, PageType, TreePage,
+    MAX_KEY_SIZE, PAGE_SIZE,
+};
+
+#[derive(Drop)]
+struct Checks {
+    passed: u32,
+    failed: u32,
+}
+
+impl Checks {
+    fn check(&mut self, name: &str, ok: bool) {
+        if ok {
+            self.passed += 1;
+            println!("ok - {name}");
+        } else {
+            self.failed += 1;
+            println!("FAIL - {name}");
+        }
+    }
+}
+
+fn test_crc(c: &mut Checks) {
+    c.check("crc empty", crc32c(&[]) == 0);
+    c.check("crc 123456789", crc32c(b"123456789") == 0xE306_9283);
+    let zeros = [0u8; 32];
+    c.check("crc 32 zeros", crc32c(&zeros[..]) == 0x8A91_36AA);
+    let ones = [0xFFu8; 32];
+    c.check("crc 32 ff", crc32c(&ones[..]) == 0x62A8_AB43);
+    // Incremental feeding equals one-shot.
+    let mut inc = Crc32c::new();
+    inc.update(b"1234");
+    inc.update(b"56789");
+    c.check("crc incremental", inc.value() == 0xE306_9283);
+}
+
+fn test_page(c: &mut Checks) {
+    // Meta round-trip + corruption detection.
+    let meta = MetaPage {
+        root_page_id: 7,
+        page_count: 42,
+        next_tx_id: 100,
+        created_with_version: 5,
+    };
+    let image = encode_meta_page(&meta);
+    match decode_meta_page(&image) {
+        Ok(back) => c.check("meta round-trip", back == meta),
+        Err(_) => c.check("meta round-trip", false),
+    }
+    let mut bad = image;
+    bad[100] ^= 0xFF;
+    c.check("meta corrupt detected", decode_meta_page(&bad).is_err());
+
+    // Empty leaf init + checksum seal/verify.
+    let mut leaf = TreePage::init(PageType::Leaf, 0, b"m").unwrap();
+    c.check("leaf init count", leaf.cell_count() == 0);
+    c.check("leaf high key", leaf.high_key().unwrap() == b"m".to_vec());
+    leaf.seal_checksum();
+    c.check("leaf checksum verify", leaf.verify_checksum());
+    leaf.image[200] ^= 1;
+    c.check("leaf checksum detects flip", !leaf.verify_checksum());
+    leaf.image[200] ^= 1;
+
+    // Insert in order, read back.
+    c.check("insert b", leaf.insert_leaf_cell(0, b"b", b"2").unwrap());
+    c.check("insert a at 0", leaf.insert_leaf_cell(0, b"a", b"1").unwrap());
+    c.check("insert d", leaf.insert_leaf_cell(2, b"d", b"").unwrap());
+    c.check("cell count 3", leaf.cell_count() == 3);
+    let cell0 = leaf.leaf_cell(0).unwrap();
+    c.check("cell0 a=1", cell0.key == b"a".to_vec() && cell0.value == b"1".to_vec());
+    let cell2 = leaf.leaf_cell(2).unwrap();
+    c.check("cell2 d empty value",
+        cell2.key == b"d".to_vec() && cell2.value.len() == 0);
+    c.check("validate ok", leaf.validate().is_ok());
+
+    // Erase leaves a hole; compact reclaims it.
+    let free_before = leaf.free_space();
+    leaf.erase_cell(1).unwrap();
+    c.check("erase count", leaf.cell_count() == 2);
+    leaf.compact().unwrap();
+    c.check("compact frees hole", leaf.free_space() > free_before);
+    let cell1 = leaf.leaf_cell(1).unwrap();
+    c.check("after erase d at 1", cell1.key == b"d".to_vec());
+
+    // Fill until split trigger: insert returns Ok(false), not error.
+    let mut full = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+    let value = [7u8; 100];
+    let mut n = 0usize;
+    loop {
+        let key = format!("k{n:04}");
+        match full.insert_leaf_cell(n, key.as_bytes(), &value[..]) {
+            Ok(true) => n += 1,
+            Ok(false) => break,
+            Err(_) => {
+                c.check("fill no error", false);
+                break;
+            }
+        }
+        if n > 1000 {
+            c.check("fill terminates", false);
+            break;
+        }
+    }
+    c.check("page filled", n > 10);
+    c.check("full page validates", full.validate().is_ok());
+
+    // Split surgery at the midpoint.
+    let mid = n / 2;
+    let sep = full.leaf_cell(mid).unwrap().key;
+    let right = full.split_at(mid, &sep[..]).unwrap();
+    c.check("split left count", full.cell_count() as usize == mid);
+    c.check("split right count", right.cell_count() as usize == n - mid);
+    c.check("split left high key", full.high_key().unwrap() == sep);
+    c.check("split right high key empty", right.high_key().unwrap().len() == 0);
+    c.check("split left validates", full.validate().is_ok());
+    c.check("split right validates", right.validate().is_ok());
+    let first_right = right.leaf_cell(0).unwrap();
+    c.check("split separator is first right key", first_right.key == sep);
+
+    // Internal page: pseudo-cell + separators.
+    let mut internal = TreePage::init(PageType::Internal, 1, &[]).unwrap();
+    c.check("set leftmost", internal.set_leftmost_child(10).unwrap());
+    c.check("insert separator",
+        internal.insert_internal_cell(1, b"m", 11).unwrap());
+    let pseudo = internal.internal_cell(0).unwrap();
+    c.check("pseudo cell", pseudo.key.len() == 0 && pseudo.child == 10);
+    let sep_cell = internal.internal_cell(1).unwrap();
+    c.check("separator cell",
+        sep_cell.key == b"m".to_vec() && sep_cell.child == 11);
+    c.check("overwrite leftmost", internal.set_leftmost_child(12).unwrap());
+    c.check("leftmost overwritten",
+        internal.internal_cell(0).unwrap().child == 12);
+
+    // Size limits: max key + guaranteed value fit an empty leaf
+    // even with a max-size high key (1978 derivation).
+    let big_key = [b'k'; MAX_KEY_SIZE];
+    let big_hk = [b'z'; MAX_KEY_SIZE];
+    let big_value = [9u8; 1978];
+    let mut leaf2 = TreePage::init(PageType::Leaf, 0, &big_hk[..]).unwrap();
+    c.check("max key + 1978 value + max hk fits",
+        leaf2.insert_leaf_cell(0, &big_key[..], &big_value[..]).unwrap());
+    // One byte over the per-operation limit does not fit.
+    let over_value = [9u8; 1979];
+    let mut leaf3 = TreePage::init(PageType::Leaf, 0, &big_hk[..]).unwrap();
+    c.check("1979 over limit rejected by fit",
+        !leaf3.insert_leaf_cell(0, &big_key[..], &over_value[..]).unwrap());
+
+    // Corrupt header is Corrupt, not garbage.
+    let mut corrupt = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+    corrupt.image[0] = 99;
+    match corrupt.validate() {
+        Err(e) => c.check("bad type corrupt", e.error == Error::Corrupt),
+        Ok(_) => c.check("bad type corrupt", false),
+    }
+    let _ = PAGE_SIZE;
+}
+
+fn test_disk(c: &mut Checks) {
+    let dir = env::temp_dir();
+    let base = format!("{}/jomodb-rattle-test-{}", dir.display(), process::id());
+    let db_path = format!("{base}.db");
+    let wal_path = wal_path_for(&db_path[..]);
+    let _ = fs::remove_file(&db_path[..]);
+    let _ = fs::remove_file(&wal_path[..]);
+
+    // Create: meta + empty root leaf, both files exist.
+    let opened = open_or_create_files(&db_path[..], 12345).unwrap();
+    c.check("created flag", opened.created);
+    c.check("meta root 1", opened.meta.root_page_id == 1);
+    c.check("meta page_count 2", opened.meta.page_count == 2);
+    let root_image = opened.disk.read_page(1).unwrap();
+    let root = TreePage::from_image(root_image);
+    c.check("root leaf checksum", root.verify_checksum());
+    c.check("root leaf empty", root.cell_count() == 0);
+
+    // Page write/read + sync.
+    let mut page = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+    page.insert_leaf_cell(0, b"x", b"y").unwrap();
+    page.seal_checksum();
+    opened.disk.write_page(5, &page.image).unwrap();
+    opened.disk.sync_db().unwrap();
+    let back = TreePage::from_image(opened.disk.read_page(5).unwrap());
+    c.check("page write/read", back.leaf_cell(0).unwrap().key == b"x".to_vec());
+
+    // WAL append/write_at/read_at/flush.
+    let off0 = opened.disk.wal_append(b"hello").unwrap();
+    let off1 = opened.disk.wal_append(b"world").unwrap();
+    c.check("wal offsets", off0 == 0 && off1 == 5);
+    c.check("wal size", opened.disk.wal_size() == 10);
+    let mut buf = [0u8; 10];
+    opened.disk.wal_read_at(0, &mut buf[..]).unwrap();
+    c.check("wal read back", &buf[..] == b"helloworld");
+    opened.disk.wal_flush().unwrap();
+
+    // Allocator: sequential IDs, meta rewritten.
+    let alloc = MetaAllocator::new(opened.meta);
+    let id = alloc.allocate_page(&opened.disk).unwrap();
+    c.check("allocate id 2", id == 2);
+    let meta_back = decode_meta_page(&opened.disk.read_page(0).unwrap()).unwrap();
+    c.check("meta page_count 3 after alloc", meta_back.page_count == 3);
+
+    opened.disk.close_files();
+    // After close, operations fail with DbClosed.
+    match opened.disk.read_page(0) {
+        Err(e) => c.check("closed read DbClosed", e.error == Error::DbClosed),
+        Ok(_) => c.check("closed read DbClosed", false),
+    }
+    opened.disk.close_files(); // idempotent
+
+    // Reopen existing: not created, meta preserved.
+    let reopened = open_or_create_files(&db_path[..], 999).unwrap();
+    c.check("reopen not created", !reopened.created);
+    c.check("reopen meta preserved", reopened.meta.page_count == 6);
+    c.check("reopen wal size", reopened.disk.wal_size() == 10);
+    reopened.disk.close_files();
+
+    // Exactly one file => Corrupt.
+    let _ = fs::remove_file(&wal_path[..]);
+    match open_or_create_files(&db_path[..], 1) {
+        Err(e) => c.check("one file corrupt", e.error == Error::Corrupt),
+        Ok(_) => c.check("one file corrupt", false),
+    }
+    let _ = fs::remove_file(&db_path[..]);
+}
+
+#[unconfined]
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let area = if args.len() >= 3 && args[1] == "unit" {
+        args[2].clone()
+    } else if args.len() == 1 {
+        String::from("all")
+    } else {
+        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|all]");
+        process::exit(2);
+    };
+    let mut c = Checks { passed: 0, failed: 0 };
+    if area == "crc" || area == "all" {
+        test_crc(&mut c);
+    }
+    if area == "page" || area == "all" {
+        test_page(&mut c);
+    }
+    if area == "disk" || area == "all" {
+        test_disk(&mut c);
+    }
+    if area != "crc" && area != "page" && area != "disk" && area != "all" {
+        eprintln!("unknown area: {area}");
+        process::exit(2);
+    }
+    println!("{} passed, {} failed", c.passed, c.failed);
+    if c.failed > 0 {
+        process::exit(1);
+    }
+}

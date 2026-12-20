@@ -1,0 +1,85 @@
+// CRC-32C (Castagnoli), software table-driven (decision D5;
+// design/02-storage-format.md section 9). Reflected polynomial
+// 0x82F63B78, initial value 0xFFFFFFFF, final XOR 0xFFFFFFFF —
+// identical parameters to the original, so checksums are
+// byte-compatible. Test vector: CRC-32C of "123456789" is
+// 0xE3069283.
+
+/// The 256-entry table, generated at compile time (plain rattle's
+/// const evaluation accepts the generating loop; verified Phase 1).
+const fn build_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            if c & 1 != 0 {
+                c = 0x82F6_3B78 ^ (c >> 1);
+            } else {
+                c >>= 1;
+            }
+            k += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+}
+
+pub const TABLE: [u32; 256] = build_table();
+
+/// Incremental CRC-32C: feed slices in order, read the finalized
+/// value. Used by the page checksum, which covers the page in three
+/// spans (the checksum field itself contributes four zero bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crc32c {
+    state: u32,
+}
+
+impl Crc32c {
+    #[total]
+    pub fn new() -> Crc32c
+        ensures { result.state ≡ 4294967295 }
+    {
+        Crc32c { state: 0xFFFF_FFFF }
+    }
+
+    pub fn update(&mut self, data: &[u8])
+        ensures { length data.now ≡ 0 → self.new.state ≡ self.old.state }
+    {
+        let mut i = 0usize;
+        while i < data.len() {
+            // Index is masked to 0..256 by construction; the runtime
+            // check is the enforcement until proofs are discharged
+            // (design/01-architecture.md section 8.3).
+            let idx = ((self.state ^ (data[i] as u32)) & 0xFF) as usize;
+            if idx < 256 {
+                self.state = TABLE[idx] ^ (self.state >> 8);
+            }
+            i += 1;
+        }
+    }
+
+    #[total]
+    pub fn value(&self) -> u32
+        ensures { result ≡ bit_xor self.now.state 4294967295 }
+    {
+        self.state ^ 0xFFFF_FFFF
+    }
+}
+
+impl Default for Crc32c {
+    fn default() -> Crc32c {
+        Crc32c::new()
+    }
+}
+
+/// One-shot CRC-32C of `data`.
+pub fn crc32c(data: &[u8]) -> u32
+    ensures { length data.now ≡ 0 → result ≡ 0 }
+{
+    let mut crc = Crc32c::new();
+    crc.update(data);
+    crc.value()
+}

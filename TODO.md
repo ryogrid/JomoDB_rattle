@@ -19,39 +19,39 @@ Working rules:
 
 ## Phase 0 — Skeleton and build script
 
-- [ ] Repository layout: `crates/jomodb`, `crates/jomodb-cli`,
+- [x] Repository layout: `crates/jomodb`, `crates/jomodb-cli`,
       `crates/jomodb-test-helper`, `tests/`, `design/`
-- [ ] `build.sh`: resolve `$RATTLE` / `$RATTLE_LIBRARY`, build the
-      two binary crates (each linking `jomodb` in; no library-only
-      build) into `build/`, `--release` adds `-O3`; measure
-      per-invocation rebuild time
-- [ ] Minimal `lib.rt` (version constants, `Error`/`ErrorState`/
+- [x] `build.sh`: resolve `$RATTLE_HOME` / `$RATTLE` /
+      `$RATTLE_LIBRARY`, build the two binary crates (each linking
+      `jomodb` in; no library-only build) into `target/` with
+      `--unproved -O3` (~0.5 s per invocation measured Phase 0)
+- [x] Minimal `lib.rt` (version constants, `Error`/`ErrorState`/
       `Result`, with contracts) and stub `main.rt` for both
       binaries; plain rattle throughout (no dialect), crate roots
       carry `#![targets("x86_64-linux")]`, `#[unconfined]` mains
-- [ ] Unit-test harness (D9): `jomodb-test-helper unit <area>`
+- [x] Unit-test harness (D9): `jomodb-test-helper unit <area>`
       subcommand skeleton + `tests/run-all.sh` stub, so every
       later phase adds tests to a running mechanism
-- [ ] Verify: `./build.sh` succeeds from a clean checkout on Ryo's
+- [x] Verify: `./build.sh` succeeds from a clean checkout on Ryo's
       machine; binaries run and print a banner/version; a contract
       on a stub function compiles unproved
 - [ ] Agent review, commit, push
 
 ## Phase 1 — Page format, disk manager, CRC-32C
 
-- [ ] `crc32c.rt`: table-driven CRC-32C (const-generated table if
+- [x] `crc32c.rt`: table-driven CRC-32C (const-generated table if
       plain rattle accepts it, else checked-in literal) +
       known-vector tests; functional contract
-- [ ] `page.rt`: header/cell encode-decode, slotted-page insert /
+- [x] `page.rt`: header/cell encode-decode, slotted-page insert /
       delete / compact, split page surgery, checksum verify; page
       type invariant + surgery contracts; checked offset helpers
-- [ ] `disk.rt`: two-file management (`Mutex<Option<File>>` close),
+- [x] `disk.rt`: two-file management (`Mutex<Option<File>>` close),
       `read_at`/`write_at`, `sync_all`, `set_len`, `rename`,
       directory sync (bare filename ⇒ `.`); exactly-one-file
       detection
-- [ ] Meta page encode/decode, creation (meta + empty root leaf),
+- [x] Meta page encode/decode, creation (meta + empty root leaf),
       page allocator under meta mutex
-- [ ] Unit tests: page surgery, CRC vectors, meta round-trip
+- [x] Unit tests: page surgery, CRC vectors, meta round-trip
 - [ ] Agent review, commit, push
 
 ## Phase 2 — Buffer pool

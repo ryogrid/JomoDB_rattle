@@ -1,0 +1,142 @@
+// Error taxonomy (design/01-architecture.md section 6,
+// design/04-api-and-repl.md section 1). Plain rattle with contracts;
+// proofs are deferred (decision D8), so contracts compile under
+// --unproved but insert no runtime checks.
+
+use std::fmt::{self, Display, Formatter};
+use std::io;
+
+/// The single public error taxonomy. Each variant corresponds to
+/// exactly one enumerator of the original C++ `jomodb::Error`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Get/delete of a missing key; the transaction continues.
+    NotFound,
+    /// No-Wait lock conflict; the transaction was rolled back.
+    TxAborted,
+    /// The Tx already finished (committed / rolled back / aborted).
+    TxNotActive,
+    /// The Db is closed (or closing).
+    DbClosed,
+    /// Empty key, scan bound misuse, invalid options.
+    InvalidArgument,
+    /// Key longer than 1,024 bytes.
+    KeyTooLarge,
+    /// Value longer than the applicable limit.
+    ValueTooLarge,
+    /// No evictable buffer pool frame; the transaction was rolled back.
+    BufferFull,
+    /// A file operation failed; see `ErrorState::os_error`.
+    Io,
+    /// Checksum failure / inconsistent files.
+    Corrupt,
+}
+
+impl Error {
+    /// The enumerator name without the qualifier ("TxAborted"), for
+    /// logging and for the REPL's bracketed error display. Identical
+    /// strings to the original's `to_string(Error)`.
+    #[total]
+    pub fn name(self) -> &'static str
+        ensures { length result.now > 0 }
+    {
+        match self {
+            Error::NotFound => "NotFound",
+            Error::TxAborted => "TxAborted",
+            Error::TxNotActive => "TxNotActive",
+            Error::DbClosed => "DbClosed",
+            Error::InvalidArgument => "InvalidArgument",
+            Error::KeyTooLarge => "KeyTooLarge",
+            Error::ValueTooLarge => "ValueTooLarge",
+            Error::BufferFull => "BufferFull",
+            Error::Io => "Io",
+            Error::Corrupt => "Corrupt",
+        }
+    }
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.name())
+    }
+}
+
+/// The OS error behind an `Error::Io`, stored as kind + raw code
+/// rather than as a `std::io::Error` value: `io::Error` is not
+/// `Clone`, and the WAL log manager must return the same sticky I/O
+/// error repeatedly (design/03-concurrency-and-recovery.md section 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OsError {
+    pub kind: io::ErrorKind,
+    pub raw: Option<i32>,
+}
+
+impl OsError {
+    #[total]
+    pub fn from_io_error(e: &io::Error) -> OsError
+        ensures { result.raw ≡ e.now.raw_os_error }
+    {
+        OsError { kind: e.kind(), raw: e.raw_os_error() }
+    }
+}
+
+/// The error payload carried by every fallible return: the taxonomy
+/// code plus the OS error behind `Error::Io` (`None` for other
+/// codes). `Clone`, unlike a payload holding `io::Error` directly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ErrorState {
+    pub error: Error,
+    pub os_error: Option<OsError>,
+}
+
+impl ErrorState {
+    /// An error with no OS error attached. For `Error::Io` arising
+    /// from a short read there is no errno either (the original
+    /// leaves `os_error` empty there too).
+    #[total]
+    pub fn new(error: Error) -> ErrorState
+        ensures { result.error ≡ error }
+        ensures { result.os_error ≡ None }
+    {
+        ErrorState { error: error, os_error: None }
+    }
+
+    #[total]
+    pub fn corrupt() -> ErrorState
+        ensures { result.error ≡ types.Error.Corrupt }
+    {
+        ErrorState::new(Error::Corrupt)
+    }
+
+    #[total]
+    pub fn io(e: &io::Error) -> ErrorState
+        ensures { result.error ≡ types.Error.Io }
+    {
+        ErrorState {
+            error: Error::Io,
+            os_error: Some(OsError::from_io_error(e)),
+        }
+    }
+}
+
+impl Display for ErrorState {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.os_error {
+            Some(os) => match os.raw {
+                Some(raw) => write!(f, "{} (os error {})", self.error.name(), raw),
+                None => write!(f, "{} ({:?})", self.error.name(), os.kind),
+            },
+            None => write!(f, "{}", self.error.name()),
+        }
+    }
+}
+
+impl From<io::Error> for ErrorState {
+    fn from(e: io::Error) -> ErrorState {
+        ErrorState::io(&e)
+    }
+}
+
+/// Fallible operations return `Result<T>`; expected failures
+/// (NotFound, TxAborted) are ordinary `Err` values, never panics.
+pub type Result<T> = core::result::Result<T, ErrorState>;

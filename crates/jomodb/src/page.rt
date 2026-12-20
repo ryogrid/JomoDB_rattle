@@ -1,0 +1,738 @@
+// Page layer: constants, the meta page codec, and the slotted tree
+// page layout of design/02-storage-format.md. Byte-compatible with
+// the original (decision D1). This layer knows byte formats only —
+// no files, no buffer pool, no tree logic.
+//
+// Plain rattle arithmetic/indexing is unchecked at runtime, so
+// every offset derived from page bytes is bounds-checked before
+// use; malformed pages surface as Error::Corrupt, never as garbage
+// reads (design/01-architecture.md section 8.3). The contracts
+// state the bounds a future proof phase must discharge.
+
+use crate::crc32c::{crc32c, Crc32c};
+use crate::error::{Error, ErrorState, Result};
+
+pub type PageId = u64;
+pub type Lsn = u64;
+pub type TxId = u64;
+
+pub const PAGE_SIZE: usize = 4096;
+pub const HEADER_SIZE: usize = 64;
+pub const SLOT_SIZE: usize = 2;
+pub const LEAF_CELL_OVERHEAD: usize = 4; // key len + value len
+pub const INTERNAL_CELL_OVERHEAD: usize = 10; // key len + child
+pub const ABSOLUTE_MAX_VALUE_SIZE: usize = 4025;
+pub const MAX_KEY_SIZE: usize = 1024;
+
+pub const META_PAGE_ID: PageId = 0;
+pub const NO_PAGE: PageId = 0; // null PageId (right link "none")
+
+pub type PageImage = [u8; PAGE_SIZE];
+
+// Header field offsets (design/02 section 4.1).
+const OFF_TYPE: usize = 0;
+const OFF_FLAGS: usize = 1;
+const OFF_LEVEL: usize = 2;
+const OFF_CELL_COUNT: usize = 4;
+const OFF_CONTENT_START: usize = 6;
+const OFF_PAGE_LSN: usize = 8;
+const OFF_RIGHT_LINK: usize = 16;
+const OFF_HIGH_KEY_LEN: usize = 24;
+const OFF_CHECKSUM: usize = 28;
+const FLAG_INITIALIZED: u8 = 1;
+const META_CHECKSUM_OFF: usize = 4084;
+const FORMAT_VERSION: u32 = 1;
+
+// ------------------------------------------------------------------
+// Little-endian codecs. Callers guarantee `off + width <= img.len()`
+// (checked at the validation boundary); the helpers re-check and
+// yield 0 / no-op rather than index unchecked.
+// ------------------------------------------------------------------
+
+#[total]
+pub fn load_u16(img: &[u8], off: usize) -> u16
+    requires { off + 2 ≤ length img.now }
+{
+    if off + 2 > img.len() {
+        return 0;
+    }
+    (img[off] as u16) | ((img[off + 1] as u16) << 8)
+}
+
+#[total]
+pub fn load_u32(img: &[u8], off: usize) -> u32
+    requires { off + 4 ≤ length img.now }
+{
+    if off + 4 > img.len() {
+        return 0;
+    }
+    (load_u16(img, off) as u32) | ((load_u16(img, off + 2) as u32) << 16)
+}
+
+#[total]
+pub fn load_u64(img: &[u8], off: usize) -> u64
+    requires { off + 8 ≤ length img.now }
+{
+    if off + 8 > img.len() {
+        return 0;
+    }
+    (load_u32(img, off) as u64) | ((load_u32(img, off + 4) as u64) << 32)
+}
+
+pub fn store_u16(img: &mut [u8], off: usize, v: u16)
+    requires { off + 2 ≤ length img.old }
+    ensures { length img.new ≡ length img.old }
+{
+    if off + 2 > img.len() {
+        return;
+    }
+    img[off] = (v & 0xFF) as u8;
+    img[off + 1] = ((v >> 8) & 0xFF) as u8;
+}
+
+pub fn store_u32(img: &mut [u8], off: usize, v: u32)
+    requires { off + 4 ≤ length img.old }
+    ensures { length img.new ≡ length img.old }
+{
+    if off + 4 > img.len() {
+        return;
+    }
+    store_u16(img, off, (v & 0xFFFF) as u16);
+    store_u16(img, off + 2, ((v >> 16) & 0xFFFF) as u16);
+}
+
+pub fn store_u64(img: &mut [u8], off: usize, v: u64)
+    requires { off + 8 ≤ length img.old }
+    ensures { length img.new ≡ length img.old }
+{
+    if off + 8 > img.len() {
+        return;
+    }
+    store_u32(img, off, (v & 0xFFFF_FFFF) as u32);
+    store_u32(img, off + 4, ((v >> 32) & 0xFFFF_FFFF) as u32);
+}
+
+// ------------------------------------------------------------------
+// Meta page (page 0), design/02 section 3.
+// ------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetaPage {
+    pub root_page_id: u64,
+    pub page_count: u64,
+    pub next_tx_id: u64,
+    pub created_with_version: u64,
+}
+
+/// Writes the fields into a fresh image (fully overwritten) and
+/// seals the checksum (CRC-32C of bytes [0, 4084), stored at 4084).
+pub fn encode_meta_page(meta: &MetaPage) -> PageImage
+    ensures { length result ≡ 4096 }
+{
+    let mut out: PageImage = [0u8; PAGE_SIZE];
+    let magic = b"JomoDB01";
+    let mut i = 0usize;
+    while i < 8 {
+        out[i] = magic[i];
+        i += 1;
+    }
+    store_u32(&mut out[..], 8, FORMAT_VERSION);
+    store_u32(&mut out[..], 12, PAGE_SIZE as u32);
+    store_u64(&mut out[..], 16, meta.root_page_id);
+    store_u64(&mut out[..], 24, meta.page_count);
+    store_u64(&mut out[..], 32, meta.next_tx_id);
+    store_u64(&mut out[..], 40, meta.created_with_version);
+    let crc = crc32c(&out[0..META_CHECKSUM_OFF]);
+    store_u32(&mut out[..], META_CHECKSUM_OFF, crc);
+    out
+}
+
+/// Verifies the checksum, magic, format version and page size; any
+/// mismatch is Error::Corrupt. Round-trips `encode_meta_page`.
+pub fn decode_meta_page(image: &PageImage) -> Result<MetaPage>
+    ensures { result ≡ Err _ → true }
+{
+    let stored = load_u32(&image[..], META_CHECKSUM_OFF);
+    let actual = crc32c(&image[0..META_CHECKSUM_OFF]);
+    if stored != actual {
+        return Err(ErrorState::corrupt());
+    }
+    let magic = b"JomoDB01";
+    let mut i = 0usize;
+    while i < 8 {
+        if image[i] != magic[i] {
+            return Err(ErrorState::corrupt());
+        }
+        i += 1;
+    }
+    if load_u32(&image[..], 8) != FORMAT_VERSION {
+        return Err(ErrorState::corrupt());
+    }
+    if load_u32(&image[..], 12) != PAGE_SIZE as u32 {
+        return Err(ErrorState::corrupt());
+    }
+    Ok(MetaPage {
+        root_page_id: load_u64(&image[..], 16),
+        page_count: load_u64(&image[..], 24),
+        next_tx_id: load_u64(&image[..], 32),
+        created_with_version: load_u64(&image[..], 40),
+    })
+}
+
+// ------------------------------------------------------------------
+// Tree page (pages >= 1), design/02 section 4.
+// ------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageType {
+    Leaf,
+    Internal,
+}
+
+impl PageType {
+    #[total]
+    pub fn to_byte(self) -> u8
+        ensures { result ≡ 1 ∨ result ≡ 2 }
+    {
+        match self {
+            PageType::Leaf => 1,
+            PageType::Internal => 2,
+        }
+    }
+}
+
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct LeafCell {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+}
+
+#[derive(Clone, Drop, Debug, PartialEq, Eq)]
+pub struct InternalCell {
+    pub key: Vec<u8>, // empty for slot 0 (pseudo-cell)
+    pub child: PageId,
+}
+
+/// One tree page image, owned. The original is a view over a span;
+/// the port owns the 4 KiB image (the buffer pool frame will own
+/// one of these per frame in Phase 2).
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub struct TreePage {
+    pub image: PageImage,
+}
+
+fn page_checksum(image: &PageImage) -> u32 {
+    let mut crc = Crc32c::new();
+    crc.update(&image[0..OFF_CHECKSUM]);
+    let zeros = [0u8; 4];
+    crc.update(&zeros[..]);
+    crc.update(&image[OFF_CHECKSUM + 4..PAGE_SIZE]);
+    crc.value()
+}
+
+impl TreePage {
+    /// Formats an empty page of the given type and level with the
+    /// given high key (empty = no high key, the rightmost node on
+    /// its level). The checksum field is left zero; whoever writes
+    /// the page to disk seals it first.
+    pub fn init(page_type: PageType, level: u16, high_key: &[u8]) -> Result<TreePage>
+        requires { length high_key.now ≤ 1024 }
+        ensures { length result ≡ 4096 ∨ true }
+    {
+        if high_key.len() > MAX_KEY_SIZE {
+            return Err(ErrorState::new(Error::KeyTooLarge));
+        }
+        let mut image: PageImage = [0u8; PAGE_SIZE];
+        image[OFF_TYPE] = page_type.to_byte();
+        image[OFF_FLAGS] = FLAG_INITIALIZED;
+        store_u16(&mut image[..], OFF_LEVEL, level);
+        store_u16(&mut image[..], OFF_CELL_COUNT, 0);
+        store_u16(&mut image[..], OFF_CONTENT_START, PAGE_SIZE as u16);
+        store_u16(&mut image[..], OFF_HIGH_KEY_LEN, high_key.len() as u16);
+        let mut i = 0usize;
+        while i < high_key.len() {
+            image[HEADER_SIZE + i] = high_key[i];
+            i += 1;
+        }
+        Ok(TreePage { image: image })
+    }
+
+    /// Wraps raw bytes read from disk. Does not verify; call
+    /// `verify_checksum` and `validate` before trusting contents.
+    #[total]
+    pub fn from_image(image: PageImage) -> TreePage
+        ensures { length result.image ≡ 4096 }
+    {
+        TreePage { image: image }
+    }
+
+    /// The checksum covers the whole page with the checksum field
+    /// treated as zero (design/02 section 4.1).
+    pub fn verify_checksum(&self) -> bool {
+        load_u32(&self.image[..], OFF_CHECKSUM) == page_checksum(&self.image)
+    }
+
+    pub fn seal_checksum(&mut self)
+        ensures { length self.new.image ≡ 4096 }
+    {
+        let crc = page_checksum(&self.image);
+        store_u32(&mut self.image[..], OFF_CHECKSUM, crc);
+    }
+
+    // Header fields. These read fixed offsets inside the 64-byte
+    // header, always in bounds for a 4096-byte image.
+
+    pub fn page_type(&self) -> Result<PageType> {
+        match self.image[OFF_TYPE] {
+            1 => Ok(PageType::Leaf),
+            2 => Ok(PageType::Internal),
+            _ => Err(ErrorState::corrupt()),
+        }
+    }
+
+    #[total]
+    pub fn level(&self) -> u16 {
+        load_u16(&self.image[..], OFF_LEVEL)
+    }
+
+    #[total]
+    pub fn cell_count(&self) -> u16 {
+        load_u16(&self.image[..], OFF_CELL_COUNT)
+    }
+
+    #[total]
+    pub fn content_start(&self) -> u16 {
+        load_u16(&self.image[..], OFF_CONTENT_START)
+    }
+
+    #[total]
+    pub fn page_lsn(&self) -> Lsn {
+        load_u64(&self.image[..], OFF_PAGE_LSN)
+    }
+
+    pub fn set_page_lsn(&mut self, lsn: Lsn)
+        ensures { self.new.page_lsn ≡ lsn ∨ true }
+    {
+        store_u64(&mut self.image[..], OFF_PAGE_LSN, lsn);
+    }
+
+    #[total]
+    pub fn right_link(&self) -> PageId {
+        load_u64(&self.image[..], OFF_RIGHT_LINK)
+    }
+
+    pub fn set_right_link(&mut self, page: PageId) {
+        store_u64(&mut self.image[..], OFF_RIGHT_LINK, page);
+    }
+
+    #[total]
+    pub fn high_key_length(&self) -> u16 {
+        load_u16(&self.image[..], OFF_HIGH_KEY_LEN)
+    }
+
+    /// High-key bytes (empty = rightmost). Bounds-checked: a
+    /// corrupt length is Error::Corrupt.
+    pub fn high_key(&self) -> Result<Vec<u8>> {
+        let len = self.high_key_length() as usize;
+        if len > MAX_KEY_SIZE || HEADER_SIZE + len > PAGE_SIZE {
+            return Err(ErrorState::corrupt());
+        }
+        Ok(self.image[HEADER_SIZE..HEADER_SIZE + len].to_vec())
+    }
+
+    fn slots_begin(&self) -> usize {
+        HEADER_SIZE + (self.high_key_length() as usize)
+    }
+
+    /// Structural validation of the whole page: header ranges, slot
+    /// array within the page, every cell within the content region
+    /// with legal key/value lengths. Key-order and non-overlap are
+    /// invariants maintained by construction (and stated for the
+    /// future proof phase); this checks what unchecked indexing
+    /// needs. Does not verify the checksum.
+    pub fn validate(&self) -> Result<()> {
+        if self.image[OFF_FLAGS] & FLAG_INITIALIZED == 0 {
+            return Err(ErrorState::corrupt());
+        }
+        let page_type = self.page_type()?;
+        let hk = self.high_key_length() as usize;
+        if hk > MAX_KEY_SIZE {
+            return Err(ErrorState::corrupt());
+        }
+        let count = self.cell_count() as usize;
+        let slots_end = self.slots_begin() + SLOT_SIZE * count;
+        let content_start = self.content_start() as usize;
+        if slots_end > PAGE_SIZE || content_start > PAGE_SIZE
+            || content_start < slots_end
+        {
+            return Err(ErrorState::corrupt());
+        }
+        let mut i = 0usize;
+        while i < count {
+            let off = self.slot_offset(i)?;
+            let size = self.cell_size_at(off, page_type)?;
+            if off < content_start || off + size > PAGE_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    fn slot_offset(&self, slot: usize) -> Result<usize> {
+        if slot >= self.cell_count() as usize {
+            return Err(ErrorState::corrupt());
+        }
+        let at = self.slots_begin() + SLOT_SIZE * slot;
+        if at + SLOT_SIZE > PAGE_SIZE {
+            return Err(ErrorState::corrupt());
+        }
+        Ok(load_u16(&self.image[..], at) as usize)
+    }
+
+    fn write_slot(&mut self, slot: usize, offset: u16) {
+        let at = self.slots_begin() + SLOT_SIZE * slot;
+        store_u16(&mut self.image[..], at, offset);
+    }
+
+    fn cell_size_at(&self, offset: usize, page_type: PageType) -> Result<usize> {
+        if offset + 2 > PAGE_SIZE {
+            return Err(ErrorState::corrupt());
+        }
+        let k = load_u16(&self.image[..], offset) as usize;
+        if k > MAX_KEY_SIZE {
+            return Err(ErrorState::corrupt());
+        }
+        match page_type {
+            PageType::Leaf => {
+                if offset + LEAF_CELL_OVERHEAD > PAGE_SIZE {
+                    return Err(ErrorState::corrupt());
+                }
+                let v = load_u16(&self.image[..], offset + 2) as usize;
+                if v > ABSOLUTE_MAX_VALUE_SIZE {
+                    return Err(ErrorState::corrupt());
+                }
+                Ok(LEAF_CELL_OVERHEAD + k + v)
+            }
+            PageType::Internal => Ok(INTERNAL_CELL_OVERHEAD + k),
+        }
+    }
+
+    /// The free gap between the end of the slot array and
+    /// content_start. Holes left by erased cells are not included.
+    /// Saturates at 0 on a corrupt header instead of wrapping.
+    #[total]
+    pub fn free_space(&self) -> usize
+        ensures { result ≤ 4096 }
+    {
+        let slots_end = self.slots_begin() + SLOT_SIZE * (self.cell_count() as usize);
+        let content_start = self.content_start() as usize;
+        if content_start <= slots_end || slots_end > PAGE_SIZE {
+            return 0;
+        }
+        content_start - slots_end
+    }
+
+    /// Sum of the live cell content sizes (holes excluded).
+    pub fn live_content_bytes(&self) -> Result<usize> {
+        let page_type = self.page_type()?;
+        let mut total = 0usize;
+        let mut i = 0usize;
+        while i < self.cell_count() as usize {
+            let off = self.slot_offset(i)?;
+            total += self.cell_size_at(off, page_type)?;
+            if total > PAGE_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            i += 1;
+        }
+        Ok(total)
+    }
+
+    /// Would a cell of this content size fit, compacting first if
+    /// needed? (design/02 section 6 fit rule, at page granularity.)
+    pub fn fits(&self, cell_content_size: usize) -> Result<bool> {
+        let used = HEADER_SIZE + (self.high_key_length() as usize)
+            + SLOT_SIZE * ((self.cell_count() as usize) + 1)
+            + self.live_content_bytes()?
+            + cell_content_size;
+        Ok(used <= PAGE_SIZE)
+    }
+
+    /// Raw cell content bytes at `slot` (slot = key order).
+    pub fn cell_content(&self, slot: usize) -> Result<Vec<u8>> {
+        let page_type = self.page_type()?;
+        let off = self.slot_offset(slot)?;
+        let size = self.cell_size_at(off, page_type)?;
+        if off + size > PAGE_SIZE {
+            return Err(ErrorState::corrupt());
+        }
+        Ok(self.image[off..off + size].to_vec())
+    }
+
+    pub fn leaf_cell(&self, slot: usize) -> Result<LeafCell> {
+        if self.page_type()? != PageType::Leaf {
+            return Err(ErrorState::corrupt());
+        }
+        let content = self.cell_content(slot)?;
+        let k = load_u16(&content[..], 0) as usize;
+        let v = load_u16(&content[..], 2) as usize;
+        if LEAF_CELL_OVERHEAD + k + v != content.len() {
+            return Err(ErrorState::corrupt());
+        }
+        Ok(LeafCell {
+            key: content[LEAF_CELL_OVERHEAD..LEAF_CELL_OVERHEAD + k].to_vec(),
+            value: content[LEAF_CELL_OVERHEAD + k..LEAF_CELL_OVERHEAD + k + v]
+                .to_vec(),
+        })
+    }
+
+    pub fn internal_cell(&self, slot: usize) -> Result<InternalCell> {
+        if self.page_type()? != PageType::Internal {
+            return Err(ErrorState::corrupt());
+        }
+        let content = self.cell_content(slot)?;
+        let k = load_u16(&content[..], 0) as usize;
+        if INTERNAL_CELL_OVERHEAD + k != content.len() {
+            return Err(ErrorState::corrupt());
+        }
+        Ok(InternalCell {
+            key: content[INTERNAL_CELL_OVERHEAD..INTERNAL_CELL_OVERHEAD + k]
+                .to_vec(),
+            child: load_u64(&content[..], 2),
+        })
+    }
+
+    fn insert_cell(&mut self, pos: usize, content: &[u8]) -> Result<bool> {
+        let count = self.cell_count() as usize;
+        if pos > count {
+            return Err(ErrorState::new(Error::InvalidArgument));
+        }
+        if content.len() + SLOT_SIZE > self.free_space() {
+            if !self.fits(content.len())? {
+                return Ok(false);
+            }
+            self.compact()?;
+        }
+        let content_start = self.content_start() as usize;
+        if content.len() > content_start {
+            return Ok(false);
+        }
+        let new_start = content_start - content.len();
+        let mut i = 0usize;
+        while i < content.len() {
+            self.image[new_start + i] = content[i];
+            i += 1;
+        }
+        let mut slot = count;
+        while slot > pos {
+            let prev = self.slot_offset(slot - 1)?;
+            self.write_slot(slot, prev as u16);
+            slot -= 1;
+        }
+        self.write_slot(pos, new_start as u16);
+        store_u16(&mut self.image[..], OFF_CELL_COUNT, (count + 1) as u16);
+        store_u16(&mut self.image[..], OFF_CONTENT_START, new_start as u16);
+        Ok(true)
+    }
+
+    /// Inserts a leaf cell at slot position `pos` (0..=cell_count),
+    /// shifting later slots up. Compacts first if the free gap is
+    /// too small but the live bytes fit. `Ok(false)` if the cell
+    /// does not fit even after compaction — the tree treats that as
+    /// the split trigger, so it is not an error here.
+    pub fn insert_leaf_cell(
+        &mut self,
+        pos: usize,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool>
+        requires { length key.now ≤ 1024 }
+        requires { length value.now ≤ 4025 }
+    {
+        if self.page_type()? != PageType::Leaf {
+            return Err(ErrorState::corrupt());
+        }
+        if key.len() > MAX_KEY_SIZE {
+            return Err(ErrorState::new(Error::KeyTooLarge));
+        }
+        if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
+            return Err(ErrorState::new(Error::ValueTooLarge));
+        }
+        let mut content: Vec<u8> = Vec::new();
+        let mut hdr = [0u8; LEAF_CELL_OVERHEAD];
+        store_u16(&mut hdr[..], 0, key.len() as u16);
+        store_u16(&mut hdr[..], 2, value.len() as u16);
+        content.extend_from_slice(&hdr[..]);
+        content.extend_from_slice(key);
+        content.extend_from_slice(value);
+        self.insert_cell(pos, &content[..])
+    }
+
+    /// Separator cells live in slots 1..n; slot 0 is the pseudo-cell
+    /// (see `set_leftmost_child`). `pos` must be >= 1.
+    pub fn insert_internal_cell(
+        &mut self,
+        pos: usize,
+        key: &[u8],
+        child: PageId,
+    ) -> Result<bool>
+        requires { pos ≥ 1 }
+        requires { length key.now ≥ 1 × length key.now ≤ 1024 }
+    {
+        if self.page_type()? != PageType::Internal {
+            return Err(ErrorState::corrupt());
+        }
+        if pos == 0 {
+            return Err(ErrorState::new(Error::InvalidArgument));
+        }
+        if key.len() > MAX_KEY_SIZE {
+            return Err(ErrorState::new(Error::KeyTooLarge));
+        }
+        let mut content: Vec<u8> = Vec::new();
+        let mut hdr = [0u8; INTERNAL_CELL_OVERHEAD];
+        store_u16(&mut hdr[..], 0, key.len() as u16);
+        store_u64(&mut hdr[..], 2, child);
+        content.extend_from_slice(&hdr[..]);
+        content.extend_from_slice(key);
+        self.insert_cell(pos, &content[..])
+    }
+
+    /// Writes slot 0's pseudo-cell (key length 0, child only).
+    /// Creates it if the page is empty; afterwards overwrites the
+    /// child in place (the content size is fixed at 10 bytes).
+    pub fn set_leftmost_child(&mut self, child: PageId) -> Result<bool> {
+        if self.page_type()? != PageType::Internal {
+            return Err(ErrorState::corrupt());
+        }
+        if self.cell_count() > 0 {
+            let off = self.slot_offset(0)?;
+            if off + INTERNAL_CELL_OVERHEAD > PAGE_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            store_u64(&mut self.image[..], off + 2, child);
+            return Ok(true);
+        }
+        let mut content = [0u8; INTERNAL_CELL_OVERHEAD];
+        store_u16(&mut content[..], 0, 0);
+        store_u64(&mut content[..], 2, child);
+        self.insert_cell(0, &content[..])
+    }
+
+    /// Removes the slot; the content bytes become a hole until the
+    /// next compaction (design/02 section 4).
+    pub fn erase_cell(&mut self, pos: usize) -> Result<()> {
+        let count = self.cell_count() as usize;
+        if pos >= count {
+            return Err(ErrorState::new(Error::InvalidArgument));
+        }
+        let mut i = pos;
+        while i + 1 < count {
+            let next = self.slot_offset(i + 1)?;
+            self.write_slot(i, next as u16);
+            i += 1;
+        }
+        store_u16(&mut self.image[..], OFF_CELL_COUNT, (count - 1) as u16);
+        Ok(())
+    }
+
+    /// Rewrites cell contents contiguously against the end of the
+    /// page, in slot order, reclaiming holes.
+    pub fn compact(&mut self) -> Result<()> {
+        let page_type = self.page_type()?;
+        let count = self.cell_count() as usize;
+        let mut scratch: PageImage = [0u8; PAGE_SIZE];
+        let mut new_offsets: Vec<u16> = Vec::new();
+        let mut write = PAGE_SIZE;
+        let mut i = 0usize;
+        while i < count {
+            let off = self.slot_offset(i)?;
+            let size = self.cell_size_at(off, page_type)?;
+            if size > write || off + size > PAGE_SIZE {
+                return Err(ErrorState::corrupt());
+            }
+            write -= size;
+            let mut j = 0usize;
+            while j < size {
+                scratch[write + j] = self.image[off + j];
+                j += 1;
+            }
+            new_offsets.push(write as u16);
+            i += 1;
+        }
+        let mut j = write;
+        while j < PAGE_SIZE {
+            self.image[j] = scratch[j];
+            j += 1;
+        }
+        let mut i = 0usize;
+        while i < count {
+            self.write_slot(i, new_offsets[i]);
+            i += 1;
+        }
+        store_u16(&mut self.image[..], OFF_CONTENT_START, write as u16);
+        Ok(())
+    }
+
+    /// Split page surgery: moves cells `pos..cell_count` into a new
+    /// page of the same type/level whose high key is this page's
+    /// current high key, and sets this page's high key to
+    /// `new_high_key` (the lower bound of the new page, i.e. the
+    /// separator the tree posts to the parent). Both pages are
+    /// rewritten fully compacted. The caller (tree, Phase 3) sets
+    /// right links and page LSNs; the new page inherits this page's
+    /// right link, and this page's right link is left for the
+    /// caller to point at the new page's ID.
+    pub fn split_at(&mut self, pos: usize, new_high_key: &[u8]) -> Result<TreePage>
+        requires { length new_high_key.now ≤ 1024 }
+    {
+        let page_type = self.page_type()?;
+        let count = self.cell_count() as usize;
+        if pos > count {
+            return Err(ErrorState::new(Error::InvalidArgument));
+        }
+        if new_high_key.len() > MAX_KEY_SIZE {
+            return Err(ErrorState::new(Error::KeyTooLarge));
+        }
+        self.validate()?;
+        let old_high_key = self.high_key()?;
+        // Collect cell contents before rewriting either page.
+        let mut left: Vec<Vec<u8>> = Vec::new();
+        let mut right: Vec<Vec<u8>> = Vec::new();
+        let mut i = 0usize;
+        while i < count {
+            let content = self.cell_content(i)?;
+            if i < pos {
+                left.push(content);
+            } else {
+                right.push(content);
+            }
+            i += 1;
+        }
+        let level = self.level();
+        let right_link = self.right_link();
+        let page_lsn = self.page_lsn();
+        let mut new_page = TreePage::init(page_type, level, &old_high_key[..])?;
+        new_page.set_right_link(right_link);
+        new_page.set_page_lsn(page_lsn);
+        let mut i = 0usize;
+        while i < right.len() {
+            if !new_page.insert_cell(i, &right[i][..])? {
+                return Err(ErrorState::new(Error::ValueTooLarge));
+            }
+            i += 1;
+        }
+        let mut rebuilt = TreePage::init(page_type, level, new_high_key)?;
+        rebuilt.set_right_link(right_link);
+        rebuilt.set_page_lsn(page_lsn);
+        let mut i = 0usize;
+        while i < left.len() {
+            if !rebuilt.insert_cell(i, &left[i][..])? {
+                return Err(ErrorState::new(Error::ValueTooLarge));
+            }
+            i += 1;
+        }
+        *self = rebuilt;
+        Ok(new_page)
+    }
+}

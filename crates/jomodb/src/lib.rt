@@ -1,0 +1,31 @@
+// JomoDB — a simple embedded on-disk key-value store, ported from
+// ryogrid/JomoDB (C++23) to plain rattle with contracts; proofs
+// deferred (design/00-overview.md, decision D8).
+//
+// Phase 0/1 surface: error taxonomy, CRC-32C, page format, disk
+// manager. Db/Tx API lands in Phase 4 (design/04-api-and-repl.md).
+
+#![targets("x86_64-linux")]
+
+pub mod crc32c;
+pub mod disk;
+pub mod error;
+pub mod page;
+
+pub use error::{Error, ErrorState, OsError, Result};
+
+pub const VERSION_MAJOR: u32 = 0;
+pub const VERSION_MINOR: u32 = 1;
+
+/// Packed created-with version written into fresh meta pages
+/// (major << 32 | minor). Readers ignore it except as information.
+pub const CREATED_WITH_VERSION: u64 = ((VERSION_MAJOR as u64) << 32)
+    | (VERSION_MINOR as u64);
+
+/// Maximum key size in bytes (API contract).
+pub const MAX_KEY_SIZE: usize = 1024;
+/// Guaranteed value capacity in bytes for any legal key/leaf
+/// (design/02-storage-format.md section 6).
+pub const MAX_VALUE_SIZE: usize = 1978;
+/// Default buffer pool size in frames.
+pub const DEFAULT_FRAME_COUNT: usize = 1024;

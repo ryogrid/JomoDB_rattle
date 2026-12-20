@@ -1,0 +1,396 @@
+// Disk manager (design/01-architecture.md sections 1-2,
+// design/02-storage-format.md section 2): owns the two files,
+// contains no caching and no policy. DB file access is whole pages
+// at PageId * 4096; WAL access is the raw append + flush primitive —
+// record encode/decode, buffering and LSN assignment are the log
+// manager's job (Phase 4).
+//
+// Each file is held as Mutex<Option<File>>: positioned I/O goes
+// through &self on the handle (pread/pwrite), and close takes the
+// File out and calls the consuming File::close(self), which
+// shutdown(&self) could not otherwise do through Arc<DbInner>.
+// After close, operations observe None and fail with DbClosed.
+// Note: rattle std sync_all/set_len take &mut self (trait Logged),
+// so syncs run under the file mutex; read_at/write_at take &self.
+
+use std::fs::logged::Logged;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use crate::error::{Error, ErrorState, Result};
+use crate::page::{
+    decode_meta_page, encode_meta_page, MetaPage, PageId, PageImage, PageType,
+    TreePage, PAGE_SIZE,
+};
+
+/// The WAL path for a database path: `filepath + ".wal"`.
+#[total]
+pub fn wal_path_for(filepath: &str) -> String
+    ensures { length result > length filepath.now }
+{
+    let mut s = String::from(filepath);
+    s.push_str(".wal");
+    s
+}
+
+#[unconfined]
+pub fn file_exists(path: &str) -> bool {
+    Path::new(path).exists()
+}
+
+/// Syncs the containing directory of `path` so creation/rename is
+/// durable. A bare filename's containing directory is ".".
+#[unconfined]
+pub fn sync_parent_dir(path: &str) -> Result<()> {
+    let parent = match Path::new(path).parent() {
+        Some(p) => match p.to_str() {
+            Some(s) => {
+                if s.len() == 0 {
+                    String::from(".")
+                } else {
+                    String::from(s)
+                }
+            }
+            None => String::from("."),
+        },
+        None => String::from("."),
+    };
+    let mut dir = File::open(&parent[..])?;
+    dir.sync_all()?;
+    Ok(())
+}
+
+#[unconfined]
+pub fn rename_file(from: &str, to: &str) -> Result<()> {
+    fs::rename(from, to)?;
+    Ok(())
+}
+
+fn open_rw(path: &str, create: bool) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .open(path)?;
+    Ok(file)
+}
+
+#[derive(Drop)]
+pub struct DiskManager {
+    db_file: Mutex<Option<File>>,
+    wal_file: Mutex<Option<File>>,
+    // Tracked WAL end. Atomic because the log manager's positioned
+    // writes run concurrently by design (claim write vs flush).
+    wal_end: AtomicU64,
+    pub db_path: String,
+    pub wal_path: String,
+}
+
+impl DiskManager {
+    /// Takes ownership of both files. `wal_end` is the current WAL
+    /// size (0 for a fresh database, the file size when reopening).
+    #[unconfined]
+    pub fn new(db_path: &str, db_file: File, wal_file: File, wal_end: u64)
+        -> DiskManager
+    {
+        DiskManager {
+            db_file: Mutex::new(Some(db_file)),
+            wal_file: Mutex::new(Some(wal_file)),
+            wal_end: AtomicU64::new(wal_end),
+            db_path: String::from(db_path),
+            wal_path: wal_path_for(db_path),
+        }
+    }
+
+    #[unconfined]
+    pub fn read_page(&self, id: PageId) -> Result<PageImage> {
+        let offset = match id.checked_mul(PAGE_SIZE as u64) {
+            Some(o) => o,
+            None => return Err(ErrorState::corrupt()),
+        };
+        let mut image: PageImage = [0u8; PAGE_SIZE];
+        let guard = self.db_file.lock();
+        match &*guard {
+            Some(file) => {
+                // Short read (EOF) is Error::Io, as in the original:
+                // callers have established the file is large enough.
+                file.read_exact_at(&mut image[..], offset)?;
+                Ok(image)
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    #[unconfined]
+    pub fn write_page(&self, id: PageId, data: &PageImage) -> Result<()> {
+        let offset = match id.checked_mul(PAGE_SIZE as u64) {
+            Some(o) => o,
+            None => return Err(ErrorState::corrupt()),
+        };
+        let guard = self.db_file.lock();
+        match &*guard {
+            Some(file) => {
+                file.write_all_at(&data[..], offset)?;
+                Ok(())
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    #[unconfined]
+    pub fn sync_db(&self) -> Result<()> {
+        let mut guard = self.db_file.lock();
+        match &mut *guard {
+            Some(file) => {
+                file.sync_all()?;
+                Ok(())
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    #[unconfined]
+    pub fn db_file_size(&self) -> Result<u64> {
+        let guard = self.db_file.lock();
+        match &*guard {
+            Some(file) => Ok(file.metadata()?.len()),
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    /// Appends at the current end of the WAL and returns the offset
+    /// the bytes occupy (LSN = byte offset). Callers are serialized
+    /// by the log manager (Phase 4).
+    #[unconfined]
+    pub fn wal_append(&self, data: &[u8]) -> Result<u64>
+        ensures { result ≡ Ok _ → true }
+    {
+        let offset = self.wal_end.load(Ordering::SeqCst);
+        self.wal_write_at(offset, data)?;
+        Ok(offset)
+    }
+
+    /// Positioned WAL write at an explicit offset (the log
+    /// manager's claim / flush / direct writes). Advances the
+    /// tracked end if the write extends the file.
+    #[unconfined]
+    pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+        let end = match offset.checked_add(data.len() as u64) {
+            Some(e) => e,
+            None => return Err(ErrorState::new(Error::InvalidArgument)),
+        };
+        {
+            let guard = self.wal_file.lock();
+            match &*guard {
+                Some(file) => {
+                    file.write_all_at(data, offset)?;
+                }
+                None => return Err(ErrorState::new(Error::DbClosed)),
+            }
+        }
+        // Advance the tracked end atomically: concurrent positioned
+        // writes must not lose each other's extension.
+        let mut current = self.wal_end.load(Ordering::SeqCst);
+        while current < end {
+            match self.wal_end.compare_exchange_weak(
+                current,
+                end,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+        Ok(())
+    }
+
+    /// Positioned WAL read (the recovery scanner). A read past the
+    /// end of the file is Error::Io, like a short page read.
+    #[unconfined]
+    pub fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
+        let guard = self.wal_file.lock();
+        match &*guard {
+            Some(file) => {
+                file.read_exact_at(out, offset)?;
+                Ok(())
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    #[unconfined]
+    pub fn wal_flush(&self) -> Result<()> {
+        let mut guard = self.wal_file.lock();
+        match &mut *guard {
+            Some(file) => {
+                file.sync_all()?;
+                Ok(())
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    /// Truncates/extends the WAL file and resets the tracked end.
+    /// Used by recovery setup and tests; normal operation never
+    /// truncates the WAL.
+    #[unconfined]
+    pub fn wal_set_len(&self, len: u64) -> Result<()> {
+        let mut guard = self.wal_file.lock();
+        match &mut *guard {
+            Some(file) => {
+                file.set_len(len as usize)?;
+                self.wal_end.store(len, Ordering::SeqCst);
+                Ok(())
+            }
+            None => Err(ErrorState::new(Error::DbClosed)),
+        }
+    }
+
+    #[total]
+    pub fn wal_size(&self) -> u64 {
+        self.wal_end.load(Ordering::SeqCst)
+    }
+
+    /// Closes both files. Idempotent; errors are discarded (the
+    /// shutdown protocol reports errors from its earlier steps).
+    #[unconfined]
+    pub fn close_files(&self) {
+        {
+            let mut guard = self.db_file.lock();
+            if let Some(file) = guard.take() {
+                let _ = file.close();
+            }
+        }
+        {
+            let mut guard = self.wal_file.lock();
+            if let Some(file) = guard.take() {
+                let _ = file.close();
+            }
+        }
+    }
+}
+
+/// Outcome of opening the two files at the disk layer (recovery
+/// itself is Phase 5, in db.rt).
+#[derive(Drop)]
+pub struct OpenedFiles {
+    pub disk: DiskManager,
+    pub meta: MetaPage,
+    pub created: bool,
+}
+
+/// Opens or creates the database files (design/02 section 2):
+/// neither exists => create both, initialize meta + one empty leaf
+/// root, sync files and containing directory; both exist => open
+/// and decode the meta page; exactly one exists => Error::Corrupt.
+/// `created_with_version` is written into a fresh meta page.
+#[unconfined]
+pub fn open_or_create_files(
+    filepath: &str,
+    created_with_version: u64,
+) -> Result<OpenedFiles> {
+    let wal_path = wal_path_for(filepath);
+    let db_exists = file_exists(filepath);
+    let wal_exists = file_exists(&wal_path[..]);
+    if db_exists != wal_exists {
+        return Err(ErrorState::corrupt());
+    }
+    if !db_exists {
+        let db_file = open_rw(filepath, true)?;
+        let wal_file = open_rw(&wal_path[..], true)?;
+        let disk = DiskManager::new(filepath, db_file, wal_file, 0);
+        let meta = MetaPage {
+            root_page_id: 1,
+            page_count: 2,
+            next_tx_id: 1,
+            created_with_version: created_with_version,
+        };
+        disk.write_page(0, &encode_meta_page(&meta))?;
+        let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
+        root.seal_checksum();
+        disk.write_page(1, &root.image)?;
+        disk.sync_db()?;
+        disk.wal_flush()?;
+        sync_parent_dir(filepath)?;
+        return Ok(OpenedFiles { disk: disk, meta: meta, created: true });
+    }
+    let db_file = open_rw(filepath, false)?;
+    let wal_file = open_rw(&wal_path[..], false)?;
+    let wal_end = wal_file.metadata()?.len();
+    let disk = DiskManager::new(filepath, db_file, wal_file, wal_end);
+    let meta_image = disk.read_page(0)?;
+    let meta = decode_meta_page(&meta_image)?;
+    // File geometry: size must be a whole number of pages; the
+    // effective page count is max(meta, file_size / 4096).
+    let file_size = disk.db_file_size()?;
+    if file_size % (PAGE_SIZE as u64) != 0 {
+        return Err(ErrorState::corrupt());
+    }
+    let mut meta = meta;
+    let file_pages = file_size / (PAGE_SIZE as u64);
+    if file_pages > meta.page_count {
+        meta.page_count = file_pages;
+    }
+    Ok(OpenedFiles { disk: disk, meta: meta, created: false })
+}
+
+/// Meta state + page allocator (design/02 section 7): PageIDs are
+/// handed out sequentially from meta.page_count, freed pages are
+/// never reused, and the meta page is rewritten on allocation
+/// under the meta mutex.
+#[derive(Drop)]
+pub struct MetaAllocator {
+    meta: Mutex<MetaPage>,
+}
+
+impl MetaAllocator {
+    #[total]
+    pub fn new(meta: MetaPage) -> MetaAllocator {
+        MetaAllocator { meta: Mutex::new(meta) }
+    }
+
+    pub fn snapshot(&self) -> MetaPage {
+        let guard = self.meta.lock();
+        *guard
+    }
+
+    #[unconfined]
+    pub fn write_meta(&self, disk: &DiskManager) -> Result<()> {
+        let meta = self.snapshot();
+        disk.write_page(0, &encode_meta_page(&meta))
+    }
+
+    /// Allocates the next PageID: take page_count, increment,
+    /// rewrite the meta page, release. The new page itself is
+    /// installed via the buffer pool's fetch_new (Phase 2).
+    #[unconfined]
+    pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId>
+        ensures { result ≡ Ok _ → true }
+    {
+        let mut guard = self.meta.lock();
+        let id = guard.page_count;
+        guard.page_count += 1;
+        let meta = *guard;
+        // Meta write under the allocator mutex, as in the original.
+        disk.write_page(0, &encode_meta_page(&meta))?;
+        Ok(id)
+    }
+
+    #[unconfined]
+    pub fn set_root(&self, disk: &DiskManager, root: PageId) -> Result<()> {
+        let mut guard = self.meta.lock();
+        guard.root_page_id = root;
+        let meta = *guard;
+        disk.write_page(0, &encode_meta_page(&meta))
+    }
+}
+
+// Keep io in scope for the From conversion users of this module.
+#[allow(dead_code)]
+fn _io_marker(_: io::Error) {}

@@ -1,0 +1,14 @@
+// jomodb-cli — REPL binary crate. Phase 0 stub: prints the
+// version. The REPL itself lands in Phase 6
+// (design/04-api-and-repl.md section 2).
+
+#![targets("x86_64-linux")]
+
+#[unconfined]
+fn main() {
+    println!(
+        "jomodb-cli {}.{} (rattle port, REPL not yet implemented)",
+        jomodb::VERSION_MAJOR,
+        jomodb::VERSION_MINOR
+    );
+}
