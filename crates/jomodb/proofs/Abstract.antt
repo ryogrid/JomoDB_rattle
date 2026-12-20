@@ -1,0 +1,2476 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Abstract ⦃this_target : ThisTarget⦄ where
+
+-- Phase 3 abstract-model theorems (specs/Abstract.antt;
+-- design/11-abstract-model.md records the theorem list
+-- and the informal-bridge boundary). Headline results:
+-- flatten_sorted / locate_range / locate_complete,
+-- insert/erase/split/root-split invariant preservation
+-- with exact content (tree_insert_ok, tree_erase_ok,
+-- tree_split_ok, root_split_ok), scan completeness /
+-- soundness / order (scan_tree_*), rollback content
+-- (rollback_first_before, rollback_other,
+-- pending_undo_resume, rollback_restores_base), and
+-- recovery (redo_at, redo_idempotent, recover_target,
+-- recover_idempotent, rebuild_committed,
+-- theorem_b_both_paths).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.specs.Bytes use LexLe, LexLt
+from Rattle.jomodb.specs.Recovery use HasKind
+from Rattle.jomodb.specs.Abstract use
+    AbsEntry, AbsKey, AbsLeaf, AbsMap, AbsTree, AbsUpd,
+    AbsEv, AbsVal, AbsWrite, AllGeEntries, AllLtEntries, FirstBeforeAccurate, HasCommitAbs,
+    HasUpdAbs, InBounds, InEntry, InEv, InLeaf, LeavesOk, MapEq,
+    NoDupKeys, NoSpanCommit, SortedEntries, TreeOk,
+    WritesChain, apply_image, apply_writes, committed_content,
+    committed_txs, committed_writer_keys, empty_map,
+    erase_entries, erase_leaves, ev_kind, ev_tx, ev_walrec,
+    ev_walrecs, first_before_image, first_key,
+    first_write_before, flatten_leaves, hi_ok, image_or,
+    insert_leaves, key_eq, key_in, key_lt, lands_here,
+    last_committed_image, leaf_highs, lo_ok, locate_leaf,
+    lookup_entries, match_last, recover_abs, redo_abs,
+    redo_from, rebuild_abs, rollback_abs, root_split,
+    scan_entries, scan_tree, split_leaf_at, split_leaves,
+    target_image, tree_content, tree_erase, tree_insert,
+    tree_split, tx_in, undo_abs, undo_seen, upsert_entries,
+    write_keys, abs_abort, abs_checkpoint, abs_commit,
+    abs_upd
+from Rattle.jomodb.crate.proofs.Bytes use
+    lex_le_antisym, lex_le_refl, lex_le_total, lex_le_trans,
+    lex_lt_irrefl, lex_lt_trans, lex_trichotomy
+
+pub key_eq_true : (a b : AbsKey) → key_eq a b ≡ true
+    → a ≡ b
+key_eq_true [] [] _ = refl
+key_eq_true [] (_ ∷ _) h = grind (h)
+key_eq_true (_ ∷ _) [] h = grind (h)
+key_eq_true (x ∷ xs) (y ∷ ys) h =
+    grind (h, key_eq_true xs ys (grind only (h)))
+
+pub key_eq_refl : (a : AbsKey) → key_eq a a ≡ true
+key_eq_refl [] = refl
+key_eq_refl (x ∷ xs) = grind (key_eq_refl xs)
+
+pub key_eq_of_eq : (a b : AbsKey) → a ≡ b
+    → key_eq a b ≡ true
+key_eq_of_eq a b eq = grind only (eq, key_eq_refl a)
+
+pub key_eq_false_of_ne : (a b : AbsKey) → a ≢ b
+    → key_eq a b ≡ false
+key_eq_false_of_ne a b ne =
+    elim (let cases : key_eq a b ≡ true
+              ⊎ key_eq a b ≡ false = grind in cases)
+      [ inl h ↦ grind (ne, key_eq_true a b h)
+      | inr h ↦ h ]
+
+pub key_lt_true : (a b : AbsKey) → key_lt a b ≡ true
+    → LexLt a b
+key_lt_true [] [] h = grind (h)
+key_lt_true [] (_ ∷ _) _ = tt
+key_lt_true (_ ∷ _) [] h = grind (h)
+key_lt_true (x ∷ xs) (y ∷ ys) h =
+    elim (let cases : x < y ⊎ (x ≡ y × key_lt xs ys ≡ true)
+              = grind only (h) in cases)
+      [ inl lt ↦ inl lt
+      | inr eq ↦ inr (eq.0, key_lt_true xs ys eq.1) ]
+
+pub key_lt_of_lex : (a b : AbsKey) → LexLt a b
+    → key_lt a b ≡ true
+key_lt_of_lex [] [] h = grind (h)
+key_lt_of_lex [] (_ ∷ _) _ = refl
+key_lt_of_lex (_ ∷ _) [] h = grind (h)
+key_lt_of_lex (x ∷ xs) (y ∷ ys) h =
+    elim h
+      [ inl lt ↦ grind only (lt)
+      | inr eq ↦ grind only (eq.0,
+            key_lt_of_lex xs ys eq.1) ]
+
+pub key_lt_false_of_not_lex : (a b : AbsKey)
+    → ¬ LexLt a b → key_lt a b ≡ false
+key_lt_false_of_not_lex a b not-lex =
+    elim (let cases : key_lt a b ≡ true
+              ⊎ key_lt a b ≡ false = grind in cases)
+      [ inl h ↦ grind (not-lex, key_lt_true a b h)
+      | inr h ↦ h ]
+
+-- ---- Entry lists ----
+
+pub in_entry_append_l : (e : AbsEntry) (es1 es2 : List AbsEntry)
+    → InEntry e es1 → InEntry e (es1 ++ es2)
+in_entry_append_l _ [] _ found = grind (found)
+in_entry_append_l e (_ ∷ rest) es2 found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦ inr (in_entry_append_l e rest es2 there) ]
+
+pub in_entry_append_r : (e : AbsEntry) (es1 es2 : List AbsEntry)
+    → InEntry e es2 → InEntry e (es1 ++ es2)
+in_entry_append_r _ [] _ found = found
+in_entry_append_r e (_ ∷ rest) es2 found =
+    inr (in_entry_append_r e rest es2 found)
+
+pub in_entry_append_cases : (e : AbsEntry)
+    (es1 es2 : List AbsEntry)
+    → InEntry e (es1 ++ es2)
+    → InEntry e es1 ⊎ InEntry e es2
+in_entry_append_cases _ [] _ found = inr found
+in_entry_append_cases e (_ ∷ rest) es2 found =
+    elim found
+      [ inl here ↦ inl (inl here)
+      | inr there ↦
+          elim (in_entry_append_cases e rest es2 there)
+            [ inl left ↦ inl (inr left)
+            | inr right ↦ inr right ] ]
+
+pub lookup_some_in : (es : List AbsEntry) (k : AbsKey)
+    (v : AbsVal)
+    → lookup_entries es k ≡ Some v → InEntry (k, v) es
+lookup_some_in [] _ _ found = grind (found)
+lookup_some_in (e ∷ rest) k v found =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ inl (grind only (found, eq,
+            key_eq_true k e.0 eq))
+      | inr ne ↦ inr (lookup_some_in rest k v
+            (grind only (found, ne))) ]
+
+pub in_lookup_sorted : (es : List AbsEntry)
+    → SortedEntries es
+    → (k : AbsKey) (v : AbsVal)
+    → InEntry (k, v) es → lookup_entries es k ≡ Some v
+in_lookup_sorted [] _ _ _ found = grind (found)
+in_lookup_sorted (e ∷ rest) sorted k v found =
+    elim found
+      [ inl here ↦ grind only (here, key_eq_refl k)
+      | inr there ↦
+          let lt : LexLt e.0 k = sorted.0 (k, v) there in
+          let ne : key_eq k e.0 ≡ false =
+              key_eq_false_of_ne k e.0
+                (λ eq. lex_lt_irrefl k
+                  (grind only (lt, eq))) in
+          grind only (ne,
+            in_lookup_sorted rest sorted.1 k v there) ]
+
+pub lookup_none_of_notin : (es : List AbsEntry)
+    (k : AbsKey)
+    → ((v : AbsVal) → ¬ InEntry (k, v) es)
+    → lookup_entries es k ≡ None
+lookup_none_of_notin [] _ _ = refl
+lookup_none_of_notin (e ∷ rest) k notin =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (notin e.1
+            (inl (grind only (key_eq_true k e.0 eq))))
+      | inr ne ↦ grind only (ne,
+            lookup_none_of_notin rest k
+              (λ v found. notin v (inr found))) ]
+
+pub sorted_no_dup : (es : List AbsEntry)
+    → SortedEntries es → NoDupKeys es
+sorted_no_dup [] _ = tt
+sorted_no_dup (e ∷ rest) sorted =
+    ((λ f found eq. lex_lt_irrefl e.0
+        (grind only (sorted.0 f found, eq))),
+     sorted_no_dup rest sorted.1)
+
+pub in_upsert_cases : (es : List AbsEntry) (k : AbsKey)
+    (v : AbsVal) (f : AbsEntry)
+    → InEntry f (upsert_entries es k v)
+    → InEntry f es ⊎ f ≡ (k, v)
+in_upsert_cases [] _ _ _ found =
+    elim found
+      [ inl here ↦ inr here
+      | inr bot ↦ grind (bot) ]
+in_upsert_cases (e ∷ rest) k v f found =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦
+          elim (let found2 : InEntry f ((k, v) ∷ rest) =
+                    grind only (found, eq) in found2)
+            [ inl here ↦ inr here
+            | inr there ↦ inl (inr there) ]
+      | inr ne ↦
+          elim (let cases2 : key_lt k e.0 ≡ true
+                    ⊎ key_lt k e.0 ≡ false = grind in cases2)
+            [ inl lt ↦
+                elim (let found2
+                          : InEntry f ((k, v) ∷ e ∷ rest) =
+                          grind only (found, ne, lt)
+                        in found2)
+                  [ inl here ↦ inr here
+                  | inr there ↦ inl there ]
+            | inr ge ↦
+                elim (let found2 : InEntry f
+                          (e ∷ upsert_entries rest k v) =
+                          grind only (found, ne, ge)
+                        in found2)
+                  [ inl here ↦ inl (inl here)
+                  | inr there ↦
+                      elim (in_upsert_cases rest k v f there)
+                        [ inl old ↦ inl (inr old)
+                        | inr new ↦ inr new ] ] ] ]
+
+pub in_erase_subset : (es : List AbsEntry) (k : AbsKey)
+    (f : AbsEntry)
+    → InEntry f (erase_entries es k) → InEntry f es
+in_erase_subset [] _ _ found = grind (found)
+in_erase_subset (e ∷ rest) k f found =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ inr (let found2 : InEntry f rest =
+            grind only (found, eq) in found2)
+      | inr ne ↦
+          elim (let found2
+                    : InEntry f (e ∷ erase_entries rest k) =
+                    grind only (found, ne) in found2)
+            [ inl here ↦ inl here
+            | inr there ↦ inr (in_erase_subset rest k f there) ] ]
+
+pub lookup_upsert_same : (es : List AbsEntry) (k : AbsKey)
+    (v : AbsVal)
+    → lookup_entries (upsert_entries es k v) k ≡ Some v
+lookup_upsert_same [] k v = grind only (key_eq_refl k)
+lookup_upsert_same (e ∷ rest) k v =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq, key_eq_refl k)
+      | inr ne ↦
+          elim (let cases2 : key_lt k e.0 ≡ true
+                    ⊎ key_lt k e.0 ≡ false = grind in cases2)
+            [ inl lt ↦ grind only (ne, lt, key_eq_refl k)
+            | inr ge ↦
+                let ne2 : key_eq k e.0 ≡ false = ne in
+                grind only (ne, ge, ne2,
+                  lookup_upsert_same rest k v) ] ]
+
+pub lookup_upsert_other : (es : List AbsEntry)
+    (k k2 : AbsKey) (v : AbsVal)
+    → k2 ≢ k
+    → lookup_entries (upsert_entries es k v) k2
+      ≡ lookup_entries es k2
+lookup_upsert_other [] k k2 v ne =
+    grind only (key_eq_false_of_ne k2 k ne)
+lookup_upsert_other (e ∷ rest) k k2 v ne =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq,
+            key_eq_false_of_ne k2 k ne,
+            key_eq_false_of_ne k2 e.0
+              (λ eq2. ne (grind only (eq2,
+                key_eq_true k e.0 eq))))
+      | inr ne1 ↦
+          elim (let cases2 : key_lt k e.0 ≡ true
+                    ⊎ key_lt k e.0 ≡ false = grind in cases2)
+            [ inl lt ↦ grind only (ne1, lt,
+                  key_eq_false_of_ne k2 k ne)
+            | inr ge ↦ grind only (ne1, ge,
+                  lookup_upsert_other rest k k2 v ne) ] ]
+
+pub lookup_erase_same : (es : List AbsEntry)
+    → SortedEntries es → (k : AbsKey)
+    → lookup_entries (erase_entries es k) k ≡ None
+lookup_erase_same [] _ _ = refl
+lookup_erase_same (e ∷ rest) sorted k =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦
+          let eqk : k ≡ e.0 = key_eq_true k e.0 eq in
+          grind only (eq,
+            lookup_none_of_notin rest k
+              (λ v found. lex_lt_irrefl k
+                (grind only (sorted.0 (k, v) found, eqk))))
+      | inr ne ↦ grind only (ne,
+            lookup_erase_same rest sorted.1 k) ]
+
+pub lookup_erase_other : (es : List AbsEntry)
+    (k k2 : AbsKey) → k2 ≢ k
+    → lookup_entries (erase_entries es k) k2
+      ≡ lookup_entries es k2
+lookup_erase_other [] _ _ _ = refl
+lookup_erase_other (e ∷ rest) k k2 ne =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq,
+            key_eq_false_of_ne k2 e.0
+              (λ eq2. ne (grind only (eq2,
+                key_eq_true k e.0 eq))))
+      | inr ne1 ↦ grind only (ne1,
+            lookup_erase_other rest k k2 ne) ]
+
+pub upsert_sorted : (es : List AbsEntry)
+    → SortedEntries es → (k : AbsKey) (v : AbsVal)
+    → SortedEntries (upsert_entries es k v)
+upsert_sorted [] _ _ _ = (λ _ found. grind (found), tt)
+upsert_sorted (e ∷ rest) sorted k v =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦
+          let eqk : k ≡ e.0 = key_eq_true k e.0 eq in
+          let bound : (f : AbsEntry) → InEntry f rest
+                → LexLt k f.0 =
+              λ f found. grind only (sorted.0 f found, eqk) in
+          grind only (eq, bound, sorted.1)
+      | inr ne ↦
+          elim (let cases2 : key_lt k e.0 ≡ true
+                    ⊎ key_lt k e.0 ≡ false = grind in cases2)
+            [ inl lt ↦
+                let ltk : LexLt k e.0 = key_lt_true k e.0 lt in
+                let bound : (f : AbsEntry)
+                      → InEntry f (e ∷ rest)
+                      → LexLt k f.0 =
+                    λ f found.
+                      elim found
+                        [ inl here ↦ grind only (here, ltk)
+                        | inr there ↦
+                            lex_lt_trans k e.0 f.0 ltk
+                              (sorted.0 f there) ] in
+                grind only (ne, lt, bound, sorted)
+            | inr ge ↦
+                let nek : k ≢ e.0 =
+                    λ eq2. grind only (ne,
+                      key_eq_of_eq k e.0 eq2) in
+                let elt : LexLt e.0 k =
+                    elim (lex_trichotomy e.0 k)
+                      [ inl lt ↦ lt
+                      | inr rest2 ↦
+                          elim rest2
+                            [ inl eq2 ↦ grind only (nek,
+                                  sym eq2)
+                            | inr gt ↦ grind only (ge,
+                                  key_lt_of_lex k e.0 gt) ] ] in
+                let bound : (f : AbsEntry)
+                      → InEntry f (upsert_entries rest k v)
+                      → LexLt e.0 f.0 =
+                    λ f found.
+                      elim (in_upsert_cases rest k v f found)
+                        [ inl old ↦ sorted.0 f old
+                        | inr new ↦ grind only (new, elt) ] in
+                grind only (ne, ge, bound,
+                  upsert_sorted rest sorted.1 k v) ] ]
+
+pub erase_sorted : (es : List AbsEntry)
+    → SortedEntries es → (k : AbsKey)
+    → SortedEntries (erase_entries es k)
+erase_sorted [] _ _ = tt
+erase_sorted (e ∷ rest) sorted k =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq, sorted.1)
+      | inr ne ↦
+          let bound : (f : AbsEntry)
+                → InEntry f (erase_entries rest k)
+                → LexLt e.0 f.0 =
+              λ f found. sorted.0 f
+                (in_erase_subset rest k f found) in
+          grind only (ne, bound,
+            erase_sorted rest sorted.1 k) ]
+
+pub all_lt_upsert : (es : List AbsEntry) (bound k : AbsKey)
+    (v : AbsVal)
+    → AllLtEntries es bound → LexLt k bound
+    → AllLtEntries (upsert_entries es k v) bound
+all_lt_upsert es bound k v all lt f found =
+    elim (in_upsert_cases es k v f found)
+      [ inl old ↦ all f old
+      | inr new ↦ grind only (new, lt) ]
+
+pub all_ge_upsert : (es : List AbsEntry) (bound k : AbsKey)
+    (v : AbsVal)
+    → AllGeEntries es bound → LexLe bound k
+    → AllGeEntries (upsert_entries es k v) bound
+all_ge_upsert es bound k v all ge f found =
+    elim (in_upsert_cases es k v f found)
+      [ inl old ↦ all f old
+      | inr new ↦ grind only (new, ge) ]
+
+pub all_lt_erase : (es : List AbsEntry) (bound k : AbsKey)
+    → AllLtEntries es bound
+    → AllLtEntries (erase_entries es k) bound
+all_lt_erase es bound k all f found =
+    all f (in_erase_subset es k f found)
+
+pub all_ge_erase : (es : List AbsEntry) (bound k : AbsKey)
+    → AllGeEntries es bound
+    → AllGeEntries (erase_entries es k) bound
+all_ge_erase es bound k all f found =
+    all f (in_erase_subset es k f found)
+
+pub all_lt_append : (es1 es2 : List AbsEntry)
+    (bound : AbsKey)
+    → AllLtEntries es1 bound → AllLtEntries es2 bound
+    → AllLtEntries (es1 ++ es2) bound
+all_lt_append es1 es2 bound all1 all2 f found =
+    elim (in_entry_append_cases f es1 es2 found)
+      [ inl left ↦ all1 f left
+      | inr right ↦ all2 f right ]
+
+pub all_ge_append : (es1 es2 : List AbsEntry)
+    (bound : AbsKey)
+    → AllGeEntries es1 bound → AllGeEntries es2 bound
+    → AllGeEntries (es1 ++ es2) bound
+all_ge_append es1 es2 bound all1 all2 f found =
+    elim (in_entry_append_cases f es1 es2 found)
+      [ inl left ↦ all1 f left
+      | inr right ↦ all2 f right ]
+
+pub sorted_append_range : (es1 es2 : List AbsEntry)
+    → SortedEntries es1 → SortedEntries es2
+    → ((e f : AbsEntry) → InEntry e es1 → InEntry f es2
+       → LexLt e.0 f.0)
+    → SortedEntries (es1 ++ es2)
+sorted_append_range [] _ _ sorted2 _ = sorted2
+sorted_append_range (e ∷ rest) es2 sorted1 sorted2 range =
+    ((λ f found.
+        elim (in_entry_append_cases f rest es2 found)
+          [ inl left ↦ sorted1.0 f left
+          | inr right ↦ range e f (inl refl) right ]),
+     sorted_append_range rest es2 sorted1.1 sorted2
+       (λ e2 f found2 found3.
+          range e2 f (inr found2) found3))
+
+pub sorted_append_bounds : (es1 es2 : List AbsEntry)
+    → SortedEntries (es1 ++ es2)
+    → (e f : AbsEntry) → InEntry e es1 → InEntry f es2
+    → LexLt e.0 f.0
+sorted_append_bounds [] _ _ e _ found _ = grind (found)
+sorted_append_bounds (head ∷ rest) es2 sorted e f found
+    found2 =
+    elim found
+      [ inl here ↦
+          grind only (here,
+            sorted.0 f (in_entry_append_r f rest es2 found2))
+      | inr there ↦
+          sorted_append_bounds rest es2 sorted.1 e f there
+            found2 ]
+
+pub sorted_of_append_l : (es1 es2 : List AbsEntry)
+    → SortedEntries (es1 ++ es2) → SortedEntries es1
+sorted_of_append_l [] _ _ = tt
+sorted_of_append_l (e ∷ rest) es2 sorted =
+    ((λ f found. sorted.0 f
+        (in_entry_append_l f rest es2 found)),
+     sorted_of_append_l rest es2 sorted.1)
+
+pub sorted_of_append_r : (es1 es2 : List AbsEntry)
+    → SortedEntries (es1 ++ es2) → SortedEntries es2
+sorted_of_append_r [] _ sorted = sorted
+sorted_of_append_r (_ ∷ rest) es2 sorted =
+    sorted_of_append_r rest es2 sorted.1
+
+pub lookup_append_some : (es1 es2 : List AbsEntry)
+    (k : AbsKey) (v : AbsVal)
+    → lookup_entries es1 k ≡ Some v
+    → lookup_entries (es1 ++ es2) k ≡ Some v
+lookup_append_some [] _ _ _ found = grind (found)
+lookup_append_some (e ∷ rest) es2 k v found =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq, found)
+      | inr ne ↦ grind only (ne,
+            lookup_append_some rest es2 k v
+              (grind only (found, ne))) ]
+
+pub lookup_append_none : (es1 es2 : List AbsEntry)
+    (k : AbsKey)
+    → lookup_entries es1 k ≡ None
+    → lookup_entries (es1 ++ es2) k
+      ≡ lookup_entries es2 k
+lookup_append_none [] _ _ _ = refl
+lookup_append_none (e ∷ rest) es2 k found =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq, found)
+      | inr ne ↦ grind only (ne,
+            lookup_append_none rest es2 k
+              (grind only (found, ne))) ]
+
+-- ---- Scan over an entry list ----
+
+pub lo_ok_of_bounds : (lo : Option AbsKey) (k : AbsKey)
+    → ((bound : AbsKey) → lo ≡ Some bound → LexLe bound k)
+    → lo_ok lo k ≡ true
+lo_ok_of_bounds None _ _ = refl
+lo_ok_of_bounds (Some lo) k bound =
+    elim (bound lo refl)
+      [ inl lt ↦ grind only (key_lt_of_lex lo k lt)
+      | inr eq ↦ grind only (key_eq_of_eq lo k eq) ]
+
+pub hi_ok_of_bounds : (hi : Option AbsKey) (k : AbsKey)
+    → ((bound : AbsKey) → hi ≡ Some bound → LexLt k bound)
+    → hi_ok hi k ≡ true
+hi_ok_of_bounds None _ _ = refl
+hi_ok_of_bounds (Some hi) k bound =
+    key_lt_of_lex k hi (bound hi refl)
+
+pub bounds_of_lo_ok : (lo : Option AbsKey) (k : AbsKey)
+    → lo_ok lo k ≡ true
+    → (bound : AbsKey) → lo ≡ Some bound → LexLe bound k
+bounds_of_lo_ok None _ _ bound eq = grind (eq)
+bounds_of_lo_ok (Some lo) k ok bound eq =
+    elim (let cases : key_lt lo k ≡ true
+              ⊎ key_eq lo k ≡ true = grind only (ok) in cases)
+      [ inl lt ↦
+          let lt2 : LexLt bound k =
+              grind only (eq, key_lt_true lo k lt) in
+          inl lt2
+      | inr eqk ↦
+          let eq2 : bound ≡ k =
+              grind only (eq, key_eq_true lo k eqk) in
+          inr eq2 ]
+
+pub bounds_of_hi_ok : (hi : Option AbsKey) (k : AbsKey)
+    → hi_ok hi k ≡ true
+    → (bound : AbsKey) → hi ≡ Some bound → LexLt k bound
+bounds_of_hi_ok None _ _ bound eq = grind (eq)
+bounds_of_hi_ok (Some hi) k ok bound eq =
+    grind only (eq, key_lt_true k hi ok)
+
+pub in_scan_subset : (es : List AbsEntry)
+    (lo hi : Option AbsKey) (e : AbsEntry)
+    → InEntry e (scan_entries es lo hi) → InEntry e es
+in_scan_subset [] _ _ _ found = grind (found)
+in_scan_subset (head ∷ rest) lo hi e found =
+    elim (let cases : (lo_ok lo head.0 && hi_ok hi head.0)
+              ≡ true
+              ⊎ (lo_ok lo head.0 && hi_ok hi head.0)
+                ≡ false = grind in cases)
+      [ inl keep ↦
+          elim (in_entry_append_cases e [ head ]
+                (scan_entries rest lo hi)
+                (let found2 : InEntry e
+                      ([ head ] ++ scan_entries rest lo hi) =
+                      grind only (found, keep) in found2))
+            [ inl here ↦
+                elim here
+                  [ inl eq ↦ inl eq
+                  | inr bot ↦ grind (bot) ]
+            | inr there ↦ inr
+                (in_scan_subset rest lo hi e there) ]
+      | inr drop ↦ inr (in_scan_subset rest lo hi e
+            (grind only (found, drop))) ]
+
+pub scan_complete_entries : (es : List AbsEntry)
+    (lo hi : Option AbsKey) (e : AbsEntry)
+    → InEntry e es → InBounds lo hi e.0
+    → InEntry e (scan_entries es lo hi)
+scan_complete_entries [] _ _ _ found _ = grind (found)
+scan_complete_entries (head ∷ rest) lo hi e found bounds =
+    elim found
+      [ inl here ↦
+          let keep : (lo_ok lo head.0 && hi_ok hi head.0)
+              ≡ true =
+              grind only (here,
+                lo_ok_of_bounds lo e.0 bounds.0,
+                hi_ok_of_bounds hi e.0 bounds.1) in
+          grind only (here, keep)
+      | inr there ↦
+          elim (let cases : (lo_ok lo head.0
+                    && hi_ok hi head.0) ≡ true
+                    ⊎ (lo_ok lo head.0 && hi_ok hi head.0)
+                      ≡ false = grind in cases)
+            [ inl keep ↦ grind only (keep,
+                  in_entry_append_r e [ head ]
+                    (scan_entries rest lo hi)
+                    (scan_complete_entries rest lo hi e there
+                      bounds))
+            | inr drop ↦ grind only (drop,
+                  scan_complete_entries rest lo hi e there
+                    bounds) ] ]
+
+pub scan_sound_entries : (es : List AbsEntry)
+    (lo hi : Option AbsKey) (e : AbsEntry)
+    → InEntry e (scan_entries es lo hi)
+    → InEntry e es × InBounds lo hi e.0
+scan_sound_entries [] _ _ _ found = grind (found)
+scan_sound_entries (head ∷ rest) lo hi e found =
+    elim (let cases : (lo_ok lo head.0 && hi_ok hi head.0)
+              ≡ true
+              ⊎ (lo_ok lo head.0 && hi_ok hi head.0)
+                ≡ false = grind in cases)
+      [ inl keep ↦
+          elim (in_entry_append_cases e [ head ]
+                (scan_entries rest lo hi)
+                (let found2 : InEntry e
+                      ([ head ] ++ scan_entries rest lo hi) =
+                      grind only (found, keep) in found2))
+            [ inl here ↦
+                elim here
+                  [ inl eq ↦
+                      (inl eq,
+                       (λ bound eq2. grind only (eq, keep,
+                          bounds_of_lo_ok lo head.0
+                            (grind only (keep)) bound eq2),
+                        λ bound eq2. grind only (eq, keep,
+                          bounds_of_hi_ok hi head.0
+                            (grind only (keep)) bound eq2)))
+                  | inr bot ↦ grind (bot) ]
+            | inr there ↦
+                let tail = scan_sound_entries rest lo hi e
+                    there in
+                (inr tail.0, tail.1) ]
+      | inr drop ↦
+          let tail = scan_sound_entries rest lo hi e
+              (grind only (found, drop)) in
+          (inr tail.0, tail.1) ]
+
+pub scan_sorted_entries : (es : List AbsEntry)
+    → SortedEntries es
+    → (lo hi : Option AbsKey)
+    → SortedEntries (scan_entries es lo hi)
+scan_sorted_entries [] _ _ _ = tt
+scan_sorted_entries (head ∷ rest) sorted lo hi =
+    elim (let cases : (lo_ok lo head.0 && hi_ok hi head.0)
+              ≡ true
+              ⊎ (lo_ok lo head.0 && hi_ok hi head.0)
+                ≡ false = grind in cases)
+      [ inl keep ↦
+          let bound : (f : AbsEntry)
+                → InEntry f (scan_entries rest lo hi)
+                → LexLt head.0 f.0 =
+              λ f found. sorted.0 f
+                (in_scan_subset rest lo hi f found) in
+          grind only (keep, bound,
+            scan_sorted_entries rest sorted.1 lo hi)
+      | inr drop ↦ grind only (drop,
+            scan_sorted_entries rest sorted.1 lo hi) ]
+
+-- ---- The abstract tree ----
+
+pub append_nil_entries : (es : List AbsEntry)
+    → es ++ [] ≡ es
+append_nil_entries [] = refl
+append_nil_entries (_ ∷ rest) =
+    grind (append_nil_entries rest)
+
+pub take_drop_entries : (es : List AbsEntry) (n : ℕ)
+    → es ≡ take n es ++ drop n es
+take_drop_entries [] zero = refl
+take_drop_entries [] (suc _) = refl
+take_drop_entries (_ ∷ _) zero = refl
+take_drop_entries (_ ∷ rest) (suc n) =
+    grind (take_drop_entries rest n)
+
+pub in_take_subset : (es : List AbsEntry) (n : ℕ)
+    (e : AbsEntry)
+    → InEntry e (take n es) → InEntry e es
+in_take_subset [] zero _ found = grind (found)
+in_take_subset [] (suc _) _ found = grind (found)
+in_take_subset (_ ∷ _) zero _ found = grind (found)
+in_take_subset (head ∷ rest) (suc n) e found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦ inr (in_take_subset rest n e there) ]
+
+pub in_drop_subset : (es : List AbsEntry) (n : ℕ)
+    (e : AbsEntry)
+    → InEntry e (drop n es) → InEntry e es
+in_drop_subset [] zero _ found = grind (found)
+in_drop_subset [] (suc _) _ found = grind (found)
+in_drop_subset (_ ∷ rest) zero e found = found
+in_drop_subset (_ ∷ rest) (suc n) e found =
+    inr (in_drop_subset rest n e found)
+
+pub sorted_take : (es : List AbsEntry)
+    → SortedEntries es → (n : ℕ)
+    → SortedEntries (take n es)
+sorted_take [] _ zero = tt
+sorted_take [] _ (suc _) = tt
+sorted_take (_ ∷ _) _ zero = tt
+sorted_take (head ∷ rest) sorted (suc n) =
+    ((λ f found. sorted.0 f (in_take_subset rest n f found)),
+     sorted_take rest sorted.1 n)
+
+pub sorted_drop : (es : List AbsEntry)
+    → SortedEntries es → (n : ℕ)
+    → SortedEntries (drop n es)
+sorted_drop [] _ zero = tt
+sorted_drop [] _ (suc _) = tt
+sorted_drop (_ ∷ _) sorted zero = sorted
+sorted_drop (_ ∷ rest) sorted (suc n) =
+    sorted_drop rest sorted.1 n
+
+pub lex_lt_le_trans : (a b c : AbsKey)
+    → LexLt a b → LexLe b c → LexLt a c
+lex_lt_le_trans a b c lt le =
+    elim le
+      [ inl lt2 ↦ lex_lt_trans a b c lt lt2
+      | inr eq ↦ grind only (lt, eq) ]
+
+pub flatten_sorted : (leaves : List AbsLeaf)
+    → LeavesOk leaves
+    → SortedEntries (flatten_leaves leaves)
+flatten_sorted [] ok = grind (ok)
+flatten_sorted (leaf ∷ []) ok =
+    grind only (append_nil_entries leaf.entries, ok.0)
+flatten_sorted (leaf ∷ next ∷ rest) ok =
+    sorted_append_range leaf.entries
+      (flatten_leaves (next ∷ rest)) ok.0
+      (flatten_sorted (next ∷ rest) ok.5)
+      (λ e f found found2.
+         lex_lt_le_trans e.0 ok.1 f.0
+           (ok.3 e found)
+           (ok.4 f found2))
+
+pub flatten_no_dup : (leaves : List AbsLeaf)
+    → LeavesOk leaves
+    → NoDupKeys (flatten_leaves leaves)
+flatten_no_dup leaves ok =
+    sorted_no_dup (flatten_leaves leaves)
+      (flatten_sorted leaves ok)
+
+pub lands_here_cases : (leaf : AbsLeaf) (k : AbsKey)
+    → lands_here leaf k ≡ true
+    → leaf.high ≡ None
+      ⊎ (h : AbsKey) × leaf.high ≡ Some h × LexLt k h
+lands_here_cases leaf k lands =
+    elim (let cases : leaf.high ≡ None
+              ⊎ (h : AbsKey) × leaf.high ≡ Some h
+              = grind in cases)
+      [ inl none ↦ inl none
+      | inr some ↦ inr (some.0, some.1,
+            key_lt_true k some.0
+              (grind only (lands, some.1))) ]
+
+pub not_lands_cases : (leaf : AbsLeaf) (k : AbsKey)
+    → lands_here leaf k ≡ false
+    → (h : AbsKey) × leaf.high ≡ Some h × LexLe h k
+not_lands_cases leaf k lands =
+    elim (let cases : leaf.high ≡ None
+              ⊎ (h : AbsKey) × leaf.high ≡ Some h
+              = grind in cases)
+      [ inl none ↦ grind only (lands, none)
+      | inr some ↦
+          (some.0, some.1,
+           elim (lex_trichotomy some.0 k)
+             [ inl lt ↦ inl lt
+             | inr rest ↦
+                 elim rest
+                   [ inl eq ↦ inr eq
+                   | inr gt ↦ grind only (lands, some.1,
+                         key_lt_of_lex k some.0 gt) ] ]) ]
+
+pub locate_in_leaves : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey)
+    → InLeaf (locate_leaf leaves k) leaves
+locate_in_leaves [] ok _ = grind (ok)
+locate_in_leaves (leaf ∷ []) ok k =
+    grind only (ok.1, inl refl)
+locate_in_leaves (leaf ∷ next ∷ rest) ok k =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands, inl refl)
+      | inr lands ↦
+          let found : InLeaf (locate_leaf (next ∷ rest) k)
+                (leaf ∷ next ∷ rest) =
+              inr (locate_in_leaves (next ∷ rest) ok.5 k) in
+          grind only (lands, found) ]
+
+-- Locate landing, range form: the located leaf is in the
+-- tree and the key is below its high key (or it is the
+-- rightmost leaf).
+pub locate_range : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey)
+    → InLeaf (locate_leaf leaves k) leaves
+      × ((locate_leaf leaves k).high ≡ None
+         ⊎ (h : AbsKey)
+           × (locate_leaf leaves k).high ≡ Some h
+           × LexLt k h)
+locate_range [] ok _ = grind (ok)
+locate_range (leaf ∷ []) ok k =
+    (locate_in_leaves (leaf ∷ []) ok k,
+     grind only (ok.1, inl ok.1))
+locate_range (leaf ∷ next ∷ rest) ok k =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          (locate_in_leaves (leaf ∷ next ∷ rest) ok k,
+           grind only (lands,
+             lands_here_cases leaf k lands))
+      | inr lands ↦
+          let tail = locate_range (next ∷ rest) ok.5 k in
+          (locate_in_leaves (leaf ∷ next ∷ rest) ok k,
+           grind only (lands, tail.1)) ]
+
+-- Locate landing, completeness form: a key present
+-- anywhere in the tree is present in the located leaf.
+-- (Move-right cannot overshoot: leaves left of the
+-- located one hold only keys below their high keys,
+-- which are at or below the search key.)
+pub locate_complete : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    → InEntry (k, v) (flatten_leaves leaves)
+    → InEntry (k, v) (locate_leaf leaves k).entries
+locate_complete [] ok _ _ found = grind (ok)
+locate_complete (leaf ∷ []) ok k v found =
+    grind only (append_nil_entries leaf.entries, found,
+      ok.1)
+locate_complete (leaf ∷ next ∷ rest) ok k v found =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (lands_here_cases leaf k lands)
+            [ inl none ↦ grind only (ok.2, none)
+            | inr some ↦
+                elim (in_entry_append_cases (k, v)
+                      leaf.entries
+                      (flatten_leaves (next ∷ rest)) found)
+                  [ inl here ↦ grind only (lands, here)
+                  | inr there ↦
+                      let ge : LexLe some.0 k =
+                          grind only (ok.4 (k, v) there,
+                            ok.2, some.1) in
+                      grind only
+                        (lex_lt_irrefl k
+                           (lex_lt_le_trans k some.0 k
+                             some.2 ge)) ] ]
+      | inr lands ↦
+          let some = not_lands_cases leaf k lands in
+          elim (in_entry_append_cases (k, v) leaf.entries
+                (flatten_leaves (next ∷ rest)) found)
+            [ inl here ↦
+                grind only (ok.3 (k, v) here, some.2,
+                  ok.1, some.1,
+                  lex_lt_irrefl k
+                    (lex_lt_le_trans k some.0 k
+                      (let lt : LexLt k some.0 =
+                           grind only (ok.3 (k, v) here,
+                             ok.2, some.1) in lt)
+                      some.2))
+            | inr there ↦
+                grind only (lands,
+                  locate_complete (next ∷ rest)
+                    ok.5 k v there) ] ]
+
+pub in_flatten_insert_cases : (leaves : List AbsLeaf)
+    (k : AbsKey) (v : AbsVal) (e : AbsEntry)
+    → InEntry e (flatten_leaves (insert_leaves leaves k v))
+    → InEntry e (flatten_leaves leaves) ⊎ e ≡ (k, v)
+in_flatten_insert_cases [] _ _ _ found =
+    elim found
+      [ inl here ↦ inr here
+      | inr bot ↦ grind (bot) ]
+in_flatten_insert_cases (leaf ∷ rest) k v e found =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (in_entry_append_cases e
+                (upsert_entries leaf.entries k v)
+                (flatten_leaves rest)
+                (let found2 : InEntry e
+                      (upsert_entries leaf.entries k v
+                       ++ flatten_leaves rest) =
+                      grind only (found, lands) in found2))
+            [ inl here ↦
+                elim (in_upsert_cases leaf.entries k v e here)
+                  [ inl old ↦ inl
+                      (in_entry_append_l e leaf.entries
+                        (flatten_leaves rest) old)
+                  | inr new ↦ inr new ]
+            | inr there ↦ inl
+                (in_entry_append_r e leaf.entries
+                  (flatten_leaves rest) there) ]
+      | inr lands ↦
+          elim (in_entry_append_cases e leaf.entries
+                (flatten_leaves (insert_leaves rest k v))
+                (let found2 : InEntry e
+                      (leaf.entries
+                       ++ flatten_leaves
+                            (insert_leaves rest k v)) =
+                      grind only (found, lands) in found2))
+            [ inl here ↦ inl
+                (in_entry_append_l e leaf.entries
+                  (flatten_leaves rest) here)
+            | inr there ↦
+                elim (in_flatten_insert_cases rest k v e
+                      there)
+                  [ inl old ↦ inl
+                      (in_entry_append_r e leaf.entries
+                        (flatten_leaves rest) old)
+                  | inr new ↦ inr new ] ] ]
+
+pub in_flatten_erase_subset : (leaves : List AbsLeaf)
+    (k : AbsKey) (e : AbsEntry)
+    → InEntry e (flatten_leaves (erase_leaves leaves k))
+    → InEntry e (flatten_leaves leaves)
+in_flatten_erase_subset [] _ _ found = grind (found)
+in_flatten_erase_subset (leaf ∷ rest) k e found =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (in_entry_append_cases e
+                (erase_entries leaf.entries k)
+                (flatten_leaves rest)
+                (let found2 : InEntry e
+                      (erase_entries leaf.entries k
+                       ++ flatten_leaves rest) =
+                      grind only (found, lands) in found2))
+            [ inl here ↦ in_entry_append_l e leaf.entries
+                (flatten_leaves rest)
+                (in_erase_subset leaf.entries k e here)
+            | inr there ↦ in_entry_append_r e leaf.entries
+                (flatten_leaves rest) there ]
+      | inr lands ↦
+          elim (in_entry_append_cases e leaf.entries
+                (flatten_leaves (erase_leaves rest k))
+                (let found2 : InEntry e
+                      (leaf.entries
+                       ++ flatten_leaves
+                            (erase_leaves rest k)) =
+                      grind only (found, lands) in found2))
+            [ inl here ↦ in_entry_append_l e leaf.entries
+                (flatten_leaves rest) here
+            | inr there ↦ in_entry_append_r e leaf.entries
+                (flatten_leaves rest)
+                (in_flatten_erase_subset rest k e there) ] ]
+
+pub insert_leaves_ok : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    → LeavesOk (insert_leaves leaves k v)
+insert_leaves_ok [] ok _ _ = grind (ok)
+insert_leaves_ok (leaf ∷ []) ok k v =
+    grind only (ok.1, upsert_sorted leaf.entries ok.0 k v)
+insert_leaves_ok (leaf ∷ next ∷ rest) ok k v =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (lands_here_cases leaf k lands)
+            [ inl none ↦ grind only (ok.2, none)
+            | inr some ↦
+                let ltk : LexLt k ok.1 =
+                    grind only (some.2, ok.2, some.1) in
+                grind only (lands, ok.2,
+                  upsert_sorted leaf.entries ok.0 k v,
+                  all_lt_upsert leaf.entries ok.1 k v
+                    ok.3 ltk,
+                  ok.4, ok.5) ]
+      | inr lands ↦
+          let some = not_lands_cases leaf k lands in
+          let gek : LexLe ok.1 k =
+              grind only (some.2, ok.2, some.1) in
+          let all-ge : AllGeEntries
+                (flatten_leaves
+                  (insert_leaves (next ∷ rest) k v)) ok.1 =
+              λ e found.
+                elim (in_flatten_insert_cases (next ∷ rest)
+                      k v e found)
+                  [ inl old ↦ ok.4 e old
+                  | inr new ↦ grind only (new, gek) ] in
+          grind only (lands, ok.0, ok.2, ok.3, all-ge,
+            insert_leaves_ok (next ∷ rest) ok.5 k v) ]
+
+pub erase_leaves_ok : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey)
+    → LeavesOk (erase_leaves leaves k)
+erase_leaves_ok [] ok _ = grind (ok)
+erase_leaves_ok (leaf ∷ []) ok k =
+    grind only (ok.1, erase_sorted leaf.entries ok.0 k)
+erase_leaves_ok (leaf ∷ next ∷ rest) ok k =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands, ok.2,
+            erase_sorted leaf.entries ok.0 k,
+            all_lt_erase leaf.entries ok.1 k ok.3,
+            ok.4, ok.5)
+      | inr lands ↦
+          let all-ge : AllGeEntries
+                (flatten_leaves
+                  (erase_leaves (next ∷ rest) k)) ok.1 =
+              λ e found. ok.4 e
+                (in_flatten_erase_subset (next ∷ rest) k e
+                  found) in
+          grind only (lands, ok.0, ok.2, ok.3, all-ge,
+            erase_leaves_ok (next ∷ rest) ok.5 k) ]
+
+pub length_insert_leaves : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    → length (insert_leaves leaves k v) ≡ length leaves
+length_insert_leaves [] ok _ _ = grind (ok)
+length_insert_leaves (leaf ∷ []) ok k v =
+    grind only (ok.1)
+length_insert_leaves (leaf ∷ next ∷ rest) ok k v =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands)
+      | inr lands ↦ grind only (lands,
+            length_insert_leaves (next ∷ rest) ok.5 k v) ]
+
+pub length_erase_leaves : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey)
+    → length (erase_leaves leaves k) ≡ length leaves
+length_erase_leaves [] ok _ = grind (ok)
+length_erase_leaves (leaf ∷ []) ok k = grind only (ok.1)
+length_erase_leaves (leaf ∷ next ∷ rest) ok k =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands)
+      | inr lands ↦ grind only (lands,
+            length_erase_leaves (next ∷ rest) ok.5 k) ]
+
+pub highs_insert : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    → leaf_highs (insert_leaves leaves k v)
+      ≡ leaf_highs leaves
+highs_insert [] ok _ _ = grind (ok)
+highs_insert (leaf ∷ []) ok k v = grind only (ok.1)
+highs_insert (leaf ∷ next ∷ rest) ok k v =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands)
+      | inr lands ↦
+          elim (let cases2
+                  : insert_leaves (next ∷ rest) k v ≡ []
+                    ⊎ (head : AbsLeaf) × (tail : List AbsLeaf)
+                      × insert_leaves (next ∷ rest) k v
+                        ≡ head ∷ tail
+                  = grind in cases2)
+            [ inl empty ↦ grind only (empty,
+                  length_insert_leaves (next ∷ rest) ok.5
+                    k v)
+            | inr nonempty ↦ grind only (lands,
+                  nonempty.2,
+                  highs_insert (next ∷ rest) ok.5 k v) ] ]
+
+pub highs_erase : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey)
+    → leaf_highs (erase_leaves leaves k)
+      ≡ leaf_highs leaves
+highs_erase [] ok _ = grind (ok)
+highs_erase (leaf ∷ []) ok k = grind only (ok.1)
+highs_erase (leaf ∷ next ∷ rest) ok k =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands)
+      | inr lands ↦
+          elim (let cases2
+                  : erase_leaves (next ∷ rest) k ≡ []
+                    ⊎ (head : AbsLeaf) × (tail : List AbsLeaf)
+                      × erase_leaves (next ∷ rest) k
+                        ≡ head ∷ tail
+                  = grind in cases2)
+            [ inl empty ↦ grind only (empty,
+                  length_erase_leaves (next ∷ rest) ok.5 k)
+            | inr nonempty ↦ grind only (lands,
+                  nonempty.2,
+                  highs_erase (next ∷ rest) ok.5 k) ] ]
+
+pub append_assoc_entries : (es1 es2 es3 : List AbsEntry)
+    → (es1 ++ es2) ++ es3 ≡ es1 ++ (es2 ++ es3)
+append_assoc_entries [] _ _ = refl
+append_assoc_entries (_ ∷ rest) es2 es3 =
+    grind (append_assoc_entries rest es2 es3)
+
+pub in_upsert_self : (es : List AbsEntry) (k : AbsKey)
+    (v : AbsVal)
+    → InEntry (k, v) (upsert_entries es k v)
+in_upsert_self [] _ _ = inl refl
+in_upsert_self (e ∷ rest) k v =
+    elim (let cases : key_eq k e.0 ≡ true
+              ⊎ key_eq k e.0 ≡ false = grind in cases)
+      [ inl eq ↦ grind only (eq, inl refl)
+      | inr ne ↦
+          elim (let cases2 : key_lt k e.0 ≡ true
+                    ⊎ key_lt k e.0 ≡ false = grind in cases2)
+            [ inl lt ↦ grind only (ne, lt, inl refl)
+            | inr ge ↦
+                let found : InEntry (k, v)
+                      (e ∷ upsert_entries rest k v) =
+                    inr (in_upsert_self rest k v) in
+                grind only (ne, ge, found) ] ]
+
+pub in_flatten_insert_self : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    → InEntry (k, v)
+        (flatten_leaves (insert_leaves leaves k v))
+in_flatten_insert_self [] ok _ _ = grind (ok)
+in_flatten_insert_self (leaf ∷ []) ok k v =
+    grind only (ok.1,
+      in_entry_append_l (k, v)
+        (upsert_entries leaf.entries k v) []
+        (in_upsert_self leaf.entries k v))
+in_flatten_insert_self (leaf ∷ next ∷ rest) ok k v =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands,
+            in_entry_append_l (k, v)
+              (upsert_entries leaf.entries k v)
+              (flatten_leaves (next ∷ rest))
+              (in_upsert_self leaf.entries k v))
+      | inr lands ↦ grind only (lands,
+            in_entry_append_r (k, v) leaf.entries
+              (flatten_leaves
+                (insert_leaves (next ∷ rest) k v))
+              (in_flatten_insert_self (next ∷ rest) ok.5
+                k v)) ]
+
+pub lookup_flatten_insert_other : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    (k2 : AbsKey) → k2 ≢ k
+    → lookup_entries
+        (flatten_leaves (insert_leaves leaves k v)) k2
+      ≡ lookup_entries (flatten_leaves leaves) k2
+lookup_flatten_insert_other [] ok _ _ _ _ = grind (ok)
+lookup_flatten_insert_other (leaf ∷ []) ok k v k2 ne =
+    grind only (ok.1, append_nil_entries leaf.entries,
+      append_nil_entries (upsert_entries leaf.entries k v),
+      lookup_upsert_other leaf.entries k k2 v ne)
+lookup_flatten_insert_other (leaf ∷ next ∷ rest) ok k v k2
+    ne =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (let cases2
+                  : ((w : AbsVal)
+                     × lookup_entries leaf.entries k2
+                       ≡ Some w)
+                    ⊎ lookup_entries leaf.entries k2
+                      ≡ None
+                  = grind in cases2)
+            [ inl some ↦ grind only (lands,
+                  lookup_append_some
+                    (upsert_entries leaf.entries k v)
+                    (flatten_leaves (next ∷ rest)) k2 some.0
+                    (grind only
+                      (lookup_upsert_other leaf.entries k k2
+                         v ne, some.1)),
+                  lookup_append_some leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 some.0
+                    some.1)
+            | inr none ↦ grind only (lands,
+                  lookup_append_none
+                    (upsert_entries leaf.entries k v)
+                    (flatten_leaves (next ∷ rest)) k2
+                    (grind only
+                      (lookup_upsert_other leaf.entries k k2
+                         v ne, none)),
+                  lookup_append_none leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 none) ]
+      | inr lands ↦
+          elim (let cases2
+                  : ((w : AbsVal)
+                     × lookup_entries leaf.entries k2
+                       ≡ Some w)
+                    ⊎ lookup_entries leaf.entries k2
+                      ≡ None
+                  = grind in cases2)
+            [ inl some ↦ grind only (lands,
+                  lookup_append_some leaf.entries
+                    (flatten_leaves
+                      (insert_leaves (next ∷ rest) k v))
+                    k2 some.0 some.1,
+                  lookup_append_some leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 some.0
+                    some.1)
+            | inr none ↦ grind only (lands,
+                  lookup_append_none leaf.entries
+                    (flatten_leaves
+                      (insert_leaves (next ∷ rest) k v))
+                    k2 none,
+                  lookup_append_none leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 none,
+                  lookup_flatten_insert_other (next ∷ rest)
+                    ok.5 k v k2 ne) ] ]
+
+-- Insert content: the tree after insert-or-replace holds
+-- exactly the old content with the key's image replaced.
+pub lookup_flatten_insert : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (v : AbsVal)
+    (k2 : AbsKey)
+    → lookup_entries
+        (flatten_leaves (insert_leaves leaves k v)) k2
+      ≡ apply_image
+          (λ key. lookup_entries (flatten_leaves leaves) key)
+          k (Some v) k2
+lookup_flatten_insert leaves ok k v k2 =
+    elim (let cases : key_eq k2 k ≡ true
+              ⊎ key_eq k2 k ≡ false = grind in cases)
+      [ inl eqb ↦
+          let eq : k2 ≡ k = key_eq_true k2 k eqb in
+          grind only (eq, key_eq_refl k,
+            in_lookup_sorted
+              (flatten_leaves (insert_leaves leaves k v))
+              (flatten_sorted (insert_leaves leaves k v)
+                (insert_leaves_ok leaves ok k v))
+              k v (in_flatten_insert_self leaves ok k v))
+      | inr neb ↦ grind only (neb,
+            lookup_flatten_insert_other leaves ok k v k2
+              (λ eq. grind only (neb,
+                key_eq_of_eq k2 k eq))) ]
+
+pub lookup_flatten_erase_other : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k k2 : AbsKey) → k2 ≢ k
+    → lookup_entries
+        (flatten_leaves (erase_leaves leaves k)) k2
+      ≡ lookup_entries (flatten_leaves leaves) k2
+lookup_flatten_erase_other [] ok _ _ _ = grind (ok)
+lookup_flatten_erase_other (leaf ∷ []) ok k k2 ne =
+    grind only (ok.1, append_nil_entries leaf.entries,
+      append_nil_entries (erase_entries leaf.entries k),
+      lookup_erase_other leaf.entries k k2 ne)
+lookup_flatten_erase_other (leaf ∷ next ∷ rest) ok k k2 ne =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (let cases2
+                  : ((w : AbsVal)
+                     × lookup_entries leaf.entries k2
+                       ≡ Some w)
+                    ⊎ lookup_entries leaf.entries k2
+                      ≡ None
+                  = grind in cases2)
+            [ inl some ↦ grind only (lands,
+                  lookup_append_some
+                    (erase_entries leaf.entries k)
+                    (flatten_leaves (next ∷ rest)) k2 some.0
+                    (grind only
+                      (lookup_erase_other leaf.entries k k2
+                         ne, some.1)),
+                  lookup_append_some leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 some.0
+                    some.1)
+            | inr none ↦ grind only (lands,
+                  lookup_append_none
+                    (erase_entries leaf.entries k)
+                    (flatten_leaves (next ∷ rest)) k2
+                    (grind only
+                      (lookup_erase_other leaf.entries k k2
+                         ne, none)),
+                  lookup_append_none leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 none) ]
+      | inr lands ↦
+          elim (let cases2
+                  : ((w : AbsVal)
+                     × lookup_entries leaf.entries k2
+                       ≡ Some w)
+                    ⊎ lookup_entries leaf.entries k2
+                      ≡ None
+                  = grind in cases2)
+            [ inl some ↦ grind only (lands,
+                  lookup_append_some leaf.entries
+                    (flatten_leaves
+                      (erase_leaves (next ∷ rest) k))
+                    k2 some.0 some.1,
+                  lookup_append_some leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 some.0
+                    some.1)
+            | inr none ↦ grind only (lands,
+                  lookup_append_none leaf.entries
+                    (flatten_leaves
+                      (erase_leaves (next ∷ rest) k))
+                    k2 none,
+                  lookup_append_none leaf.entries
+                    (flatten_leaves (next ∷ rest)) k2 none,
+                  lookup_flatten_erase_other (next ∷ rest)
+                    ok.5 k k2 ne) ] ]
+
+pub lookup_flatten_erase_same : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey)
+    → lookup_entries
+        (flatten_leaves (erase_leaves leaves k)) k
+      ≡ None
+lookup_flatten_erase_same [] ok _ = grind (ok)
+lookup_flatten_erase_same (leaf ∷ []) ok k =
+    grind only (ok.1,
+      append_nil_entries (erase_entries leaf.entries k),
+      lookup_erase_same leaf.entries ok.0 k)
+lookup_flatten_erase_same (leaf ∷ next ∷ rest) ok k =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦
+          elim (lands_here_cases leaf k lands)
+            [ inl none ↦ grind only (ok.2, none)
+            | inr some ↦
+                let ltk : LexLt k ok.1 =
+                    grind only (some.2, ok.2, some.1) in
+                grind only (lands,
+                  lookup_append_none
+                    (erase_entries leaf.entries k)
+                    (flatten_leaves (next ∷ rest)) k
+                    (lookup_erase_same leaf.entries ok.0 k),
+                  lookup_none_of_notin
+                    (flatten_leaves (next ∷ rest)) k
+                    (λ w found. lex_lt_irrefl k
+                      (lex_lt_le_trans k ok.1 k ltk
+                        (ok.4 (k, w) found)))) ]
+      | inr lands ↦
+          let some = not_lands_cases leaf k lands in
+          let gek : LexLe ok.1 k =
+              grind only (some.2, ok.2, some.1) in
+          grind only (lands,
+            lookup_append_none leaf.entries
+              (flatten_leaves (erase_leaves (next ∷ rest) k))
+              k
+              (lookup_none_of_notin leaf.entries k
+                (λ w found. lex_lt_irrefl k
+                  (lex_lt_le_trans k ok.1 k
+                    (ok.3 (k, w) found) gek))),
+            lookup_flatten_erase_same (next ∷ rest) ok.5 k) ]
+
+-- Erase content: exactly the old content with the key
+-- removed.
+pub lookup_flatten_erase : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k k2 : AbsKey)
+    → lookup_entries
+        (flatten_leaves (erase_leaves leaves k)) k2
+      ≡ apply_image
+          (λ key. lookup_entries (flatten_leaves leaves) key)
+          k None k2
+lookup_flatten_erase leaves ok k k2 =
+    elim (let cases : key_eq k2 k ≡ true
+              ⊎ key_eq k2 k ≡ false = grind in cases)
+      [ inl eqb ↦
+          let eq : k2 ≡ k = key_eq_true k2 k eqb in
+          grind only (eq, key_eq_refl k,
+            lookup_flatten_erase_same leaves ok k)
+      | inr neb ↦ grind only (neb,
+            lookup_flatten_erase_other leaves ok k k2
+              (λ eq. grind only (neb,
+                key_eq_of_eq k2 k eq))) ]
+
+-- ---- Split and root split ----
+
+pub drop_nonempty : (es : List AbsEntry) (n : ℕ)
+    → n < length es
+    → (e : AbsEntry) × (tail : List AbsEntry)
+      × drop n es ≡ e ∷ tail
+drop_nonempty [] _ bound = grind (bound)
+drop_nonempty (e ∷ rest) zero _ = (e, rest, refl)
+drop_nonempty (_ ∷ rest) (suc n) bound =
+    drop_nonempty rest n (grind only (bound))
+
+pub flatten_split_leaf_at : (leaf : AbsLeaf) (n : ℕ)
+    (rest : List AbsLeaf)
+    → flatten_leaves (split_leaf_at leaf n rest)
+      ≡ leaf.entries ++ flatten_leaves rest
+flatten_split_leaf_at leaf n rest =
+    grind only (append_assoc_entries
+        (take n leaf.entries) (drop n leaf.entries)
+        (flatten_leaves rest),
+      take_drop_entries leaf.entries n)
+
+pub flatten_split_leaves : (leaves : List AbsLeaf)
+    (k : AbsKey) (n : ℕ)
+    → flatten_leaves (split_leaves leaves k n)
+      ≡ flatten_leaves leaves
+flatten_split_leaves [] _ _ = refl
+flatten_split_leaves (leaf ∷ rest) k n =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands,
+            flatten_split_leaf_at leaf n rest)
+      | inr lands ↦ grind only (lands,
+            flatten_split_leaves rest k n) ]
+
+pub split_bounds : (es : List AbsEntry)
+    → SortedEntries es → (n : ℕ)
+    → n < length es
+    → AllLtEntries (take n es)
+        (first_key (drop n es))
+      × AllGeEntries (drop n es)
+          (first_key (drop n es))
+      × (v : AbsVal)
+        × InEntry (first_key (drop n es), v) es
+split_bounds es sorted n bound =
+    let dropped = drop_nonempty es n bound in
+    let sep-in : InEntry dropped.0 es =
+        in_drop_subset es n dropped.0
+          (grind only (dropped.2, inl refl)) in
+    ((λ f found.
+        let lt : LexLt f.0 dropped.0.0 =
+            sorted_append_bounds (take n es) (drop n es)
+              (grind only (take_drop_entries es n, sorted))
+              f dropped.0 found
+              (grind only (dropped.2, inl refl)) in
+        grind only (dropped.2, lt)),
+     (λ f found.
+        elim (let cases : key_eq f.0 dropped.0.0 ≡ true
+                  ⊎ key_eq f.0 dropped.0.0 ≡ false
+                  = grind in cases)
+          [ inl eqb ↦ grind only (dropped.2,
+                key_eq_true f.0 dropped.0.0 eqb,
+                lex_le_refl (first_key (drop n es)))
+          | inr neb ↦
+              let ne : f ≢ dropped.0 =
+                  λ eq. grind only (neb,
+                    key_eq_of_eq f.0 dropped.0.0
+                      (grind only (eq))) in
+              let lt : LexLt (first_key (drop n es)) f.0 =
+                  grind only (dropped.2,
+                    sorted_drop es sorted n, found, ne) in
+              inl lt ]),
+     dropped.0.1, grind only (dropped.2, sep-in))
+
+pub split_leaf_ok : (leaf : AbsLeaf) (rest : List AbsLeaf)
+    → LeavesOk (leaf ∷ rest)
+    → (n : ℕ) → 0 < n → n < length leaf.entries
+    → LeavesOk (split_leaf_at leaf n rest)
+split_leaf_ok leaf [] ok n _ bound =
+    let bounds = split_bounds leaf.entries ok.0 n bound in
+    grind only (ok.1, sorted_take leaf.entries ok.0 n,
+      bounds.0,
+      all_ge_append (drop n leaf.entries) []
+        (first_key (drop n leaf.entries)) bounds.1
+        (λ f found. grind (found)),
+      sorted_drop leaf.entries ok.0 n)
+split_leaf_ok leaf (next ∷ rest) ok n _ bound =
+    let bounds = split_bounds leaf.entries ok.0 n bound in
+    let sep-lt : LexLt (first_key (drop n leaf.entries))
+          ok.1 =
+        ok.3 (first_key (drop n leaf.entries), bounds.2)
+          bounds.3 in
+    let drop-lt : AllLtEntries (drop n leaf.entries) ok.1 =
+        λ f found. ok.3 f
+          (in_drop_subset leaf.entries n f found) in
+    let right-ok : LeavesOk
+          (record { entries = drop n leaf.entries;
+                    high = leaf.high } ∷ next ∷ rest) =
+        grind only (ok.2, ok.4, ok.5,
+          sorted_drop leaf.entries ok.0 n, drop-lt) in
+    grind only (sorted_take leaf.entries ok.0 n,
+      bounds.0,
+      all_ge_append (drop n leaf.entries)
+        (flatten_leaves (next ∷ rest))
+        (first_key (drop n leaf.entries)) bounds.1
+        (λ f found. lex_le_trans
+            (first_key (drop n leaf.entries)) ok.1 f.0
+            (inl sep-lt) (ok.4 f found)),
+      right-ok)
+
+pub split_leaves_ok : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (n : ℕ)
+    → 0 < n
+    → n < length (locate_leaf leaves k).entries
+    → LeavesOk (split_leaves leaves k n)
+split_leaves_ok [] ok _ _ _ _ = grind (ok)
+split_leaves_ok (leaf ∷ []) ok k n npos bound =
+    grind only (ok.1,
+      split_leaf_ok leaf [] ok n npos
+        (grind only (ok.1, bound)))
+split_leaves_ok (leaf ∷ next ∷ rest) ok k n npos bound =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands,
+            split_leaf_ok leaf (next ∷ rest) ok n npos
+              (grind only (lands, bound)))
+      | inr lands ↦
+          let all-ge : AllGeEntries
+                (flatten_leaves
+                  (split_leaves (next ∷ rest) k n)) ok.1 =
+              grind only
+                (flatten_split_leaves (next ∷ rest) k n,
+                 ok.4) in
+          grind only (lands, ok.0, ok.2, ok.3, all-ge,
+            split_leaves_ok (next ∷ rest) ok.5 k n npos
+              (grind only (lands, bound))) ]
+
+pub length_split_leaves : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (n : ℕ)
+    → 0 < n
+    → n < length (locate_leaf leaves k).entries
+    → length (split_leaves leaves k n)
+      ≡ length leaves + 1
+length_split_leaves [] ok _ _ _ _ = grind (ok)
+length_split_leaves (leaf ∷ []) ok k n npos bound =
+    grind only (ok.1)
+length_split_leaves (leaf ∷ next ∷ rest) ok k n npos bound =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands)
+      | inr lands ↦ grind only (lands,
+            length_split_leaves (next ∷ rest) ok.5 k n npos
+              (grind only (lands, bound))) ]
+
+pub length_leaf_highs : (leaves : List AbsLeaf)
+    → LeavesOk leaves
+    → length (leaf_highs leaves) + 1 ≡ length leaves
+length_leaf_highs [] ok = grind (ok)
+length_leaf_highs (_ ∷ []) _ = refl
+length_leaf_highs (leaf ∷ next ∷ rest) ok =
+    grind only (length_leaf_highs (next ∷ rest) ok.5)
+
+pub sep_in_highs_split : (leaves : List AbsLeaf)
+    → LeavesOk leaves → (k : AbsKey) (n : ℕ)
+    → 0 < n
+    → n < length (locate_leaf leaves k).entries
+    → key_in (first_key
+          (drop n (locate_leaf leaves k).entries))
+        (leaf_highs (split_leaves leaves k n)) ≡ true
+sep_in_highs_split [] ok _ _ _ _ = grind (ok)
+sep_in_highs_split (leaf ∷ []) ok k n npos bound =
+    grind only (ok.1,
+      key_eq_refl (first_key (drop n leaf.entries)))
+sep_in_highs_split (leaf ∷ next ∷ rest) ok k n npos bound =
+    elim (let cases : lands_here leaf k ≡ true
+              ⊎ lands_here leaf k ≡ false = grind in cases)
+      [ inl lands ↦ grind only (lands,
+            key_eq_refl (first_key (drop n leaf.entries)))
+      | inr lands ↦
+          elim (let cases2
+                  : split_leaves (next ∷ rest) k n ≡ []
+                    ⊎ (head : AbsLeaf) × (tail : List AbsLeaf)
+                      × split_leaves (next ∷ rest) k n
+                        ≡ head ∷ tail
+                  = grind in cases2)
+            [ inl empty ↦ grind only (empty,
+                  length_split_leaves (next ∷ rest) ok.5
+                    k n npos (grind only (lands, bound)))
+            | inr nonempty ↦ grind only (lands,
+                  nonempty.2,
+                  sep_in_highs_split (next ∷ rest) ok.5 k n
+                    npos (grind only (lands, bound))) ] ]
+
+-- Tree-level statements.
+pub tree_insert_ok : (tree : AbsTree) → TreeOk tree
+    → (k : AbsKey) (v : AbsVal)
+    → TreeOk (tree_insert tree k v)
+    × MapEq (tree_content (tree_insert tree k v))
+        (apply_image (tree_content tree) k (Some v))
+tree_insert_ok tree ok k v =
+    (grind only (ok.1, highs_insert tree.leaves ok.0 k v,
+       insert_leaves_ok tree.leaves ok.0 k v),
+     λ k2. lookup_flatten_insert tree.leaves ok.0 k v k2)
+
+pub tree_erase_ok : (tree : AbsTree) → TreeOk tree
+    → (k : AbsKey)
+    → TreeOk (tree_erase tree k)
+    × MapEq (tree_content (tree_erase tree k))
+        (apply_image (tree_content tree) k None)
+tree_erase_ok tree ok k =
+    (grind only (ok.1, highs_erase tree.leaves ok.0 k,
+       erase_leaves_ok tree.leaves ok.0 k),
+     λ k2. lookup_flatten_erase tree.leaves ok.0 k k2)
+
+pub tree_split_ok : (tree : AbsTree) → TreeOk tree
+    → (k : AbsKey) (n : ℕ)
+    → 0 < n
+    → n < length (locate_leaf tree.leaves k).entries
+    → TreeOk (tree_split tree k n)
+      × flatten_leaves (tree_split tree k n).leaves
+        ≡ flatten_leaves tree.leaves
+      × length (tree_split tree k n).seps
+        ≡ length tree.seps + 1
+      × key_in (first_key
+            (drop n (locate_leaf tree.leaves k).entries))
+          (tree_split tree k n).seps ≡ true
+tree_split_ok tree ok k n npos bound =
+    (grind only (split_leaves_ok tree.leaves ok.0 k n
+        npos bound),
+     flatten_split_leaves tree.leaves k n,
+     grind only (ok.1,
+       length_leaf_highs tree.leaves ok.0,
+       length_leaf_highs (split_leaves tree.leaves k n)
+         (split_leaves_ok tree.leaves ok.0 k n npos bound),
+       length_split_leaves tree.leaves ok.0 k n npos bound),
+     sep_in_highs_split tree.leaves ok.0 k n npos bound)
+
+pub root_split_ok : (leaf : AbsLeaf)
+    → SortedEntries leaf.entries
+    → leaf.high ≡ None
+    → (n : ℕ) → 0 < n → n < length leaf.entries
+    → TreeOk (root_split leaf n)
+      × flatten_leaves (root_split leaf n).leaves
+        ≡ leaf.entries
+      × (root_split leaf n).seps
+        ≡ [ first_key (drop n leaf.entries) ]
+root_split_ok leaf sorted high n npos bound =
+    (grind only (split_leaf_ok leaf [] (sorted, high)
+        n npos bound),
+     grind only (flatten_split_leaf_at leaf n [],
+       append_nil_entries leaf.entries),
+     refl)
+
+-- Scan over the tree: completeness, soundness, order.
+pub scan_tree_complete : (tree : AbsTree) → TreeOk tree
+    → (lo hi : Option AbsKey) (e : AbsEntry)
+    → InEntry e (flatten_leaves tree.leaves)
+    → InBounds lo hi e.0
+    → InEntry e (scan_tree tree lo hi)
+scan_tree_complete tree _ lo hi e found bounds =
+    scan_complete_entries (flatten_leaves tree.leaves)
+      lo hi e found bounds
+
+pub scan_tree_sound : (tree : AbsTree) → TreeOk tree
+    → (lo hi : Option AbsKey) (e : AbsEntry)
+    → InEntry e (scan_tree tree lo hi)
+    → InEntry e (flatten_leaves tree.leaves)
+      × InBounds lo hi e.0
+scan_tree_sound tree _ lo hi e found =
+    scan_sound_entries (flatten_leaves tree.leaves)
+      lo hi e found
+
+pub scan_tree_sorted : (tree : AbsTree) → TreeOk tree
+    → (lo hi : Option AbsKey)
+    → SortedEntries (scan_tree tree lo hi)
+    × NoDupKeys (scan_tree tree lo hi)
+scan_tree_sorted tree ok lo hi =
+    let sorted = scan_sorted_entries
+        (flatten_leaves tree.leaves)
+        (flatten_sorted tree.leaves ok.0) lo hi in
+    (sorted, sorted_no_dup (scan_tree tree lo hi) sorted)
+
+pub scan_tree_empty_of_bounds : (tree : AbsTree)
+    → TreeOk tree → (lo hi : AbsKey)
+    → LexLe hi lo
+    → scan_tree tree (Some lo) (Some hi) ≡ []
+scan_tree_empty_of_bounds tree ok lo hi le =
+    elim (let cases
+            : scan_tree tree (Some lo) (Some hi) ≡ []
+              ⊎ (e : AbsEntry) × (rest : List AbsEntry)
+                × scan_tree tree (Some lo) (Some hi)
+                  ≡ e ∷ rest
+            = grind in cases)
+      [ inl empty ↦ empty
+      | inr nonempty ↦
+          let sound = scan_tree_sound tree ok (Some lo)
+              (Some hi) nonempty.0
+              (grind only (nonempty.2, inl refl)) in
+          let lt : LexLt nonempty.0.0 lo =
+              lex_lt_le_trans nonempty.0.0 hi lo
+                (sound.1.1 hi refl) le in
+          elim (sound.1.0 lo refl)
+            [ inl lt2 ↦ grind only (lex_lt_irrefl lo
+                  (lex_lt_trans lo nonempty.0.0 lo lt2 lt))
+            | inr eq ↦ grind only (eq, lt,
+                  lex_lt_irrefl lo) ] ]
+
+-- ---- Rollback (design/03 section 3) ----
+
+pub apply_image_same : (m : AbsMap) (k : AbsKey)
+    (image : Option AbsVal)
+    → apply_image m k image k ≡ image
+apply_image_same m k image = grind only (key_eq_refl k)
+
+pub apply_image_other : (m : AbsMap) (k k2 : AbsKey)
+    (image : Option AbsVal) → k2 ≢ k
+    → apply_image m k image k2 ≡ m k2
+apply_image_other m k k2 image ne =
+    grind only (key_eq_false_of_ne k2 k ne)
+
+-- Every write-set key ends at its first before-image:
+-- an inserted key (before None) is removed, a deleted
+-- key (before Some v, after None) is revived with v, an
+-- updated key is restored to v. Reverse-order undo is
+-- what makes the first before-image the final one when
+-- a key is written more than once.
+pub rollback_first_before : (m : AbsMap)
+    (writes : List AbsWrite) (k : AbsKey)
+    (image : Option AbsVal)
+    → first_write_before writes k ≡ Some image
+    → rollback_abs m writes k ≡ image
+rollback_first_before _ [] _ _ found = grind (found)
+rollback_first_before m (w ∷ rest) k image found =
+    elim (let cases : key_eq k w.key ≡ true
+              ⊎ key_eq k w.key ≡ false = grind in cases)
+      [ inl eqb ↦ grind only (found, eqb,
+            apply_image_same (rollback_abs m rest) w.key
+              w.before,
+            key_eq_true k w.key eqb)
+      | inr neb ↦ grind only
+            (apply_image_other (rollback_abs m rest) w.key
+               k w.before
+               (λ eq. grind only (neb,
+                 key_eq_of_eq k w.key eq)),
+             rollback_first_before m rest k image
+               (grind only (found, neb))) ]
+
+-- Keys outside the write set are unchanged.
+pub rollback_other : (m : AbsMap)
+    (writes : List AbsWrite) (k : AbsKey)
+    → first_write_before writes k ≡ None
+    → rollback_abs m writes k ≡ m k
+rollback_other _ [] _ _ = refl
+rollback_other m (w ∷ rest) k found =
+    elim (let cases : key_eq k w.key ≡ true
+              ⊎ key_eq k w.key ≡ false = grind in cases)
+      [ inl eqb ↦ grind only (found, eqb)
+      | inr neb ↦ grind only
+            (apply_image_other (rollback_abs m rest) w.key
+               k w.before
+               (λ eq. grind only (neb,
+                 key_eq_of_eq k w.key eq)),
+             rollback_other m rest k
+               (grind only (found, neb))) ]
+
+pub rollback_inserted_removed : (m : AbsMap)
+    (writes : List AbsWrite) (k : AbsKey)
+    → first_write_before writes k ≡ Some None
+    → rollback_abs m writes k ≡ None
+rollback_inserted_removed m writes k found =
+    rollback_first_before m writes k None found
+
+pub rollback_deleted_revived : (m : AbsMap)
+    (writes : List AbsWrite) (k : AbsKey) (v : AbsVal)
+    → first_write_before writes k ≡ Some (Some v)
+    → rollback_abs m writes k ≡ Some v
+rollback_deleted_revived m writes k v found =
+    rollback_first_before m writes k (Some v) found
+
+-- Pending undo: undoing a suffix of the write set (the
+-- later writes, popped first) and later resuming with
+-- the retained prefix is the same as undoing the whole
+-- write set at once. This is the abstract content of
+-- the pending-undo / dropped-Tx / shutdown force-abort
+-- paths (design/03 section 3): they differ in when the
+-- retained prefix is undone, not in what it restores.
+pub rollback_split : (m : AbsMap)
+    (pending done : List AbsWrite)
+    → MapEq (rollback_abs m (pending ++ done))
+        (rollback_abs (rollback_abs m done) pending)
+rollback_split m [] done = λ k. refl
+rollback_split m (w ∷ rest) done =
+    λ k. grind only (rollback_split m rest done k)
+
+pub pending_undo_resume : (m : AbsMap)
+    (pending done : List AbsWrite)
+    → MapEq (rollback_abs (rollback_abs m done) pending)
+        (rollback_abs m (pending ++ done))
+pending_undo_resume m pending done =
+    λ k. sym (rollback_split m pending done k)
+
+-- With accurately chained before-images, rollback of
+-- the applied writes restores the base content exactly,
+-- at every key.
+pub rollback_restores_base : (m : AbsMap)
+    (writes : List AbsWrite)
+    → WritesChain m writes
+    → MapEq (rollback_abs (apply_writes m writes) writes) m
+rollback_restores_base m [] _ = λ k. refl
+rollback_restores_base m (w ∷ rest) chain =
+    λ k. elim (let cases : key_eq k w.key ≡ true
+                  ⊎ key_eq k w.key ≡ false = grind in cases)
+      [ inl eqb ↦ grind only (eqb, chain.0,
+            key_eq_true k w.key eqb,
+            apply_image_same
+              (rollback_abs
+                (apply_writes
+                  (apply_image m w.key w.after) rest) rest)
+              w.key w.before)
+      | inr neb ↦ grind only
+            (apply_image_other
+               (rollback_abs
+                 (apply_writes
+                   (apply_image m w.key w.after) rest) rest)
+               w.key k w.before
+               (λ eq. grind only (neb,
+                 key_eq_of_eq k w.key eq)),
+             rollback_restores_base
+               (apply_image m w.key w.after) rest chain.1 k,
+             apply_image_other m w.key k w.after
+               (λ eq. grind only (neb,
+                 key_eq_of_eq k w.key eq))) ]
+
+-- ---- Recovery and rebuild (design/03 sections 4-5) ----
+
+pub key_in_of_eq : (a b : AbsKey) (keys : List AbsKey)
+    → a ≡ b → key_in a keys ≡ true
+    → key_in b keys ≡ true
+key_in_of_eq a b keys eq found = grind only (eq, found)
+
+pub key_in_append : (k : AbsKey)
+    (keys1 keys2 : List AbsKey)
+    → key_in k (keys1 ++ keys2)
+      ≡ (key_in k keys1 || key_in k keys2)
+key_in_append _ [] _ = refl
+key_in_append k (head ∷ rest) keys2 =
+    grind only (key_in_append k rest keys2)
+
+-- The committed set analysis builds is exactly the
+-- transactions with a Commit record, in both the
+-- abstract event list and the Phase 1 WalRec view
+-- (HasKind 2, specs/Recovery.antt).
+pub committed_txs_mem : (evs : List AbsEv) (tx : ℕ)
+    → tx_in tx (committed_txs evs) ≡ true
+    → HasCommitAbs tx evs
+committed_txs_mem [] _ found = grind (found)
+committed_txs_mem (abs_upd _ ∷ rest) tx found =
+    committed_txs_mem rest tx found
+committed_txs_mem (abs_commit tx2 ∷ rest) tx found =
+    elim (let cases : eqb tx tx2 ≡ true
+              ⊎ eqb tx tx2 ≡ false = grind in cases)
+      [ inl eqb ↦ inl (grind only (eqb))
+      | inr neb ↦ inr (committed_txs_mem rest tx
+            (grind only (found, neb))) ]
+committed_txs_mem (abs_abort _ ∷ rest) tx found =
+    committed_txs_mem rest tx found
+committed_txs_mem (abs_checkpoint ∷ rest) tx found =
+    committed_txs_mem rest tx found
+
+pub mem_committed_txs : (evs : List AbsEv) (tx : ℕ)
+    → HasCommitAbs tx evs
+    → tx_in tx (committed_txs evs) ≡ true
+mem_committed_txs [] _ found = grind (found)
+mem_committed_txs (abs_upd _ ∷ rest) tx found =
+    mem_committed_txs rest tx (grind only (found))
+mem_committed_txs (abs_commit tx2 ∷ rest) tx found =
+    elim found
+      [ inl eq ↦ grind only (eq)
+      | inr there ↦ grind only
+            (mem_committed_txs rest tx there) ]
+mem_committed_txs (abs_abort _ ∷ rest) tx found =
+    mem_committed_txs rest tx (grind only (found))
+mem_committed_txs (abs_checkpoint ∷ rest) tx found =
+    mem_committed_txs rest tx (grind only (found))
+
+pub has_commit_walrec : (evs : List AbsEv) (tx : ℕ)
+    → HasCommitAbs tx evs
+    → HasKind 2 tx (ev_walrecs evs)
+has_commit_walrec [] _ found = grind (found)
+has_commit_walrec (abs_upd _ ∷ rest) tx found =
+    inr (has_commit_walrec rest tx (grind only (found)))
+has_commit_walrec (abs_commit tx2 ∷ rest) tx found =
+    elim found
+      [ inl eq ↦ inl (refl, eq)
+      | inr there ↦ inr (has_commit_walrec rest tx there) ]
+has_commit_walrec (abs_abort _ ∷ rest) tx found =
+    inr (has_commit_walrec rest tx (grind only (found)))
+has_commit_walrec (abs_checkpoint ∷ rest) tx found =
+    inr (has_commit_walrec rest tx (grind only (found)))
+
+pub walrec_has_commit : (evs : List AbsEv) (tx : ℕ)
+    → HasKind 2 tx (ev_walrecs evs)
+    → HasCommitAbs tx evs
+walrec_has_commit [] _ found = grind (found)
+walrec_has_commit (abs_upd _ ∷ rest) tx found =
+    elim found
+      [ inl here ↦ grind only (here)
+      | inr there ↦ walrec_has_commit rest tx there ]
+walrec_has_commit (abs_commit tx2 ∷ rest) tx found =
+    elim found
+      [ inl here ↦ inl here.1
+      | inr there ↦ inr (walrec_has_commit rest tx there) ]
+walrec_has_commit (abs_abort _ ∷ rest) tx found =
+    elim found
+      [ inl here ↦ grind only (here)
+      | inr there ↦ walrec_has_commit rest tx there ]
+walrec_has_commit (abs_checkpoint ∷ rest) tx found =
+    elim found
+      [ inl here ↦ grind only (here)
+      | inr there ↦ walrec_has_commit rest tx there ]
+
+-- Redo at one key: the last committed after-image, or
+-- the starting content if no committed transaction
+-- wrote the key. Absolute images make this independent
+-- of how many times redo runs (redo_idempotent below).
+pub redo_at : (committed : List ℕ) (m : AbsMap)
+    (evs : List AbsEv) (k : AbsKey)
+    → redo_from committed m evs k
+      ≡ image_or (last_committed_image committed evs k)
+          (m k)
+redo_at _ _ [] _ = refl
+redo_at committed m (abs_upd u ∷ rest) k =
+    elim (let cases : tx_in u.tx committed ≡ true
+              ⊎ tx_in u.tx committed ≡ false
+              = grind in cases)
+      [ inl is-committed ↦
+          elim (let cases2 : key_eq k u.key ≡ true
+                    ⊎ key_eq k u.key ≡ false
+                    = grind in cases2)
+            [ inl eqb ↦
+                elim (let cases3
+                        : last_committed_image committed
+                            rest k ≡ None
+                          ⊎ (image : Option AbsVal)
+                            × last_committed_image committed
+                                rest k ≡ Some image
+                        = grind in cases3)
+                  [ inl none ↦ grind only (is-committed,
+                        eqb, none,
+                        redo_at committed
+                          (apply_image m u.key u.after)
+                          rest k,
+                        apply_image_same m u.key u.after,
+                        key_eq_true k u.key eqb)
+                  | inr some ↦ grind only (is-committed,
+                        eqb, some.1,
+                        redo_at committed
+                          (apply_image m u.key u.after)
+                          rest k) ]
+            | inr neb ↦ grind only (is-committed, neb,
+                  redo_at committed
+                    (apply_image m u.key u.after) rest k,
+                  apply_image_other m u.key k u.after
+                    (λ eq. grind only (neb,
+                      key_eq_of_eq k u.key eq))) ]
+      | inr not-committed ↦ grind only (not-committed,
+            redo_at committed m rest k) ]
+redo_at committed m (abs_commit _ ∷ rest) k =
+    redo_at committed m rest k
+redo_at committed m (abs_abort _ ∷ rest) k =
+    redo_at committed m rest k
+redo_at committed m (abs_checkpoint ∷ rest) k =
+    redo_at committed m rest k
+
+pub redo_idempotent : (m : AbsMap) (evs : List AbsEv)
+    → MapEq (redo_abs (redo_abs m evs) evs)
+        (redo_abs m evs)
+redo_idempotent m evs =
+    λ k. elim (let cases
+                  : last_committed_image
+                      (committed_txs evs) evs k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × last_committed_image
+                          (committed_txs evs) evs k
+                        ≡ Some image
+                  = grind in cases)
+      [ inl none ↦ grind only (none,
+            redo_at (committed_txs evs) (redo_abs m evs)
+              evs k,
+            redo_at (committed_txs evs) m evs k)
+      | inr some ↦ grind only (some.1,
+            redo_at (committed_txs evs) (redo_abs m evs)
+              evs k,
+            redo_at (committed_txs evs) m evs k) ]
+
+pub committed_writer_mem : (committed : List ℕ)
+    (evs : List AbsEv) (k : AbsKey)
+    → key_in k (committed_writer_keys committed evs)
+      ≡ true
+    → (image : Option AbsVal)
+      × last_committed_image committed evs k ≡ Some image
+committed_writer_mem _ [] _ found = grind (found)
+committed_writer_mem committed (abs_upd u ∷ rest) k found =
+    elim (let cases : tx_in u.tx committed ≡ true
+              ⊎ tx_in u.tx committed ≡ false
+              = grind in cases)
+      [ inl is-committed ↦
+          elim (let cases2 : key_eq k u.key ≡ true
+                    ⊎ key_eq k u.key ≡ false
+                    = grind in cases2)
+            [ inl eqb ↦
+                elim (let cases3
+                        : last_committed_image committed
+                            rest k ≡ None
+                          ⊎ (image : Option AbsVal)
+                            × last_committed_image committed
+                                rest k ≡ Some image
+                        = grind in cases3)
+                  [ inl none ↦ (u.after,
+                        grind only (is-committed, eqb,
+                          none))
+                  | inr some ↦ (some.0,
+                        grind only (is-committed, eqb,
+                          some.1)) ]
+            | inr neb ↦
+                let tail = committed_writer_mem committed
+                    rest k
+                    (grind only (found, is-committed, neb,
+                      key_in_append k [ u.key ]
+                        (committed_writer_keys committed
+                          rest))) in
+                (tail.0, grind only (is-committed, neb,
+                  tail.1)) ]
+      | inr not-committed ↦
+          let tail = committed_writer_mem committed rest k
+              (grind only (found, not-committed)) in
+          (tail.0, grind only (not-committed, tail.1)) ]
+committed_writer_mem committed (abs_commit _ ∷ rest) k
+    found = committed_writer_mem committed rest k found
+committed_writer_mem committed (abs_abort _ ∷ rest) k
+    found = committed_writer_mem committed rest k found
+committed_writer_mem committed (abs_checkpoint ∷ rest) k
+    found = committed_writer_mem committed rest k found
+
+pub mem_committed_writer : (committed : List ℕ)
+    (evs : List AbsEv) (k : AbsKey)
+    (image : Option AbsVal)
+    → last_committed_image committed evs k ≡ Some image
+    → key_in k (committed_writer_keys committed evs)
+      ≡ true
+mem_committed_writer _ [] _ _ found = grind (found)
+mem_committed_writer committed (abs_upd u ∷ rest) k image
+    found =
+    elim (let cases : tx_in u.tx committed ≡ true
+              ⊎ tx_in u.tx committed ≡ false
+              = grind in cases)
+      [ inl is-committed ↦
+          elim (let cases2 : key_eq k u.key ≡ true
+                    ⊎ key_eq k u.key ≡ false
+                    = grind in cases2)
+            [ inl eqb ↦ grind only (is-committed, eqb,
+                  key_in_append k [ u.key ]
+                    (committed_writer_keys committed rest),
+                  key_eq_refl k)
+            | inr neb ↦ grind only (is-committed,
+                  key_in_append k [ u.key ]
+                    (committed_writer_keys committed rest),
+                  mem_committed_writer committed rest k image
+                    (grind only (found, is-committed,
+                      neb))) ]
+      | inr not-committed ↦ grind only (not-committed,
+            mem_committed_writer committed rest k image
+              (grind only (found, not-committed))) ]
+mem_committed_writer committed (abs_commit _ ∷ rest) k image
+    found = mem_committed_writer committed rest k image found
+mem_committed_writer committed (abs_abort _ ∷ rest) k image
+    found = mem_committed_writer committed rest k image found
+mem_committed_writer committed (abs_checkpoint ∷ rest) k
+    image found =
+    mem_committed_writer committed rest k image found
+
+-- Per-key undo at one key, by which case the key is in.
+pub undo_seen_seen : (seen cw : List AbsKey) (m : AbsMap)
+    (evs : List AbsEv) (k : AbsKey)
+    → key_in k seen ≡ true
+    → undo_seen seen cw m evs k ≡ m k
+undo_seen_seen _ _ _ [] _ _ = refl
+undo_seen_seen seen cw m (abs_upd u ∷ rest) k seen-k =
+    elim (let cases : key_eq k u.key ≡ true
+              ⊎ key_eq k u.key ≡ false = grind in cases)
+      [ inl eqb ↦ grind only
+            (key_in_of_eq k u.key seen
+               (key_eq_true k u.key eqb) seen-k,
+             undo_seen_seen (u.key ∷ seen) cw m rest k
+               (grind only (eqb, seen-k)))
+      | inr neb ↦
+          elim (let cases2
+                  : (key_in u.key seen
+                     || key_in u.key cw) ≡ true
+                    ⊎ (key_in u.key seen
+                       || key_in u.key cw) ≡ false
+                  = grind in cases2)
+            [ inl skip ↦ grind only (skip,
+                  undo_seen_seen (u.key ∷ seen) cw m rest k
+                    (grind only (seen-k)))
+            | inr apply ↦ grind only (apply,
+                  undo_seen_seen (u.key ∷ seen) cw
+                    (apply_image m u.key u.before) rest k
+                    (grind only (seen-k)),
+                  apply_image_other m u.key k u.before
+                    (λ eq. grind only (neb,
+                      key_eq_of_eq k u.key eq))) ] ]
+undo_seen_seen seen cw m (abs_commit _ ∷ rest) k seen-k =
+    undo_seen_seen seen cw m rest k seen-k
+undo_seen_seen seen cw m (abs_abort _ ∷ rest) k seen-k =
+    undo_seen_seen seen cw m rest k seen-k
+undo_seen_seen seen cw m (abs_checkpoint ∷ rest) k seen-k =
+    undo_seen_seen seen cw m rest k seen-k
+
+pub undo_seen_cw : (seen cw : List AbsKey) (m : AbsMap)
+    (evs : List AbsEv) (k : AbsKey)
+    → key_in k cw ≡ true
+    → undo_seen seen cw m evs k ≡ m k
+undo_seen_cw _ _ _ [] _ _ = refl
+undo_seen_cw seen cw m (abs_upd u ∷ rest) k cw-k =
+    elim (let cases : key_eq k u.key ≡ true
+              ⊎ key_eq k u.key ≡ false = grind in cases)
+      [ inl eqb ↦ grind only
+            (key_in_of_eq k u.key cw
+               (key_eq_true k u.key eqb) cw-k,
+             undo_seen_cw (u.key ∷ seen) cw m rest k cw-k)
+      | inr neb ↦
+          elim (let cases2
+                  : (key_in u.key seen
+                     || key_in u.key cw) ≡ true
+                    ⊎ (key_in u.key seen
+                       || key_in u.key cw) ≡ false
+                  = grind in cases2)
+            [ inl skip ↦ grind only (skip,
+                  undo_seen_cw (u.key ∷ seen) cw m rest k
+                    cw-k)
+            | inr apply ↦ grind only (apply,
+                  undo_seen_cw (u.key ∷ seen) cw
+                    (apply_image m u.key u.before) rest k
+                    cw-k,
+                  apply_image_other m u.key k u.before
+                    (λ eq. grind only (neb,
+                      key_eq_of_eq k u.key eq))) ] ]
+undo_seen_cw seen cw m (abs_commit _ ∷ rest) k cw-k =
+    undo_seen_cw seen cw m rest k cw-k
+undo_seen_cw seen cw m (abs_abort _ ∷ rest) k cw-k =
+    undo_seen_cw seen cw m rest k cw-k
+undo_seen_cw seen cw m (abs_checkpoint ∷ rest) k cw-k =
+    undo_seen_cw seen cw m rest k cw-k
+
+pub undo_seen_first : (seen cw : List AbsKey) (m : AbsMap)
+    (evs : List AbsEv) (k : AbsKey)
+    (image : Option AbsVal)
+    → key_in k seen ≡ false
+    → key_in k cw ≡ false
+    → first_before_image evs k ≡ Some image
+    → undo_seen seen cw m evs k ≡ image
+undo_seen_first _ _ _ [] _ _ _ _ found = grind (found)
+undo_seen_first seen cw m (abs_upd u ∷ rest) k image
+    not-seen not-cw found =
+    elim (let cases : key_eq k u.key ≡ true
+              ⊎ key_eq k u.key ≡ false = grind in cases)
+      [ inl eqb ↦
+          let not-seen-u : key_in u.key seen ≡ false =
+              grind only (not-seen,
+                key_eq_true k u.key eqb) in
+          let not-cw-u : key_in u.key cw ≡ false =
+              grind only (not-cw,
+                key_eq_true k u.key eqb) in
+          grind only (found, eqb, not-seen-u, not-cw-u,
+            undo_seen_seen (u.key ∷ seen) cw
+              (apply_image m u.key u.before) rest k
+              (grind only (eqb)),
+            apply_image_same m u.key u.before,
+            key_eq_true k u.key eqb)
+      | inr neb ↦
+          elim (let cases2
+                  : (key_in u.key seen
+                     || key_in u.key cw) ≡ true
+                    ⊎ (key_in u.key seen
+                       || key_in u.key cw) ≡ false
+                  = grind in cases2)
+            [ inl skip ↦ grind only (skip,
+                  undo_seen_first (u.key ∷ seen) cw m rest
+                    k image (grind only (neb, not-seen))
+                    not-cw (grind only (found, neb)))
+            | inr apply ↦ grind only (apply,
+                  undo_seen_first (u.key ∷ seen) cw
+                    (apply_image m u.key u.before) rest
+                    k image (grind only (neb, not-seen))
+                    not-cw (grind only (found, neb))) ] ]
+undo_seen_first seen cw m (abs_commit _ ∷ rest) k image
+    not-seen not-cw found =
+    undo_seen_first seen cw m rest k image not-seen not-cw
+      found
+undo_seen_first seen cw m (abs_abort _ ∷ rest) k image
+    not-seen not-cw found =
+    undo_seen_first seen cw m rest k image not-seen not-cw
+      found
+undo_seen_first seen cw m (abs_checkpoint ∷ rest) k image
+    not-seen not-cw found =
+    undo_seen_first seen cw m rest k image not-seen not-cw
+      found
+
+pub undo_seen_none : (seen cw : List AbsKey) (m : AbsMap)
+    (evs : List AbsEv) (k : AbsKey)
+    → key_in k seen ≡ false
+    → key_in k cw ≡ false
+    → first_before_image evs k ≡ None
+    → undo_seen seen cw m evs k ≡ m k
+undo_seen_none _ _ _ [] _ _ _ _ = refl
+undo_seen_none seen cw m (abs_upd u ∷ rest) k not-seen
+    not-cw found =
+    elim (let cases : key_eq k u.key ≡ true
+              ⊎ key_eq k u.key ≡ false = grind in cases)
+      [ inl eqb ↦ grind only (found, eqb)
+      | inr neb ↦
+          elim (let cases2
+                  : (key_in u.key seen
+                     || key_in u.key cw) ≡ true
+                    ⊎ (key_in u.key seen
+                       || key_in u.key cw) ≡ false
+                  = grind in cases2)
+            [ inl skip ↦ grind only (skip,
+                  undo_seen_none (u.key ∷ seen) cw m rest k
+                    (grind only (neb, not-seen)) not-cw
+                    (grind only (found, neb)))
+            | inr apply ↦ grind only (apply,
+                  undo_seen_none (u.key ∷ seen) cw
+                    (apply_image m u.key u.before) rest k
+                    (grind only (neb, not-seen)) not-cw
+                    (grind only (found, neb)),
+                  apply_image_other m u.key k u.before
+                    (λ eq. grind only (neb,
+                      key_eq_of_eq k u.key eq))) ] ]
+undo_seen_none seen cw m (abs_commit _ ∷ rest) k not-seen
+    not-cw found =
+    undo_seen_none seen cw m rest k not-seen not-cw found
+undo_seen_none seen cw m (abs_abort _ ∷ rest) k not-seen
+    not-cw found =
+    undo_seen_none seen cw m rest k not-seen not-cw found
+undo_seen_none seen cw m (abs_checkpoint ∷ rest) k not-seen
+    not-cw found =
+    undo_seen_none seen cw m rest k not-seen not-cw found
+
+-- Theorem B, segment form: recovery (redo of committed
+-- after-images, then per-key undo of the first
+-- before-image for keys no committed transaction wrote)
+-- leaves exactly the target content, for any durable
+-- starting content. No hypothesis on the starting
+-- content: stolen uncommitted pages and missing
+-- committed pages are both corrected, per key.
+pub recover_target : (m : AbsMap) (evs : List AbsEv)
+    (k : AbsKey)
+    → recover_abs m evs k ≡ target_image m evs k
+recover_target m evs k =
+    elim (let cases
+            : last_committed_image (committed_txs evs) evs k
+              ≡ None
+              ⊎ (image : Option AbsVal)
+                × last_committed_image (committed_txs evs)
+                    evs k ≡ Some image
+            = grind in cases)
+      [ inl none ↦
+          let not-cw : key_in k
+                (committed_writer_keys (committed_txs evs)
+                  evs) ≡ false =
+              elim (let cases2
+                      : key_in k
+                          (committed_writer_keys
+                            (committed_txs evs) evs) ≡ true
+                        ⊎ key_in k
+                            (committed_writer_keys
+                              (committed_txs evs) evs)
+                          ≡ false
+                      = grind in cases2)
+                [ inl is-cw ↦ grind only (none,
+                      (committed_writer_mem
+                        (committed_txs evs) evs k is-cw).1)
+                | inr not-cw ↦ not-cw ] in
+          elim (let cases3
+                  : first_before_image evs k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × first_before_image evs k
+                        ≡ Some image
+                  = grind in cases3)
+            [ inl no-first ↦ grind only (none, no-first,
+                  undo_seen_none []
+                    (committed_writer_keys
+                      (committed_txs evs) evs)
+                    (redo_abs m evs) evs k refl not-cw
+                    no-first,
+                  redo_at (committed_txs evs) m evs k)
+            | inr first ↦ grind only (none, first.1,
+                  undo_seen_first []
+                    (committed_writer_keys
+                      (committed_txs evs) evs)
+                    (redo_abs m evs) evs k first.0 refl
+                    not-cw first.1) ]
+      | inr some ↦ grind only (some.1,
+            undo_seen_cw []
+              (committed_writer_keys (committed_txs evs)
+                evs)
+              (redo_abs m evs) evs k
+              (mem_committed_writer (committed_txs evs) evs
+                k some.0 some.1),
+            redo_at (committed_txs evs) m evs k) ]
+
+-- Crash during recovery is safe: recovering the
+-- recovered content again changes nothing.
+pub recover_idempotent : (m : AbsMap) (evs : List AbsEv)
+    → MapEq (recover_abs (recover_abs m evs) evs)
+        (recover_abs m evs)
+recover_idempotent m evs =
+    λ k. elim (let cases
+                  : last_committed_image
+                      (committed_txs evs) evs k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × last_committed_image
+                          (committed_txs evs) evs k
+                        ≡ Some image
+                  = grind in cases)
+      [ inl none ↦
+          elim (let cases2
+                  : first_before_image evs k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × first_before_image evs k
+                        ≡ Some image
+                  = grind in cases2)
+            [ inl no-first ↦ grind only (none, no-first,
+                  recover_target (recover_abs m evs) evs k,
+                  recover_target m evs k)
+            | inr first ↦ grind only (none, first.1,
+                  recover_target (recover_abs m evs) evs k,
+                  recover_target m evs k) ]
+      | inr some ↦ grind only (some.1,
+            recover_target (recover_abs m evs) evs k,
+            recover_target m evs k) ]
+
+-- Rebuild path: replaying the full valid prefix over a
+-- fresh file gives exactly the committed content.
+pub rebuild_committed : (evs : List AbsEv) (k : AbsKey)
+    → rebuild_abs evs k ≡ committed_content evs k
+rebuild_committed evs k =
+    redo_at (committed_txs evs) empty_map evs k
+
+-- Both paths: normal recovery from a checkpoint and
+-- torn-page rebuild of the full log agree on the
+-- committed content.
+pub last_committed_congr : (c1 c2 : List ℕ)
+    (evs : List AbsEv) (k : AbsKey)
+    → ((u : AbsUpd) → InEv (abs_upd u) evs
+       → tx_in u.tx c1 ≡ tx_in u.tx c2)
+    → last_committed_image c1 evs k
+      ≡ last_committed_image c2 evs k
+last_committed_congr _ _ [] _ _ = refl
+last_committed_congr c1 c2 (abs_upd u ∷ rest) k congr =
+    grind only (congr u (inl refl),
+      last_committed_congr c1 c2 rest k
+        (λ u2 found. congr u2 (inr found)))
+last_committed_congr c1 c2 (abs_commit _ ∷ rest) k congr =
+    last_committed_congr c1 c2 rest k
+      (λ u found. congr u (inr found))
+last_committed_congr c1 c2 (abs_abort _ ∷ rest) k congr =
+    last_committed_congr c1 c2 rest k
+      (λ u found. congr u (inr found))
+last_committed_congr c1 c2 (abs_checkpoint ∷ rest) k congr =
+    last_committed_congr c1 c2 rest k
+      (λ u found. congr u (inr found))
+
+pub last_committed_append_seg : (committed : List ℕ)
+    (pre seg : List AbsEv) (k : AbsKey)
+    (image : Option AbsVal)
+    → last_committed_image committed seg k ≡ Some image
+    → last_committed_image committed (pre ++ seg) k
+      ≡ Some image
+last_committed_append_seg _ [] _ _ _ found = found
+last_committed_append_seg committed (abs_upd u ∷ rest) seg
+    k image found =
+    elim (let cases
+            : (tx_in u.tx committed && key_eq k u.key)
+              ≡ true
+              ⊎ (tx_in u.tx committed && key_eq k u.key)
+                ≡ false
+            = grind in cases)
+      [ inl hit ↦ grind only (hit,
+            last_committed_append_seg committed rest seg k
+              image found)
+      | inr miss ↦ grind only (miss,
+            last_committed_append_seg committed rest seg k
+              image found) ]
+last_committed_append_seg committed (abs_commit _ ∷ rest)
+    seg k image found =
+    last_committed_append_seg committed rest seg k image
+      found
+last_committed_append_seg committed (abs_abort _ ∷ rest)
+    seg k image found =
+    last_committed_append_seg committed rest seg k image
+      found
+last_committed_append_seg committed (abs_checkpoint ∷ rest)
+    seg k image found =
+    last_committed_append_seg committed rest seg k image
+      found
+
+pub last_committed_append_none : (committed : List ℕ)
+    (pre seg : List AbsEv) (k : AbsKey)
+    → last_committed_image committed seg k ≡ None
+    → last_committed_image committed (pre ++ seg) k
+      ≡ last_committed_image committed pre k
+last_committed_append_none _ [] _ _ found = found
+last_committed_append_none committed (abs_upd u ∷ rest) seg
+    k found =
+    elim (let cases
+            : (tx_in u.tx committed && key_eq k u.key)
+              ≡ true
+              ⊎ (tx_in u.tx committed && key_eq k u.key)
+                ≡ false
+            = grind in cases)
+      [ inl hit ↦
+          elim (let cases2
+                  : last_committed_image committed
+                      (rest ++ seg) k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × last_committed_image committed
+                          (rest ++ seg) k ≡ Some image
+                  = grind in cases2)
+            [ inl none ↦ grind only (hit, none,
+                  last_committed_append_none committed rest
+                    seg k found)
+            | inr some ↦ grind only (hit, some.1,
+                  last_committed_append_none committed rest
+                    seg k found) ]
+      | inr miss ↦ grind only (miss,
+            last_committed_append_none committed rest seg k
+              found) ]
+last_committed_append_none committed (abs_commit _ ∷ rest)
+    seg k found =
+    last_committed_append_none committed rest seg k found
+last_committed_append_none committed (abs_abort _ ∷ rest)
+    seg k found =
+    last_committed_append_none committed rest seg k found
+last_committed_append_none committed (abs_checkpoint ∷ rest)
+    seg k found =
+    last_committed_append_none committed rest seg k found
+
+-- Normal path from a checkpoint: durable content is the
+-- committed content of the pre-checkpoint prefix, the
+-- segment is replayed with redo + per-key undo, and the
+-- result is the committed content of the whole log.
+-- Hypotheses: no transaction spans the checkpoint, and
+-- first before-images in the segment are accurate where
+-- no committed segment writer touched the key (both
+-- stated in specs/Abstract.antt).
+pub recover_from_checkpoint : (pre seg : List AbsEv)
+    → NoSpanCommit pre seg
+    → FirstBeforeAccurate pre seg
+    → (k : AbsKey)
+    → recover_abs (λ key. committed_content pre key) seg k
+      ≡ committed_content (pre ++ seg) k
+recover_from_checkpoint pre seg no-span accurate k =
+    elim (let cases
+            : last_committed_image (committed_txs seg) seg k
+              ≡ None
+              ⊎ (image : Option AbsVal)
+                × last_committed_image (committed_txs seg)
+                    seg k ≡ Some image
+            = grind in cases)
+      [ inl none ↦
+          let full-seg-none
+              : last_committed_image
+                  (committed_txs (pre ++ seg)) seg k
+                ≡ None =
+              grind only (none,
+                last_committed_congr
+                  (committed_txs (pre ++ seg))
+                  (committed_txs seg) seg k no-span.1) in
+          let full-eq-pre
+              : committed_content (pre ++ seg) k
+                ≡ committed_content pre k =
+              grind only
+                (last_committed_append_none
+                   (committed_txs (pre ++ seg)) pre seg k
+                   full-seg-none,
+                 last_committed_congr
+                   (committed_txs (pre ++ seg))
+                   (committed_txs pre) pre k no-span.0) in
+          elim (let cases2
+                  : first_before_image seg k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × first_before_image seg k
+                        ≡ Some image
+                  = grind in cases2)
+            [ inl no-first ↦ grind only (none, no-first,
+                  full-eq-pre,
+                  recover_target
+                    (λ key. committed_content pre key)
+                    seg k)
+            | inr first ↦ grind only (none, first.1,
+                  full-eq-pre,
+                  accurate k first.0 first.1 none,
+                  recover_target
+                    (λ key. committed_content pre key)
+                    seg k) ]
+      | inr some ↦
+          let full-seg-some
+              : last_committed_image
+                  (committed_txs (pre ++ seg)) seg k
+                ≡ Some some.0 =
+              grind only (some.1,
+                last_committed_congr
+                  (committed_txs (pre ++ seg))
+                  (committed_txs seg) seg k no-span.1) in
+          grind only (some.1,
+            last_committed_append_seg
+              (committed_txs (pre ++ seg)) pre seg k some.0
+              full-seg-some,
+            recover_target
+              (λ key. committed_content pre key) seg k) ]
+
+-- Theorem B, both paths: checkpoint recovery and
+-- full-log rebuild leave the same content, the
+-- committed content of the whole log.
+pub theorem_b_both_paths : (pre seg : List AbsEv)
+    → NoSpanCommit pre seg
+    → FirstBeforeAccurate pre seg
+    → MapEq
+        (recover_abs (λ key. committed_content pre key)
+          seg)
+        (rebuild_abs (pre ++ seg))
+      × MapEq (rebuild_abs (pre ++ seg))
+          (λ key. committed_content (pre ++ seg) key)
+theorem_b_both_paths pre seg no-span accurate =
+    (λ k. grind only
+        (recover_from_checkpoint pre seg no-span accurate
+           k,
+         rebuild_committed (pre ++ seg) k),
+     λ k. rebuild_committed (pre ++ seg) k)

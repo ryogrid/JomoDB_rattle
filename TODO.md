@@ -387,31 +387,56 @@ semantics stay compatible; verified build green at each commit.
       committed/loser classification per rule
 
 ### Phase 2: page-unit ghost
-- [ ] Page abstract key sequence ghost + page invariant
+- [x] Page abstract key sequence ghost + page invariant
       (sorted, no duplicates, below high key) preserved by
-      insert/erase/split
-- [ ] Split partition: two pages exactly partition the
-      original key range/sequence
-- [ ] Leaf binary search = lower_bound, connected to the
-      page invariant at call sites
+      insert/erase/split (`specs/Page.antt` `page_keys` /
+      `PageStructOk`, `proofs/Page.antt`; conditional
+      ensures: surgery preserves the invariant and the
+      exact key-sequence effect given `PageStructOk` and
+      the stated position/below-high/encoding hypotheses;
+      `init` establishes it and `validate` Ok implies it.
+      Discharging `PageStructOk` for latch-held pages
+      through the guard/buffer-pool contract remains
+      phase 4)
+- [x] Split partition: two pages exactly partition the
+      original key range/sequence (`split_at` Ok gives
+      left = take pos / right = drop pos of the original
+      `page_keys`, both `PageStructOk`, high keys and
+      counts exact, conditional on the left keys lying
+      below the new high key; Err leaves the page image
+      unchanged)
+- [x] Leaf binary search = lower_bound, connected to the
+      page invariant at call sites (`leaf_lower_bound`
+      conditional on `PageStructOk` + leaf byte gives
+      `LowerBound` and equality with `lower_bound_of`;
+      get/lookup/put/erase state the same conditional
+      fact for the guard page image, put additionally
+      `InsertPosOk` when not found. The `PageStructOk`
+      antecedent is not yet discharged at the latch call
+      sites -- phase 4)
 
 ### Phase 3: abstract model theorems (bridge informal)
-- [ ] Scan completeness/order on abstract tree model
-- [ ] Whole-tree invariant on abstract model (no duplicate
+- [x] Scan completeness/order on abstract tree model
+      (`specs/Abstract.antt`, `proofs/Abstract.antt`;
+      design/11)
+- [x] Whole-tree invariant on abstract model (no duplicate
       keys, leaves ascending, preserved by insert/erase/
       split/root split, locate landing)
-- [ ] Theorem B recovery on abstract model (recovered
+- [x] Theorem B recovery on abstract model (recovered
       content = committed state, both paths)
-- [ ] Redo idempotence at content level on abstract model
+- [x] Redo idempotence at content level on abstract model
 
-- [ ] Rollback correctness: for every write-set key the
-      before-image is restored (inserted key removed,
-      deleted key revived with original value, updated key
-      restored), other keys unchanged; pending-undo / drop /
-      shutdown force-abort paths included; provenance-level
-      vs content-level (cell bytes) distinction stated.
-      Placement: provenance-level in phase 2/3, content-level
-      with phase 4 abstract-map connection
+- [x] Rollback correctness (abstract content level,
+      phase 3): for every write-set key the before-image
+      is restored (inserted key removed, deleted key
+      revived with original value, updated key restored),
+      other keys unchanged; pending-undo resume = whole
+      rollback, covering the drop / shutdown force-abort
+      paths at the abstract level; provenance-level
+      (design/09) vs content-level (cell bytes) distinction
+      stated in design/11 section 3. Connecting the
+      abstract content to the code's cell bytes remains
+      phase 4
 
 ### Phase 4: brand/token redesign (design doc + review first)
 - [ ] design/10 English design doc + agent review,

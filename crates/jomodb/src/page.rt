@@ -18,7 +18,20 @@ ghost {
         zeros
 };
 ghost {
-    from Rattle.jomodb.specs.Bytes use le_bytes, le_value, splice_bytes
+    from Rattle.jomodb.specs.Bytes use LexLt, le_bytes, lex_sign,
+        le_value, splice_bytes
+};
+ghost {
+    from Rattle.jomodb.specs.Page use
+        BelowHighKeys, CellLegal, CellsOkUpTo, InsertPosOk,
+        IntervalsDisjoint, PageHeaderOk, ValidateInv,
+        LowerBound, PageKeysOk, PageStructOk, RangeDisjoint,
+        SortedKeys, cell_bytes_at, cell_bytes_from, cell_count_of,
+        cell_size_of, child_at, content_start_of, high_key_of,
+        hk_len_of, insert_at, key_at, key_len_at, keys_from,
+        lower_bound_of, overhead_of, page_keys, remove_at,
+        slot_bytes, slot_off, slots_begin_of, sum_sizes_from,
+        val_len_at, value_at
 };
 
 use crate::crc32c::{crc32c, Crc32c};
@@ -351,10 +364,39 @@ pub struct InternalCell {
     pub child: PageId,
 }
 
+// Byte-string comparison: lexicographic over unsigned bytes.
+// Shared by validate (ascending / below-high-key checks) and
+// the tree layer (binary search, routing).
+#[total]
+pub fn compare_bytes(a: &[u8], b: &[u8]) -> i32
+    ensures { result +ℤ pos 1 ≡ pos 0 ⊎ result ≡ pos 0 ⊎ result ≡ pos 1 }
+    ensures { result ≡ lex_sign a.now b.now }
+{
+    let n = if a.len() < b.len() { a.len() } else { b.len() };
+    let mut i = 0usize;
+    while i < n {
+        if a[i] != b[i] {
+            if a[i] < b[i] {
+                return -1;
+            }
+            return 1;
+        }
+        i += 1;
+    }
+    if a.len() < b.len() {
+        return -1;
+    }
+    if a.len() > b.len() {
+        return 1;
+    }
+    0
+}
+
 /// One tree page image, owned. The original is a view over a span;
 /// the port owns the 4 KiB image (the buffer pool frame will own
 /// one of these per frame in Phase 2).
 #[derive(Clone, Drop, PartialEq, Eq)]
+
 pub struct TreePage {
     pub image: PageImage,
 }
@@ -402,6 +444,16 @@ impl TreePage {
             → (p : _) × result ≡ Ok p
               × p.image ≡ init_page_bytes 2 level
                   high_key.now }
+        // Phase 2 page ghost: a freshly formatted page
+        // satisfies the page invariant with an empty key
+        // sequence and the given high key (both types; the
+        // internal pseudo-cell is not part of PageStructOk).
+        ensures struct_ok {
+            length high_key.now ≤ 1024
+            → (p : _) × result ≡ Ok p
+              × PageStructOk p.image
+              × page_keys p.image ≡ []
+              × high_key_of p.image ≡ high_key.now }
     {
         if high_key.len() > MAX_KEY_SIZE {
             return Err(ErrorState::new(Error::KeyTooLarge));
@@ -459,9 +511,22 @@ impl TreePage {
         ensures sealed {
             load32_at self.new.image 28
             ≡ page_crc self.new.image }
+        ensures struct_preserved {
+            PageStructOk self.old.image
+            → PageStructOk self.new.image
+              × page_keys self.new.image
+                ≡ page_keys self.old.image }
     {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         let crc = page_checksum(&self.image);
         store_u32(&mut self.image[..], OFF_CHECKSUM, crc);
+        let final_image = self.image;
+        prove! {
+            PageStructOk old_image
+            → PageStructOk final_image
+              × page_keys final_image
+                ≡ page_keys old_image };
     }
 
     // Header fields. These read fixed offsets inside the 64-byte
@@ -527,8 +592,25 @@ impl TreePage {
         ensures read_back {
             load64_at self.new.image 8
             ≡ lsn }
+        ensures struct_preserved {
+            PageStructOk self.old.image
+            → PageStructOk self.new.image
+              × page_keys self.new.image
+                ≡ page_keys self.old.image
+              × high_key_of self.new.image
+                ≡ high_key_of self.old.image }
     {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         store_u64(&mut self.image[..], OFF_PAGE_LSN, lsn);
+        let final_image = self.image;
+        prove! {
+            PageStructOk old_image
+            → PageStructOk final_image
+              × page_keys final_image
+                ≡ page_keys old_image
+              × high_key_of final_image
+                ≡ high_key_of old_image };
     }
 
     #[total]
@@ -545,8 +627,25 @@ impl TreePage {
         ensures read_back {
             load64_at self.new.image 16
             ≡ page }
+        ensures struct_preserved {
+            PageStructOk self.old.image
+            → PageStructOk self.new.image
+              × page_keys self.new.image
+                ≡ page_keys self.old.image
+              × high_key_of self.new.image
+                ≡ high_key_of self.old.image }
     {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         store_u64(&mut self.image[..], OFF_RIGHT_LINK, page);
+        let final_image = self.image;
+        prove! {
+            PageStructOk old_image
+            → PageStructOk final_image
+              × page_keys final_image
+                ≡ page_keys old_image
+              × high_key_of final_image
+                ≡ high_key_of old_image };
     }
 
     #[total]
@@ -600,10 +699,17 @@ impl TreePage {
     /// impossible page is Error::Corrupt here, never a garbage
     /// read or a routing decision later. Does not verify the
     /// checksum (the caller does that first).
-    // TODO(proof): Ok implies the page invariant of design/02
-    // section 4 (the properties checked above, stated over the
-    // abstract cell sequence).
-    pub fn validate(&self) -> Result<()> {
+    // Phase 2 page ghost: Ok implies PageStructOk (the page
+    // invariant over the abstract key sequence: sorted, no
+    // duplicates, below the high key, cells legal and
+    // disjoint). This is the load-time connection between
+    // the runtime check and the ghost invariant; the extra
+    // checks above (level/type, UTF-8, child ids) are not
+    // part of PageStructOk.
+    pub fn validate(&self) -> Result<()>
+        ensures struct_ok {
+            result ≡ Ok tt → PageStructOk self.now.image }
+    {
         if self.image[OFF_FLAGS] & FLAG_INITIALIZED == 0 {
             return Err(ErrorState::corrupt());
         }
@@ -661,6 +767,15 @@ impl TreePage {
                 j += 1;
             }
             intervals.push((off, off + size));
+            prove! {
+                CellLegal self.now.image i
+                × ((j : _) → j < i
+                   → (slot_off self.now.image j
+                      + cell_size_of self.now.image j
+                      ≤ slot_off self.now.image i)
+                     ⊎ (slot_off self.now.image i
+                        + cell_size_of self.now.image i
+                        ≤ slot_off self.now.image j)) };
             // Key-shape checks per type. leaf_cell/internal_cell
             // re-derive the cell from the checked interval.
             let key: Vec<u8> = match page_type {
@@ -689,66 +804,38 @@ impl TreePage {
                     cell.key
                 }
             };
+            prove! {
+                key ≡ key_at self.now.image i
+                × (byte_at self.now.image 0 ≡ 1
+                   → 1 ≤ length (key_at self.now.image i))
+                × (byte_at self.now.image 0 ≡ 2
+                   → 0 < i
+                     × 1 ≤ length (key_at self.now.image i)) };
             if std::str::from_utf8(&key[..]).is_err() {
                 return Err(ErrorState::corrupt());
             }
             if have_prev {
-                // Strictly ascending: a duplicate key/separator
-                // is corruption, not a tie to break.
-                let mut cmp = 0i32;
-                let n = if prev_key.len() < key.len() {
-                    prev_key.len()
-                } else {
-                    key.len()
-                };
-                let mut k = 0usize;
-                while k < n {
-                    if prev_key[k] != key[k] {
-                        cmp = if prev_key[k] < key[k] { -1 } else { 1 };
-                        break;
-                    }
-                    k += 1;
-                }
-                if cmp == 0 {
-                    cmp = if prev_key.len() < key.len() {
-                        -1
-                    } else if prev_key.len() > key.len() {
-                        1
-                    } else {
-                        0
-                    };
-                }
-                if cmp >= 0 {
+                // Strictly ascending.
+                if compare_bytes(&prev_key[..], &key[..]) >= 0 {
                     return Err(ErrorState::corrupt());
                 }
+                prove! { LexLt prev_key key };
             }
+            prove! {
+                have_prev ≡ true → LexLt prev_key key };
             if hk > 0 {
                 // Every key lies below the high key.
-                let mut below = false;
-                let n = if key.len() < high_key.len() {
-                    key.len()
-                } else {
-                    high_key.len()
-                };
-                let mut k = 0usize;
-                while k < n {
-                    if key[k] != high_key[k] {
-                        below = key[k] < high_key[k];
-                        break;
-                    }
-                    k += 1;
-                }
-                if k == n {
-                    below = key.len() < high_key.len();
-                }
-                if !below {
+                if compare_bytes(&key[..], &high_key[..]) >= 0 {
                     return Err(ErrorState::corrupt());
                 }
+                prove! { LexLt key high_key };
             }
+            prove! { hk > 0 → LexLt key high_key };
             prev_key = key;
             have_prev = true;
             i += 1;
         }
+        prove! { PageStructOk self.now.image };
         Ok(())
     }
 
@@ -1007,6 +1094,12 @@ impl TreePage {
               ≡ leaf_cell_bytes key value
             → (c : _) × result ≡ Ok c × c.key ≡ key
               × c.value ≡ value }
+        // Phase 2: the decoded key is the abstract key
+        // sequence's slot entry (key_at), connecting
+        // leaf_lower_bound's search to page_keys.
+        ensures key_is {
+            (c : _) → result ≡ Ok c
+            → c.key ≡ key_at self.now.image slot }
     {
         if self.page_type()? != PageType::Leaf {
             return Err(ErrorState::corrupt());
@@ -1038,6 +1131,7 @@ impl TreePage {
             → length key2 ≤ 1024 → length value2 ≤ 4025
             → content ≡ leaf_cell_bytes key2 value2
             → key ≡ key2 × value ≡ value2 };
+        prove! { key ≡ key_at self.now.image slot };
         Ok(LeafCell { key: key, value: value })
     }
 
@@ -1070,6 +1164,9 @@ impl TreePage {
               ≡ internal_cell_bytes key child
             → (c : _) × result ≡ Ok c × c.key ≡ key
               × c.child ≡ child }
+        ensures key_is {
+            (c : _) → result ≡ Ok c
+            → c.key ≡ key_at self.now.image slot }
     {
         if self.page_type()? != PageType::Internal {
             return Err(ErrorState::corrupt());
@@ -1091,10 +1188,52 @@ impl TreePage {
             → child2 < 18446744073709551616
             → content ≡ internal_cell_bytes key2 child2
             → key ≡ key2 × child ≡ child2 };
+        prove! { key ≡ key_at self.now.image slot };
         Ok(InternalCell { key: key, child: child })
     }
 
-    fn insert_cell(&mut self, pos: usize, content: &[u8]) -> Result<bool> {
+    fn insert_cell(&mut self, pos: usize, content: &[u8]) -> Result<bool>
+        ensures struct_ok {
+            (key : _) → PageStructOk self.old.image
+            → pos ≤ cell_count_of self.old.image
+            → InsertPosOk (page_keys self.old.image) pos key
+            → (length (high_key_of self.old.image) ≡ 0)
+              ⊎ LexLt key (high_key_of self.old.image)
+            → ((value : _) × byte_at self.old.image 0 ≡ 1
+                × content.now ≡ leaf_cell_bytes key value
+                × length key ≤ 1024 × length value ≤ 4025)
+              ⊎ ((child : ℕ) × byte_at self.old.image 0 ≡ 2
+                × content.now
+                    ≡ internal_cell_bytes key child
+                × length key ≤ 1024)
+            → (result ≡ Ok true
+               → page_keys self.new.image
+                   ≡ insert_at pos key
+                       (page_keys self.old.image)
+                 × PageStructOk self.new.image
+                 × high_key_of self.new.image
+                     ≡ high_key_of self.old.image
+                 × byte_at self.new.image 0
+                     ≡ byte_at self.old.image 0
+                 × cell_count_of self.new.image
+                     ≡ cell_count_of self.old.image + 1)
+              × (result ≡ Ok false
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image
+                   × high_key_of self.new.image
+                       ≡ high_key_of self.old.image
+                   × byte_at self.new.image 0
+                       ≡ byte_at self.old.image 0
+                   × cell_count_of self.new.image
+                       ≡ cell_count_of self.old.image)
+              × ((e : _) → result ≡ Err e
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image) }
+    {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         // Defensive header checks first: this writes through
         // computed offsets, so a corrupt header must be Corrupt
         // here, not a write into the header/slot array or past
@@ -1123,6 +1262,18 @@ impl TreePage {
             }
             self.compact()?;
         }
+        let base_image = self.image;
+        prove! {
+            PageStructOk old_image
+            → PageStructOk base_image
+              × page_keys base_image ≡ page_keys old_image
+              × high_key_of base_image
+                  ≡ high_key_of old_image
+              × hk_len_of base_image ≡ hk_len_of old_image
+              × byte_at base_image 0
+                  ≡ byte_at old_image 0
+              × cell_count_of base_image
+                  ≡ cell_count_of old_image };
         let content_start = self.content_start() as usize;
         if content_start > PAGE_SIZE {
             return Err(ErrorState::corrupt());
@@ -1134,6 +1285,18 @@ impl TreePage {
         if content.len() > content_start
             || content_start - content.len() < slots_end + SLOT_SIZE
         {
+            let false_image = self.image;
+            prove! {
+                PageStructOk old_image
+                → page_keys false_image
+                    ≡ page_keys old_image
+                  × PageStructOk false_image
+                  × high_key_of false_image
+                      ≡ high_key_of old_image
+                  × byte_at false_image 0
+                      ≡ byte_at old_image 0
+                  × cell_count_of false_image
+                      ≡ cell_count_of old_image };
             return Ok(false);
         }
         let new_start = content_start - content.len();
@@ -1151,6 +1314,29 @@ impl TreePage {
         self.write_slot(pos, new_start as u16);
         store_u16(&mut self.image[..], OFF_CELL_COUNT, (count + 1) as u16);
         store_u16(&mut self.image[..], OFF_CONTENT_START, new_start as u16);
+        let final_image = self.image;
+        prove! {
+            (key : _) → PageStructOk old_image
+            → pos ≤ cell_count_of old_image
+            → InsertPosOk (page_keys old_image) pos key
+            → (length (high_key_of old_image) ≡ 0)
+              ⊎ LexLt key (high_key_of old_image)
+            → ((value : _) × byte_at old_image 0 ≡ 1
+                × content.now ≡ leaf_cell_bytes key value
+                × length key ≤ 1024 × length value ≤ 4025)
+              ⊎ ((child : ℕ) × byte_at old_image 0 ≡ 2
+                × content.now
+                    ≡ internal_cell_bytes key child
+                × length key ≤ 1024)
+            → page_keys final_image
+                ≡ insert_at pos key (page_keys old_image)
+              × PageStructOk final_image
+              × high_key_of final_image
+                  ≡ high_key_of old_image
+              × byte_at final_image 0
+                  ≡ byte_at old_image 0
+              × cell_count_of final_image
+                  ≡ cell_count_of old_image + 1 };
         Ok(true)
     }
 
@@ -1168,6 +1354,39 @@ impl TreePage {
         ensures { length key.now ≡ 0 → result ≢ Ok true }
         ensures { length key.now > 1024 → result ≢ Ok true }
         ensures { length value.now > 4025 → result ≢ Ok true }
+        ensures struct_ok {
+            PageStructOk self.old.image
+            → byte_at self.old.image 0 ≡ 1
+            → pos ≤ cell_count_of self.old.image
+            → InsertPosOk (page_keys self.old.image) pos
+                key.now
+            → (length (high_key_of self.old.image) ≡ 0)
+              ⊎ LexLt key.now (high_key_of self.old.image)
+            → (result ≡ Ok true
+               → page_keys self.new.image
+                   ≡ insert_at pos key.now
+                       (page_keys self.old.image)
+                 × PageStructOk self.new.image
+                 × high_key_of self.new.image
+                     ≡ high_key_of self.old.image
+                 × byte_at self.new.image 0
+                     ≡ byte_at self.old.image 0
+                 × cell_count_of self.new.image
+                     ≡ cell_count_of self.old.image + 1)
+              × (result ≡ Ok false
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image
+                   × high_key_of self.new.image
+                       ≡ high_key_of self.old.image
+                   × byte_at self.new.image 0
+                       ≡ byte_at self.old.image 0
+                   × cell_count_of self.new.image
+                       ≡ cell_count_of self.old.image)
+              × ((e : _) → result ≡ Err e
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image) }
     {
         if self.page_type()? != PageType::Leaf {
             return Err(ErrorState::corrupt());
@@ -1188,6 +1407,8 @@ impl TreePage {
         content.extend_from_slice(&hdr[..]);
         content.extend_from_slice(key);
         content.extend_from_slice(value);
+        prove! {
+            content ≡ leaf_cell_bytes key.now value.now };
         self.insert_cell(pos, &content[..])
     }
 
@@ -1202,6 +1423,39 @@ impl TreePage {
         ensures { pos ≡ 0 → result ≢ Ok true }
         ensures { length key.now ≡ 0 → result ≢ Ok true }
         ensures { length key.now > 1024 → result ≢ Ok true }
+        ensures struct_ok {
+            PageStructOk self.old.image
+            → byte_at self.old.image 0 ≡ 2
+            → pos ≤ cell_count_of self.old.image
+            → InsertPosOk (page_keys self.old.image) pos
+                key.now
+            → (length (high_key_of self.old.image) ≡ 0)
+              ⊎ LexLt key.now (high_key_of self.old.image)
+            → (result ≡ Ok true
+               → page_keys self.new.image
+                   ≡ insert_at pos key.now
+                       (page_keys self.old.image)
+                 × PageStructOk self.new.image
+                 × high_key_of self.new.image
+                     ≡ high_key_of self.old.image
+                 × byte_at self.new.image 0
+                     ≡ byte_at self.old.image 0
+                 × cell_count_of self.new.image
+                     ≡ cell_count_of self.old.image + 1)
+              × (result ≡ Ok false
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image
+                   × high_key_of self.new.image
+                       ≡ high_key_of self.old.image
+                   × byte_at self.new.image 0
+                       ≡ byte_at self.old.image 0
+                   × cell_count_of self.new.image
+                       ≡ cell_count_of self.old.image)
+              × ((e : _) → result ≡ Err e
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image) }
     {
         if self.page_type()? != PageType::Internal {
             return Err(ErrorState::corrupt());
@@ -1221,13 +1475,45 @@ impl TreePage {
         store_u64(&mut hdr[..], 2, child);
         content.extend_from_slice(&hdr[..]);
         content.extend_from_slice(key);
+        prove! {
+            content ≡ internal_cell_bytes key.now child };
         self.insert_cell(pos, &content[..])
     }
 
     /// Writes slot 0's pseudo-cell (key length 0, child only).
     /// Creates it if the page is empty; afterwards overwrites the
     /// child in place (the content size is fixed at 10 bytes).
-    pub fn set_leftmost_child(&mut self, child: PageId) -> Result<bool> {
+    pub fn set_leftmost_child(&mut self, child: PageId) -> Result<bool>
+        ensures struct_ok {
+            PageStructOk self.old.image
+            → byte_at self.old.image 0 ≡ 2
+            → (result ≡ Ok true
+               → page_keys self.new.image
+                   ≡ cond (eqb (cell_count_of self.old.image) 0)
+                       [ [] ] (page_keys self.old.image)
+                 × PageStructOk self.new.image
+                 × high_key_of self.new.image
+                     ≡ high_key_of self.old.image
+                 × cell_count_of self.new.image
+                     ≡ cond (eqb (cell_count_of self.old.image) 0)
+                         1 (cell_count_of self.old.image))
+              × (result ≡ Ok false
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image
+                   × high_key_of self.new.image
+                       ≡ high_key_of self.old.image
+                   × byte_at self.new.image 0
+                       ≡ byte_at self.old.image 0
+                   × cell_count_of self.new.image
+                       ≡ cell_count_of self.old.image)
+              × ((e : _) → result ≡ Err e
+                 → page_keys self.new.image
+                     ≡ page_keys self.old.image
+                   × PageStructOk self.new.image) }
+    {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         if self.page_type()? != PageType::Internal {
             return Err(ErrorState::corrupt());
         }
@@ -1237,17 +1523,44 @@ impl TreePage {
                 return Err(ErrorState::corrupt());
             }
             store_u64(&mut self.image[..], off + 2, child);
+            let final_image = self.image;
+            prove! {
+                PageStructOk old_image
+                → byte_at old_image 0 ≡ 2
+                → page_keys final_image
+                    ≡ page_keys old_image
+                  × PageStructOk final_image
+                  × high_key_of final_image
+                      ≡ high_key_of old_image
+                  × cell_count_of final_image
+                      ≡ cell_count_of old_image };
             return Ok(true);
         }
         let mut content = [0u8; INTERNAL_CELL_OVERHEAD];
         store_u16(&mut content[..], 0, 0);
         store_u64(&mut content[..], 2, child);
+        prove! {
+            content ≡ internal_cell_bytes [] child };
         self.insert_cell(0, &content[..])
     }
 
     /// Removes the slot; the content bytes become a hole until the
     /// next compaction (design/02 section 4).
-    pub fn erase_cell(&mut self, pos: usize) -> Result<()> {
+    pub fn erase_cell(&mut self, pos: usize) -> Result<()>
+        ensures struct_ok {
+            PageStructOk self.old.image
+            → pos < cell_count_of self.old.image
+            → result ≡ Ok tt
+              × page_keys self.new.image
+                  ≡ remove_at pos (page_keys self.old.image)
+              × PageStructOk self.new.image
+              × high_key_of self.new.image
+                  ≡ high_key_of self.old.image
+              × cell_count_of self.new.image
+                  ≡ cell_count_of self.old.image - 1 }
+    {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         let count = self.cell_count() as usize;
         if pos >= count {
             return Err(ErrorState::new(Error::InvalidArgument));
@@ -1259,12 +1572,52 @@ impl TreePage {
             i += 1;
         }
         store_u16(&mut self.image[..], OFF_CELL_COUNT, (count - 1) as u16);
+        let final_image = self.image;
+        prove! {
+            PageStructOk old_image
+            → pos < cell_count_of old_image
+            → page_keys final_image
+                ≡ remove_at pos (page_keys old_image)
+              × PageStructOk final_image
+              × high_key_of final_image
+                  ≡ high_key_of old_image
+              × cell_count_of final_image
+                  ≡ cell_count_of old_image - 1 };
         Ok(())
     }
 
     /// Rewrites cell contents contiguously against the end of the
     /// page, in slot order, reclaiming holes.
-    pub fn compact(&mut self) -> Result<()> {
+    pub fn compact(&mut self) -> Result<()>
+        ensures struct_ok {
+            PageStructOk self.old.image
+            → (result ≡ Ok tt
+               → page_keys self.new.image
+                   ≡ page_keys self.old.image
+                 × PageStructOk self.new.image
+                 × high_key_of self.new.image
+                   ≡ high_key_of self.old.image
+                 × byte_at self.new.image 0
+                   ≡ byte_at self.old.image 0
+                 × cell_count_of self.new.image
+                   ≡ cell_count_of self.old.image
+                 × content_start_of self.new.image
+                   ≡ 4096 - sum_sizes_from self.old.image 0
+                       (cell_count_of self.old.image)
+                 × ((i : _) → i < cell_count_of self.old.image
+                    → slot_off self.new.image i
+                        ≡ 4096 - sum_sizes_from
+                            self.old.image 0 (i + 1)
+                      × cell_bytes_at self.new.image i
+                        ≡ cell_bytes_at self.old.image i))
+              × ((e : _) → result ≡ Err e
+                 → self.new.image ≡ self.old.image) }
+    {
+        // Snapshot for the proof invariant (the original image
+        // the ghost key sequence refers to); not read at
+        // runtime beyond this copy.
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         let page_type = self.page_type()?;
         let count = self.cell_count() as usize;
         let mut scratch: PageImage = [0u8; PAGE_SIZE];
@@ -1297,6 +1650,27 @@ impl TreePage {
             i += 1;
         }
         store_u16(&mut self.image[..], OFF_CONTENT_START, write as u16);
+        let final_image = self.image;
+        prove! {
+            PageStructOk old_image
+            → PageStructOk final_image
+              × page_keys final_image
+                ≡ page_keys old_image
+              × high_key_of final_image
+                ≡ high_key_of old_image
+              × byte_at final_image 0
+                ≡ byte_at old_image 0
+              × cell_count_of final_image
+                ≡ cell_count_of old_image
+              × content_start_of final_image
+                ≡ 4096 - sum_sizes_from old_image 0
+                    (cell_count_of old_image)
+              × ((i : _) → i < cell_count_of old_image
+                 → slot_off final_image i
+                     ≡ 4096 - sum_sizes_from
+                         old_image 0 (i + 1)
+                   × cell_bytes_at final_image i
+                     ≡ cell_bytes_at old_image i) };
         Ok(())
     }
 
@@ -1309,12 +1683,43 @@ impl TreePage {
     /// right links and page LSNs; the new page inherits this page's
     /// right link, and this page's right link is left for the
     /// caller to point at the new page's ID.
-    // TODO(proof): Ok implies both pages validate, left holds
-    // cells [0, pos) under new_high_key, right holds [pos, count)
-    // under the old high key, key order preserved across the cut.
+    // Phase 2: conditional exact partition (struct_ok ensures
+    // below); validate Ok also gives PageStructOk of the old
+    // page, but the left-below-new-high hypothesis is the
+    // caller's separator choice and stays explicit.
     pub fn split_at(&mut self, pos: usize, new_high_key: &[u8]) -> Result<TreePage>
         ensures { length new_high_key.now > 1024 → (v : _) → result ≢ Ok v }
+        ensures struct_ok {
+            PageStructOk self.old.image
+            → pos ≤ cell_count_of self.old.image
+            → length new_high_key.now ≤ 1024
+            → (length new_high_key.now ≡ 0
+               ⊎ ((i : ℕ) → i < pos
+                  → LexLt (key_at self.old.image i)
+                      new_high_key.now))
+            → ((r : _) → result ≡ Ok r
+               → page_keys self.new.image
+                   ≡ take pos (page_keys self.old.image)
+                 × page_keys r.image
+                     ≡ drop pos (page_keys self.old.image)
+                 × PageStructOk self.new.image
+                 × PageStructOk r.image
+                 × high_key_of self.new.image
+                     ≡ new_high_key.now
+                 × high_key_of r.image
+                     ≡ high_key_of self.old.image
+                 × byte_at self.new.image 0
+                     ≡ byte_at self.old.image 0
+                 × byte_at r.image 0
+                     ≡ byte_at self.old.image 0
+                 × cell_count_of self.new.image ≡ pos
+                 × cell_count_of r.image
+                     ≡ cell_count_of self.old.image - pos)
+              × ((e : _) → result ≡ Err e
+                 → self.new.image ≡ self.old.image) }
     {
+        let old_image = self.image;
+        prove! { old_image ≡ self.old.image };
         let page_type = self.page_type()?;
         let count = self.cell_count() as usize;
         if pos > count {

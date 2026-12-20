@@ -1,0 +1,332 @@
+-- Page-unit ghost vocabulary (section-5 proof program,
+-- Phase 2): the abstract key sequence of a tree page image,
+-- decoded purely from the image bytes (header fields, slot
+-- array, cell key-length fields and key bytes), and the page
+-- invariant over it. This is a ghost function of the image,
+-- not stored state: a TreePage value carries no key list, and
+-- pages behind the buffer-pool latch cannot be tied to it by
+-- any current contract (that connection is the Phase 4
+-- brand/token redesign). What Phase 2 proves is conditional:
+-- validate Ok implies PageStructOk, and insert / erase /
+-- compact / split / set-leftmost preserve PageStructOk and
+-- transform page_keys exactly, under the stated hypotheses
+-- (neighbour position for insert, left keys below the new
+-- high key for split). Lemmas are in proofs/Page.antt.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+from Rattle.jomodb.specs.Bytes use LexLe, LexLt, lex_sign
+from Rattle.jomodb.specs.Codec use byte_at, le16, load16_at, load64_at
+
+-- Header fields of a tree page image (design/02 section 4.1).
+abbrev pub hk_len_of : List ℕ → ℕ
+hk_len_of image = load16_at image 24
+
+abbrev pub cell_count_of : List ℕ → ℕ
+cell_count_of image = load16_at image 4
+
+abbrev pub content_start_of : List ℕ → ℕ
+content_start_of image = load16_at image 6
+
+abbrev pub slots_begin_of : List ℕ → ℕ
+slots_begin_of image = 64 + hk_len_of image
+
+abbrev pub high_key_of : List ℕ → List ℕ
+high_key_of image = take (hk_len_of image) (drop 64 image)
+
+-- Cell content overhead by type byte: leaf 4 (key len +
+-- value len), internal 10 (key len + child). A type byte
+-- other than 1 decodes as internal here; PageStructOk
+-- restricts it to 1 or 2.
+abbrev pub overhead_of : List ℕ → ℕ
+overhead_of image = cond (eqb (byte_at image 0) 1) 4 10
+
+abbrev pub slot_off : List ℕ → ℕ → ℕ
+slot_off image i =
+    load16_at image (slots_begin_of image + 2 * i)
+
+abbrev pub key_len_at : List ℕ → ℕ → ℕ
+key_len_at image i = load16_at image (slot_off image i)
+
+abbrev pub val_len_at : List ℕ → ℕ → ℕ
+val_len_at image i = load16_at image (slot_off image i + 2)
+
+-- The key bytes of slot i, as decoded from the image.
+abbrev pub key_at : List ℕ → ℕ → List ℕ
+key_at image i =
+    take (key_len_at image i)
+        (drop (slot_off image i + overhead_of image) image)
+
+abbrev pub value_at : List ℕ → ℕ → List ℕ
+value_at image i =
+    take (val_len_at image i)
+        (drop (slot_off image i + 4 + key_len_at image i) image)
+
+abbrev pub child_at : List ℕ → ℕ → ℕ
+child_at image i = load64_at image (slot_off image i + 2)
+
+abbrev pub cell_size_of : List ℕ → ℕ → ℕ
+cell_size_of image i =
+    cond (eqb (byte_at image 0) 1)
+        (4 + key_len_at image i + val_len_at image i)
+        (10 + key_len_at image i)
+
+-- The raw cell content bytes of slot i.
+abbrev pub cell_bytes_at : List ℕ → ℕ → List ℕ
+cell_bytes_at image i =
+    take (cell_size_of image i) (drop (slot_off image i) image)
+
+-- The abstract key sequence: keys of slots
+-- [start, start + n), in slot order.
+abbrev pub keys_from : List ℕ → ℕ → ℕ → List (List ℕ)
+keys_from _ _ zero = []
+keys_from image start (suc n) =
+    key_at image start ∷ keys_from image (start + 1) n
+
+abbrev pub page_keys : List ℕ → List (List ℕ)
+page_keys image = keys_from image 0 (cell_count_of image)
+
+abbrev pub cell_bytes_from : List ℕ → ℕ → ℕ → List (List ℕ)
+cell_bytes_from _ _ zero = []
+cell_bytes_from image start (suc n) =
+    cell_bytes_at image start
+    ∷ cell_bytes_from image (start + 1) n
+
+abbrev pub intervals_from : List ℕ → ℕ → ℕ → List (ℕ × ℕ)
+intervals_from _ _ zero = []
+intervals_from image start (suc n) =
+    (slot_off image start, cell_size_of image start)
+    ∷ intervals_from image (start + 1) n
+
+abbrev pub sum_sizes_from : List ℕ → ℕ → ℕ → ℕ
+sum_sizes_from _ _ zero = 0
+sum_sizes_from image start (suc n) =
+    cell_size_of image start + sum_sizes_from image (start + 1) n
+
+-- Strictly ascending key sequence (hence no duplicates:
+-- proofs/Page.antt sorted_no_dup). Stated pairwise over
+-- indices so insert / erase / take / drop preservation is
+-- direct.
+abbrev pub SortedKeys : List (List ℕ) → Type 0
+SortedKeys keys =
+    (i j : ℕ) → i < j → j < length keys
+    → LexLt (get_or keys i []) (get_or keys j [])
+
+-- Every key below the high key; an empty high key is the
+-- rightmost page and bounds nothing.
+abbrev pub BelowHighKeys : List (List ℕ) → List ℕ → Type 0
+BelowHighKeys keys high =
+    (length high ≡ 0)
+    ⊎ ((i : ℕ) → i < length keys
+       → LexLt (get_or keys i []) high)
+
+-- The key-sequence invariant alone.
+abbrev pub PageKeysOk : List ℕ → Type 0
+PageKeysOk image =
+    SortedKeys (page_keys image)
+    × BelowHighKeys (page_keys image) (high_key_of image)
+
+-- One cell's structural legality: inside the content
+-- region, key/value lengths within the format limits.
+abbrev pub CellLegal : List ℕ → ℕ → Type 0
+CellLegal image i =
+    content_start_of image ≤ slot_off image i
+    × slot_off image i + cell_size_of image i ≤ 4096
+    × key_len_at image i ≤ 1024
+    × (byte_at image 0 ≡ 1 → val_len_at image i ≤ 4025)
+
+abbrev pub IntervalsDisjoint : List ℕ → Type 0
+IntervalsDisjoint image =
+    (i j : ℕ) → i < cell_count_of image
+    → j < cell_count_of image → i ≢ j
+    → (slot_off image i + cell_size_of image i
+       ≤ slot_off image j)
+      ⊎ (slot_off image j + cell_size_of image j
+         ≤ slot_off image i)
+
+-- The page invariant the surgery preserves: header ranges,
+-- slot array clear of the content region, every cell legal,
+-- cell intervals pairwise disjoint, and the key sequence
+-- sorted with no duplicates and below the high key. It
+-- deliberately omits what validate additionally checks but
+-- the key sequence does not need (level/type agreement,
+-- non-empty leaf keys, the internal pseudo-cell shape,
+-- child ids, UTF-8): an empty internal page from
+-- TreePage::init satisfies PageStructOk, which split_at's
+-- rebuild relies on.
+abbrev pub PageStructOk : List ℕ → Type 0
+PageStructOk image =
+    length image ≡ 4096
+    × (byte_at image 0 ≡ 1 ⊎ byte_at image 0 ≡ 2)
+    × hk_len_of image ≤ 1024
+    × slots_begin_of image + 2 * cell_count_of image
+      ≤ content_start_of image
+    × content_start_of image ≤ 4096
+    × ((i : ℕ) → i < cell_count_of image
+       → CellLegal image i)
+    × IntervalsDisjoint image
+    × PageKeysOk image
+
+-- Sequence operations the surgery performs on page_keys.
+abbrev pub insert_at : ℕ → List ℕ → List (List ℕ)
+    → List (List ℕ)
+insert_at idx key keys =
+    take idx keys ++ [ key ] ++ drop idx keys
+
+abbrev pub remove_at : ℕ → List (List ℕ) → List (List ℕ)
+remove_at idx keys = take idx keys ++ drop (idx + 1) keys
+
+-- The neighbour condition under which inserting key at idx
+-- keeps a sorted sequence sorted.
+abbrev pub InsertPosOk : List (List ℕ) → ℕ → List ℕ → Type 0
+InsertPosOk keys idx key =
+    idx ≤ length keys
+    × (0 < idx → LexLt (get_or keys (idx - 1) []) key)
+    × (idx < length keys → LexLt key (get_or keys idx []))
+
+-- idx is the lower bound of key in keys: everything before
+-- is < key, everything from idx on is >= key.
+abbrev pub LowerBound : List (List ℕ) → List ℕ → ℕ → Type 0
+LowerBound keys key idx =
+    idx ≤ length keys
+    × ((i : ℕ) → i < idx → LexLt (get_or keys i []) key)
+    × ((i : ℕ) → idx ≤ i → i < length keys
+       → LexLe key (get_or keys i []))
+
+-- Decidable lexicographic <, matching LexLt.
+abbrev pub lex_lt_bool : List ℕ → List ℕ → Bool
+lex_lt_bool [] [] = false
+lex_lt_bool [] (_ ∷ _) = true
+lex_lt_bool (_ ∷ _) [] = false
+lex_lt_bool (x ∷ xs) (y ∷ ys) =
+    ltb x y || (eqb x y && lex_lt_bool xs ys)
+
+-- The lower bound as a function of the key sequence: the
+-- specification leaf_lower_bound's binary search computes.
+abbrev pub lower_bound_of : List (List ℕ) → List ℕ → ℕ
+lower_bound_of [] _ = 0
+lower_bound_of (k ∷ rest) key =
+    cond (lex_lt_bool k key)
+        (1 + lower_bound_of rest key) 0
+
+-- Slot-array bytes for slots [start, start + n): the
+-- splice characterisation of the slot-shifting loops.
+abbrev pub slot_bytes : List ℕ → ℕ → ℕ → List ℕ
+slot_bytes _ _ zero = []
+slot_bytes image start (suc n) =
+    le16 (slot_off image start)
+    ++ slot_bytes image (start + 1) n
+
+-- Disjoint byte ranges [a, a + n) and [b, b + m).
+abbrev pub RangeDisjoint : ℕ → ℕ → ℕ → ℕ → Type 0
+RangeDisjoint a n b m = (a + n ≤ b) ⊎ (b + m ≤ a)
+
+-- Slot-array bytes for an explicit offset list (compact's
+-- new_offsets).
+abbrev pub le16_list : List ℕ → List ℕ
+le16_list [] = []
+le16_list (v ∷ rest) = le16 v ++ le16_list rest
+
+-- Interval covering counts, for the sum-of-cell-sizes bound:
+-- pairwise disjoint cell intervals inside the content region
+-- have total size at most the region length
+-- (proofs/Page.antt sum_sizes_bound).
+abbrev pub interval_hits : List (ℕ × ℕ) → ℕ → ℕ
+interval_hits [] _ = 0
+interval_hits ((off, size) ∷ rest) p =
+    cond (leb off p && ltb p (off + size)) 1 0
+    + interval_hits rest p
+
+abbrev pub covered_count : List (ℕ × ℕ) → ℕ → ℕ → ℕ
+covered_count _ _ zero = 0
+covered_count intervals start (suc n) =
+    interval_hits intervals start
+    + covered_count intervals (start + 1) n
+
+abbrev pub sum_interval_sizes : List (ℕ × ℕ) → ℕ
+sum_interval_sizes [] = 0
+sum_interval_sizes ((_, size) ∷ rest) =
+    size + sum_interval_sizes rest
+
+-- Header facts of the page invariant, without the cells.
+abbrev pub PageHeaderOk : List ℕ → Type 0
+PageHeaderOk image =
+    length image ≡ 4096
+    × (byte_at image 0 ≡ 1 ⊎ byte_at image 0 ≡ 2)
+    × hk_len_of image ≤ 1024
+    × slots_begin_of image + 2 * cell_count_of image
+      ≤ content_start_of image
+    × content_start_of image ≤ 4096
+
+-- The first i cells are legal, pairwise disjoint, strictly
+-- ascending, below the high key, and of the right key shape
+-- (leaf keys non-empty; internal slot 0 the empty pseudo-key,
+-- later separators non-empty). validate's loop invariant.
+abbrev pub CellsOkUpTo : List ℕ → ℕ → Type 0
+CellsOkUpTo image i =
+    ((j : ℕ) → j < i → CellLegal image j)
+    × ((j k : ℕ) → j < k → k < i
+       → (slot_off image j + cell_size_of image j
+          ≤ slot_off image k)
+         ⊎ (slot_off image k + cell_size_of image k
+            ≤ slot_off image j))
+    × ((j k : ℕ) → j < k → k < i
+       → LexLt (key_at image j) (key_at image k))
+    × (0 < hk_len_of image
+       → (j : ℕ) → j < i
+         → LexLt (key_at image j) (high_key_of image))
+    × ((j : ℕ) → j < i
+       → (byte_at image 0 ≡ 1
+          → 1 ≤ length (key_at image j))
+         × (byte_at image 0 ≡ 2
+            → (j ≡ 0 → key_at image j ≡ [])
+              × (0 < j → 1 ≤ length (key_at image j))))
+
+-- validate's loop state: header facts, the runtime header
+-- variables tied to the image, intervals recording the first
+-- i cell intervals, CellsOkUpTo, and the previous-key
+-- bookkeeping (have_prev false only before the first checked
+-- key: i = 0, or i = 1 on an internal page whose slot 0
+-- pseudo-cell was skipped).
+abbrev pub ValidateInv : List ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ
+    → ℕ → List (ℕ × ℕ) → List ℕ → Bool → Type 0
+ValidateInv image hk high_key count slots_end content_start
+        i intervals prev_key have_prev =
+    PageHeaderOk image
+    × hk ≡ hk_len_of image
+    × high_key ≡ high_key_of image
+    × count ≡ cell_count_of image
+    × slots_end ≡ slots_begin_of image + 2 * count
+    × content_start ≡ content_start_of image
+    × i ≤ count
+    × length intervals ≡ i
+    × ((j : ℕ) → j < i
+       → get_or intervals j (0, 0)
+         ≡ (slot_off image j,
+            slot_off image j + cell_size_of image j))
+    × CellsOkUpTo image i
+    × (have_prev ≡ true
+       → 1 ≤ i × prev_key ≡ key_at image (i - 1))
+    × (have_prev ≡ false
+       → (i ≡ 0) ⊎ (byte_at image 0 ≡ 2 × i ≡ 1))
+
+-- compact's first loop: the first i cells are copied into
+-- scratch contiguously against the page end, in slot order;
+-- new_offsets records their scratch offsets.
+abbrev pub CompactBase : List ℕ → List ℕ → List ℕ → ℕ → ℕ
+    → Type 0
+CompactBase old scratch new_offsets i write =
+    PageStructOk old
+    × length scratch ≡ 4096
+    × write ≡ 4096 - sum_sizes_from old 0 i
+    × length new_offsets ≡ i
+    × ((j : ℕ) → j < i
+       → get_or new_offsets j 0
+         ≡ 4096 - sum_sizes_from old 0 (j + 1))
+    × ((j : ℕ) → j < i
+       → take (cell_size_of old j)
+           (drop (4096 - sum_sizes_from old 0 (j + 1)) scratch)
+         ≡ cell_bytes_at old j)

@@ -7,10 +7,13 @@ from Rattle.jomodb.crate.given use
     disk-remove_rebuild_if_exists-given, db-rebuild_from_log-given,
     tx-abort_transaction-given, db-impl-DbInner-active_tx_count-given,
     recovery-analyze_wal-given, recovery-redo_pass-given,
-    crc32c-build_table-given, crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given,
+    crc32c-build_table-given, crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given, page-impl-TreePage-validate-given,
     page-impl-TreePage-erase_cell-given,
+    page-impl-TreePage-insert_cell-given,
+    page-impl-TreePage-split_at-given,
     page-impl-TreePage-live_content_bytes-given,
-    tree-compare_bytes-given, tree-child_for_key-given,
+    page-compare_bytes-given, tree-child_for_key-given,
+    tree-leaf_lower_bound-given,
     tree-leaf_half_fits-given, tree-choose_leaf_split-given,
     tree-internal_half_fits-given, tree-choose_internal_split-given,
     lock_manager-impl-LockManager-new-given,
@@ -55,8 +58,19 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.jomodb.types use Exclusive, Shared, Write, lock_manager-LockMode
 from Rattle.jomodb.specs.Bytes use
-    byte_at, crc32c_bits, crc32c_state, crc32c_table_entry,
+    LexLe, LexLt, byte_at, crc32c_bits, crc32c_state,
+    crc32c_table_entry,
     lex_sign
+from Rattle.jomodb.specs.Codec use splice
+from Rattle.jomodb.specs.Page use
+    CompactBase, InsertPosOk, LowerBound, PageStructOk,
+    ValidateInv,
+    cell_bytes_at, cell_bytes_from,
+    cell_count_of, cell_size_of, content_start_of, high_key_of,
+    hk_len_of, insert_at, key_at, keys_from, key_len_at, page_keys,
+    slot_bytes, slot_off,
+    slots_begin_of, sum_sizes_from,
+    val_len_at
 from Rattle.jomodb.specs use AllExpected, CoveredBy, Elem, Extended, HasMade, MergedInv, NoConflict, NoDup, NoDupTx, WithoutInv, to_committed, to_committed_keep, to_uncommitted
 from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleLanguage.Options use all
@@ -71,21 +85,296 @@ page-impl-TreePage-live_content_bytes = record {
   loop-i = λ now. now.total ≤ 4096;
 }
 
+abbrev pub page-impl-TreePage-insert_cell {𝓁} :
+    page-impl-TreePage-insert_cell-given {𝓁, _}
+page-impl-TreePage-insert_cell = record {
+  loop-i = λ now. (now.i ≤ length now.content.now)
+    × (PageStructOk now.old_image
+    → PageStructOk now.base_image
+    × page_keys now.base_image ≡ page_keys now.old_image
+    × high_key_of now.base_image
+        ≡ high_key_of now.old_image
+    × hk_len_of now.base_image ≡ hk_len_of now.old_image
+    × byte_at now.base_image 0 ≡ byte_at now.old_image 0
+    × cell_count_of now.base_image
+        ≡ cell_count_of now.old_image
+    × now.count ≡ cell_count_of now.old_image
+    × now.pos ≤ now.count
+    × now.content_start ≡ content_start_of now.base_image
+    × now.new_start + length now.content.now
+        ≡ now.content_start
+    × slots_begin_of now.old_image
+        + 2 * (now.count + 1) ≤ now.new_start
+    × now.i ≤ length now.content.now
+    × now.self.old.image ≡ splice now.base_image
+        now.new_start (take now.i now.content.now));
+  loop-slot = λ now. (now.pos ≤ now.slot
+      × now.slot ≤ now.count)
+    × (PageStructOk now.old_image
+    → PageStructOk now.base_image
+    × page_keys now.base_image ≡ page_keys now.old_image
+    × high_key_of now.base_image
+        ≡ high_key_of now.old_image
+    × hk_len_of now.base_image ≡ hk_len_of now.old_image
+    × byte_at now.base_image 0 ≡ byte_at now.old_image 0
+    × cell_count_of now.base_image
+        ≡ cell_count_of now.old_image
+    × now.count ≡ cell_count_of now.old_image
+    × now.pos ≤ now.count
+    × now.content_start ≡ content_start_of now.base_image
+    × now.new_start + length now.content.now
+        ≡ now.content_start
+    × slots_begin_of now.old_image
+        + 2 * (now.count + 1) ≤ now.new_start
+    × now.pos ≤ now.slot × now.slot ≤ now.count
+    × now.self.old.image ≡ splice
+        (splice now.base_image now.new_start
+            now.content.now)
+        (slots_begin_of now.old_image
+            + 2 * (now.slot + 1))
+        (slot_bytes now.base_image now.slot
+            (now.count - now.slot)));
+}
+
+
+abbrev pub page-impl-TreePage-split_at {𝓁} :
+    page-impl-TreePage-split_at-given {𝓁, _}
+page-impl-TreePage-split_at = record {
+  loop-i = λ now. (now.i ≤ now.count)
+    × ((PageStructOk now.self.old.image
+        × now.pos ≤ cell_count_of now.self.old.image
+        × length now.new_high_key.now ≤ 1024
+        × ((length now.new_high_key.now ≡ 0)
+           ⊎ ((j : ℕ) → j < now.pos
+              → LexLt (key_at now.self.old.image j)
+                  now.new_high_key.now)))
+    → now.count ≡ cell_count_of now.self.old.image
+    × now.old_high_key ≡ high_key_of now.self.old.image
+    × (now.page_type ≡ page-PageType.Leaf
+       → byte_at now.self.old.image 0 ≡ 1)
+    × (now.page_type ≡ page-PageType.Internal
+       → byte_at now.self.old.image 0 ≡ 2)
+    × now.i ≤ now.count
+    × now.left ≡ cell_bytes_from now.self.old.image 0
+        (cond (ltb now.i now.pos) now.i now.pos)
+    × now.right ≡ cell_bytes_from now.self.old.image
+        now.pos
+        (cond (ltb now.i now.pos) 0 (now.i - now.pos)));
+  loop-i-2 = λ now. (now.i ≤ length now.right)
+    × ((PageStructOk now.self.old.image
+        × now.args.pos ≤ cell_count_of now.self.old.image
+        × length now.new_high_key.now ≤ 1024
+        × ((length now.new_high_key.now ≡ 0)
+           ⊎ ((j : ℕ) → j < now.args.pos
+              → LexLt (key_at now.self.old.image j)
+                  now.new_high_key.now)))
+    → now.old_high_key ≡ high_key_of now.self.old.image
+    × (now.page_type ≡ page-PageType.Leaf
+       → byte_at now.self.old.image 0 ≡ 1)
+    × (now.page_type ≡ page-PageType.Internal
+       → byte_at now.self.old.image 0 ≡ 2)
+    × now.left ≡ cell_bytes_from now.self.old.image 0
+        now.args.pos
+    × now.right ≡ cell_bytes_from now.self.old.image
+        now.args.pos
+        (cell_count_of now.self.old.image - now.args.pos)
+    × now.i ≤ cell_count_of now.self.old.image
+        - now.args.pos
+    × PageStructOk now.new_page.image
+    × page_keys now.new_page.image
+        ≡ keys_from now.self.old.image now.args.pos now.i
+    × high_key_of now.new_page.image
+        ≡ high_key_of now.self.old.image
+    × byte_at now.new_page.image 0
+        ≡ byte_at now.self.old.image 0
+    × cell_count_of now.new_page.image ≡ now.i);
+  loop-i-3 = λ now. (now.i ≤ length now.left)
+    × ((PageStructOk now.self.old.image
+        × now.args.pos ≤ cell_count_of now.self.old.image
+        × length now.new_high_key.now ≤ 1024
+        × ((length now.new_high_key.now ≡ 0)
+           ⊎ ((j : ℕ) → j < now.args.pos
+              → LexLt (key_at now.self.old.image j)
+                  now.new_high_key.now)))
+    → now.left ≡ cell_bytes_from now.self.old.image 0
+        now.args.pos
+    × now.i ≤ now.args.pos
+    × PageStructOk now.rebuilt.image
+    × page_keys now.rebuilt.image
+        ≡ keys_from now.self.old.image 0 now.i
+    × high_key_of now.rebuilt.image
+        ≡ now.new_high_key.now
+    × byte_at now.rebuilt.image 0
+        ≡ byte_at now.self.old.image 0
+    × cell_count_of now.rebuilt.image ≡ now.i
+    × PageStructOk now.new_page.image
+    × page_keys now.new_page.image
+        ≡ drop now.args.pos
+            (page_keys now.self.old.image)
+    × high_key_of now.new_page.image
+        ≡ high_key_of now.self.old.image
+    × byte_at now.new_page.image 0
+        ≡ byte_at now.self.old.image 0
+    × cell_count_of now.new_page.image
+        ≡ cell_count_of now.self.old.image - now.args.pos);
+}
+
 abbrev pub page-impl-TreePage-erase_cell {𝓁} :
     page-impl-TreePage-erase_cell-given {𝓁, _}
 page-impl-TreePage-erase_cell = record {
-  loop-i = λ now. now.i ≤ now.count;
+  loop-i = λ now. (now.i ≤ now.count)
+    × (PageStructOk now.old_image
+    → now.count ≡ cell_count_of now.old_image
+    × now.pos < now.count
+    × now.pos ≤ now.i × now.i < now.count
+    × now.self.old.image ≡ splice now.old_image
+        (slots_begin_of now.old_image + 2 * now.pos)
+        (slot_bytes now.old_image (now.pos + 1)
+            (now.i - now.pos)));
 }
 
 abbrev pub page-impl-TreePage-compact {𝓁} :
     page-impl-TreePage-compact-given {𝓁, _}
 page-impl-TreePage-compact = record {
-  loop-i = λ now. now.write ≤ 4096 × length now.new_offsets ≡ now.i × now.i ≤ now.count;
-  loop-j = λ now. now.j ≤ now.size × now.write + now.size ≤ 4096;
-  loop-j-2 = λ now. length now.new_offsets ≡ now.count × now.write ≤ 4096 × now.j ≤ 4096;
-  loop-i-2 = λ now. now.i ≤ now.count × length now.new_offsets ≡ now.count × now.write ≤ 4096;
+  loop-i = λ now. (now.write ≤ 4096 × now.i ≤ now.count
+      × length now.new_offsets ≡ now.i)
+    × (PageStructOk now.old_image
+    → CompactBase now.old_image now.scratch
+      now.new_offsets now.i now.write
+    × now.i ≤ now.count
+    × now.count ≡ cell_count_of now.old_image
+    × now.self.old.image ≡ now.old_image
+    × (now.page_type ≡ page-PageType.Leaf
+       → byte_at now.old_image 0 ≡ 1)
+    × (now.page_type ≡ page-PageType.Internal
+       → byte_at now.old_image 0 ≡ 2));
+  loop-j = λ now. (now.j ≤ now.size
+      × now.write + now.size ≤ 4096 × now.write ≤ 4096)
+    × (PageStructOk now.old_image
+    → length now.scratch ≡ 4096
+    × now.count ≡ cell_count_of now.old_image
+    × now.i < now.count
+    × now.off ≡ slot_off now.old_image now.i
+    × now.size ≡ cell_size_of now.old_image now.i
+    × now.write ≡ 4096
+        - sum_sizes_from now.old_image 0 (now.i + 1)
+    × now.j ≤ now.size
+    × length now.new_offsets ≡ now.i
+    × ((t : ℕ) → t < now.i
+       → get_or now.new_offsets t 0
+         ≡ 4096 - sum_sizes_from now.old_image 0 (t + 1))
+    × ((t : ℕ) → t < now.i
+       → take (cell_size_of now.old_image t)
+           (drop (4096
+             - sum_sizes_from now.old_image 0 (t + 1))
+             now.scratch)
+         ≡ cell_bytes_at now.old_image t)
+    × now.scratch ≡ splice now.scratch-initial now.write
+        (take now.j (cell_bytes_at now.old_image now.i))
+    × ((t : ℕ) → t < now.i
+       → take (cell_size_of now.old_image t)
+           (drop (4096
+             - sum_sizes_from now.old_image 0 (t + 1))
+             now.scratch-initial)
+         ≡ cell_bytes_at now.old_image t)
+    × length now.scratch-initial ≡ 4096
+    × now.self.old.image ≡ now.old_image
+    × (now.page_type ≡ page-PageType.Leaf
+       → byte_at now.old_image 0 ≡ 1)
+    × (now.page_type ≡ page-PageType.Internal
+       → byte_at now.old_image 0 ≡ 2));
+  loop-j-2 = λ now. (now.j ≤ 4096 × now.write ≤ 4096
+      × length now.new_offsets ≡ now.count)
+    × (PageStructOk now.old_image
+    → length now.scratch ≡ 4096
+    × length now.self.old.image ≡ 4096
+    × now.count ≡ cell_count_of now.old_image
+    × now.write ≡ 4096
+        - sum_sizes_from now.old_image 0 now.count
+    × length now.new_offsets ≡ now.count
+    × ((t : ℕ) → t < now.count
+       → get_or now.new_offsets t 0
+         ≡ 4096 - sum_sizes_from now.old_image 0 (t + 1))
+    × ((t : ℕ) → t < now.count
+       → take (cell_size_of now.old_image t)
+           (drop (4096
+             - sum_sizes_from now.old_image 0 (t + 1))
+             now.scratch)
+         ≡ cell_bytes_at now.old_image t)
+    × now.write ≤ now.j × now.j ≤ 4096
+    × now.self.old.image ≡ splice now.old_image now.write
+        (take (now.j - now.write) (drop now.write now.scratch)));
+  loop-i-2 = λ now. (now.i ≤ now.count
+      × length now.new_offsets ≡ now.count
+      × now.write ≤ 4096)
+    × (PageStructOk now.old_image
+    → length now.scratch ≡ 4096
+    × length now.self.old.image ≡ 4096
+    × now.count ≡ cell_count_of now.old_image
+    × now.write ≡ 4096
+        - sum_sizes_from now.old_image 0 now.count
+    × now.i ≤ now.count
+    × length now.new_offsets ≡ now.count
+    × ((t : ℕ) → t < now.count
+       → get_or now.new_offsets t 0
+         ≡ 4096 - sum_sizes_from now.old_image 0 (t + 1))
+    × ((t : ℕ) → t < now.count
+       → take (cell_size_of now.old_image t)
+           (drop (4096
+             - sum_sizes_from now.old_image 0 (t + 1))
+             now.scratch)
+         ≡ cell_bytes_at now.old_image t)
+    × ((t : ℕ) → t < now.i
+       → slot_off now.self.old.image t
+           ≡ get_or now.new_offsets t 0
+         × cell_bytes_at now.self.old.image t
+           ≡ cell_bytes_at now.old_image t
+         × key_len_at now.self.old.image t
+           ≡ key_len_at now.old_image t
+         × val_len_at now.self.old.image t
+           ≡ val_len_at now.old_image t)
+    × byte_at now.self.old.image 0
+      ≡ byte_at now.old_image 0
+    × hk_len_of now.self.old.image
+      ≡ hk_len_of now.old_image
+    × high_key_of now.self.old.image
+      ≡ high_key_of now.old_image
+    × cell_count_of now.self.old.image
+      ≡ cell_count_of now.old_image
+    × content_start_of now.self.old.image
+      ≡ content_start_of now.old_image
+    × take (4096 - now.write) (drop now.write now.self.old.image)
+      ≡ take (4096 - now.write) (drop now.write now.scratch));
 }
 
+
+
+abbrev pub page-impl-TreePage-validate {𝓁} :
+    page-impl-TreePage-validate-given {𝓁, _}
+page-impl-TreePage-validate = record {
+  loop-i = λ now. ValidateInv now.self.now.image now.hk
+      now.high_key now.count now.slots_end now.content_start
+      now.i now.intervals now.prev_key now.have_prev
+    × (now.page_type ≡ page-PageType.Leaf
+       → byte_at now.self.now.image 0 ≡ 1)
+    × (now.page_type ≡ page-PageType.Internal
+       → byte_at now.self.now.image 0 ≡ 2);
+  loop-j = λ now. ValidateInv now.self.now.image now.hk
+      now.high_key now.count now.slots_end now.content_start
+      now.i now.intervals now.prev_key now.have_prev
+    × (now.page_type ≡ page-PageType.Leaf
+       → byte_at now.self.now.image 0 ≡ 1)
+    × (now.page_type ≡ page-PageType.Internal
+       → byte_at now.self.now.image 0 ≡ 2)
+    × now.i < now.count
+    × now.off ≡ slot_off now.self.now.image now.i
+    × now.size ≡ cell_size_of now.self.now.image now.i
+    × now.j ≤ length now.intervals
+    × ((t : ℕ) → t < now.j
+       → now.off + now.size
+           ≤ (get_or now.intervals t (0, 0)).0
+         ⊎ (get_or now.intervals t (0, 0)).1 ≤ now.off);
+}
 
 abbrev pub crc32c-build_table {𝓁} : crc32c-build_table-given {𝓁, _}
 crc32c-build_table = record {
@@ -109,14 +398,29 @@ crc32c-impl-Crc32c-update = record {
 }
 
 -- ===== tree section (tree agent) =====
-abbrev pub tree-compare_bytes {𝓁} : tree-compare_bytes-given {𝓁, _}
-tree-compare_bytes = record {
+abbrev pub page-compare_bytes {𝓁} : page-compare_bytes-given {𝓁, _}
+page-compare_bytes = record {
   loop-i = λ now. now.i ≤ now.n × now.n ≤ length now.a.now
     × now.n ≤ length now.b.now
     × (now.n ≡ length now.a.now ⊎ now.n ≡ length now.b.now)
     × ((j : ℕ) → j < now.i
        → byte_at now.a.now j ≡ byte_at now.b.now j);
   loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub tree-leaf_lower_bound {𝓁} :
+    tree-leaf_lower_bound-given {𝓁, _}
+tree-leaf_lower_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi)
+    × ((PageStructOk now.page.now.image
+        × byte_at now.page.now.image 0 ≡ 1)
+    → now.hi ≤ cell_count_of now.page.now.image
+    × ((i : ℕ) → i < now.lo
+       → LexLt (key_at now.page.now.image i) now.key.now)
+    × ((i : ℕ) → now.hi ≤ i
+       → i < cell_count_of now.page.now.image
+       → LexLe now.key.now
+           (key_at now.page.now.image i)));
 }
 
 abbrev pub tree-child_for_key {𝓁} : tree-child_for_key-given {𝓁, _}

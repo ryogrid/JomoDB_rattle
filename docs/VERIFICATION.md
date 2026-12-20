@@ -117,9 +117,39 @@ the algorithms rely on:
   Structural validation of a loaded page (key order, cell
   non-overlap, keys below the high key, level/type match)
   runs on every buffer-pool load; a page that fails it is
-  `Corrupt`, never trusted. (The validation *procedure* is
-  proved safe; that a validated page satisfies the full
-  abstract page invariant is still `TODO(proof)`.)
+  `Corrupt`, never trusted. The page-unit ghost
+  (`specs/Page.antt`) decodes the abstract key sequence
+  `page_keys` from the image bytes, and `PageStructOk`
+  states the page invariant: 4096-byte image, valid type
+  byte, high-key length at most 1024, slot array clear of
+  the content region, every cell legal and pairwise
+  disjoint, keys strictly ascending (hence no duplicates)
+  and below the high key when one is present. `init`
+  establishes it (empty key sequence) and `validate`
+  returning Ok implies it. Page surgery preserves it
+  with exact key-sequence effects, as conditional
+  ensures: insert at a valid position below the high key
+  inserts exactly that key, erase removes exactly the
+  cell at the position, compact and the header stores
+  (checksum seal, page LSN, right link) leave the key
+  sequence unchanged, `set_leftmost_child` leaves it
+  unchanged (or `[[]]` on an empty internal page), and
+  `split_at` partitions it exactly (left = take pos,
+  right = drop pos, both pages `PageStructOk`, high
+  keys/counts exact) given the left keys lie below the
+  new high key; error paths leave the image or key
+  sequence unchanged as stated per operation. Leaf
+  binary search is proved equal to `lower_bound_of` the
+  abstract key sequence (with the `LowerBound`
+  predicate), conditional on `PageStructOk` and the leaf
+  type byte; the get/lookup/put/erase call sites state
+  the same conditional fact for the guard page image
+  (put additionally `InsertPosOk` when the key is not
+  found). Boundary: the surgery/search contracts are
+  conditional on `PageStructOk`; discharging it for
+  latch-held pages through the guard/buffer-pool
+  contract, and thereby the whole-tree invariant over
+  real pages, is phase 4 work, not proved here.
 - **Tree.** Split-point choice returns a position strictly
   inside the cell/separator list; minimum cell/separator
   sizes are bounded below (≥ 6 / ≥ 12 bytes), which is what

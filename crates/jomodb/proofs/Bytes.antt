@@ -34,7 +34,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.jomodb.crate.contracts use crc32c-TABLE-value
 from Rattle.jomodb.crate.needs use
     crc32c-impl-Crc32c-update-loop-i-preserved-goal,
-    tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2-goal
+    page-compare_bytes-returns-then-len-len-2-clause-unnamed-2-goal
 from Rattle.jomodb.specs.Bytes use
     BytesOk, LexLe, LexLt, byte_at, crc32c_bit_step, crc32c_bits,
     crc32c_byte_state, crc32c_spec, crc32c_state, crc32c_table_entry,
@@ -705,11 +705,11 @@ lex_sign_prefix_len (x ∷ xs) (y ∷ ys) (suc i) prefix
             (elim done [ inl h ↦ inl omega
                         | inr h ↦ inr omega ]))
 
-pub tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2
+pub page-compare_bytes-returns-then-len-len-2-clause-unnamed-2
     {𝓁}
-    : tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2-goal
+    : page-compare_bytes-returns-then-len-len-2-clause-unnamed-2-goal
       {𝓁}
-tree-compare_bytes-returns-then-len-len-2-clause-unnamed-2
+page-compare_bytes-returns-then-len-len-2-clause-unnamed-2
     known =
     let done : (length known.args.a.now ≤ known.loop-i.i)
         ⊎ (length known.args.b.now ≤ known.loop-i.i)

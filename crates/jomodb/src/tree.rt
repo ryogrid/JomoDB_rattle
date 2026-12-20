@@ -31,8 +31,21 @@ use std::sync::{Arc, RwLock};
 use crate::buffer_pool::{BufferPool, LatchMode, PageGuard};
 use crate::disk::{DiskManager, MetaAllocator};
 use crate::error::{Error, ErrorState, Result};
+ghost {
+    from Rattle.jomodb.specs.Bytes use LexLe, LexLt
+};
+ghost {
+    from Rattle.jomodb.specs.Codec use byte_at
+};
+ghost {
+    from Rattle.jomodb.specs.Page use
+        InsertPosOk, LowerBound, PageStructOk,
+        cell_count_of, key_at, lower_bound_of, page_keys
+};
+
 use crate::page::{
-    Lsn, PageId, PageType, TreePage, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
+    compare_bytes, Lsn, PageId, PageType, TreePage,
+    ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
     INTERNAL_CELL_OVERHEAD, LEAF_CELL_OVERHEAD, MAX_KEY_SIZE, NO_PAGE,
     PAGE_SIZE, SLOT_SIZE,
 };
@@ -71,31 +84,6 @@ pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
 // lexicographic over unsigned bytes.
 // ------------------------------------------------------------------
 
-#[total]
-fn compare_bytes(a: &[u8], b: &[u8]) -> i32
-    ensures { result +ℤ pos 1 ≡ pos 0 ⊎ result ≡ pos 0 ⊎ result ≡ pos 1 }
-    ensures { result ≡ specs.lex_sign a.now b.now }
-{
-    let n = if a.len() < b.len() { a.len() } else { b.len() };
-    let mut i = 0usize;
-    while i < n {
-        if a[i] != b[i] {
-            if a[i] < b[i] {
-                return -1;
-            }
-            return 1;
-        }
-        i += 1;
-    }
-    if a.len() < b.len() {
-        return -1;
-    }
-    if a.len() > b.len() {
-        return 1;
-    }
-    0
-}
-
 /// One scan result entry: owned key/value copies.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -133,7 +121,22 @@ struct SepData {
 // ------------------------------------------------------------------
 
 // First slot whose cell key is >= `key` (binary search over slots).
-fn leaf_lower_bound(page: &TreePage, key: &[u8]) -> Result<usize> {
+// Phase 2: conditional on the page ghost invariant, the result
+// is exactly lower_bound_of the abstract key sequence. Call
+// sites state the same conditional fact for the guard page;
+// discharging PageStructOk through the latch/buffer-pool
+// contract is Phase 4 (validate at load + init/surgery
+// preservation are proved in page.rt, but the guard contract
+// does not export them).
+fn leaf_lower_bound(page: &TreePage, key: &[u8]) -> Result<usize>
+    ensures lower_bound {
+        PageStructOk page.now.image
+        → byte_at page.now.image 0 ≡ 1
+        → (pos : _) × result ≡ Ok pos
+          × LowerBound (page_keys page.now.image) key.now pos
+          × pos ≡ lower_bound_of
+              (page_keys page.now.image) key.now }
+{
     let mut lo = 0usize;
     let mut hi = page.cell_count() as usize;
     while lo < hi {
@@ -742,7 +745,20 @@ impl Tree {
         validate_key_arg(key, false)?;
         self.check_open()?;
         let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read)?;
-        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        let page_ref = guard.page();
+        let page_image = page_ref.image;
+        let pos = leaf_lower_bound(page_ref, key.as_bytes())?;
+        // Phase 2 connection: pos is the lower bound of the
+        // guard page's abstract key sequence, conditional on
+        // PageStructOk (Phase 4 discharges it through the
+        // latch contract).
+        prove! {
+            PageStructOk page_image
+            → byte_at page_image 0 ≡ 1
+            → LowerBound (page_keys page_image)
+                key.now pos
+              × pos ≡ lower_bound_of
+                  (page_keys page_image) key.now };
         if pos < guard.page().cell_count() as usize {
             let cell = guard.page().leaf_cell(pos)?;
             if compare_bytes(&cell.key[..], key.as_bytes()) == 0 {
@@ -774,7 +790,20 @@ impl Tree {
             value: None,
             high_key_length: high_key_length,
         };
-        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        let page_ref = guard.page();
+        let page_image = page_ref.image;
+        let pos = leaf_lower_bound(page_ref, key.as_bytes())?;
+        // Phase 2 connection: pos is the lower bound of the
+        // guard page's abstract key sequence, conditional on
+        // PageStructOk (Phase 4 discharges it through the
+        // latch contract).
+        prove! {
+            PageStructOk page_image
+            → byte_at page_image 0 ≡ 1
+            → LowerBound (page_keys page_image)
+                key.now pos
+              × pos ≡ lower_bound_of
+                  (page_keys page_image) key.now };
         if pos < guard.page().cell_count() as usize {
             let cell = guard.page().leaf_cell(pos)?;
             if compare_bytes(&cell.key[..], key.as_bytes()) == 0 {
@@ -830,11 +859,33 @@ impl Tree {
             return Err(ErrorState::new(Error::ValueTooLarge));
         }
 
-        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
-        let found = pos < guard.page().cell_count() as usize && {
-            let cell = guard.page().leaf_cell(pos)?;
+        let page_ref = guard.page();
+        let page_image = page_ref.image;
+        let pos = leaf_lower_bound(page_ref, key.as_bytes())?;
+        // Phase 2 connection: pos is the lower bound of the
+        // guard page's abstract key sequence, conditional on
+        // PageStructOk (Phase 4 discharges it through the
+        // latch contract).
+        prove! {
+            PageStructOk page_image
+            → byte_at page_image 0 ≡ 1
+            → LowerBound (page_keys page_image)
+                key.now pos
+              × pos ≡ lower_bound_of
+                  (page_keys page_image) key.now };
+        let found = pos < page_ref.cell_count() as usize && {
+            let cell = page_ref.leaf_cell(pos)?;
             compare_bytes(&cell.key[..], key.as_bytes()) == 0
         };
+        // Not found at the lower bound: pos is a valid insert
+        // position in the abstract key sequence (conditional
+        // on PageStructOk, as above).
+        prove! {
+            PageStructOk page_image
+            → byte_at page_image 0 ≡ 1
+            → found ≡ false
+            → InsertPosOk (page_keys page_image) pos
+                key.now };
         if found {
             // Overwrite: in place if the new cell fits once the
             // old one is removed; otherwise split with the merged
@@ -1533,7 +1584,20 @@ impl Tree {
         self.check_open()?;
         let mut guard =
             self.locate(key.as_bytes(), true, 0, LatchMode::Write)?;
-        let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
+        let page_ref = guard.page();
+        let page_image = page_ref.image;
+        let pos = leaf_lower_bound(page_ref, key.as_bytes())?;
+        // Phase 2 connection: pos is the lower bound of the
+        // guard page's abstract key sequence, conditional on
+        // PageStructOk (Phase 4 discharges it through the
+        // latch contract).
+        prove! {
+            PageStructOk page_image
+            → byte_at page_image 0 ≡ 1
+            → LowerBound (page_keys page_image)
+                key.now pos
+              × pos ≡ lower_bound_of
+                  (page_keys page_image) key.now };
         if pos >= guard.page().cell_count() as usize {
             return Err(ErrorState::new(Error::NotFound));
         }

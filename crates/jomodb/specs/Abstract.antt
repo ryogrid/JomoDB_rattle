@@ -1,0 +1,615 @@
+-- Abstract model for the section-5 proof program, Phase 3
+-- (TODO.md "Phase 3: abstract model theorems"). This file is
+-- the model; proofs/Abstract.antt proves the theorems over
+-- it. The model is faithful to design/02 (byte-string keys
+-- in lexicographic order, leaf high keys / separators,
+-- split posting a separator, root split installing a new
+-- root) and design/03 sections 3-5 (write-set before-images
+-- undone in reverse order, recovery analysis / redo of
+-- committed after-images / per-key undo of the first
+-- before-image, torn-page rebuild replaying committed
+-- after-images from a fresh file), and reuses the Phase 1
+-- vocabulary where it fits: LexLt/LexLe for key order
+-- (specs/Bytes.antt, with the total-order lemmas of
+-- proofs/Bytes.antt) and WalRec/HasKind for the WAL
+-- analysis classification (specs/Recovery.antt).
+--
+-- What the model abstracts away, i.e. the informal bridge
+-- (same status as the KeyTrace model of design/08 section
+-- 2.2): the tree is its leaf chain plus the root separator
+-- level. Internal levels below the root, page IDs, right
+-- links as pointers, latches, the buffer pool and page
+-- byte layout are not modelled; "locate" is descending to
+-- the leaf chain and then moving right past high keys
+-- (the B-link move-right rule), a leaf split posts its
+-- separator to the root level, and a root split is the
+-- height-1-to-2 installation. No contract ties a real
+-- execution to a step of this model: that the code's tree
+-- operations, scan, rollback and recovery realise these
+-- abstract operations is inspection + tests until Phase 4
+-- connects the abstract map to the code. What is
+-- machine-checked is every theorem in proofs/Abstract.antt
+-- over the definitions below.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.jomodb.specs.Bytes use LexLe, LexLt
+from Rattle.jomodb.specs.Recovery use WalRec
+
+-- Keys and values are byte strings (design/02 section 5:
+-- keys compare as raw bytes, lexicographically).
+abbrev pub AbsKey : Type 0
+AbsKey = List ℕ
+
+abbrev pub AbsVal : Type 0
+AbsVal = List ℕ
+
+abbrev pub AbsEntry : Type 0
+AbsEntry = AbsKey × AbsVal
+
+-- The abstract map: content as a finite-support function
+-- in intent (finiteness is not needed for the theorems;
+-- every map the theorems quantify over is built from
+-- empty_map by finitely many apply_image steps or is the
+-- lookup function of a sorted entry list).
+abbrev pub AbsMap : Type 0
+AbsMap = AbsKey → Option AbsVal
+
+abbrev pub empty_map : AbsMap
+empty_map = λ _. None
+
+-- Extensional equality of content.
+abbrev pub MapEq : AbsMap → AbsMap → Type 0
+MapEq m1 m2 = (k : AbsKey) → m1 k ≡ m2 k
+
+-- Decidable key equality and strict order, mirroring
+-- LexLt clause by clause (proofs: key_eq_true, key_lt_true
+-- and converses, so these decide equality and LexLt).
+abbrev pub key_eq : AbsKey → AbsKey → Bool
+key_eq [] [] = true
+key_eq [] (_ ∷ _) = false
+key_eq (_ ∷ _) [] = false
+key_eq (x ∷ xs) (y ∷ ys) = eqb x y && key_eq xs ys
+
+abbrev pub key_lt : AbsKey → AbsKey → Bool
+key_lt [] [] = false
+key_lt [] (_ ∷ _) = true
+key_lt (_ ∷ _) [] = false
+key_lt (x ∷ xs) (y ∷ ys) =
+    ltb x y || (eqb x y && key_lt xs ys)
+
+abbrev pub key_in : AbsKey → List AbsKey → Bool
+key_in _ [] = false
+key_in k (head ∷ rest) = key_eq k head || key_in k rest
+
+-- Applying an image (before- or after-) to content:
+-- Some v installs v, None removes the key. This is the
+-- content effect of one tree put/delete, one redo step
+-- and one undo step alike (design/03 sections 3-4:
+-- images are absolute, which is what makes redo and undo
+-- idempotent).
+abbrev pub apply_image : AbsMap → AbsKey → Option AbsVal
+    → AbsMap
+apply_image m k image =
+    λ k2. cond (key_eq k2 k) image (m k2)
+
+-- ---- Sorted entry lists (one leaf's cells, or a scan) ----
+
+abbrev pub InEntry : AbsEntry → List AbsEntry → Type 0
+InEntry _ [] = ⊥
+InEntry e (head ∷ rest) = (e ≡ head) ⊎ InEntry e rest
+
+-- Strictly ascending keys: sorted, hence no duplicate
+-- keys (proofs: sorted_no_dup).
+abbrev pub SortedEntries : List AbsEntry → Type 0
+SortedEntries [] = ⊤
+SortedEntries (e ∷ rest) =
+    ((f : AbsEntry) → InEntry f rest → LexLt e.0 f.0)
+    × SortedEntries rest
+
+abbrev pub NoDupKeys : List AbsEntry → Type 0
+NoDupKeys [] = ⊤
+NoDupKeys (e ∷ rest) =
+    ((f : AbsEntry) → InEntry f rest → f.0 ≢ e.0)
+    × NoDupKeys rest
+
+abbrev pub AllLtEntries : List AbsEntry → AbsKey → Type 0
+AllLtEntries es bound =
+    (e : AbsEntry) → InEntry e es → LexLt e.0 bound
+
+abbrev pub AllGeEntries : List AbsEntry → AbsKey → Type 0
+AllGeEntries es bound =
+    (e : AbsEntry) → InEntry e es → LexLe bound e.0
+
+abbrev pub lookup_entries : List AbsEntry → AbsKey
+    → Option AbsVal
+lookup_entries [] _ = None
+lookup_entries (e ∷ rest) k =
+    cond (key_eq k e.0) (Some e.1) (lookup_entries rest k)
+
+-- Insert-or-replace keeping sorted order (leaf insert).
+abbrev pub upsert_entries : List AbsEntry → AbsKey
+    → AbsVal → List AbsEntry
+upsert_entries [] k v = [ (k, v) ]
+upsert_entries (e ∷ rest) k v =
+    cond (key_eq k e.0) ((k, v) ∷ rest)
+        (cond (key_lt k e.0) ((k, v) ∷ e ∷ rest)
+            (e ∷ upsert_entries rest k v))
+
+abbrev pub erase_entries : List AbsEntry → AbsKey
+    → List AbsEntry
+erase_entries [] _ = []
+erase_entries (e ∷ rest) k =
+    cond (key_eq k e.0) rest (e ∷ erase_entries rest k)
+
+-- Scan bounds: None is unbounded (the API's empty-string
+-- sentinels, design/02 section 5); lo is inclusive, hi
+-- exclusive, as in scan_range.
+abbrev pub lo_ok : Option AbsKey → AbsKey → Bool
+lo_ok None _ = true
+lo_ok (Some lo) k = key_lt lo k || key_eq lo k
+
+abbrev pub hi_ok : Option AbsKey → AbsKey → Bool
+hi_ok None _ = true
+hi_ok (Some hi) k = key_lt k hi
+
+abbrev pub InBounds : Option AbsKey → Option AbsKey
+    → AbsKey → Type 0
+InBounds lo hi k =
+    ((bound : AbsKey) → lo ≡ Some bound → LexLe bound k)
+    × ((bound : AbsKey) → hi ≡ Some bound → LexLt k bound)
+
+abbrev pub scan_entries : List AbsEntry → Option AbsKey
+    → Option AbsKey → List AbsEntry
+scan_entries [] _ _ = []
+scan_entries (e ∷ rest) lo hi =
+    cond (lo_ok lo e.0 && hi_ok hi e.0) [ e ] []
+    ++ scan_entries rest lo hi
+
+-- ---- The abstract tree: leaf chain + root separators ----
+
+-- One leaf page: its cells in key order and its high key
+-- (None = rightmost on the level, design/02 section 4).
+pub record AbsLeaf : Type 0 where
+  pub entries : List AbsEntry
+  pub high : Option AbsKey
+
+abbrev pub InLeaf : AbsLeaf → List AbsLeaf → Type 0
+InLeaf _ [] = ⊥
+InLeaf leaf (head ∷ rest) =
+    (leaf ≡ head) ⊎ InLeaf leaf rest
+
+abbrev pub flatten_leaves : List AbsLeaf → List AbsEntry
+flatten_leaves [] = []
+flatten_leaves (leaf ∷ rest) =
+    leaf.entries ++ flatten_leaves rest
+
+-- The root separator level: the high key of every leaf
+-- but the last, in order. In the code these separators
+-- live in internal nodes (the root's, for a height-2
+-- tree); the model keeps exactly the separator sequence
+-- locate descends by.
+abbrev pub high_or_empty : Option AbsKey → AbsKey
+high_or_empty None = []
+high_or_empty (Some h) = h
+
+abbrev pub leaf_highs : List AbsLeaf → List AbsKey
+leaf_highs [] = []
+leaf_highs (_ ∷ []) = []
+leaf_highs (leaf ∷ next ∷ rest) =
+    high_or_empty leaf.high ∷ leaf_highs (next ∷ rest)
+
+-- Whole-tree invariant of the leaf chain: at least one
+-- leaf; every leaf's cells strictly ascending; every
+-- non-rightmost leaf has a high key bounding its cells
+-- strictly below and every later leaf's cells at or above
+-- (the separator is the lower bound of the right sibling,
+-- design/02 section 4.3); the rightmost leaf has no high
+-- key. Leaves are therefore ascending with no duplicate
+-- keys across the whole tree (proofs: flatten_sorted).
+abbrev pub LeavesOk : List AbsLeaf → Type 0
+LeavesOk [] = ⊥
+LeavesOk (leaf ∷ []) =
+    SortedEntries leaf.entries × leaf.high ≡ None
+LeavesOk (leaf ∷ next ∷ rest) =
+    SortedEntries leaf.entries
+    × (h : AbsKey) × leaf.high ≡ Some h
+    × AllLtEntries leaf.entries h
+    × AllGeEntries (flatten_leaves (next ∷ rest)) h
+    × LeavesOk (next ∷ rest)
+
+pub record AbsTree : Type 0 where
+  pub seps : List AbsKey
+  pub leaves : List AbsLeaf
+
+abbrev pub TreeOk : AbsTree → Type 0
+TreeOk tree =
+    LeavesOk tree.leaves × tree.seps ≡ leaf_highs tree.leaves
+
+abbrev pub tree_content : AbsTree → AbsMap
+tree_content tree = λ k. lookup_entries
+    (flatten_leaves tree.leaves) k
+
+abbrev pub scan_tree : AbsTree → Option AbsKey
+    → Option AbsKey → List AbsEntry
+scan_tree tree lo hi =
+    scan_entries (flatten_leaves tree.leaves) lo hi
+
+-- Locate: move right while the leaf's high key is at or
+-- below the search key (the B-link rule: a stale descent
+-- landing left of the true leaf walks right links until
+-- the key is below the high key or the leaf is rightmost).
+abbrev pub is_none_high : Option AbsKey → Bool
+is_none_high None = true
+is_none_high (Some _) = false
+
+-- The key belongs in this leaf: it is the rightmost, or
+-- the key is below its high key.
+abbrev pub lands_here : AbsLeaf → AbsKey → Bool
+lands_here leaf k =
+    is_none_high leaf.high
+    || key_lt k (high_or_empty leaf.high)
+
+abbrev pub locate_leaf : List AbsLeaf → AbsKey → AbsLeaf
+locate_leaf [] _ = record { entries = []; high = None }
+locate_leaf (leaf ∷ rest) k =
+    cond (lands_here leaf k) leaf (locate_leaf rest k)
+
+-- Insert-or-replace / erase in the located leaf; highs
+-- (hence separators) unchanged. Splitting an overfull
+-- leaf is the separate operation below, as in the code
+-- (insert, then split and post the separator).
+abbrev pub insert_leaves : List AbsLeaf → AbsKey → AbsVal
+    → List AbsLeaf
+insert_leaves [] k v =
+    [ record { entries = [ (k, v) ]; high = None } ]
+insert_leaves (leaf ∷ rest) k v =
+    cond (lands_here leaf k)
+        (record { entries = upsert_entries leaf.entries k v;
+                  high = leaf.high } ∷ rest)
+        (leaf ∷ insert_leaves rest k v)
+
+abbrev pub erase_leaves : List AbsLeaf → AbsKey
+    → List AbsLeaf
+erase_leaves [] _ = []
+erase_leaves (leaf ∷ rest) k =
+    cond (lands_here leaf k)
+        (record { entries = erase_entries leaf.entries k;
+                  high = leaf.high } ∷ rest)
+        (leaf ∷ erase_leaves rest k)
+
+abbrev pub tree_insert : AbsTree → AbsKey → AbsVal
+    → AbsTree
+tree_insert tree k v = record {
+    seps = tree.seps;
+    leaves = insert_leaves tree.leaves k v }
+
+abbrev pub tree_erase : AbsTree → AbsKey → AbsTree
+tree_erase tree k = record {
+    seps = tree.seps;
+    leaves = erase_leaves tree.leaves k }
+
+-- Split the located leaf after its first n cells: the
+-- left part keeps the cells below the separator, the
+-- right part takes the separator (its first cell's key)
+-- as its lower bound and inherits the old high key; the
+-- left part's high key becomes the separator. This is
+-- the page split of design/02 section 4 plus separator
+-- posting; the capacity condition that forces a split in
+-- the code is abstracted to 0 < n < cell count.
+abbrev pub first_key : List AbsEntry → AbsKey
+first_key [] = []
+first_key (e ∷ _) = e.0
+
+abbrev pub split_leaf_at : AbsLeaf → ℕ
+    → List AbsLeaf → List AbsLeaf
+split_leaf_at leaf n rest =
+    record { entries = take n leaf.entries;
+             high = Some (first_key (drop n leaf.entries)) }
+    ∷ record { entries = drop n leaf.entries;
+               high = leaf.high }
+    ∷ rest
+
+abbrev pub split_leaves : List AbsLeaf → AbsKey → ℕ
+    → List AbsLeaf
+split_leaves [] _ _ = []
+split_leaves (leaf ∷ rest) k n =
+    cond (lands_here leaf k) (split_leaf_at leaf n rest)
+        (leaf ∷ split_leaves rest k n)
+
+-- A leaf split posts one more separator to the root
+-- level; the model recomputes the separator sequence
+-- from the leaf highs (the code inserts the one new
+-- separator into the parent; proofs: tree_split_ok gives
+-- the separator count growing by exactly one and the new
+-- separator present).
+abbrev pub tree_split : AbsTree → AbsKey → ℕ → AbsTree
+tree_split tree k n = record {
+    seps = leaf_highs (split_leaves tree.leaves k n);
+    leaves = split_leaves tree.leaves k n }
+
+-- Root split: the root was a single leaf; splitting it
+-- installs a new internal root holding the one separator
+-- and the two leaves (design/02 section 7, root
+-- installation; the write-back/sync ordering there is
+-- durability, not content, and is not modelled).
+abbrev pub root_split : AbsLeaf → ℕ → AbsTree
+root_split leaf n = record {
+    seps = [ first_key (drop n leaf.entries) ];
+    leaves = split_leaf_at leaf n [] }
+
+-- ---- Write set and rollback (design/03 section 3) ----
+
+-- One write-set entry per operation, in operation order
+-- (duplicates for a key written twice, as in tx.rt);
+-- rollback applies the before-images in reverse order.
+pub record AbsWrite : Type 0 where
+  pub key : AbsKey
+  pub before : Option AbsVal
+  pub after : Option AbsVal
+
+abbrev pub write_keys : List AbsWrite → List AbsKey
+write_keys [] = []
+write_keys (w ∷ rest) = w.key ∷ write_keys rest
+
+-- The before-image of the first write of a key: what
+-- rollback must restore (None = the key was inserted by
+-- the transaction and is removed; Some v = a deleted or
+-- updated key revived/restored to v).
+abbrev pub first_write_before : List AbsWrite → AbsKey
+    → Option (Option AbsVal)
+first_write_before [] _ = None
+first_write_before (w ∷ rest) k =
+    cond (key_eq k w.key) (Some w.before)
+        (first_write_before rest k)
+
+abbrev pub apply_writes : AbsMap → List AbsWrite → AbsMap
+apply_writes m [] = m
+apply_writes m (w ∷ rest) =
+    apply_writes (apply_image m w.key w.after) rest
+
+-- Undo in reverse order: later writes first.
+abbrev pub rollback_abs : AbsMap → List AbsWrite → AbsMap
+rollback_abs m [] = m
+rollback_abs m (w ∷ rest) =
+    apply_image (rollback_abs m rest) w.key w.before
+
+-- Before-images chain accurately from a base content:
+-- each write's before-image is the content just before
+-- that write. This is what reading the before-image
+-- under the X lock gives in the code (design/03
+-- section 3); it is a hypothesis of the abstract
+-- rollback-restores-base theorem, not of the
+-- before-image-restored theorem.
+abbrev pub WritesChain : AbsMap → List AbsWrite → Type 0
+WritesChain _ [] = ⊤
+WritesChain m (w ∷ rest) =
+    (w.before ≡ m w.key)
+    × WritesChain (apply_image m w.key w.after) rest
+
+-- ---- WAL events, recovery, rebuild (design/03 s.4-5) ----
+
+pub record AbsUpd : Type 0 where
+  pub tx : ℕ
+  pub key : AbsKey
+  pub before : Option AbsVal
+  pub after : Option AbsVal
+
+-- One valid WAL record as recovery sees it. Abort records
+-- classify nobody and change no content; Checkpoint marks
+-- the redo start. The torn tail is absent by construction:
+-- the event list is the valid prefix (Phase 1:
+-- LongestValidPrefix over the candidate sequence).
+pub data AbsEv : Type 0 where
+  abs_upd : AbsUpd → AbsEv
+  abs_commit : ℕ → AbsEv
+  abs_abort : ℕ → AbsEv
+  abs_checkpoint : AbsEv
+
+abbrev pub ev_kind : AbsEv → ℕ
+ev_kind (abs_upd _) = 1
+ev_kind (abs_commit _) = 2
+ev_kind (abs_abort _) = 3
+ev_kind abs_checkpoint = 4
+
+abbrev pub ev_tx : AbsEv → ℕ
+ev_tx (abs_upd u) = u.tx
+ev_tx (abs_commit tx) = tx
+ev_tx (abs_abort tx) = tx
+ev_tx abs_checkpoint = 0
+
+-- The Phase 1 analysis view of an event: type code and
+-- transaction ID (length is the minimum legal record;
+-- analysis facts do not depend on it).
+abbrev pub ev_walrec : AbsEv → WalRec
+ev_walrec ev = record {
+    kind = ev_kind ev; tx = ev_tx ev; len = 25 }
+
+abbrev pub ev_walrecs : List AbsEv → List WalRec
+ev_walrecs [] = []
+ev_walrecs (ev ∷ rest) = ev_walrec ev ∷ ev_walrecs rest
+
+abbrev pub HasCommitAbs : ℕ → List AbsEv → Type 0
+HasCommitAbs _ [] = ⊥
+HasCommitAbs tx (abs_upd _ ∷ rest) = HasCommitAbs tx rest
+HasCommitAbs tx (abs_commit tx2 ∷ rest) =
+    (tx2 ≡ tx) ⊎ HasCommitAbs tx rest
+HasCommitAbs tx (abs_abort _ ∷ rest) = HasCommitAbs tx rest
+HasCommitAbs tx (abs_checkpoint ∷ rest) =
+    HasCommitAbs tx rest
+
+abbrev pub HasUpdAbs : ℕ → List AbsEv → Type 0
+HasUpdAbs _ [] = ⊥
+HasUpdAbs tx (abs_upd u ∷ rest) =
+    (u.tx ≡ tx) ⊎ HasUpdAbs tx rest
+HasUpdAbs tx (abs_commit _ ∷ rest) = HasUpdAbs tx rest
+HasUpdAbs tx (abs_abort _ ∷ rest) = HasUpdAbs tx rest
+HasUpdAbs tx (abs_checkpoint ∷ rest) = HasUpdAbs tx rest
+
+abbrev pub InEv : AbsEv → List AbsEv → Type 0
+InEv _ [] = ⊥
+InEv ev (head ∷ rest) = (ev ≡ head) ⊎ InEv ev rest
+
+-- The committed set analysis builds (design/03 section 4
+-- phase 1), as a list; membership is HasCommitAbs
+-- (proofs: committed_txs_mem).
+abbrev pub committed_txs : List AbsEv → List ℕ
+committed_txs [] = []
+committed_txs (abs_commit tx ∷ rest) =
+    tx ∷ committed_txs rest
+committed_txs (_ ∷ rest) = committed_txs rest
+
+abbrev pub tx_in : ℕ → List ℕ → Bool
+tx_in _ [] = false
+tx_in tx (head ∷ rest) = eqb tx head || tx_in tx rest
+
+-- Redo: apply the after-image of every Update whose
+-- transaction committed, in log order; skip the rest.
+-- Parameterised by the committed set so the segment /
+-- full-log classifications can be compared.
+abbrev pub redo_from : List ℕ → AbsMap → List AbsEv
+    → AbsMap
+redo_from _ m [] = m
+redo_from committed m (abs_upd u ∷ rest) =
+    redo_from committed
+        (cond (tx_in u.tx committed)
+            (apply_image m u.key u.after) m) rest
+redo_from committed m (_ ∷ rest) =
+    redo_from committed m rest
+
+abbrev pub redo_abs : AbsMap → List AbsEv → AbsMap
+redo_abs m evs = redo_from (committed_txs evs) m evs
+
+-- Keys some committed transaction wrote in the segment:
+-- final after redo, untouched by undo (design/03 s.4).
+abbrev pub committed_writer_keys : List ℕ → List AbsEv
+    → List AbsKey
+committed_writer_keys _ [] = []
+committed_writer_keys committed (abs_upd u ∷ rest) =
+    cond (tx_in u.tx committed) [ u.key ] []
+    ++ committed_writer_keys committed rest
+committed_writer_keys committed (_ ∷ rest) =
+    committed_writer_keys committed rest
+
+-- Per-key undo: for each key with no committed writer in
+-- the segment, restore the before-image of its first
+-- Update in the segment; later Updates of the key and
+-- keys with a committed writer are skipped. `seen` is
+-- the keys whose first Update has been passed.
+abbrev pub undo_seen : List AbsKey → List AbsKey
+    → AbsMap → List AbsEv → AbsMap
+undo_seen _ _ m [] = m
+undo_seen seen cw m (abs_upd u ∷ rest) =
+    undo_seen (u.key ∷ seen) cw
+        (cond (key_in u.key seen || key_in u.key cw) m
+            (apply_image m u.key u.before)) rest
+undo_seen seen cw m (_ ∷ rest) = undo_seen seen cw m rest
+
+abbrev pub undo_abs : AbsMap → List AbsEv → AbsMap
+undo_abs m evs = undo_seen []
+    (committed_writer_keys (committed_txs evs) evs) m evs
+
+-- Normal recovery of a segment over durable content m
+-- (redo from the checkpoint, then per-key undo).
+abbrev pub recover_abs : AbsMap → List AbsEv → AbsMap
+recover_abs m evs = undo_abs (redo_abs m evs) evs
+
+-- Torn-page rebuild: replay the full valid prefix over a
+-- fresh file, committed after-images only, no undo
+-- (design/03 section 5).
+abbrev pub rebuild_abs : List AbsEv → AbsMap
+rebuild_abs evs = redo_abs empty_map evs
+
+abbrev pub match_last : Option (Option AbsVal)
+    → Option AbsVal → Option (Option AbsVal)
+match_last None image = Some image
+match_last (Some image) _ = Some image
+
+-- The after-image of the last committed Update of a key,
+-- if any: what redo leaves at that key.
+abbrev pub last_committed_image : List ℕ → List AbsEv
+    → AbsKey → Option (Option AbsVal)
+last_committed_image _ [] _ = None
+last_committed_image committed (abs_upd u ∷ rest) k =
+    cond (tx_in u.tx committed && key_eq k u.key)
+        (match_last (last_committed_image committed rest k)
+            u.after)
+        (last_committed_image committed rest k)
+last_committed_image committed (_ ∷ rest) k =
+    last_committed_image committed rest k
+
+-- The before-image of the first Update of a key in the
+-- segment, if any: what undo restores at that key when
+-- no committed transaction wrote it.
+abbrev pub first_before_image : List AbsEv → AbsKey
+    → Option (Option AbsVal)
+first_before_image [] _ = None
+first_before_image (abs_upd u ∷ rest) k =
+    cond (key_eq k u.key) (Some u.before)
+        (first_before_image rest k)
+first_before_image (_ ∷ rest) k =
+    first_before_image rest k
+
+abbrev pub image_or : Option (Option AbsVal)
+    → Option AbsVal → Option AbsVal
+image_or None fallback = fallback
+image_or (Some image) _ = image
+
+-- What recovery of a segment over durable content m
+-- leaves at a key, stated without the algorithm: the
+-- last committed after-image if a committed transaction
+-- wrote the key in the segment; else the first
+-- before-image if anyone wrote it; else the durable
+-- content. Theorem B (proofs: recover_target) is that
+-- recover_abs computes exactly this.
+abbrev pub target_image : AbsMap → List AbsEv → AbsKey
+    → Option AbsVal
+target_image m evs k =
+    image_or (last_committed_image (committed_txs evs) evs k)
+        (image_or (first_before_image evs k) (m k))
+
+-- The committed content of a whole log: last committed
+-- after-image per key, absent otherwise. Rebuild
+-- computes exactly this (proofs: rebuild_committed);
+-- normal recovery from a checkpoint computes it too
+-- under the no-span / accurate-before-image hypotheses
+-- below (proofs: recover_from_checkpoint).
+abbrev pub committed_content : List AbsEv → AbsKey
+    → Option AbsVal
+committed_content evs k =
+    image_or (last_committed_image (committed_txs evs) evs k)
+        None
+
+-- No transaction spans the checkpoint: a writer in the
+-- pre-checkpoint prefix is committed in the full log iff
+-- committed in the prefix (its Commit is not only in the
+-- segment), and a writer in the segment iff committed in
+-- the segment (its Commit is not only in the prefix).
+-- In the code a checkpoint is written only at shutdown
+-- with no active transaction (design/03 sections 3-4).
+abbrev pub NoSpanCommit : List AbsEv → List AbsEv
+    → Type 0
+NoSpanCommit pre seg =
+    ((u : AbsUpd) → InEv (abs_upd u) pre
+     → tx_in u.tx (committed_txs (pre ++ seg))
+       ≡ tx_in u.tx (committed_txs pre))
+    × ((u : AbsUpd) → InEv (abs_upd u) seg
+       → tx_in u.tx (committed_txs (pre ++ seg))
+         ≡ tx_in u.tx (committed_txs seg))
+
+-- The first before-image of a key in the segment, when
+-- no committed transaction wrote the key there, is the
+-- committed content at the checkpoint: the first writer
+-- read it under its X lock from a state whose committed
+-- content was the checkpoint's and which no committed
+-- segment writer had touched (design/03 section 3).
+abbrev pub FirstBeforeAccurate : List AbsEv → List AbsEv
+    → Type 0
+FirstBeforeAccurate pre seg =
+    (k : AbsKey) (image : Option AbsVal)
+    → first_before_image seg k ≡ Some image
+    → last_committed_image (committed_txs seg) seg k
+      ≡ None
+    → image ≡ committed_content pre k
