@@ -1,0 +1,700 @@
+-- Tier B counted assertion algebra (design/10 sections 3.1,
+-- 3.3, 4, 6.2, 15.2): the full assertion set over arbitrary
+-- keys, transactions and pages, as a standalone specs/proofs
+-- gate. No runtime code uses this yet; the algebra element
+-- plumbing (brand-generic Db, Element split/exchange call
+-- sites) is the later phase this gate de-risks.
+--
+-- Encoding choice. A part is a finite multiset of assertions,
+-- represented literally as a list; merge is append. Validity
+-- is a decidable Bool over the whole list: every assertion is
+-- self-consistent, authoritative identities occur at most
+-- once (capacity counting, so split cannot duplicate an
+-- AuthKey the way set union could), the pins for a key are
+-- counted against its AuthKey budget, and every pair of
+-- assertions agrees (pin/provenance, cell/provenance,
+-- pinned-view/pin, tree-range/page, agree/auth). Compose is
+-- append-or-invalid. The Model encoding of a part is the
+-- assertion list insertion-sorted by the Model-tree order of
+-- each assertion's encoding, which makes compose commutative
+-- as a Model equality; associativity is append associativity
+-- plus heredity of validity (a sub-multiset of a valid whole
+-- is valid: counts only shrink, pair checks only drop, and
+-- the pin budget is an upper bound, so AuthKey with reserved
+-- pin_count alone is valid). proofs/Algebra.antt proves
+-- IsAlgebra and the MaySplit helper for each exchange kind.
+--
+-- Simplifications against design/10 section 3.3, all
+-- deliberate and recorded here:
+-- - AuthTxId(next) is added: begin-transaction MaySplit
+--   needs a fact excluding a pre-existing TxView for the
+--   fresh id in others, and the section 3.3 list has no
+--   allocator assertion. Validity ties TxView/Pin tx ids
+--   below next when the allocator assertion is present.
+-- - PageContent/AuthKey agreement constrains present cells
+--   only (a cell for k in some page equals the provenance
+--   value, or the before-image while Uncommitted). Absence
+--   of a cell in the owning page versus a present provenance
+--   value is an assembly-level fact (tree range + page +
+--   auth triple), not a pairwise validity rule.
+-- - TxView pinned entries agree with Pins pairwise
+--   (pin implies pinned entry); the converse bijection
+--   (pinned entry implies a Pin in the same fragment) is a
+--   TxState bundle invariant, not algebra validity, since
+--   validity must be hereditary over sub-multisets.
+-- - TreeShape separators are carried and checked ascending,
+--   and leaf-chain page ids are checked duplicate-free, but
+--   separator/chain-high equality is not a validity rule;
+--   the load-bearing rule is the leaf range (previous high,
+--   high] agreement with PageContent cell keys.
+-- - AgreeSynced/AgreeDbWritten are duplicable (no capacity)
+--   and monotone against the auth assertion when both are
+--   present, per section 3.3.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Threads.Algebra.Parts use
+    Composition, composing
+
+pub from Rattle.core.specs.Threads.Algebra.Parts use
+    Composition, IsValid, composed, invalid, is_valid
+from RattleOwnership.Model use Model, number, pair
+
+pub from RattleOwnership.Model use Model
+
+abbrev pub AlgKey : Type 0
+AlgKey = List ℕ
+
+abbrev pub AlgVal : Type 0
+AlgVal = Option (List ℕ)
+
+pub data AProv : Type 0 where
+  committed : AlgVal → AProv
+  uncommitted : ℕ → AlgVal → AlgVal → AProv
+
+pub data Assert : Type 0 where
+  auth_key : AlgKey → AProv → ℕ → Assert
+  pin : ℕ → AlgKey → AlgVal → Assert
+  page_content : ℕ → List (AlgKey × List ℕ) → ℕ → Bool → Assert
+  tree_shape : ℕ → List AlgKey → List (ℕ × Option AlgKey) → ℕ
+      → Assert
+  tx_view : ℕ → List (AlgKey × AlgVal) → List (AlgKey × AlgVal)
+      → Assert
+  auth_session : ℕ → ℕ → ℕ → Assert
+  auth_db_session : List ℕ → Assert
+  agree_synced : ℕ → Assert
+  agree_db_written : ℕ → Assert
+  auth_tx_id : ℕ → Assert
+
+abbrev pub Part : Type 0
+Part = List Assert
+
+abbrev pub empty_part : Part
+empty_part = []
+
+abbrev pub merge : Part → Part → Part
+merge xs ys = xs ++ ys
+
+abbrev pub key_eq : AlgKey → AlgKey → Bool
+key_eq [] [] = true
+key_eq [] (_ ∷ _) = false
+key_eq (_ ∷ _) [] = false
+key_eq (x ∷ xs) (y ∷ ys) = eqb x y && key_eq xs ys
+
+abbrev pub key_lt : AlgKey → AlgKey → Bool
+key_lt [] [] = false
+key_lt [] (_ ∷ _) = true
+key_lt (_ ∷ _) [] = false
+key_lt (x ∷ xs) (y ∷ ys) =
+    ltb x y || (eqb x y && key_lt xs ys)
+
+abbrev pub key_le : AlgKey → AlgKey → Bool
+key_le a b = key_lt a b || key_eq a b
+
+abbrev pub val_eq : AlgVal → AlgVal → Bool
+val_eq None None = true
+val_eq None (Some _) = false
+val_eq (Some _) None = false
+val_eq (Some a) (Some b) = key_eq a b
+
+abbrev pub mem_nat : ℕ → List ℕ → Bool
+mem_nat _ [] = false
+mem_nat n (x ∷ xs) = eqb n x || mem_nat n xs
+
+abbrev pub allb : {A : Type 0} → (A → Bool) → List A → Bool
+allb _ [] = true
+allb f (x ∷ xs) = f x && allb f xs
+
+abbrev pub count_if : {A : Type 0} → (A → Bool) → List A → ℕ
+count_if _ [] = 0
+count_if f (x ∷ xs) =
+    cond (f x) 1 0 + count_if f xs
+
+abbrev pub Elem : {A : Type 0} → A → List A → Type 0
+Elem _ [] = ⊥
+Elem x (y ∷ rest) = (x ≡ y) ⊎ Elem x rest
+
+abbrev pub lookup_cells : List (AlgKey × List ℕ) → AlgKey
+    → AlgVal
+lookup_cells [] _ = None
+lookup_cells ((k, v) ∷ rest) key =
+    cond (key_eq k key) (Some v) (lookup_cells rest key)
+
+abbrev pub lookup_assoc : List (AlgKey × AlgVal) → AlgKey
+    → Option AlgVal
+lookup_assoc [] _ = None
+lookup_assoc ((k, v) ∷ rest) key =
+    cond (key_eq k key) (Some v) (lookup_assoc rest key)
+
+abbrev pub opt_val_eq : Option AlgVal → Option AlgVal → Bool
+opt_val_eq None None = true
+opt_val_eq None (Some _) = false
+opt_val_eq (Some a) (Some b) = val_eq a b
+opt_val_eq (Some _) None = false
+
+abbrev pub chain_range_from : Option AlgKey
+    → List (ℕ × Option AlgKey) → ℕ
+    → Option (Option AlgKey × Option AlgKey)
+chain_range_from _ [] _ = None
+chain_range_from prev ((pg, high) ∷ rest) page =
+    cond (eqb pg page) (Some (prev, high))
+        (chain_range_from high rest page)
+
+abbrev pub chain_range : List (ℕ × Option AlgKey) → ℕ
+    → Option (Option AlgKey × Option AlgKey)
+chain_range chain page = chain_range_from None chain page
+
+abbrev pub is_none_key : Option AlgKey → Bool
+is_none_key None = true
+is_none_key (Some _) = false
+
+abbrev pub key_of_opt : Option AlgKey → AlgKey
+key_of_opt None = []
+key_of_opt (Some k) = k
+
+abbrev pub in_range : Option AlgKey → Option AlgKey → AlgKey
+    → Bool
+in_range low high key =
+    (cond (is_none_key low) true
+        (key_lt (key_of_opt low) key))
+    && (cond (is_none_key high) true
+        (key_le key (key_of_opt high)))
+
+abbrev pub keys_ascending : List AlgKey → Bool
+keys_ascending [] = true
+keys_ascending [ _ ] = true
+keys_ascending (a ∷ b ∷ rest) =
+    key_lt a b && keys_ascending (b ∷ rest)
+
+abbrev pub cell_keys : List (AlgKey × List ℕ) → List AlgKey
+cell_keys [] = []
+cell_keys ((k, _) ∷ rest) = k ∷ cell_keys rest
+
+abbrev pub assoc_keys : List (AlgKey × AlgVal) → List AlgKey
+assoc_keys [] = []
+assoc_keys ((k, _) ∷ rest) = k ∷ assoc_keys rest
+
+abbrev pub no_dup_keys : List AlgKey → Bool
+no_dup_keys [] = true
+no_dup_keys (k ∷ rest) =
+    allb (λ other. not (key_eq k other)) rest
+    && no_dup_keys rest
+
+abbrev pub no_dup_nat : List ℕ → Bool
+no_dup_nat [] = true
+no_dup_nat (n ∷ rest) =
+    not (mem_nat n rest) && no_dup_nat rest
+
+abbrev pub chain_pages : List (ℕ × Option AlgKey) → List ℕ
+chain_pages [] = []
+chain_pages ((pg, _) ∷ rest) = pg ∷ chain_pages rest
+
+abbrev pub prov_ok : AProv → Bool
+prov_ok (committed _) = true
+prov_ok (uncommitted tx _ _) = leb 1 tx
+
+abbrev pub self_ok : Assert → Bool
+self_ok (auth_key _ prov _) = prov_ok prov
+self_ok (pin tx _ _) = leb 1 tx
+self_ok (page_content _ cells _ _) =
+    keys_ascending (cell_keys cells)
+self_ok (tree_shape _ separators chain _) =
+    keys_ascending separators
+    && no_dup_nat (chain_pages chain)
+self_ok (tx_view tx pinned write_set) =
+    leb 1 tx
+    && no_dup_keys (assoc_keys pinned)
+    && no_dup_keys (assoc_keys write_set)
+self_ok (auth_session base covered synced) =
+    leb base synced && leb synced covered
+self_ok (auth_db_session written) = no_dup_nat written
+self_ok (agree_synced _) = true
+self_ok (agree_db_written _) = true
+self_ok (auth_tx_id next) = leb 1 next
+
+abbrev pub same_id : Assert → Assert → Bool
+same_id (auth_key k _ _) (auth_key k2 _ _) = key_eq k k2
+same_id (pin tx k _) (pin tx2 k2 _) =
+    eqb tx tx2 && key_eq k k2
+same_id (page_content pg _ _ _) (page_content pg2 _ _ _) =
+    eqb pg pg2
+same_id (tree_shape _ _ _ _) (tree_shape _ _ _ _) = true
+same_id (tx_view tx _ _) (tx_view tx2 _ _) = eqb tx tx2
+same_id (auth_session _ _ _) (auth_session _ _ _) = true
+same_id (auth_db_session _) (auth_db_session _) = true
+same_id (auth_tx_id _) (auth_tx_id _) = true
+same_id _ _ = false
+
+abbrev pub is_agree : Assert → Bool
+is_agree (agree_synced _) = true
+is_agree (agree_db_written _) = true
+is_agree _ = false
+
+abbrev pub cap_ok : Assert → Part → Bool
+cap_ok a whole =
+    cond (is_agree a) true
+        (leb (count_if (same_id a) whole) 1)
+
+abbrev pub is_pin_for : AlgKey → Assert → Bool
+is_pin_for key (pin _ k _) = key_eq k key
+is_pin_for _ _ = false
+
+abbrev pub total_pins : AlgKey → Part → ℕ
+total_pins key whole = count_if (is_pin_for key) whole
+
+abbrev pub budget_ok : Assert → Part → Bool
+budget_ok (auth_key key _ budget) whole =
+    leb (total_pins key whole) budget
+budget_ok _ _ = true
+
+abbrev pub pin_agrees : AProv → ℕ → AlgVal → Bool
+pin_agrees (committed v) _ pinned = val_eq pinned v
+pin_agrees (uncommitted tx new _) holder pinned =
+    eqb holder tx && val_eq pinned new
+
+abbrev pub cell_agrees : AProv → AlgVal → Bool
+cell_agrees (committed v) cell = val_eq cell v
+cell_agrees (uncommitted _ new before) cell =
+    val_eq cell new || val_eq cell before
+
+abbrev pub is_none_val : AlgVal → Bool
+is_none_val None = true
+is_none_val (Some _) = false
+
+abbrev pub auth_view_ok : AlgKey → AProv → ℕ
+    → List (AlgKey × AlgVal) → List (AlgKey × AlgVal) → Bool
+auth_view_ok _ (committed _) _ _ _ = true
+auth_view_ok k (uncommitted tx new before) holder pinned
+    write_set =
+    not (eqb holder tx)
+    || (opt_val_eq (lookup_assoc pinned k) (Some new)
+        && opt_val_eq (lookup_assoc write_set k)
+            (Some before))
+
+abbrev pub range_cells_ok
+    : Option (Option AlgKey × Option AlgKey)
+      → List (AlgKey × List ℕ) → Bool
+range_cells_ok None _ = false
+range_cells_ok (Some (low, high)) cells =
+    allb (λ cell. in_range low high cell.0) cells
+
+abbrev pub enc_bytes : List ℕ → Model
+enc_bytes [] = number 0
+enc_bytes (x ∷ xs) = pair (number x) (enc_bytes xs)
+
+abbrev pub cons_option : ℕ → Option (List ℕ)
+    → Option (List ℕ)
+cons_option _ None = None
+cons_option x (Some xs) = Some (x ∷ xs)
+
+abbrev pub enc_val : AlgVal → Model
+enc_val None = number 0
+enc_val (Some bytes) = pair (number 1) (enc_bytes bytes)
+
+abbrev pub some_option : Option (List ℕ) → Option AlgVal
+some_option None = None
+some_option (Some bytes) = Some (Some bytes)
+
+abbrev pub enc_list : {A : Type 0} → (A → Model)
+    → List A → Model
+enc_list _ [] = number 0
+enc_list f (x ∷ xs) = pair (f x) (enc_list f xs)
+
+abbrev pub cons_option_gen : {A : Type 0} → Option A
+    → Option (List A) → Option (List A)
+cons_option_gen None _ = None
+cons_option_gen _ None = None
+cons_option_gen (Some x) (Some xs) = Some (x ∷ xs)
+
+abbrev pub enc_cell : AlgKey × List ℕ → Model
+enc_cell (k, v) = pair (enc_bytes k) (enc_bytes v)
+
+abbrev pub pair_option : {A B : Type 0} → Option A → Option B
+    → Option (A × B)
+pair_option None _ = None
+pair_option _ None = None
+pair_option (Some a) (Some b) = Some (a, b)
+
+abbrev pub enc_assoc : AlgKey × AlgVal → Model
+enc_assoc (k, v) = pair (enc_bytes k) (enc_val v)
+
+abbrev pub enc_opt_key : Option AlgKey → Model
+enc_opt_key None = number 0
+enc_opt_key (Some k) = pair (number 1) (enc_bytes k)
+
+abbrev pub some_key_option : Option AlgKey
+    → Option (Option AlgKey)
+some_key_option None = None
+some_key_option (Some k) = Some (Some k)
+
+abbrev pub enc_prov : AProv → Model
+enc_prov (committed v) = pair (number 0) (enc_val v)
+enc_prov (uncommitted tx new before) =
+    pair (number 1)
+        (pair (number tx)
+            (pair (enc_val new) (enc_val before)))
+
+abbrev pub committed_option : Option AlgVal → Option AProv
+committed_option None = None
+committed_option (Some v) = Some (committed v)
+
+abbrev pub uncommitted_option : ℕ → Option AlgVal
+    → Option AlgVal → Option AProv
+uncommitted_option _ None _ = None
+uncommitted_option _ _ None = None
+uncommitted_option tx (Some new) (Some before) =
+    Some (uncommitted tx new before)
+
+abbrev pub enc_bool : Bool → Model
+enc_bool true = number 1
+enc_bool false = number 0
+
+abbrev pub dec_bool : Model → Option Bool
+dec_bool (number n) =
+    cond (eqb n 0) (Some false)
+        (cond (eqb n 1) (Some true) None)
+dec_bool _ = None
+
+abbrev pub dec_session : Model → Option Assert
+dec_session (pair (number base)
+    (pair (number covered) (number synced))) =
+    Some (auth_session base covered synced)
+dec_session _ = None
+
+abbrev pub dec_agree_synced : Model → Option Assert
+dec_agree_synced (number s) = Some (agree_synced s)
+dec_agree_synced _ = None
+
+abbrev pub dec_agree_db : Model → Option Assert
+dec_agree_db (number pg) = Some (agree_db_written pg)
+dec_agree_db _ = None
+
+abbrev pub dec_tx_id : Model → Option Assert
+dec_tx_id (number next) = Some (auth_tx_id next)
+dec_tx_id _ = None
+
+abbrev pub dec_nat : Model → Option ℕ
+dec_nat (number n) = Some n
+dec_nat _ = None
+
+abbrev pub auth_key_option : Option AlgKey → Option AProv
+    → ℕ → Option Assert
+auth_key_option None _ _ = None
+auth_key_option _ None _ = None
+auth_key_option (Some k) (Some prov) budget =
+    Some (auth_key k prov budget)
+
+abbrev pub pin_option : ℕ → Option AlgKey → Option AlgVal
+    → Option Assert
+pin_option _ None _ = None
+pin_option _ _ None = None
+pin_option tx (Some k) (Some v) = Some (pin tx k v)
+
+abbrev pub page_option : ℕ
+    → Option (List (AlgKey × List ℕ)) → ℕ → Option Bool
+    → Option Assert
+page_option _ None _ _ = None
+page_option _ _ _ None = None
+page_option pg (Some cells) lsn (Some dirty) =
+    Some (page_content pg cells lsn dirty)
+
+abbrev pub tree_option : ℕ → Option (List AlgKey)
+    → Option (List (ℕ × Option AlgKey)) → ℕ → Option Assert
+tree_option _ None _ _ = None
+tree_option _ _ None _ = None
+tree_option root (Some separators) (Some chain) version =
+    Some (tree_shape root separators chain version)
+
+abbrev pub view_option : ℕ
+    → Option (List (AlgKey × AlgVal))
+    → Option (List (AlgKey × AlgVal)) → Option Assert
+view_option _ None _ = None
+view_option _ _ None = None
+view_option tx (Some pinned) (Some write_set) =
+    Some (tx_view tx pinned write_set)
+
+abbrev pub db_session_option : Option (List ℕ)
+    → Option Assert
+db_session_option None = None
+db_session_option (Some written) =
+    Some (auth_db_session written)
+
+abbrev pub eq_model : Model → Model → Bool
+eq_model (number a) (number b) = eqb a b
+eq_model (pair a b) (pair c d) =
+    eq_model a c && eq_model b d
+eq_model _ _ = false
+
+abbrev pub le_model : Model → Model → Bool
+le_model (number a) (number b) = leb a b
+le_model (number _) (pair _ _) = true
+le_model (pair _ _) (number _) = false
+le_model (pair a b) (pair c d) =
+    (le_model a c && not (eq_model a c))
+    || (eq_model a c && le_model b d)
+
+abbrev pub page_range_ok : List (ℕ × Option AlgKey) → ℕ
+    → List (AlgKey × List ℕ) → Bool
+page_range_ok chain pg cells =
+    range_cells_ok (chain_range chain pg) cells
+
+abbrev pub prov_tx_lt : AProv → ℕ → Bool
+prov_tx_lt (committed _) _ = true
+prov_tx_lt (uncommitted tx _ _) next = ltb tx next
+
+abbrev pub pair_ok : Assert → Assert → Bool
+pair_ok (auth_key k prov _) (pin tx k2 v) =
+    not (key_eq k k2) || pin_agrees prov tx v
+pair_ok (pin tx k v) (auth_key k2 prov _) =
+    not (key_eq k k2) || pin_agrees prov tx v
+pair_ok (auth_key k prov _) (page_content _ cells _ _) =
+    cond (is_none_val (lookup_cells cells k)) true
+        (cell_agrees prov (lookup_cells cells k))
+pair_ok (page_content _ cells _ _) (auth_key k prov _) =
+    cond (is_none_val (lookup_cells cells k)) true
+        (cell_agrees prov (lookup_cells cells k))
+pair_ok (auth_key k prov _) (tx_view tx pinned write_set) =
+    auth_view_ok k prov tx pinned write_set
+pair_ok (tx_view tx pinned write_set) (auth_key k prov _) =
+    auth_view_ok k prov tx pinned write_set
+pair_ok (pin tx k v) (tx_view tx2 pinned _) =
+    not (eqb tx tx2)
+    || opt_val_eq (lookup_assoc pinned k) (Some v)
+pair_ok (tx_view tx pinned _) (pin tx2 k v) =
+    not (eqb tx tx2)
+    || opt_val_eq (lookup_assoc pinned k) (Some v)
+pair_ok (tree_shape _ _ chain _) (page_content pg cells _ _) =
+    page_range_ok chain pg cells
+pair_ok (page_content pg cells _ _) (tree_shape _ _ chain _) =
+    page_range_ok chain pg cells
+pair_ok (auth_session _ _ synced) (agree_synced s) =
+    leb s synced
+pair_ok (agree_synced s) (auth_session _ _ synced) =
+    leb s synced
+pair_ok (auth_db_session written) (agree_db_written pg) =
+    mem_nat pg written
+pair_ok (agree_db_written pg) (auth_db_session written) =
+    mem_nat pg written
+pair_ok (auth_tx_id next) (tx_view tx _ _) = ltb tx next
+pair_ok (tx_view tx _ _) (auth_tx_id next) = ltb tx next
+pair_ok (auth_tx_id next) (pin tx _ _) = ltb tx next
+pair_ok (pin tx _ _) (auth_tx_id next) = ltb tx next
+pair_ok (auth_tx_id next) (auth_key _ prov _) =
+    prov_tx_lt prov next
+pair_ok (auth_key _ prov _) (auth_tx_id next) =
+    prov_tx_lt prov next
+pair_ok _ _ = true
+
+abbrev pub assertion_ok : Assert → Part → Bool
+assertion_ok a whole =
+    self_ok a && cap_ok a whole && budget_ok a whole
+    && allb (pair_ok a) whole
+
+abbrev pub valid_bool : Part → Bool
+valid_bool whole = allb (λ a. assertion_ok a whole) whole
+
+abbrev pub Valid : Part → Type 0
+Valid whole = valid_bool whole ≡ true
+
+abbrev pub dec_bytes : Model → Option (List ℕ)
+dec_bytes (number n) = cond (eqb n 0) (Some []) None
+dec_bytes (pair (number x) rest) =
+    cons_option x (dec_bytes rest)
+dec_bytes _ = None
+
+abbrev pub dec_val : Model → Option AlgVal
+dec_val (number n) = cond (eqb n 0) (Some None) None
+dec_val (pair (number tag) bytes) =
+    cond (eqb tag 1) (some_option (dec_bytes bytes)) None
+dec_val _ = None
+
+abbrev pub dec_list : {A : Type 0} → (Model → Option A)
+    → Model → Option (List A)
+dec_list _ (number n) = cond (eqb n 0) (Some []) None
+dec_list f (pair head rest) =
+    cons_option_gen (f head) (dec_list f rest)
+
+abbrev pub dec_cell : Model → Option (AlgKey × List ℕ)
+dec_cell (pair k v) = pair_option (dec_bytes k) (dec_bytes v)
+dec_cell _ = None
+
+abbrev pub dec_assoc : Model → Option (AlgKey × AlgVal)
+dec_assoc (pair k v) = pair_option (dec_bytes k) (dec_val v)
+dec_assoc _ = None
+
+abbrev pub enc_chain_entry : ℕ × Option AlgKey → Model
+enc_chain_entry (pg, high) =
+    pair (number pg) (enc_opt_key high)
+
+abbrev pub dec_opt_key : Model → Option (Option AlgKey)
+dec_opt_key (number n) = cond (eqb n 0) (Some None) None
+dec_opt_key (pair (number tag) k) =
+    cond (eqb tag 1) (some_key_option (dec_bytes k)) None
+dec_opt_key _ = None
+
+abbrev pub dec_prov_uncommitted : ℕ → Model → Option AProv
+dec_prov_uncommitted tag
+    (pair (number tx) (pair new before)) =
+    cond (eqb tag 1)
+        (uncommitted_option tx (dec_val new) (dec_val before))
+        None
+dec_prov_uncommitted _ _ = None
+
+abbrev pub enc_assert : Assert → Model
+enc_assert (auth_key k prov budget) =
+    pair (number 1)
+        (pair (enc_bytes k)
+            (pair (enc_prov prov) (number budget)))
+enc_assert (pin tx k v) =
+    pair (number 2)
+        (pair (number tx)
+            (pair (enc_bytes k) (enc_val v)))
+enc_assert (page_content pg cells lsn dirty) =
+    pair (number 3)
+        (pair (number pg)
+            (pair (enc_list enc_cell cells)
+                (pair (number lsn) (enc_bool dirty))))
+enc_assert (tree_shape root separators chain version) =
+    pair (number 4)
+        (pair (number root)
+            (pair (enc_list enc_bytes separators)
+                (pair (enc_list enc_chain_entry chain)
+                    (number version))))
+enc_assert (tx_view tx pinned write_set) =
+    pair (number 5)
+        (pair (number tx)
+            (pair (enc_list enc_assoc pinned)
+                (enc_list enc_assoc write_set)))
+enc_assert (auth_session base covered synced) =
+    pair (number 6)
+        (pair (number base)
+            (pair (number covered) (number synced)))
+enc_assert (auth_db_session written) =
+    pair (number 7) (enc_list number written)
+enc_assert (agree_synced s) =
+    pair (number 8) (number s)
+enc_assert (agree_db_written pg) =
+    pair (number 9) (number pg)
+enc_assert (auth_tx_id next) =
+    pair (number 10) (number next)
+
+abbrev pub dec_pin : Model → Option Assert
+dec_pin (pair (number tx) (pair k v)) =
+    pin_option tx (dec_bytes k) (dec_val v)
+dec_pin _ = None
+
+abbrev pub dec_page : Model → Option Assert
+dec_page (pair (number pg)
+    (pair cells (pair (number lsn) dirty))) =
+    page_option pg (dec_list dec_cell cells) lsn
+        (dec_bool dirty)
+dec_page _ = None
+
+abbrev pub dec_view : Model → Option Assert
+dec_view (pair (number tx) (pair pinned write_set)) =
+    view_option tx (dec_list dec_assoc pinned)
+        (dec_list dec_assoc write_set)
+dec_view _ = None
+
+abbrev pub dec_db_session : Model → Option Assert
+dec_db_session written =
+    db_session_option (dec_list dec_nat written)
+
+abbrev pub insert_assert : Assert → Part → Part
+insert_assert a [] = [ a ]
+insert_assert a (b ∷ rest) =
+    cond (le_model (enc_assert a) (enc_assert b))
+        (a ∷ b ∷ rest)
+        (b ∷ insert_assert a rest)
+
+abbrev pub sort_assert : Part → Part
+sort_assert [] = []
+sort_assert (a ∷ rest) = insert_assert a (sort_assert rest)
+
+abbrev pub ins_all : Part → Part → Part
+ins_all [] whole = whole
+ins_all (a ∷ rest) whole =
+    insert_assert a (ins_all rest whole)
+
+abbrev pub encode_part : Part → Model
+encode_part whole =
+    pair (number 1) (enc_list enc_assert (sort_assert whole))
+
+abbrev pub compose_of : Option Part → Option Part → Model
+compose_of (Some xs) (Some ys) =
+    cond (valid_bool (merge xs ys))
+        (encode_part (merge xs ys)) invalid
+compose_of _ _ = invalid
+
+abbrev pub dec_chain_entry : Model
+    → Option (ℕ × Option AlgKey)
+dec_chain_entry (pair (number pg) high) =
+    pair_option (Some pg) (dec_opt_key high)
+dec_chain_entry _ = None
+
+abbrev pub dec_prov : Model → Option AProv
+dec_prov (pair (number tag) v) =
+    cond (eqb tag 0) (committed_option (dec_val v))
+        (dec_prov_uncommitted tag v)
+dec_prov _ = None
+
+abbrev pub dec_auth_key : Model → Option Assert
+dec_auth_key (pair k (pair prov (number budget))) =
+    auth_key_option (dec_bytes k) (dec_prov prov) budget
+dec_auth_key _ = None
+
+abbrev pub dec_tree : Model → Option Assert
+dec_tree (pair (number root)
+    (pair separators (pair chain (number version)))) =
+    tree_option root (dec_list dec_bytes separators)
+        (dec_list dec_chain_entry chain) version
+dec_tree _ = None
+
+abbrev pub dec_assert : Model → Option Assert
+dec_assert (pair (number tag) payload) =
+    cond (eqb tag 1) (dec_auth_key payload)
+    (cond (eqb tag 2) (dec_pin payload)
+    (cond (eqb tag 3) (dec_page payload)
+    (cond (eqb tag 4) (dec_tree payload)
+    (cond (eqb tag 5) (dec_view payload)
+    (cond (eqb tag 6) (dec_session payload)
+    (cond (eqb tag 7) (dec_db_session payload)
+    (cond (eqb tag 8) (dec_agree_synced payload)
+    (cond (eqb tag 9) (dec_agree_db payload)
+    (cond (eqb tag 10) (dec_tx_id payload)
+        None)))))))))
+dec_assert _ = None
+
+abbrev pub decode_part : Model → Option Part
+decode_part (pair (number tag) body) =
+    cond (eqb tag 1) (dec_list dec_assert body) None
+decode_part _ = None
+
+abbrev pub compose_models : Model → Model → Model
+compose_models a b =
+    compose_of (decode_part a) (decode_part b)
+
+abbrev pub composition : Composition
+composition = composing compose_models

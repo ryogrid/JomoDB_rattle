@@ -1,0 +1,4048 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Algebra ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤,
+    ◌++◌, ◌∷◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌, ◌&&◌, ◌||◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Threads.Algebra.Parts use IsAlgebra, MaySplit
+from Rattle.jomodb.specs.Algebra use
+    AProv, Assert, Part, Valid, allb, assertion_ok, auth_db_session,
+    auth_key, auth_session, auth_tx_id, agree_db_written, agree_synced,
+    budget_ok, cap_ok, committed, compose_models, compose_of, composition,
+    composed, count_if, dec_assert, decode_part, Elem, empty_part,
+    enc_assert, encode_part, invalid, is_valid, key_eq, le_model,
+    merge, pair_ok, page_content, pin, self_ok, sort_assert,
+    total_pins, tree_shape, tx_view, uncommitted, valid_bool
+
+-- Tier B algebra gate proofs (design/10 sections 3.3, 15.2):
+-- IsAlgebra for the counted assertion multiset compose, and
+-- a MaySplit helper per exchange kind. These lemmas are
+-- deliberately not in the default tactic ruleset (proofs/
+-- Lib.antt): they are for the algebra call sites of the
+-- later plumbing phase, and adding them crate-wide risks
+-- grind timeouts on unrelated goals.
+
+from std.List use append_assoc
+from Rattle.jomodb.specs.Algebra use
+    AlgKey, AlgVal, Model, dec_bool, dec_bytes, dec_cell, dec_assoc,
+    dec_chain_entry, dec_list, dec_nat, dec_prov, dec_val, enc_assoc,
+    enc_bool, enc_bytes, enc_cell, enc_chain_entry, enc_list, enc_prov,
+    enc_val, eq_model, insert_assert, ins_all, is_agree, key_lt,
+    assoc_keys, auth_view_ok, cell_keys, keys_ascending,
+    lookup_assoc, lookup_cells, mem_nat, no_dup_keys,
+    cell_agrees, chain_range, in_range, is_none_val,
+    chain_pages, chain_range_from, is_pin_for, key_le,
+    key_lt, no_dup_nat, page_range_ok, range_cells_ok,
+    opt_val_eq,
+    prov_ok,
+    pin_agrees,
+    same_id, val_eq
+from RattleOwnership.Model use number, pair
+
+pub key_eq_refl : (k : AlgKey) → key_eq k k ≡ true
+key_eq_refl [] = refl
+key_eq_refl (_ ∷ xs) = grind only (key_eq_refl xs)
+
+pub key_eq_true : (a b : AlgKey) → key_eq a b ≡ true → a ≡ b
+key_eq_true [] [] _ = refl
+key_eq_true [] (_ ∷ _) ok = grind only (ok)
+key_eq_true (_ ∷ _) [] ok = grind only (ok)
+key_eq_true (_ ∷ xs) (_ ∷ ys) ok =
+    grind only (ok, key_eq_true xs ys (grind only (ok)))
+
+pub val_eq_refl : (v : AlgVal) → val_eq v v ≡ true
+val_eq_refl None = refl
+val_eq_refl (Some k) = key_eq_refl k
+
+pub elem_append : {A : Type 0} (x : A) (xs ys : List A)
+    → Elem x (xs ++ ys) → Elem x xs ⊎ Elem x ys
+elem_append _ [] _ elem = inr elem
+elem_append x (_ ∷ xs) ys elem =
+    elim elem
+      [ inl eq ↦ inl (inl eq)
+      | inr rest ↦ elim (elem_append x xs ys rest)
+          [ inl in_xs ↦ inl (inr in_xs)
+          | inr in_ys ↦ inr in_ys ] ]
+
+pub elem_append_left : {A : Type 0} (x : A) (xs ys : List A)
+    → Elem x xs → Elem x (xs ++ ys)
+elem_append_left _ [] _ elem = elim elem [ ]
+elem_append_left x (_ ∷ xs) ys elem =
+    elim elem
+      [ inl eq ↦ inl eq
+      | inr rest ↦ inr (elem_append_left x xs ys rest) ]
+
+pub elem_append_right : {A : Type 0} (x : A) (xs ys : List A)
+    → Elem x ys → Elem x (xs ++ ys)
+elem_append_right _ [] _ elem = elem
+elem_append_right x (_ ∷ xs) ys elem =
+    inr (elem_append_right x xs ys elem)
+
+pub allb_append : {A : Type 0} (f : A → Bool) (xs ys : List A)
+    → allb f (xs ++ ys) ≡ (allb f xs && allb f ys)
+allb_append _ [] _ = refl
+allb_append f (_ ∷ xs) ys =
+    grind only (allb_append f xs ys)
+
+pub allb_elim : {A : Type 0} (f : A → Bool) (xs : List A)
+    (x : A) → allb f xs ≡ true → Elem x xs → f x ≡ true
+allb_elim _ [] _ _ elem = elim elem [ ]
+allb_elim f (_ ∷ xs) x ok elem =
+    elim elem
+      [ inl eq ↦ grind only (ok, eq)
+      | inr rest ↦ allb_elim f xs x (grind only (ok)) rest ]
+
+pub allb_intro : {A : Type 0} (f : A → Bool) (xs : List A)
+    → ((x : A) → Elem x xs → f x ≡ true)
+    → allb f xs ≡ true
+allb_intro _ [] _ = refl
+allb_intro f (y ∷ xs) each =
+    grind only (each y (inl refl),
+        allb_intro f xs (λ x elem. each x (inr elem)))
+
+pub allb_ext : {A : Type 0} (f g : A → Bool) (xs : List A)
+    → ((x : A) → Elem x xs → f x ≡ g x)
+    → allb f xs ≡ allb g xs
+allb_ext _ _ [] _ = refl
+allb_ext f g (y ∷ xs) each =
+    grind only (each y (inl refl),
+        allb_ext f g xs (λ x elem. each x (inr elem)))
+
+pub count_append : {A : Type 0} (f : A → Bool)
+    (xs ys : List A)
+    → count_if f (xs ++ ys)
+      ≡ count_if f xs + count_if f ys
+count_append _ [] _ = grind
+count_append f (_ ∷ xs) ys =
+    grind only (count_append f xs ys)
+
+pub count_pos_of_elem : {A : Type 0} (f : A → Bool)
+    (xs : List A) (x : A)
+    → f x ≡ true → Elem x xs → 1 ≤ count_if f xs
+count_pos_of_elem _ [] _ _ elem = elim elem [ ]
+count_pos_of_elem f (_ ∷ xs) x fx elem =
+    elim elem
+      [ inl eq ↦ grind only (fx, eq)
+      | inr rest ↦ grind only
+          (count_pos_of_elem f xs x fx rest) ]
+
+pub count_zero_no_elem : {A : Type 0} (f : A → Bool)
+    (xs : List A) (x : A)
+    → count_if f xs ≡ 0 → f x ≡ true → Elem x xs → ⊥
+count_zero_no_elem f xs x count_zero fx elem =
+    grind only (count_pos_of_elem f xs x fx elem, count_zero)
+
+-- Model order.
+pub eq_model_refl : (m : Model) → eq_model m m ≡ true
+eq_model_refl (number _) = grind
+eq_model_refl (pair a b) =
+    grind only (eq_model_refl a, eq_model_refl b)
+
+pub eq_model_eq : (a b : Model) → eq_model a b ≡ true → a ≡ b
+eq_model_eq (number _) (number _) ok = grind only (ok)
+eq_model_eq (number _) (pair _ _) ok = grind only (ok)
+eq_model_eq (pair _ _) (number _) ok = grind only (ok)
+eq_model_eq (pair a b) (pair c d) ok =
+    grind only (eq_model_eq a c (grind only (ok)),
+        eq_model_eq b d (grind only (ok)))
+
+pub le_model_refl : (m : Model) → le_model m m ≡ true
+le_model_refl (number _) = grind
+le_model_refl (pair a b) =
+    grind only (eq_model_refl a, le_model_refl b)
+
+pub le_model_total : (a b : Model)
+    → le_model a b ≡ true ⊎ le_model b a ≡ true
+le_model_total (number _) (number _) = grind
+le_model_total (number _) (pair _ _) = inl refl
+le_model_total (pair _ _) (number _) = inr refl
+le_model_total (pair a b) (pair c d) =
+    elim (le_model_total a c)
+      [ inl ac ↦
+          let eq_cases : eq_model a c ≡ true
+              ⊎ eq_model a c ≡ false = grind in
+          elim eq_cases
+            [ inl eq ↦
+                let a_eq_c : a ≡ c = eq_model_eq a c eq in
+                elim (le_model_total b d)
+                  [ inl bd ↦ inl (grind only (a_eq_c, bd,
+                      eq_model_refl a))
+                  | inr db ↦ inr (grind only (a_eq_c, db,
+                      eq_model_refl a)) ]
+            | inr neq ↦ inl (grind only (ac, neq)) ]
+      | inr ca ↦
+          let eq_cases : eq_model c a ≡ true
+              ⊎ eq_model c a ≡ false = grind in
+          elim eq_cases
+            [ inl eq ↦
+                let c_eq_a : c ≡ a = eq_model_eq c a eq in
+                elim (le_model_total b d)
+                  [ inl bd ↦ inl (grind only (c_eq_a, bd,
+                      eq_model_refl c))
+                  | inr db ↦ inr (grind only (c_eq_a, db,
+                      eq_model_refl c)) ]
+            | inr neq ↦ inr (grind only (ca, neq)) ] ]
+
+pub le_model_antisym : (a b : Model)
+    → le_model a b ≡ true → le_model b a ≡ true → a ≡ b
+le_model_antisym (number _) (number _) h1 h2 =
+    grind only (h1, h2)
+le_model_antisym (number _) (pair _ _) _ h2 = grind only (h2)
+le_model_antisym (pair _ _) (number _) h1 _ = grind only (h1)
+le_model_antisym (pair a b) (pair c d) h1 h2 =
+    let le_ac : le_model a c ≡ true =
+        grind only (h1, le_model_refl a, eq_model_eq a c) in
+    let le_ca : le_model c a ≡ true =
+        grind only (h2, le_model_refl c, eq_model_eq c a) in
+    let a_eq_c : a ≡ c =
+        le_model_antisym a c le_ac le_ca in
+    grind only (a_eq_c,
+        le_model_antisym b d
+            (grind only (h1, a_eq_c, eq_model_refl a))
+            (grind only (h2, a_eq_c, eq_model_refl a)))
+
+pub le_model_trans : (a b c : Model)
+    → le_model a b ≡ true → le_model b c ≡ true
+    → le_model a c ≡ true
+le_model_trans (number _) (number _) (number _) h1 h2 =
+    grind only (h1, h2)
+le_model_trans (number _) (number _) (pair _ _) _ _ = refl
+le_model_trans (number _) (pair _ _) (pair _ _) _ _ = refl
+le_model_trans (number _) (pair _ _) (number _) _ h2 =
+    grind only (h2)
+le_model_trans (pair _ _) (number _) _ h1 _ = grind only (h1)
+le_model_trans (pair _ _) (pair _ _) (number _) _ h2 =
+    grind only (h2)
+le_model_trans (pair a b) (pair c d) (pair e f) h1 h2 =
+    let eq_ac : eq_model a c ≡ true
+        ⊎ eq_model a c ≡ false = grind in
+    let eq_ce : eq_model c e ≡ true
+        ⊎ eq_model c e ≡ false = grind in
+    elim eq_ac
+      [ inl eq1 ↦
+          let a_eq_c : a ≡ c = eq_model_eq a c eq1 in
+          elim eq_ce
+            [ inl eq2 ↦
+                let c_eq_e : c ≡ e = eq_model_eq c e eq2 in
+                grind only (a_eq_c, c_eq_e, eq_model_refl a,
+                    le_model_trans b d f
+                        (grind only (h1, a_eq_c,
+                            eq_model_refl a))
+                        (grind only (h2, c_eq_e,
+                            eq_model_refl c)))
+            | inr neq2 ↦ grind only (h2, neq2, a_eq_c,
+                eq_model_refl a) ]
+      | inr neq1 ↦ elim eq_ce
+          [ inl eq2 ↦
+              let c_eq_e : c ≡ e = eq_model_eq c e eq2 in
+              grind only (h1, neq1, c_eq_e, eq_model_refl c)
+          | inr neq2 ↦
+              let le_ac : le_model a c ≡ true =
+                  grind only (h1, neq1) in
+              let le_ce : le_model c e ≡ true =
+                  grind only (h2, neq2) in
+              let le_ae : le_model a e ≡ true =
+                  le_model_trans a c e le_ac le_ce in
+              let neq_ae : eq_model a e ≡ false =
+                  grind only (neq1, le_ac, le_ce,
+                      le_model_antisym a c le_ac,
+                      eq_model_eq a e, eq_model_refl a) in
+              grind only (le_ae, neq_ae) ] ]
+
+-- Encode/decode inverses.
+pub dec_bytes_enc : (xs : List ℕ)
+    → dec_bytes (enc_bytes xs) ≡ Some xs
+dec_bytes_enc [] = refl
+dec_bytes_enc (_ ∷ xs) = grind only (dec_bytes_enc xs)
+
+pub dec_val_enc : (v : AlgVal) → dec_val (enc_val v) ≡ Some v
+dec_val_enc None = refl
+dec_val_enc (Some xs) = grind only (dec_bytes_enc xs)
+
+pub dec_list_enc : {A : Type 0} (f : A → Model)
+    (g : Model → Option A)
+    → ((x : A) → g (f x) ≡ Some x)
+    → (xs : List A) → dec_list g (enc_list f xs) ≡ Some xs
+dec_list_enc _ _ _ [] = refl
+dec_list_enc f g inverse (x ∷ xs) =
+    grind only (inverse x, dec_list_enc f g inverse xs)
+
+pub dec_cell_enc : (cell : AlgKey × List ℕ)
+    → dec_cell (enc_cell cell) ≡ Some cell
+dec_cell_enc (k, v) =
+    grind only (dec_bytes_enc k, dec_bytes_enc v)
+
+pub dec_assoc_enc : (entry : AlgKey × AlgVal)
+    → dec_assoc (enc_assoc entry) ≡ Some entry
+dec_assoc_enc (k, v) =
+    grind only (dec_bytes_enc k, dec_val_enc v)
+
+pub dec_chain_enc : (entry : ℕ × Option AlgKey)
+    → dec_chain_entry (enc_chain_entry entry) ≡ Some entry
+dec_chain_enc (_, None) = refl
+dec_chain_enc (_, Some k) = grind only (dec_bytes_enc k)
+
+pub dec_prov_enc : (prov : AProv)
+    → dec_prov (enc_prov prov) ≡ Some prov
+dec_prov_enc (committed v) = grind only (dec_val_enc v)
+dec_prov_enc (uncommitted _ new before) =
+    grind only (dec_val_enc new, dec_val_enc before)
+
+pub dec_bool_enc : (b : Bool) → dec_bool (enc_bool b) ≡ Some b
+dec_bool_enc true = refl
+dec_bool_enc false = refl
+
+pub dec_nat_enc : (n : ℕ) → dec_nat (number n) ≡ Some n
+dec_nat_enc _ = refl
+
+pub dec_assert_enc : (a : Assert)
+    → dec_assert (enc_assert a) ≡ Some a
+dec_assert_enc (auth_key k prov _) =
+    grind only (dec_bytes_enc k, dec_prov_enc prov)
+dec_assert_enc (pin _ k v) =
+    grind only (dec_bytes_enc k, dec_val_enc v)
+dec_assert_enc (page_content _ cells _ dirty) =
+    grind only (dec_list_enc enc_cell dec_cell dec_cell_enc
+        cells, dec_bool_enc dirty)
+dec_assert_enc (tree_shape _ separators chain _) =
+    grind only (dec_list_enc enc_bytes dec_bytes dec_bytes_enc
+        separators,
+        dec_list_enc enc_chain_entry dec_chain_entry
+            dec_chain_enc chain)
+dec_assert_enc (tx_view _ pinned write_set) =
+    grind only (dec_list_enc enc_assoc dec_assoc dec_assoc_enc
+        pinned,
+        dec_list_enc enc_assoc dec_assoc dec_assoc_enc
+            write_set)
+dec_assert_enc (auth_session _ _ _) = refl
+dec_assert_enc (auth_db_session written) =
+    grind only (dec_list_enc number dec_nat dec_nat_enc
+        written)
+dec_assert_enc (agree_synced _) = refl
+dec_assert_enc (agree_db_written _) = refl
+dec_assert_enc (auth_tx_id _) = refl
+
+pub enc_assert_inj : (a b : Assert)
+    → enc_assert a ≡ enc_assert b → a ≡ b
+enc_assert_inj a b eq =
+    grind only (dec_assert_enc a, dec_assert_enc b, eq)
+
+-- Sorting a part into canonical order.
+pub elem_insert : (x a : Assert) (ys : Part)
+    → Elem x (insert_assert a ys)
+    → (x ≡ a) ⊎ Elem x ys
+elem_insert x a [] elem =
+    elim elem [ inl eq ↦ inl eq | inr rest ↦ elim rest [ ] ]
+elem_insert x a (b ∷ ys) elem =
+    let cases : le_model (enc_assert a) (enc_assert b) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert b) ≡ false =
+        grind in
+    elim cases
+      [ inl le ↦
+          let elem2 : Elem x (a ∷ b ∷ ys) =
+              grind only (elem, le) in
+          elim elem2
+          [ inl eq ↦ inl eq
+          | inr rest ↦ inr rest ]
+      | inr not_le ↦
+          let elem2 : Elem x (b ∷ insert_assert a ys) =
+              grind only (elem, not_le) in
+          elim elem2
+          [ inl eq ↦ inr (inl eq)
+          | inr rest ↦ elim (elem_insert x a ys rest)
+              [ inl eq ↦ inl eq
+              | inr in_ys ↦ inr (inr in_ys) ] ] ]
+
+pub elem_insert_intro : (x a : Assert) (ys : Part)
+    → (x ≡ a) ⊎ Elem x ys → Elem x (insert_assert a ys)
+elem_insert_intro x a [] elem =
+    elim elem
+      [ inl eq ↦ inl eq
+      | inr rest ↦ elim rest [ ] ]
+elem_insert_intro x a (b ∷ ys) elem =
+    let cases : le_model (enc_assert a) (enc_assert b) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert b) ≡ false =
+        grind in
+    elim cases
+      [ inl le ↦ grind only (elem, le)
+      | inr not_le ↦ elim elem
+          [ inl eq ↦ grind only (not_le,
+              elem_insert_intro x a ys (inl eq))
+          | inr rest ↦ elim rest
+              [ inl eq ↦ grind only (not_le, eq)
+              | inr in_ys ↦ grind only (not_le,
+                  elem_insert_intro x a ys (inr in_ys)) ] ] ]
+
+pub elem_sort : (x : Assert) (xs : Part)
+    → Elem x (sort_assert xs) → Elem x xs
+elem_sort _ [] elem = elim elem [ ]
+elem_sort x (_ ∷ xs) elem =
+    elim (elem_insert x _ (sort_assert xs) elem)
+      [ inl eq ↦ inl eq
+      | inr rest ↦ inr (elem_sort x xs rest) ]
+
+pub elem_sort_intro : (x : Assert) (xs : Part)
+    → Elem x xs → Elem x (sort_assert xs)
+elem_sort_intro _ [] elem = elim elem [ ]
+elem_sort_intro x (_ ∷ xs) elem =
+    elim elem
+      [ inl eq ↦ elem_insert_intro x _ (sort_assert xs)
+          (inl eq)
+      | inr rest ↦ elem_insert_intro x _ (sort_assert xs)
+          (inr (elem_sort_intro x xs rest)) ]
+
+pub allb_insert : (f : Assert → Bool) (a : Assert)
+    (ys : Part)
+    → allb f (insert_assert a ys) ≡ (f a && allb f ys)
+allb_insert _ _ [] = grind
+allb_insert f a (b ∷ ys) =
+    let cases : le_model (enc_assert a) (enc_assert b) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert b) ≡ false =
+        grind in
+    elim cases
+      [ inl le ↦ grind only (le)
+      | inr not_le ↦ grind only (not_le,
+          allb_insert f a ys) ]
+
+pub allb_sort : (f : Assert → Bool) (xs : Part)
+    → allb f (sort_assert xs) ≡ allb f xs
+allb_sort _ [] = refl
+allb_sort f (_ ∷ xs) =
+    grind only (allb_insert f _ (sort_assert xs),
+        allb_sort f xs)
+
+pub count_insert : (f : Assert → Bool) (a : Assert)
+    (ys : Part)
+    → count_if f (insert_assert a ys)
+      ≡ cond (f a) 1 0 + count_if f ys
+count_insert _ _ [] = refl
+count_insert f a (b ∷ ys) =
+    let cases : le_model (enc_assert a) (enc_assert b) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert b) ≡ false =
+        grind in
+    elim cases
+      [ inl le ↦ grind only (le)
+      | inr not_le ↦ grind only (not_le,
+          count_insert f a ys) ]
+
+pub count_sort : (f : Assert → Bool) (xs : Part)
+    → count_if f (sort_assert xs) ≡ count_if f xs
+count_sort _ [] = refl
+count_sort f (_ ∷ xs) =
+    grind only (count_insert f _ (sort_assert xs),
+        count_sort f xs)
+
+pub insert_insert_comm : (a b : Assert) (ys : Part)
+    → insert_assert a (insert_assert b ys)
+      ≡ insert_assert b (insert_assert a ys)
+insert_insert_comm a b [] =
+    let ab : le_model (enc_assert a) (enc_assert b) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert b) ≡ false =
+        grind in
+    let ba : le_model (enc_assert b) (enc_assert a) ≡ true
+        ⊎ le_model (enc_assert b) (enc_assert a) ≡ false =
+        grind in
+    elim ab
+      [ inl ab_t ↦ elim ba
+          [ inl ba_t ↦ grind only (ab_t, ba_t,
+              enc_assert_inj a b
+                  (le_model_antisym (enc_assert a) (enc_assert b) ab_t ba_t))
+          | inr ba_f ↦ grind only (ab_t, ba_f) ]
+      | inr ab_f ↦ elim ba
+          [ inl ba_t ↦ grind only (ab_f, ba_t)
+          | inr ba_f ↦ grind only (ab_f, ba_f,
+              le_model_total (enc_assert a)
+                  (enc_assert b)) ] ]
+insert_insert_comm a b (y ∷ ys) =
+    let ab : le_model (enc_assert a) (enc_assert b) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert b) ≡ false =
+        grind in
+    let ba : le_model (enc_assert b) (enc_assert a) ≡ true
+        ⊎ le_model (enc_assert b) (enc_assert a) ≡ false =
+        grind in
+    let ay : le_model (enc_assert a) (enc_assert y) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert y) ≡ false =
+        grind in
+    let by : le_model (enc_assert b) (enc_assert y) ≡ true
+        ⊎ le_model (enc_assert b) (enc_assert y) ≡ false =
+        grind in
+    elim ab
+      [ inl ab_t ↦ elim ba
+          [ inl ba_t ↦ grind only (ab_t, ba_t,
+              enc_assert_inj a b
+                  (le_model_antisym (enc_assert a) (enc_assert b) ab_t ba_t))
+          | inr ba_f ↦ elim ay
+              [ inl ay_t ↦ elim by
+                  [ inl by_t ↦ grind only (ab_t, ba_f, ay_t,
+                      by_t)
+                  | inr by_f ↦ grind only (ab_t, ba_f, ay_t,
+                      by_f) ]
+              | inr ay_f ↦ elim by
+                  [ inl by_t ↦ grind only (ab_t, ba_f, ay_f,
+                      by_t,
+                      le_model_trans (enc_assert a) (enc_assert b) (enc_assert y) ab_t by_t)
+                  | inr by_f ↦ grind only (ab_t, ba_f, ay_f,
+                      by_f,
+                      insert_insert_comm a b ys) ] ] ]
+      | inr ab_f ↦ elim ba
+          [ inl ba_t ↦ elim ay
+              [ inl ay_t ↦ elim by
+                  [ inl by_t ↦ grind only (ab_f, ba_t, ay_t,
+                      by_t)
+                  | inr by_f ↦ grind only (ab_f, ba_t, ay_t,
+                      by_f,
+                      le_model_trans (enc_assert b) (enc_assert a) (enc_assert y) ba_t ay_t) ]
+              | inr ay_f ↦ elim by
+                  [ inl by_t ↦ grind only (ab_f, ba_t, ay_f,
+                      by_t)
+                  | inr by_f ↦ grind only (ab_f, ba_t, ay_f,
+                      by_f,
+                      insert_insert_comm a b ys) ] ]
+          | inr ba_f ↦
+              elim (le_model_total (enc_assert a)
+                  (enc_assert b))
+                [ inl ab_t ↦ grind only (ab_t, ab_f)
+                | inr ba_t ↦ grind only (ba_t, ba_f) ] ] ]
+
+pub ins_all_sort : (xs : Part)
+    → ins_all xs [] ≡ sort_assert xs
+ins_all_sort [] = refl
+ins_all_sort (_ ∷ xs) =
+    grind only (ins_all_sort xs)
+
+pub sort_append_ins : (xs ys : Part)
+    → sort_assert (xs ++ ys)
+      ≡ ins_all xs (sort_assert ys)
+sort_append_ins [] _ = refl
+sort_append_ins (_ ∷ xs) ys =
+    grind only (sort_append_ins xs ys)
+
+pub insert_ins_all : (a : Assert) (ys whole : Part)
+    → insert_assert a (ins_all ys whole)
+      ≡ ins_all ys (insert_assert a whole)
+insert_ins_all _ [] _ = refl
+insert_ins_all a (y ∷ ys) whole =
+    grind only (insert_ins_all a ys whole,
+        insert_insert_comm a y (ins_all ys whole))
+
+pub ins_all_comm : (xs ys whole : Part)
+    → ins_all xs (ins_all ys whole)
+      ≡ ins_all ys (ins_all xs whole)
+ins_all_comm [] _ _ = refl
+ins_all_comm (x ∷ xs) ys whole =
+    grind only (ins_all_comm xs ys whole,
+        insert_ins_all x ys (ins_all xs whole))
+
+pub sort_append_comm : (xs ys : Part)
+    → sort_assert (xs ++ ys) ≡ sort_assert (ys ++ xs)
+sort_append_comm xs ys =
+    grind only (sort_append_ins xs ys,
+        sort_append_ins ys xs,
+        ins_all_sort xs, ins_all_sort ys,
+        ins_all_comm xs ys [])
+
+pub ins_all_insert : (a : Assert) (ys whole : Part)
+    → ins_all (insert_assert a ys) whole
+      ≡ insert_assert a (ins_all ys whole)
+ins_all_insert _ [] _ = refl
+ins_all_insert a (y ∷ ys) whole =
+    let cases : le_model (enc_assert a) (enc_assert y) ≡ true
+        ⊎ le_model (enc_assert a) (enc_assert y) ≡ false =
+        grind in
+    elim cases
+      [ inl le ↦ grind only (le)
+      | inr not_le ↦ grind only (not_le,
+          ins_all_insert a ys whole,
+          insert_insert_comm a y (ins_all ys whole)) ]
+
+pub ins_all_sort_left : (xs whole : Part)
+    → ins_all (sort_assert xs) whole ≡ ins_all xs whole
+ins_all_sort_left [] _ = refl
+ins_all_sort_left (_ ∷ xs) whole =
+    grind only (ins_all_insert _ (sort_assert xs) whole,
+        ins_all_sort_left xs whole)
+
+pub sort_sort : (xs : Part)
+    → sort_assert (sort_assert xs) ≡ sort_assert xs
+sort_sort xs =
+    grind only (ins_all_sort (sort_assert xs),
+        ins_all_sort xs, ins_all_sort_left xs [])
+
+pub sort_sort_append : (xs ys : Part)
+    → sort_assert (sort_assert xs ++ sort_assert ys)
+      ≡ sort_assert (xs ++ ys)
+sort_sort_append xs ys =
+    grind only (sort_append_ins (sort_assert xs)
+            (sort_assert ys),
+        sort_append_ins xs ys,
+        ins_all_sort_left xs (sort_assert ys), sort_sort ys)
+
+pub decode_encode_part : (xs : Part)
+    → decode_part (encode_part xs)
+      ≡ Some (sort_assert xs)
+decode_encode_part xs =
+    grind only (dec_list_enc enc_assert dec_assert
+        dec_assert_enc (sort_assert xs))
+
+-- Validity: introduction, elimination, heredity.
+pub valid_intro : (xs : Part)
+    → ((a : Assert) → Elem a xs
+       → assertion_ok a xs ≡ true)
+    → Valid xs
+valid_intro xs each = allb_intro _ xs each
+
+pub valid_elim : (xs : Part) → Valid xs → (a : Assert)
+    → Elem a xs → assertion_ok a xs ≡ true
+valid_elim xs ok a elem = allb_elim _ xs a ok elem
+
+pub assertion_ok_intro : (a : Assert) (whole : Part)
+    → self_ok a ≡ true → cap_ok a whole ≡ true
+    → budget_ok a whole ≡ true
+    → ((b : Assert) → Elem b whole → pair_ok a b ≡ true)
+    → assertion_ok a whole ≡ true
+assertion_ok_intro a whole self cap budget pairs =
+    grind only (self, cap, budget,
+        allb_intro (pair_ok a) whole pairs)
+
+pub assertion_ok_self : (a : Assert) (whole : Part)
+    → assertion_ok a whole ≡ true → self_ok a ≡ true
+assertion_ok_self _ _ ok = grind only (ok)
+
+pub assertion_ok_cap : (a : Assert) (whole : Part)
+    → assertion_ok a whole ≡ true → cap_ok a whole ≡ true
+assertion_ok_cap _ _ ok = grind only (ok)
+
+pub assertion_ok_budget : (a : Assert) (whole : Part)
+    → assertion_ok a whole ≡ true
+    → budget_ok a whole ≡ true
+assertion_ok_budget _ _ ok = grind only (ok)
+
+pub assertion_ok_pair : (a b : Assert) (whole : Part)
+    → assertion_ok a whole ≡ true → Elem b whole
+    → pair_ok a b ≡ true
+assertion_ok_pair a b whole ok elem =
+    allb_elim (pair_ok a) whole b (grind only (ok)) elem
+
+pub cap_ok_sub_left : (a : Assert) (xs ys : Part)
+    → cap_ok a (xs ++ ys) ≡ true → cap_ok a xs ≡ true
+cap_ok_sub_left a xs ys ok =
+    grind only (ok, count_append (same_id a) xs ys)
+
+pub cap_ok_sub_right : (a : Assert) (xs ys : Part)
+    → cap_ok a (xs ++ ys) ≡ true → cap_ok a ys ≡ true
+cap_ok_sub_right a xs ys ok =
+    grind only (ok, count_append (same_id a) xs ys)
+
+pub budget_ok_sub_left : (a : Assert) (xs ys : Part)
+    → budget_ok a (xs ++ ys) ≡ true
+    → budget_ok a xs ≡ true
+budget_ok_sub_left (auth_key k _ _) xs ys ok =
+    grind only (ok, count_append _ xs ys)
+budget_ok_sub_left (pin _ _ _) _ _ _ = refl
+budget_ok_sub_left (page_content _ _ _ _) _ _ _ = refl
+budget_ok_sub_left (tree_shape _ _ _ _) _ _ _ = refl
+budget_ok_sub_left (tx_view _ _ _) _ _ _ = refl
+budget_ok_sub_left (auth_session _ _ _) _ _ _ = refl
+budget_ok_sub_left (auth_db_session _) _ _ _ = refl
+budget_ok_sub_left (agree_synced _) _ _ _ = refl
+budget_ok_sub_left (agree_db_written _) _ _ _ = refl
+budget_ok_sub_left (auth_tx_id _) _ _ _ = refl
+
+pub budget_ok_sub_right : (a : Assert) (xs ys : Part)
+    → budget_ok a (xs ++ ys) ≡ true
+    → budget_ok a ys ≡ true
+budget_ok_sub_right (auth_key k _ _) xs ys ok =
+    grind only (ok, count_append _ xs ys)
+budget_ok_sub_right (pin _ _ _) _ _ _ = refl
+budget_ok_sub_right (page_content _ _ _ _) _ _ _ = refl
+budget_ok_sub_right (tree_shape _ _ _ _) _ _ _ = refl
+budget_ok_sub_right (tx_view _ _ _) _ _ _ = refl
+budget_ok_sub_right (auth_session _ _ _) _ _ _ = refl
+budget_ok_sub_right (auth_db_session _) _ _ _ = refl
+budget_ok_sub_right (agree_synced _) _ _ _ = refl
+budget_ok_sub_right (agree_db_written _) _ _ _ = refl
+budget_ok_sub_right (auth_tx_id _) _ _ _ = refl
+
+pub assertion_ok_sub_left : (a : Assert) (xs ys : Part)
+    → assertion_ok a (xs ++ ys) ≡ true
+    → assertion_ok a xs ≡ true
+assertion_ok_sub_left a xs ys ok =
+    assertion_ok_intro a xs
+        (assertion_ok_self a _ ok)
+        (cap_ok_sub_left a xs ys
+            (assertion_ok_cap a _ ok))
+        (budget_ok_sub_left a xs ys
+            (assertion_ok_budget a _ ok))
+        (λ b elem. assertion_ok_pair a b _
+            ok (elem_append_left b xs ys elem))
+
+pub assertion_ok_sub_right : (a : Assert) (xs ys : Part)
+    → assertion_ok a (xs ++ ys) ≡ true
+    → assertion_ok a ys ≡ true
+assertion_ok_sub_right a xs ys ok =
+    assertion_ok_intro a ys
+        (assertion_ok_self a _ ok)
+        (cap_ok_sub_right a xs ys
+            (assertion_ok_cap a _ ok))
+        (budget_ok_sub_right a xs ys
+            (assertion_ok_budget a _ ok))
+        (λ b elem. assertion_ok_pair a b _
+            ok (elem_append_right b xs ys elem))
+
+pub valid_append_left : (xs ys : Part)
+    → Valid (xs ++ ys) → Valid xs
+valid_append_left xs ys ok =
+    valid_intro xs (λ a elem.
+        assertion_ok_sub_left a xs ys
+            (valid_elim _ ok a
+                (elem_append_left a xs ys elem)))
+
+pub valid_append_right : (xs ys : Part)
+    → Valid (xs ++ ys) → Valid ys
+valid_append_right xs ys ok =
+    valid_intro ys (λ a elem.
+        assertion_ok_sub_right a xs ys
+            (valid_elim _ ok a
+                (elem_append_right a xs ys elem)))
+
+pub assertion_ok_sort : (a : Assert) (xs : Part)
+    → assertion_ok a (sort_assert xs)
+      ≡ assertion_ok a xs
+assertion_ok_sort a xs =
+    grind only (count_sort (same_id a) xs,
+        count_sort _ xs,
+        allb_sort (pair_ok a) xs)
+
+pub valid_bool_sort : (xs : Part)
+    → valid_bool (sort_assert xs) ≡ valid_bool xs
+valid_bool_sort xs =
+    grind only (allb_sort (λ a. assertion_ok a xs) xs,
+        allb_ext (λ a. assertion_ok a (sort_assert xs))
+            (λ a. assertion_ok a xs) (sort_assert xs)
+            (λ a _. assertion_ok_sort a xs))
+
+pub sort_sort_left : (xs ys : Part)
+    → sort_assert (sort_assert xs ++ ys)
+      ≡ sort_assert (xs ++ ys)
+sort_sort_left xs ys =
+    grind only (sort_append_ins (sort_assert xs) ys,
+        sort_append_ins xs ys,
+        ins_all_sort_left xs (sort_assert ys))
+
+pub sort_sort_right : (xs ys : Part)
+    → sort_assert (xs ++ sort_assert ys)
+      ≡ sort_assert (xs ++ ys)
+sort_sort_right xs ys =
+    grind only (sort_append_ins xs (sort_assert ys),
+        sort_append_ins xs ys, sort_sort ys)
+
+pub valid_sort_append : (xs ys : Part)
+    → valid_bool (sort_assert xs ++ sort_assert ys)
+      ≡ valid_bool (xs ++ ys)
+valid_sort_append xs ys =
+    grind only (valid_bool_sort (sort_assert xs
+            ++ sort_assert ys),
+        valid_bool_sort (xs ++ ys),
+        sort_sort_append xs ys)
+
+pub valid_sort_left : (xs ys : Part)
+    → valid_bool (sort_assert xs ++ ys)
+      ≡ valid_bool (xs ++ ys)
+valid_sort_left xs ys =
+    grind only (valid_bool_sort (sort_assert xs ++ ys),
+        valid_bool_sort (xs ++ ys), sort_sort_left xs ys)
+
+pub valid_sort_right : (xs ys : Part)
+    → valid_bool (xs ++ sort_assert ys)
+      ≡ valid_bool (xs ++ ys)
+valid_sort_right xs ys =
+    grind only (valid_bool_sort (xs ++ sort_assert ys),
+        valid_bool_sort (xs ++ ys), sort_sort_right xs ys)
+
+-- Compose: commutativity, associativity, heredity.
+pub compose_encode : (xs ys : Part)
+    → Valid (xs ++ ys)
+    → compose_models (encode_part xs) (encode_part ys)
+      ≡ encode_part (xs ++ ys)
+compose_encode xs ys ok =
+    grind only (decode_encode_part xs,
+        decode_encode_part ys, ok,
+        valid_sort_append xs ys, sort_sort_append xs ys)
+
+pub valid_of_compose_encode : (xs : Part) (m : Model)
+    → is_valid (compose_models (encode_part xs) m) ≡ true
+    → (o : Part) × decode_part m ≡ Some o × Valid (xs ++ o)
+valid_of_compose_encode xs m ok =
+    let cases : (decode_part m ≡ None)
+        ⊎ ((o : Part) × decode_part m ≡ Some o) = grind in
+    elim cases
+      [ inl none ↦ grind only (ok, none,
+            decode_encode_part xs)
+      | inr some ↦
+          (some.0, some.1,
+           grind only (ok, some.1, decode_encode_part xs,
+               valid_sort_left xs some.0)) ]
+
+pub compose_of_comm : (oa ob : Option Part)
+    → compose_of oa ob ≡ compose_of ob oa
+compose_of_comm None None = refl
+compose_of_comm None (Some _) = refl
+compose_of_comm (Some _) None = refl
+compose_of_comm (Some xs) (Some ys) =
+    let cases : valid_bool (xs ++ ys) ≡ true
+        ⊎ valid_bool (xs ++ ys) ≡ false = grind in
+    elim cases
+      [ inl ok ↦ grind only (ok, sort_append_comm xs ys,
+            valid_bool_sort (xs ++ ys),
+            valid_bool_sort (ys ++ xs))
+      | inr bad ↦ grind only (bad, sort_append_comm xs ys,
+            valid_bool_sort (xs ++ ys),
+            valid_bool_sort (ys ++ xs)) ]
+
+pub compose_comm : (a b : Model)
+    → composed composition a b ≡ composed composition b a
+compose_comm a b = compose_of_comm (decode_part a)
+    (decode_part b)
+
+pub compose_of_assoc : (oa ob oc : Option Part)
+    → compose_of (decode_part (compose_of oa ob)) oc
+      ≡ compose_of oa (decode_part (compose_of ob oc))
+compose_of_assoc None ob oc = grind
+compose_of_assoc (Some _) None oc = grind
+compose_of_assoc (Some _) (Some _) None = grind
+compose_of_assoc (Some xs) (Some ys) (Some zs) =
+    let total : valid_bool ((xs ++ ys) ++ zs) ≡ true
+        ⊎ valid_bool ((xs ++ ys) ++ zs) ≡ false = grind in
+    elim total
+      [ inl ok ↦
+          let valid_xy : Valid (xs ++ ys) =
+              valid_append_left (xs ++ ys) zs ok in
+          let valid_yz : Valid (ys ++ zs) =
+              valid_append_right xs (ys ++ zs)
+                  (grind only (ok,
+                      append_assoc xs ys zs)) in
+          grind only (ok, valid_xy, valid_yz,
+              append_assoc xs ys zs,
+              decode_encode_part (xs ++ ys),
+              decode_encode_part (ys ++ zs),
+              valid_sort_left (xs ++ ys) zs,
+              valid_sort_right xs (ys ++ zs),
+              sort_sort_left (xs ++ ys) zs,
+              sort_sort_right xs (ys ++ zs))
+      | inr bad ↦
+          let xy : valid_bool (xs ++ ys) ≡ true
+              ⊎ valid_bool (xs ++ ys) ≡ false = grind in
+          let yz : valid_bool (ys ++ zs) ≡ true
+              ⊎ valid_bool (ys ++ zs) ≡ false = grind in
+          elim xy
+            [ inl valid_xy ↦ elim yz
+                [ inl valid_yz ↦ grind only (bad, valid_xy,
+                    valid_yz, append_assoc xs ys zs,
+                    decode_encode_part (xs ++ ys),
+                    decode_encode_part (ys ++ zs),
+                    valid_sort_left (xs ++ ys) zs,
+                    valid_sort_right xs (ys ++ zs))
+                | inr bad_yz ↦ grind only (bad_yz,
+                    decode_encode_part (ys ++ zs),
+                    valid_sort_right xs (ys ++ zs),
+                    append_assoc xs ys zs, bad,
+                    valid_xy, decode_encode_part (xs ++ ys),
+                    valid_sort_left (xs ++ ys) zs) ]
+            | inr bad_xy ↦ elim yz
+                [ inl valid_yz ↦ grind only (bad_xy,
+                    valid_yz, decode_encode_part (ys ++ zs),
+                    valid_sort_right xs (ys ++ zs),
+                    append_assoc xs ys zs, bad)
+                | inr bad_yz ↦ grind only (bad_xy, bad_yz) ] ] ]
+
+pub compose_assoc : (a b c : Model)
+    → composed composition (composed composition a b) c
+      ≡ composed composition a (composed composition b c)
+compose_assoc a b c =
+    compose_of_assoc (decode_part a) (decode_part b)
+        (decode_part c)
+
+pub compose_valid_right : (a b : Model)
+    → is_valid (composed composition a b) ≡ true
+    → is_valid b ≡ true
+compose_valid_right a (number n) ok =
+    let cases : n ≡ 0 ⊎ n ≢ 0 = grind in
+    elim cases
+      [ inl is_zero ↦ grind only (ok, is_zero)
+      | inr nonzero ↦ grind only (nonzero) ]
+compose_valid_right _ (pair _ _) _ = refl
+
+pub is_algebra : IsAlgebra composition
+is_algebra =
+    (compose_comm, compose_assoc, compose_valid_right)
+
+-- MaySplit framework: an exchange is a transition of the
+-- held fragment that preserves validity against every
+-- others fragment validly composing with the old fragment.
+pub is_valid_encode : (xs : Part)
+    → is_valid (encode_part xs) ≡ true
+is_valid_encode _ = refl
+
+pub compose_encode_decode : (xs o : Part) (m : Model)
+    → decode_part m ≡ Some o → Valid (xs ++ o)
+    → compose_models (encode_part xs) m
+      ≡ encode_part (xs ++ o)
+compose_encode_decode xs o m eq ok =
+    grind only (eq, decode_encode_part xs, ok,
+        valid_sort_left xs o, sort_sort_left xs o)
+
+pub composed_eq : (a b : Model)
+    → composed composition a b ≡ compose_models a b
+composed_eq _ _ = refl
+
+pub may_split_transition : (old new left right : Part)
+    → merge left right ≡ new
+    → Valid new
+    → ((o : Part) → Valid (merge old o)
+       → Valid (merge new o))
+    → MaySplit composition (encode_part old)
+        (encode_part left, encode_part right)
+may_split_transition old new left right merge_eq valid_new
+    transition =
+    let composed_new : composed composition
+            (encode_part left) (encode_part right)
+        ≡ encode_part new =
+        grind only (compose_encode left right
+            (grind only (merge_eq, valid_new)), merge_eq) in
+    (grind only (composed_new, is_valid_encode new,
+        composed_eq (encode_part left) (encode_part right)),
+     λ others ok.
+        let witness = valid_of_compose_encode old others
+            ok in
+        grind only (composed_new,
+            composed_eq (encode_part new) others,
+            compose_encode_decode new witness.0 others
+                witness.1
+                (transition witness.0 witness.2),
+            is_valid_encode (merge new witness.0)))
+
+pub may_split_exchange : (old_left old_right new_left
+        new_right : Part)
+    → Valid (merge old_left old_right)
+    → Valid (merge new_left new_right)
+    → ((o : Part) → Valid (merge (merge old_left old_right) o)
+       → Valid (merge (merge new_left new_right) o))
+    → MaySplit composition
+        (composed composition (encode_part old_left)
+            (encode_part old_right))
+        (encode_part new_left, encode_part new_right)
+may_split_exchange old_left old_right new_left new_right
+    valid_old valid_new transition =
+    grind only (composed_eq (encode_part old_left)
+            (encode_part old_right),
+        compose_encode old_left old_right valid_old,
+        may_split_transition (merge old_left old_right)
+            (merge new_left new_right) new_left new_right
+            refl valid_new transition)
+
+pub may_split_split : (total left right : Part)
+    → merge left right ≡ total → Valid total
+    → MaySplit composition (encode_part total)
+        (encode_part left, encode_part right)
+may_split_split total left right merge_eq ok =
+    may_split_transition total total left right merge_eq ok
+        (λ _ valid_o. valid_o)
+
+-- Negative control, committed: capacity counting makes a
+-- duplicated AuthKey invalid, so split cannot duplicate it
+-- (the set-union defect of design/10 section 3.3).
+pub duplicate_auth_key_invalid : (k : AlgKey)
+    (prov prov2 : AProv) (budget budget2 : ℕ)
+    → Valid [ auth_key k prov budget,
+        auth_key k prov2 budget2 ] → ⊥
+duplicate_auth_key_invalid k prov prov2 budget budget2 ok =
+    let head_ok : assertion_ok (auth_key k prov budget)
+            [ auth_key k prov budget,
+              auth_key k prov2 budget2 ] ≡ true =
+        valid_elim [ auth_key k prov budget,
+            auth_key k prov2 budget2 ] ok
+            (auth_key k prov budget) (inl refl) in
+    grind only (assertion_ok_cap (auth_key k prov budget)
+            [ auth_key k prov budget,
+              auth_key k prov2 budget2 ] head_ok,
+        key_eq_refl k)
+
+pub may_split_duplicate_auth_key_false : (k : AlgKey)
+    (prov : AProv) (budget : ℕ)
+    → MaySplit composition
+        (encode_part [ auth_key k prov budget ])
+        (encode_part [ auth_key k prov budget ],
+         encode_part [ auth_key k prov budget ]) → ⊥
+may_split_duplicate_auth_key_false k prov budget split =
+    let composed_eq : composed composition
+            (encode_part [ auth_key k prov budget ])
+            (encode_part [ auth_key k prov budget ])
+        ≡ invalid =
+        grind only (composed_eq
+            (encode_part [ auth_key k prov budget ])
+            (encode_part [ auth_key k prov budget ]),
+            decode_encode_part
+            [ auth_key k prov budget ],
+            valid_sort_append [ auth_key k prov budget ]
+                [ auth_key k prov budget ],
+            duplicate_auth_key_invalid k prov prov budget
+                budget) in
+    grind only (split.0, composed_eq)
+
+-- Exchange helpers. Each transition lemma states validity
+-- preservation against an arbitrary others fragment; the
+-- MaySplit form follows by may_split_exchange. Exclusion of
+-- conflicting assertions in others comes only from compose
+-- validity (capacity counts, pin budget, pair agreement),
+-- never from holder-list facts.
+pub key_eq_sym : (a b : AlgKey) → key_eq a b ≡ key_eq b a
+key_eq_sym [] [] = refl
+key_eq_sym [] (_ ∷ _) = refl
+key_eq_sym (_ ∷ _) [] = refl
+key_eq_sym (_ ∷ xs) (_ ∷ ys) =
+    grind only (key_eq_sym xs ys)
+
+pub pair_ok_sym : (a b : Assert) → pair_ok a b ≡ pair_ok b a
+pair_ok_sym (auth_key k prov budget) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (auth_key k prov budget) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (pin tx k v) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (page_content pg cells lsn dirty) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (tree_shape root seps chain ver) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (tx_view tx pinned ws) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (auth_session base cov syn) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (auth_db_session written) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (agree_synced s) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (agree_db_written pg) (auth_tx_id next2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (pin tx2 k2 v2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (auth_db_session written2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (agree_synced s2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (agree_db_written pg2) = grind (key_eq_sym)
+pair_ok_sym (auth_tx_id next) (auth_tx_id next2) = grind (key_eq_sym)
+
+pub val_eq_sym : (a b : AlgVal) → val_eq a b ≡ val_eq b a
+val_eq_sym None None = refl
+val_eq_sym None (Some _) = refl
+val_eq_sym (Some _) None = refl
+val_eq_sym (Some a) (Some b) = key_eq_sym a b
+
+pub same_id_refl : (a : Assert) → is_agree a ≡ false
+    → same_id a a ≡ true
+same_id_refl (auth_key k _ _) _ = key_eq_refl k
+same_id_refl (pin _ k _) _ = grind only (key_eq_refl k)
+same_id_refl (page_content _ _ _ _) _ = grind
+same_id_refl (tree_shape _ _ _ _) _ = refl
+same_id_refl (tx_view _ _ _) _ = grind
+same_id_refl (auth_session _ _ _) _ = refl
+same_id_refl (auth_db_session _) _ = refl
+same_id_refl (agree_synced _) ok = grind only (ok)
+same_id_refl (agree_db_written _) ok = grind only (ok)
+same_id_refl (auth_tx_id _) _ = refl
+
+pub same_id_sym : (a b : Assert) → same_id a b ≡ same_id b a
+same_id_sym (auth_key k prov budget) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (auth_key k prov budget) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (pin tx k v) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (page_content pg cells lsn dirty) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (tree_shape root seps chain ver) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (tx_view tx pinned ws) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (auth_session base cov syn) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (auth_db_session written) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (agree_synced s) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (agree_db_written pg) (auth_tx_id next2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (auth_key k2 prov2 budget2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (pin tx2 k2 v2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (page_content pg2 cells2 lsn2 dirty2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (tree_shape root2 seps2 chain2 ver2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (tx_view tx2 pinned2 ws2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (auth_session base2 cov2 syn2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (auth_db_session written2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (agree_synced s2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (agree_db_written pg2) = grind (key_eq_sym)
+same_id_sym (auth_tx_id next) (auth_tx_id next2) = grind (key_eq_sym)
+
+pub pair_of_valid : (whole : Part) → Valid whole
+    → (a b : Assert) → Elem a whole → Elem b whole
+    → pair_ok a b ≡ true
+pair_of_valid whole ok a b elem_a elem_b =
+    assertion_ok_pair a b whole
+        (valid_elim whole ok a elem_a) elem_b
+
+pub self_of_valid : (whole : Part) → Valid whole
+    → (a : Assert) → Elem a whole → self_ok a ≡ true
+self_of_valid whole ok a elem =
+    assertion_ok_self a whole
+        (valid_elim whole ok a elem)
+
+pub cap_count_of_valid : (whole : Part) → Valid whole
+    → (a : Assert) → Elem a whole → is_agree a ≡ false
+    → count_if (same_id a) whole ≤ 1
+cap_count_of_valid whole ok a elem not_agree =
+    grind only (assertion_ok_cap a whole
+        (valid_elim whole ok a elem), not_agree)
+
+pub budget_of_valid : (whole : Part) → Valid whole
+    → (k : AlgKey) (prov : AProv) (budget : ℕ)
+    → Elem (auth_key k prov budget) whole
+    → total_pins k whole ≤ budget
+budget_of_valid whole ok k prov budget elem =
+    grind only (assertion_ok_budget (auth_key k prov budget)
+        whole (valid_elim whole ok _ elem))
+
+pub no_same_id_in_others : (old o : Part) → Valid (old ++ o)
+    → (a b : Assert) → Elem a old → Elem b o
+    → is_agree a ≡ false → same_id a b ≡ true → ⊥
+no_same_id_in_others old o ok a b elem_a elem_b not_agree
+    same =
+    grind only (cap_count_of_valid (old ++ o) ok a
+            (elem_append_left a old o elem_a) not_agree,
+        count_append (same_id a) old o,
+        count_pos_of_elem (same_id a) old a
+            (same_id_refl a not_agree) elem_a,
+        count_pos_of_elem (same_id a) o b same elem_b)
+
+pub frame_others : (old new o : Part) (a : Assert)
+    → Valid (old ++ o) → Elem a o
+    → cap_ok a (new ++ o) ≡ true
+    → budget_ok a (new ++ o) ≡ true
+    → ((b : Assert) → Elem b new → pair_ok a b ≡ true)
+    → assertion_ok a (new ++ o) ≡ true
+frame_others old new o a ok elem_a cap budget pairs_new =
+    assertion_ok_intro a (new ++ o)
+        (self_of_valid (old ++ o) ok a
+            (elem_append_right a old o elem_a))
+        cap budget
+        (λ b elem_b. elim (elem_append b new o elem_b)
+          [ inl in_new ↦ pairs_new b in_new
+          | inr in_o ↦ pair_of_valid (old ++ o) ok a b
+              (elem_append_right a old o elem_a)
+              (elem_append_right b old o in_o) ])
+
+pub cap_ok_frame : (old new o : Part) (a : Assert)
+    → Valid (old ++ o) → Elem a o
+    → count_if (same_id a) new ≤ count_if (same_id a) old
+    → cap_ok a (new ++ o) ≡ true
+cap_ok_frame old new o a ok elem_a count_le =
+    let cases : is_agree a ≡ true ⊎ is_agree a ≡ false =
+        grind in
+    elim cases
+      [ inl agree ↦ grind only (agree)
+      | inr not_agree ↦ grind only (not_agree, count_le,
+          count_append (same_id a) new o,
+          count_append (same_id a) old o,
+          cap_count_of_valid (old ++ o) ok a
+              (elem_append_right a old o elem_a)
+              not_agree) ]
+
+pub budget_ok_frame : (old new o : Part) (a : Assert)
+    → Valid (old ++ o) → Elem a o
+    → ((k : AlgKey) → total_pins k new
+       ≤ total_pins k old)
+    → budget_ok a (new ++ o) ≡ true
+budget_ok_frame old new o (auth_key k prov budget) ok
+    elem_a pins_le =
+    grind only (pins_le k, count_append _ new o,
+        count_append _ old o,
+        budget_of_valid (old ++ o) ok k prov budget
+            (elem_append_right _ old o elem_a))
+budget_ok_frame _ _ _ (pin _ _ _) _ _ _ = refl
+budget_ok_frame _ _ _ (page_content _ _ _ _) _ _ _ = refl
+budget_ok_frame _ _ _ (tree_shape _ _ _ _) _ _ _ = refl
+budget_ok_frame _ _ _ (tx_view _ _ _) _ _ _ = refl
+budget_ok_frame _ _ _ (auth_session _ _ _) _ _ _ = refl
+budget_ok_frame _ _ _ (auth_db_session _) _ _ _ = refl
+budget_ok_frame _ _ _ (agree_synced _) _ _ _ = refl
+budget_ok_frame _ _ _ (agree_db_written _) _ _ _ = refl
+budget_ok_frame _ _ _ (auth_tx_id _) _ _ _ = refl
+
+pub lookup_none_no_key : (pinned : List (AlgKey × AlgVal))
+    (k : AlgKey) → lookup_assoc pinned k ≡ None
+    → allb (λ other. not (key_eq k other))
+        (assoc_keys pinned) ≡ true
+lookup_none_no_key [] _ _ = refl
+lookup_none_no_key ((k2, _) ∷ pinned) k none =
+    grind only (none, lookup_none_no_key pinned k
+        (grind only (none)), key_eq_sym k k2)
+
+pub count_pos_elem : {A : Type 0} (f : A → Bool)
+    (xs : List A) → 1 ≤ count_if f xs
+    → (x : A) × Elem x xs × (f x ≡ true)
+count_pos_elem _ [] positive = grind only (positive)
+count_pos_elem f (y ∷ xs) positive =
+    let cases : f y ≡ true ⊎ f y ≡ false = grind in
+    elim cases
+      [ inl fy ↦ (y, inl refl, fy)
+      | inr fy ↦
+          let rest = count_pos_elem f xs
+              (grind only (positive, fy)) in
+          (rest.0, inr rest.1, rest.2) ]
+
+pub count_zero_of_excluded : (f : Assert → Bool) (o : Part)
+    → ((b : Assert) → Elem b o → f b ≡ true → ⊥)
+    → count_if f o ≡ 0
+count_zero_of_excluded f o excluded =
+    let cases : count_if f o ≡ 0
+        ⊎ 1 ≤ count_if f o = grind in
+    elim cases
+      [ inl is_zero ↦ is_zero
+      | inr positive ↦
+          let witness = count_pos_elem f o positive in
+          elim (excluded witness.0 witness.1 witness.2) [ ] ]
+
+
+
+pub pairs_new_o : (old new o : Part) (a : Assert)
+    → Valid (old ++ o) → Elem a (old ++ o)
+    → ((b : Assert) → Elem b new → pair_ok a b ≡ true)
+    → (b : Assert) → Elem b (new ++ o)
+    → pair_ok a b ≡ true
+pairs_new_o old new o a ok elem_a pairs_new b elem_b =
+    elim (elem_append b new o elem_b)
+      [ inl in_new ↦ pairs_new b in_new
+      | inr in_o ↦ pair_of_valid (old ++ o) ok a b elem_a
+          (elem_append_right b old o in_o) ]
+
+pub pin_excluded_issue : (k : AlgKey) (tx : ℕ)
+    (pinned ws : List (AlgKey × AlgVal)) (v : AlgVal)
+    (o : Part)
+    → lookup_assoc pinned k ≡ None
+    → ((b : Assert) → Elem b o
+       → pair_ok (tx_view tx pinned ws) b ≡ true)
+    → (b : Assert) → Elem b o
+    → same_id (pin tx k v) b ≡ true → ⊥
+pin_excluded_issue k tx pinned ws v o not_pinned pair_view
+    (pin tx2 k2 v2) elem_b same =
+    let eq_k : k ≡ k2 =
+        key_eq_true k k2 (grind only (same)) in
+    grind only (same, not_pinned, eq_k,
+        pair_view (pin tx2 k2 v2) elem_b)
+pin_excluded_issue _ _ _ _ _ _ _ _ (auth_key _ _ _) _ same =
+    grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (page_content _ _ _ _)
+    _ same = grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (tree_shape _ _ _ _)
+    _ same = grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (tx_view _ _ _) _ same =
+    grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (auth_session _ _ _)
+    _ same = grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (auth_db_session _)
+    _ same = grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (agree_synced _) _ same =
+    grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (agree_db_written _)
+    _ same = grind only (same)
+pin_excluded_issue _ _ _ _ _ _ _ _ (auth_tx_id _) _ same =
+    grind only (same)
+
+
+pub budget_ok_issue_frame : (k : AlgKey) (prov : AProv)
+    (budget tx : ℕ) (pinned ws : List (AlgKey × AlgVal))
+    (v : AlgVal) (o : Part)
+    → Valid ([ auth_key k prov budget,
+        tx_view tx pinned ws ] ++ o)
+    → ((b : Assert) → Elem b o
+       → same_id (auth_key k prov (budget + 1)) b
+         ≡ true → ⊥)
+    → (a : Assert) → Elem a o
+    → budget_ok a ([ auth_key k prov (budget + 1),
+        tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ]
+        ++ o) ≡ true
+budget_ok_issue_frame k prov budget tx pinned ws v o ok
+    auth_excluded (auth_key k2 prov2 budget2) elem_a =
+    grind only (auth_excluded (auth_key k2 prov2 budget2)
+            elem_a,
+        budget_of_valid ([ auth_key k prov budget,
+                tx_view tx pinned ws ] ++ o) ok k2 prov2
+            budget2
+            (elem_append_right (auth_key k2 prov2 budget2)
+                [ auth_key k prov budget,
+                  tx_view tx pinned ws ] o elem_a),
+        count_append _ [ auth_key k prov (budget + 1),
+            tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ] o,
+        count_append _ [ auth_key k prov budget,
+            tx_view tx pinned ws ] o, key_eq_sym k k2)
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _ (pin _ _ _) _ =
+    refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _
+    (page_content _ _ _ _) _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _
+    (tree_shape _ _ _ _) _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _ (tx_view _ _ _)
+    _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _
+    (auth_session _ _ _) _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _
+    (auth_db_session _) _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _
+    (agree_synced _) _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _
+    (agree_db_written _) _ = refl
+budget_ok_issue_frame _ _ _ _ _ _ _ _ _ _ (auth_tx_id _)
+    _ = refl
+
+pub transition_issue_pin : (k : AlgKey) (prov : AProv)
+    (budget tx : ℕ) (pinned ws : List (AlgKey × AlgVal))
+    (v : AlgVal)
+    → lookup_assoc pinned k ≡ None
+    → pin_agrees prov tx v ≡ true
+    → (o : Part)
+    → Valid ([ auth_key k prov budget,
+        tx_view tx pinned ws ] ++ o)
+    → Valid ([ auth_key k prov (budget + 1),
+        tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ] ++ o)
+transition_issue_pin k prov budget tx pinned ws v
+    not_pinned agrees o ok =
+    let old : Part = [ auth_key k prov budget,
+        tx_view tx pinned ws ] in
+    let new : Part = [ auth_key k prov (budget + 1),
+        tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ] in
+    let auth_elem : Elem (auth_key k prov budget) (old ++ o) =
+        inl refl in
+    let view_elem : Elem (tx_view tx pinned ws) (old ++ o) =
+        inr (inl refl) in
+    let pin_excluded : (b : Assert) → Elem b o
+        → same_id (pin tx k v) b ≡ true → ⊥ =
+        pin_excluded_issue k tx pinned ws v o not_pinned
+            (λ b elem_b. pair_of_valid (old ++ o) ok
+                (tx_view tx pinned ws) b view_elem
+                (elem_append_right b old o elem_b)) in
+    let auth_excluded : (b : Assert) → Elem b o
+        → same_id (auth_key k prov (budget + 1)) b
+          ≡ true → ⊥ =
+        λ b elem_b same.
+            no_same_id_in_others old o ok
+                (auth_key k prov budget) b (inl refl) elem_b
+                refl (grind only (same)) in
+    let view_excluded : (b : Assert) → Elem b o
+        → same_id (tx_view tx ((k, v) ∷ pinned) ws) b
+          ≡ true → ⊥ =
+        λ b elem_b same.
+            no_same_id_in_others old o ok
+                (tx_view tx pinned ws) b (inr (inl refl))
+                elem_b refl (grind only (same)) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ grind only (eq,
+                assertion_ok_intro a (new ++ o)
+                    (grind only (eq, self_of_valid (old ++ o) ok
+                        (auth_key k prov budget) auth_elem))
+                    (grind only (eq, key_eq_refl k, val_eq_refl v,
+                        count_append (same_id a) new o,
+                        count_zero_of_excluded (same_id a) o
+                            (λ b elem_b same.
+                                auth_excluded b elem_b
+                                    (grind only (eq, same)))))
+                    (grind only (eq, count_append _ new o,
+                        count_append _ old o,
+                        budget_of_valid (old ++ o) ok k prov
+                            budget auth_elem))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new ↦ elim in_new
+                            [ inl eq_b ↦ grind only (eq, eq_b)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only (eq,
+                                    eq_b, agrees,
+                                    key_eq_refl k, val_eq_refl v,
+                                    pair_of_valid (old ++ o)
+                                        ok
+                                        (auth_key k prov
+                                            budget)
+                                        (tx_view tx pinned ws)
+                                        auth_elem view_elem)
+                                | inr rest_b2 ↦ elim rest_b2
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b, agrees,
+                                        key_eq_refl k, val_eq_refl v)
+                                    | inr rest_b3 ↦ elim
+                                        rest_b3 [ ] ] ] ]
+                        | inr in_o ↦ grind only (eq,
+                            pair_of_valid (old ++ o) ok
+                                (auth_key k prov budget) b
+                                auth_elem
+                                (elem_append_right b old o
+                                    in_o)) ]))
+            | inr rest ↦ elim rest
+                [ inl eq ↦ grind only (eq,
+                    assertion_ok_intro a (new ++ o)
+                        (grind only (eq, not_pinned,
+                            lookup_none_no_key pinned k
+                                not_pinned,
+                            self_of_valid (old ++ o) ok
+                                (tx_view tx pinned ws)
+                                view_elem))
+                        (grind only (eq, count_append (same_id a)
+                                new o,
+                            count_zero_of_excluded (same_id a)
+                                o (λ b elem_b same.
+                                    view_excluded b elem_b
+                                        (grind only (eq,
+                                            same)))))
+                        (grind only (eq))
+                        (λ b elem_b.
+                            elim (elem_append b new o elem_b)
+                            [ inl in_new ↦ elim in_new
+                                [ inl eq_b ↦ grind only (eq,
+                                    eq_b, agrees,
+                                    key_eq_refl k, val_eq_refl v,
+                                    pair_of_valid (old ++ o)
+                                        ok
+                                        (auth_key k prov
+                                            budget)
+                                        (tx_view tx pinned
+                                            ws)
+                                        auth_elem view_elem)
+                                | inr rest_b ↦ elim rest_b
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b)
+                                    | inr rest_b2 ↦ elim
+                                        rest_b2
+                                        [ inl eq_b ↦
+                                            grind only (eq,
+                                                eq_b,
+                                                key_eq_refl k, val_eq_refl v)
+                                        | inr rest_b3 ↦ elim
+                                            rest_b3 [ ] ] ] ]
+                            | inr in_o ↦ grind only (eq,
+                                pin_excluded b in_o,
+                                auth_excluded b in_o,
+                                pair_of_valid (old ++ o) ok
+                                    (tx_view tx pinned ws) b
+                                    view_elem
+                                    (elem_append_right b old
+                                        o in_o),
+                                pair_of_valid (old ++ o) ok
+                                    (auth_key k prov budget)
+                                    b auth_elem
+                                    (elem_append_right b old
+                                        o in_o)) ]))
+                | inr rest2 ↦ elim rest2
+                    [ inl eq ↦ grind only (eq,
+                        assertion_ok_intro a (new ++ o)
+                            (grind only (eq, self_of_valid
+                                (old ++ o) ok
+                                (tx_view tx pinned ws)
+                                view_elem))
+                            (grind only (eq, key_eq_refl k, val_eq_refl v,
+                                count_append (same_id a) new o,
+                                count_zero_of_excluded
+                                    (same_id a) o
+                                    (λ b elem_b same.
+                                        pin_excluded b elem_b
+                                            (grind only (eq,
+                                                same)))))
+                            (grind only (eq))
+                            (λ b elem_b.
+                                elim (elem_append b new o
+                                    elem_b)
+                                [ inl in_new ↦ elim in_new
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b, agrees,
+                                        key_eq_refl k, val_eq_refl v)
+                                    | inr rest_b ↦ elim rest_b
+                                        [ inl eq_b ↦
+                                            grind only (eq,
+                                                eq_b,
+                                                key_eq_refl k, val_eq_refl v)
+                                        | inr rest_b2 ↦ elim
+                                            rest_b2
+                                            [ inl eq_b ↦
+                                                grind only (eq,
+                                                    eq_b)
+                                            | inr rest_b3 ↦
+                                                elim rest_b3
+                                                    [ ] ] ] ]
+                                | inr in_o ↦ grind only (eq,
+                                    auth_excluded b in_o,
+                                    view_excluded b in_o,
+                                    pair_of_valid (old ++ o)
+                                        ok
+                                        (tx_view tx pinned ws)
+                                        b view_elem
+                                        (elem_append_right b
+                                            old o in_o)) ]))
+                    | inr rest3 ↦ elim rest3 [ ] ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o
+                (grind only (pin_excluded a in_o,
+                    same_id_sym a (pin tx k v))))
+            (budget_ok_issue_frame k prov budget tx pinned
+                ws v o ok auth_excluded a in_o)
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind (eq_b, agrees, key_eq_refl k, val_eq_refl v, key_eq_sym,
+                    pin_excluded a in_o,
+                    auth_excluded a in_o,
+                    view_excluded a in_o,
+                    pair_of_valid (old ++ o) ok
+                        (auth_key k prov budget) a auth_elem
+                        (elem_append_right a old o in_o),
+                    pair_of_valid (old ++ o) ok
+                        (tx_view tx pinned ws) a view_elem
+                        (elem_append_right a old o in_o),
+                    pair_of_valid (old ++ o) ok
+                        (auth_key k prov budget)
+                        (tx_view tx pinned ws)
+                        auth_elem view_elem)
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind (eq_b, agrees, key_eq_refl k, val_eq_refl v, key_eq_sym,
+                    pin_excluded a in_o,
+                    auth_excluded a in_o,
+                    view_excluded a in_o,
+                    pair_of_valid (old ++ o) ok
+                        (auth_key k prov budget) a auth_elem
+                        (elem_append_right a old o in_o),
+                    pair_of_valid (old ++ o) ok
+                        (tx_view tx pinned ws) a view_elem
+                        (elem_append_right a old o in_o),
+                    pair_of_valid (old ++ o) ok
+                        (auth_key k prov budget)
+                        (tx_view tx pinned ws)
+                        auth_elem view_elem)
+                  | inr rest_b2 ↦ elim rest_b2
+                      [ inl eq_b ↦ grind (eq_b, agrees, key_eq_refl k, val_eq_refl v, key_eq_sym,
+                    pin_excluded a in_o,
+                    auth_excluded a in_o,
+                    view_excluded a in_o,
+                    pair_of_valid (old ++ o) ok
+                        (auth_key k prov budget) a auth_elem
+                        (elem_append_right a old o in_o),
+                    pair_of_valid (old ++ o) ok
+                        (tx_view tx pinned ws) a view_elem
+                        (elem_append_right a old o in_o),
+                    pair_of_valid (old ++ o) ok
+                        (auth_key k prov budget)
+                        (tx_view tx pinned ws)
+                        auth_elem view_elem)
+                      | inr rest_b3 ↦ elim rest_b3 [ ] ] ] ] ) ] )
+
+pub valid_singleton : (a : Assert) → self_ok a ≡ true
+    → budget_ok a [ a ] ≡ true → pair_ok a a ≡ true
+    → Valid [ a ]
+valid_singleton a self budget pair_self =
+    valid_intro [ a ] (λ b elem_b. elim elem_b
+      [ inl eq ↦ assertion_ok_intro b [ a ]
+          (grind only (eq, self))
+          (grind only (eq, same_id_refl a))
+          (grind only (eq, budget))
+          (λ c elem_c. elim elem_c
+            [ inl eq_c ↦ grind only (eq, eq_c, pair_self)
+            | inr rest ↦ elim rest [ ] ])
+      | inr rest ↦ elim rest [ ] ])
+
+pub valid_pair : (a b : Assert) → self_ok a ≡ true
+    → self_ok b ≡ true
+    → budget_ok a [ a, b ] ≡ true
+    → budget_ok b [ a, b ] ≡ true
+    → pair_ok a a ≡ true → pair_ok a b ≡ true
+    → pair_ok b a ≡ true → pair_ok b b ≡ true
+    → same_id a b ≡ false
+    → Valid [ a, b ]
+valid_pair a b self_a self_b budget_a budget_b pair_aa
+    pair_ab pair_ba pair_bb distinct_ab =
+    valid_intro [ a, b ] (λ c elem_c. elim elem_c
+      [ inl eq ↦ assertion_ok_intro c [ a, b ]
+          (grind only (eq, self_a))
+          (grind only (eq, same_id_refl a, same_id_sym a b, distinct_ab))
+          (grind only (eq, budget_a))
+          (λ d elem_d. elim elem_d
+            [ inl eq_d ↦ grind only (eq, eq_d, pair_aa)
+            | inr rest ↦ elim rest
+                [ inl eq_d ↦ grind only (eq, eq_d, pair_ab)
+                | inr rest2 ↦ elim rest2 [ ] ] ])
+      | inr rest ↦ elim rest
+          [ inl eq ↦ assertion_ok_intro c [ a, b ]
+              (grind only (eq, self_b))
+              (grind only (eq, same_id_refl b,
+                  same_id_sym a b, distinct_ab))
+              (grind only (eq, budget_b))
+              (λ d elem_d. elim elem_d
+                [ inl eq_d ↦ grind only (eq, eq_d, pair_ba)
+                | inr rest_d ↦ elim rest_d
+                    [ inl eq_d ↦ grind only (eq, eq_d,
+                        pair_bb)
+                    | inr rest2 ↦ elim rest2 [ ] ] ])
+          | inr rest2 ↦ elim rest2 [ ] ] ])
+
+pub valid_triple : (a b c : Assert) → self_ok a ≡ true
+    → self_ok b ≡ true → self_ok c ≡ true
+    → budget_ok a [ a, b, c ] ≡ true
+    → budget_ok b [ a, b, c ] ≡ true
+    → budget_ok c [ a, b, c ] ≡ true
+    → pair_ok a a ≡ true → pair_ok a b ≡ true
+    → pair_ok a c ≡ true → pair_ok b a ≡ true
+    → pair_ok b b ≡ true → pair_ok b c ≡ true
+    → pair_ok c a ≡ true → pair_ok c b ≡ true
+    → pair_ok c c ≡ true
+    → same_id a b ≡ false → same_id a c ≡ false
+    → same_id b c ≡ false
+    → Valid [ a, b, c ]
+valid_triple a b c self_a self_b self_c budget_a budget_b
+    budget_c pair_aa pair_ab pair_ac pair_ba pair_bb pair_bc
+    pair_ca pair_cb pair_cc distinct_ab distinct_ac
+    distinct_bc =
+    valid_intro [ a, b, c ] (λ d elem_d. elim elem_d
+      [ inl eq ↦ assertion_ok_intro d [ a, b, c ]
+          (grind only (eq, self_a))
+          (grind only (eq, same_id_refl a, same_id_sym a b,
+              same_id_sym a c, distinct_ab,
+              distinct_ac, distinct_bc))
+          (grind only (eq, budget_a))
+          (λ e elem_e. elim elem_e
+            [ inl eq_e ↦ grind only (eq, eq_e, pair_aa)
+            | inr rest ↦ elim rest
+                [ inl eq_e ↦ grind only (eq, eq_e, pair_ab)
+                | inr rest2 ↦ elim rest2
+                    [ inl eq_e ↦ grind only (eq, eq_e,
+                        pair_ac)
+                    | inr rest3 ↦ elim rest3 [ ] ] ] ])
+      | inr rest ↦ elim rest
+          [ inl eq ↦ assertion_ok_intro d [ a, b, c ]
+              (grind only (eq, self_b))
+              (grind only (eq, same_id_refl b,
+                  same_id_sym a b, same_id_sym b c, distinct_ab,
+                  distinct_ac, distinct_bc))
+              (grind only (eq, budget_b))
+              (λ e elem_e. elim elem_e
+                [ inl eq_e ↦ grind only (eq, eq_e, pair_ba)
+                | inr rest_e ↦ elim rest_e
+                    [ inl eq_e ↦ grind only (eq, eq_e,
+                        pair_bb)
+                    | inr rest2 ↦ elim rest2
+                        [ inl eq_e ↦ grind only (eq, eq_e,
+                            pair_bc)
+                        | inr rest3 ↦ elim rest3 [ ] ] ] ])
+          | inr rest2 ↦ elim rest2
+              [ inl eq ↦ assertion_ok_intro d [ a, b, c ]
+                  (grind only (eq, self_c))
+                  (grind only (eq, same_id_refl c,
+                      same_id_sym a c, same_id_sym b c, distinct_ab,
+                  distinct_ac, distinct_bc))
+                  (grind only (eq, budget_c))
+                  (λ e elem_e. elim elem_e
+                    [ inl eq_e ↦ grind only (eq, eq_e,
+                        pair_ca)
+                    | inr rest_e ↦ elim rest_e
+                        [ inl eq_e ↦ grind only (eq, eq_e,
+                            pair_cb)
+                        | inr rest2_e ↦ elim rest2_e
+                            [ inl eq_e ↦ grind only (eq,
+                                eq_e, pair_cc)
+                            | inr rest3 ↦ elim rest3
+                                [ ] ] ] ])
+              | inr rest3 ↦ elim rest3 [ ] ] ] ])
+
+pub transition_advance_session : (base covered synced
+        covered2 synced2 : ℕ)
+    → synced ≤ synced2 → synced2 ≤ covered2
+    → base ≤ synced
+    → (o : Part)
+    → Valid ([ auth_session base covered synced ] ++ o)
+    → Valid ([ auth_session base covered2 synced2 ] ++ o)
+transition_advance_session base covered synced covered2
+    synced2 synced_le synced2_le base_le o ok =
+    let old : Part = [ auth_session base covered synced ] in
+    let new : Part =
+        [ auth_session base covered2 synced2 ] in
+    let session_elem : Elem (auth_session base covered synced)
+            (old ++ o) = inl refl in
+    let session_excluded : (b : Assert) → Elem b o
+        → same_id (auth_session base covered2 synced2) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_session base covered synced) b (inl refl)
+            elem_b refl (grind only (same)) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, base_le, synced_le,
+                    synced2_le))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            session_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b [ ] ]
+                    | inr in_o_b ↦ grind only (eq, synced_le,
+                        pair_of_valid (old ++ o) ok
+                            (auth_session base covered
+                                synced) b session_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest [ ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b, synced_le,
+                  pair_of_valid (old ++ o) ok
+                      (auth_session base covered synced) a
+                      session_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b [ ] ]) ])
+
+pub may_split_advance_session : (base covered synced
+        covered2 synced2 : ℕ)
+    → synced ≤ synced2 → synced2 ≤ covered2
+    → base ≤ synced → synced ≤ covered
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_session base covered synced ])
+            (encode_part []))
+        (encode_part [ auth_session base covered2 synced2 ],
+         encode_part [])
+may_split_advance_session base covered synced covered2
+    synced2 synced_le synced2_le base_le synced_le_covered =
+    may_split_exchange [ auth_session base covered synced ]
+        [] [ auth_session base covered2 synced2 ] []
+        (valid_singleton (auth_session base covered synced)
+            (grind only (base_le, synced_le_covered)) refl
+            refl)
+        (valid_singleton (auth_session base covered2 synced2)
+            (grind only (base_le, synced_le, synced2_le))
+            refl refl)
+        (λ o ok. transition_advance_session base covered
+            synced covered2 synced2 synced_le synced2_le
+            base_le o ok)
+
+pub transition_issue_agree : (base covered synced s : ℕ)
+    → s ≤ synced
+    → (o : Part)
+    → Valid ([ auth_session base covered synced ] ++ o)
+    → Valid ([ auth_session base covered synced,
+        agree_synced s ] ++ o)
+transition_issue_agree base covered synced s s_le o ok =
+    let old : Part = [ auth_session base covered synced ] in
+    let new : Part = [ auth_session base covered synced,
+        agree_synced s ] in
+    let session_elem : Elem (auth_session base covered synced)
+            (old ++ o) = inl refl in
+    let session_excluded : (b : Assert) → Elem b o
+        → same_id (auth_session base covered synced) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_session base covered synced) b (inl refl)
+            elem_b refl same in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, self_of_valid (old ++ o) ok
+                    (auth_session base covered synced)
+                    session_elem))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            session_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, s_le)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_of_valid (old ++ o) ok
+                            (auth_session base covered
+                                synced) b session_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq))
+                    (grind only (eq))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, s_le)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2 [ ] ] ]
+                        | inr in_o_b ↦ grind only (eq,
+                            session_excluded b in_o_b,
+                            pair_of_valid (old ++ o) ok
+                                (auth_session base covered
+                                    synced) b session_elem
+                                (elem_append_right b old o
+                                    in_o_b)) ])
+                | inr rest2 ↦ elim rest2 [ ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b,
+                  pair_of_valid (old ++ o) ok
+                      (auth_session base covered synced) a
+                      session_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind only (eq_b,
+                      session_excluded a in_o)
+                  | inr rest_b2 ↦ elim rest_b2 [ ] ] ]) ])
+
+pub may_split_issue_agree : (base covered synced s : ℕ)
+    → s ≤ synced → base ≤ synced → synced ≤ covered
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_session base covered synced ])
+            (encode_part []))
+        (encode_part [ auth_session base covered synced ],
+         encode_part [ agree_synced s ])
+may_split_issue_agree base covered synced s s_le base_le
+    synced_le =
+    may_split_exchange [ auth_session base covered synced ]
+        [] [ auth_session base covered synced ]
+        [ agree_synced s ]
+        (valid_singleton (auth_session base covered synced)
+            (grind only (base_le, synced_le)) refl refl)
+        (valid_pair (auth_session base covered synced)
+            (agree_synced s) (grind only (base_le, synced_le))
+            refl refl refl refl (grind only (s_le))
+            (grind only (s_le)) refl refl)
+        (λ o ok. transition_issue_agree base covered synced
+            s s_le o ok)
+
+pub transition_begin_tx : (next : ℕ) → 1 ≤ next
+    → (o : Part)
+    → Valid ([ auth_tx_id next ] ++ o)
+    → Valid ([ auth_tx_id (next + 1),
+        tx_view next [] [] ] ++ o)
+transition_begin_tx next next_pos o ok =
+    let old : Part = [ auth_tx_id next ] in
+    let new : Part = [ auth_tx_id (next + 1),
+        tx_view next [] [] ] in
+    let alloc_elem : Elem (auth_tx_id next) (old ++ o) =
+        inl refl in
+    let alloc_excluded : (b : Assert) → Elem b o
+        → same_id (auth_tx_id (next + 1)) b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_tx_id next) b (inl refl) elem_b refl
+            (grind only (same)) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, next_pos))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            alloc_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_of_valid (old ++ o) ok
+                            (auth_tx_id next) b alloc_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq, next_pos))
+                    (grind only (eq,
+                        count_append (same_id a) new o,
+                        count_zero_of_excluded (same_id a) o
+                            (λ b elem_b same. grind only
+                                (eq, same,
+                                pair_of_valid (old ++ o) ok
+                                    (auth_tx_id next) b
+                                    alloc_elem
+                                    (elem_append_right b old
+                                        o elem_b)))))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2 [ ] ] ]
+                        | inr in_o_b ↦ grind only (eq,
+                            alloc_excluded b in_o_b,
+                            pair_of_valid (old ++ o) ok
+                                (auth_tx_id next) b
+                                alloc_elem
+                                (elem_append_right b old o
+                                    in_o_b)) ])
+                | inr rest2 ↦ elim rest2 [ ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o
+                (grind only (pair_of_valid (old ++ o) ok
+                    (auth_tx_id next) a alloc_elem
+                    (elem_append_right a old o in_o),
+                    alloc_excluded a in_o)))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b,
+                  pair_of_valid (old ++ o) ok
+                      (auth_tx_id next) a alloc_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind only (eq_b,
+                      alloc_excluded a in_o,
+                      pair_of_valid (old ++ o) ok
+                          (auth_tx_id next) a alloc_elem
+                          (elem_append_right a old o in_o))
+                  | inr rest_b2 ↦ elim rest_b2 [ ] ] ]) ])
+
+pub may_split_begin_tx : (next : ℕ) → 1 ≤ next
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_tx_id next ])
+            (encode_part []))
+        (encode_part [ auth_tx_id (next + 1) ],
+         encode_part [ tx_view next [] [] ])
+may_split_begin_tx next next_pos =
+    may_split_exchange [ auth_tx_id next ] []
+        [ auth_tx_id (next + 1) ] [ tx_view next [] [] ]
+        (valid_singleton (auth_tx_id next)
+            (grind only (next_pos)) refl refl)
+        (valid_pair (auth_tx_id (next + 1))
+            (tx_view next [] []) (grind only (next_pos))
+            (grind only (next_pos)) refl refl refl
+            (grind) (grind) refl refl)
+        (λ o ok. transition_begin_tx next next_pos o ok)
+
+pub may_split_issue_pin : (k : AlgKey) (prov : AProv)
+    (budget tx : ℕ) (pinned ws : List (AlgKey × AlgVal))
+    (v : AlgVal)
+    → prov_ok prov ≡ true → 1 ≤ tx
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → no_dup_keys (assoc_keys ws) ≡ true
+    → auth_view_ok k prov tx pinned ws ≡ true
+    → lookup_assoc pinned k ≡ None
+    → pin_agrees prov tx v ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_key k prov budget ])
+            (encode_part [ tx_view tx pinned ws ]))
+        (encode_part [ auth_key k prov (budget + 1) ],
+         encode_part [ tx_view tx ((k, v) ∷ pinned) ws,
+             pin tx k v ])
+may_split_issue_pin k prov budget tx pinned ws v prov_ok_hyp
+    tx_pos nodup_pinned nodup_ws view_ok not_pinned agrees =
+    may_split_exchange [ auth_key k prov budget ]
+        [ tx_view tx pinned ws ]
+        [ auth_key k prov (budget + 1) ]
+        [ tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ]
+        (valid_pair (auth_key k prov budget)
+            (tx_view tx pinned ws) prov_ok_hyp
+            (grind only (tx_pos, nodup_pinned, nodup_ws))
+            (grind) refl refl (grind only (view_ok))
+            (grind only (view_ok)) refl refl)
+        (valid_triple (auth_key k prov (budget + 1))
+            (tx_view tx ((k, v) ∷ pinned) ws) (pin tx k v)
+            prov_ok_hyp
+            (grind only (tx_pos, not_pinned,
+                lookup_none_no_key pinned k not_pinned,
+                nodup_pinned, nodup_ws))
+            (grind only (tx_pos))
+            (grind only (key_eq_refl k))
+            refl refl refl
+            (grind only (view_ok, agrees, key_eq_refl k,
+                val_eq_refl v))
+            (grind only (agrees, key_eq_refl k))
+            (grind only (view_ok, agrees, key_eq_refl k,
+                val_eq_refl v))
+            refl
+            (grind only (key_eq_refl k, val_eq_refl v))
+            (grind only (agrees, key_eq_refl k))
+            (grind only (key_eq_refl k, val_eq_refl v))
+            refl refl refl refl)
+        (λ o ok. transition_issue_pin k prov budget tx
+            pinned ws v not_pinned agrees o ok)
+
+pub transition_advance_db_session : (written written2
+        : List ℕ)
+    → ((pg : ℕ) → mem_nat pg written ≡ true
+       → mem_nat pg written2 ≡ true)
+    → no_dup_nat written2 ≡ true
+    → (o : Part)
+    → Valid ([ auth_db_session written ] ++ o)
+    → Valid ([ auth_db_session written2 ] ++ o)
+transition_advance_db_session written written2 subset
+    nodup2 o ok =
+    let old : Part = [ auth_db_session written ] in
+    let new : Part = [ auth_db_session written2 ] in
+    let db_elem : Elem (auth_db_session written) (old ++ o) =
+        inl refl in
+    let db_excluded : (b : Assert) → Elem b o
+        → same_id (auth_db_session written2) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_db_session written) b (inl refl) elem_b
+            refl (grind only (same)) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, nodup2))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            db_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b [ ] ]
+                    | inr in_o_b ↦ grind only (eq, subset,
+                        pair_of_valid (old ++ o) ok
+                            (auth_db_session written) b
+                            db_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest [ ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b, subset,
+                  pair_of_valid (old ++ o) ok
+                      (auth_db_session written) a db_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b [ ] ]) ])
+
+pub may_split_advance_db_session : (written written2
+        : List ℕ)
+    → ((pg : ℕ) → mem_nat pg written ≡ true
+       → mem_nat pg written2 ≡ true)
+    → no_dup_nat written ≡ true
+    → no_dup_nat written2 ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_db_session written ])
+            (encode_part []))
+        (encode_part [ auth_db_session written2 ],
+         encode_part [])
+may_split_advance_db_session written written2 subset
+    nodup nodup2 =
+    may_split_exchange [ auth_db_session written ] []
+        [ auth_db_session written2 ] []
+        (valid_singleton (auth_db_session written) nodup
+            refl refl)
+        (valid_singleton (auth_db_session written2) nodup2
+            refl refl)
+        (λ o ok. transition_advance_db_session written
+            written2 subset nodup2 o ok)
+
+pub transition_issue_agree_db : (written : List ℕ)
+    (pg : ℕ) → mem_nat pg written ≡ true
+    → (o : Part)
+    → Valid ([ auth_db_session written ] ++ o)
+    → Valid ([ auth_db_session written,
+        agree_db_written pg ] ++ o)
+transition_issue_agree_db written pg mem_pg o ok =
+    let old : Part = [ auth_db_session written ] in
+    let new : Part = [ auth_db_session written,
+        agree_db_written pg ] in
+    let db_elem : Elem (auth_db_session written) (old ++ o) =
+        inl refl in
+    let db_excluded : (b : Assert) → Elem b o
+        → same_id (auth_db_session written) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_db_session written) b (inl refl) elem_b
+            refl same in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, self_of_valid (old ++ o) ok
+                    (auth_db_session written) db_elem))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            db_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, mem_pg)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_of_valid (old ++ o) ok
+                            (auth_db_session written) b
+                            db_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq))
+                    (grind only (eq))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, mem_pg)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2 [ ] ] ]
+                        | inr in_o_b ↦ grind only (eq,
+                            db_excluded b in_o_b,
+                            pair_of_valid (old ++ o) ok
+                                (auth_db_session written) b
+                                db_elem
+                                (elem_append_right b old o
+                                    in_o_b)) ])
+                | inr rest2 ↦ elim rest2 [ ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b,
+                  pair_of_valid (old ++ o) ok
+                      (auth_db_session written) a db_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind only (eq_b,
+                      db_excluded a in_o)
+                  | inr rest_b2 ↦ elim rest_b2 [ ] ] ]) ])
+
+pub may_split_issue_agree_db : (written : List ℕ) (pg : ℕ)
+    → mem_nat pg written ≡ true
+    → no_dup_nat written ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_db_session written ])
+            (encode_part []))
+        (encode_part [ auth_db_session written ],
+         encode_part [ agree_db_written pg ])
+may_split_issue_agree_db written pg mem_pg nodup =
+    may_split_exchange [ auth_db_session written ] []
+        [ auth_db_session written ] [ agree_db_written pg ]
+        (valid_singleton (auth_db_session written) nodup
+            refl refl)
+        (valid_pair (auth_db_session written)
+            (agree_db_written pg) nodup refl refl refl refl
+            (grind only (mem_pg)) (grind only (mem_pg))
+            refl refl)
+        (λ o ok. transition_issue_agree_db written pg
+            mem_pg o ok)
+
+pub transition_end_tx : (tx : ℕ)
+    (ws : List (AlgKey × AlgVal)) (o : Part)
+    → Valid ([ tx_view tx [] ws ] ++ o)
+    → Valid ([] ++ o)
+transition_end_tx tx ws o ok =
+    valid_append_right [ tx_view tx [] ws ] o ok
+
+pub may_split_end_tx : (tx : ℕ)
+    (ws : List (AlgKey × AlgVal))
+    → 1 ≤ tx → no_dup_keys (assoc_keys ws) ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ tx_view tx [] ws ])
+            (encode_part []))
+        (encode_part [], encode_part [])
+may_split_end_tx tx ws tx_pos nodup_ws =
+    may_split_exchange [ tx_view tx [] ws ] [] [] []
+        (valid_singleton (tx_view tx [] ws)
+            (grind only (tx_pos, nodup_ws)) refl refl)
+        refl
+        (λ o ok. transition_end_tx tx ws o ok)
+
+pub may_split_deposit_page : (pg : ℕ)
+    (cells : List (AlgKey × List ℕ)) (lsn : ℕ)
+    (dirty : Bool)
+    → keys_ascending (cell_keys cells) ≡ true
+    → MaySplit composition
+        (encode_part [ page_content pg cells lsn dirty ])
+        (encode_part [ page_content pg cells lsn dirty ],
+         encode_part [])
+may_split_deposit_page pg cells lsn dirty ascending =
+    may_split_split [ page_content pg cells lsn dirty ]
+        [ page_content pg cells lsn dirty ] [] refl
+        (valid_singleton (page_content pg cells lsn dirty)
+            ascending refl refl)
+
+pub may_split_withdraw_page : (pg : ℕ)
+    (cells : List (AlgKey × List ℕ)) (lsn : ℕ)
+    (dirty : Bool)
+    → keys_ascending (cell_keys cells) ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ page_content pg cells lsn dirty ])
+            (encode_part []))
+        (encode_part [],
+         encode_part [ page_content pg cells lsn dirty ])
+may_split_withdraw_page pg cells lsn dirty ascending =
+    may_split_exchange [ page_content pg cells lsn dirty ]
+        [] [] [ page_content pg cells lsn dirty ]
+        (valid_singleton (page_content pg cells lsn dirty)
+            ascending refl refl)
+        (valid_singleton (page_content pg cells lsn dirty)
+            ascending refl refl)
+        (λ _ ok. ok)
+
+pub transition_return_pin : (k : AlgKey) (prov : AProv)
+    (budget tx : ℕ) (pinned ws : List (AlgKey × AlgVal))
+    (v : AlgVal)
+    → lookup_assoc pinned k ≡ None
+    → auth_view_ok k prov tx pinned ws ≡ true
+    → (o : Part)
+    → Valid ([ auth_key k prov (budget + 1),
+        tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ] ++ o)
+    → Valid ([ auth_key k prov budget,
+        tx_view tx pinned ws ] ++ o)
+transition_return_pin k prov budget tx pinned ws v
+    not_pinned view_ok o ok =
+    let old : Part = [ auth_key k prov (budget + 1),
+        tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ] in
+    let new : Part = [ auth_key k prov budget,
+        tx_view tx pinned ws ] in
+    let auth_elem : Elem (auth_key k prov (budget + 1))
+            (old ++ o) = inl refl in
+    let view_elem : Elem (tx_view tx ((k, v) ∷ pinned) ws)
+            (old ++ o) = inr (inl refl) in
+    let pin_elem : Elem (pin tx k v) (old ++ o) =
+        inr (inr (inl refl)) in
+    let auth_excluded : (b : Assert) → Elem b o
+        → same_id (auth_key k prov budget) b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_key k prov (budget + 1)) b (inl refl)
+            elem_b refl (grind only (same)) in
+    let view_excluded : (b : Assert) → Elem b o
+        → same_id (tx_view tx pinned ws) b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (tx_view tx ((k, v) ∷ pinned) ws) b
+            (inr (inl refl)) elem_b refl (grind only (same)) in
+    let pin_excluded : (b : Assert) → Elem b o
+        → same_id (pin tx k v) b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (pin tx k v) b (inr (inr (inl refl))) elem_b
+            refl same in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, self_of_valid (old ++ o) ok
+                    (auth_key k prov (budget + 1))
+                    auth_elem))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            auth_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq, count_append _ new o,
+                    count_append _ old o,
+                    budget_of_valid (old ++ o) ok k prov
+                        (budget + 1) auth_elem,
+                    key_eq_refl k))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, view_ok)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_of_valid (old ++ o) ok
+                            (auth_key k prov (budget + 1))
+                            b auth_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq, self_of_valid (old ++ o)
+                        ok (tx_view tx ((k, v) ∷ pinned) ws)
+                        view_elem))
+                    (grind only (eq,
+                        count_append (same_id a) new o,
+                        count_zero_of_excluded (same_id a) o
+                            (λ b elem_b same.
+                                view_excluded b elem_b
+                                    (grind only (eq, same)))))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, view_ok)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2 [ ] ] ]
+                        | inr in_o_b ↦ grind (eq, not_pinned,
+                            pin_excluded b in_o_b,
+                            auth_excluded b in_o_b,
+                            pair_of_valid (old ++ o) ok
+                                (tx_view tx ((k, v) ∷ pinned)
+                                    ws) b view_elem
+                                (elem_append_right b old o
+                                    in_o_b),
+                            key_eq_sym) ])
+                | inr rest2 ↦ elim rest2 [ ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind (eq_b, key_eq_sym,
+                  pair_of_valid (old ++ o) ok
+                      (auth_key k prov (budget + 1)) a
+                      auth_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind (eq_b, not_pinned,
+                      pin_excluded a in_o,
+                      auth_excluded a in_o,
+                      pair_of_valid (old ++ o) ok
+                          (tx_view tx ((k, v) ∷ pinned) ws)
+                          a view_elem
+                          (elem_append_right a old o in_o),
+                      key_eq_sym)
+                  | inr rest_b2 ↦ elim rest_b2 [ ] ] ]) ])
+
+pub may_split_return_pin : (k : AlgKey) (prov : AProv)
+    (budget tx : ℕ) (pinned ws : List (AlgKey × AlgVal))
+    (v : AlgVal)
+    → prov_ok prov ≡ true → 1 ≤ tx
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → no_dup_keys (assoc_keys ws) ≡ true
+    → auth_view_ok k prov tx pinned ws ≡ true
+    → lookup_assoc pinned k ≡ None
+    → pin_agrees prov tx v ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_key k prov (budget + 1) ])
+            (encode_part [ tx_view tx ((k, v) ∷ pinned) ws,
+                pin tx k v ]))
+        (encode_part [ auth_key k prov budget ],
+         encode_part [ tx_view tx pinned ws ])
+may_split_return_pin k prov budget tx pinned ws v prov_ok_hyp
+    tx_pos nodup_pinned nodup_ws view_ok not_pinned agrees =
+    may_split_exchange [ auth_key k prov (budget + 1) ]
+        [ tx_view tx ((k, v) ∷ pinned) ws, pin tx k v ]
+        [ auth_key k prov budget ] [ tx_view tx pinned ws ]
+        (valid_triple (auth_key k prov (budget + 1))
+            (tx_view tx ((k, v) ∷ pinned) ws) (pin tx k v)
+            prov_ok_hyp
+            (grind only (tx_pos, not_pinned,
+                lookup_none_no_key pinned k not_pinned,
+                nodup_pinned, nodup_ws))
+            (grind only (tx_pos))
+            (grind only (key_eq_refl k))
+            refl refl refl
+            (grind only (view_ok, agrees, key_eq_refl k,
+                val_eq_refl v, not_pinned))
+            (grind only (agrees, key_eq_refl k))
+            (grind only (view_ok, agrees, key_eq_refl k,
+                val_eq_refl v, not_pinned))
+            refl
+            (grind only (key_eq_refl k, val_eq_refl v))
+            (grind only (agrees, key_eq_refl k))
+            (grind only (key_eq_refl k, val_eq_refl v))
+            refl refl refl refl)
+        (valid_pair (auth_key k prov budget)
+            (tx_view tx pinned ws) prov_ok_hyp
+            (grind only (tx_pos, nodup_pinned, nodup_ws))
+            (grind) refl refl (grind only (view_ok))
+            (grind only (view_ok)) refl refl)
+        (λ o ok. transition_return_pin k prov budget tx
+            pinned ws v not_pinned view_ok o ok)
+
+
+pub pair_auth_update_o : (k : AlgKey) (tx : ℕ)
+    (v0 v1 : AlgVal) (o : Part)
+    → total_pins k o ≡ 0
+    → ((b : Assert) → Elem b o
+       → pair_ok (auth_key k (committed v0) 1) b ≡ true)
+    → ((b : Assert) → Elem b o
+       → pair_ok (pin tx k v0) b ≡ true)
+    → ((b : Assert) → Elem b o
+       → same_id (tx_view tx [] []) b ≡ true → ⊥)
+    → (b : Assert) → Elem b o
+    → pair_ok (auth_key k (uncommitted tx v1 v0) 1) b
+      ≡ true
+pair_auth_update_o k tx v0 v1 o pins_zero pair_auth pair_pin
+    _ (pin tx2 k2 v2) elem_b =
+    let cases : key_eq k k2 ≡ true
+        ⊎ key_eq k k2 ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ grind only (pins_zero, eq_k,
+            count_pos_of_elem (is_pin_for k) o
+                (pin tx2 k2 v2) (grind only (eq_k, key_eq_sym k k2)) elem_b)
+      | inr neq_k ↦ grind only (neq_k) ]
+pair_auth_update_o k tx v0 v1 o _ pair_auth _ _
+    (page_content pg cells lsn dirty) elem_b =
+    grind only (pair_auth (page_content pg cells lsn dirty)
+        elem_b)
+pair_auth_update_o k tx v0 v1 o _ _ pair_pin _
+    (auth_tx_id next) elem_b =
+    grind only (pair_pin (auth_tx_id next) elem_b)
+pair_auth_update_o _ _ _ _ _ _ pair_auth _ _ (auth_key k2 prov2
+    budget2) elem_b =
+    grind only (pair_auth (auth_key k2 prov2 budget2) elem_b)
+pair_auth_update_o _ _ _ _ _ _ pair_auth _ _ (tree_shape root
+    seps chain ver) elem_b =
+    grind only (pair_auth (tree_shape root seps chain ver)
+        elem_b)
+pair_auth_update_o _ tx _ _ _ _ _ _ view_excluded
+    (tx_view tx2 pinned ws) elem_b =
+    grind only (view_excluded (tx_view tx2 pinned ws)
+        elem_b)
+pair_auth_update_o _ _ _ _ _ _ pair_auth _ _
+    (auth_session base cov syn) elem_b =
+    grind only (pair_auth (auth_session base cov syn) elem_b)
+pair_auth_update_o _ _ _ _ _ _ pair_auth _ _
+    (auth_db_session written) elem_b =
+    grind only (pair_auth (auth_db_session written) elem_b)
+pair_auth_update_o _ _ _ _ _ _ pair_auth _ _
+    (agree_synced s) elem_b =
+    grind only (pair_auth (agree_synced s) elem_b)
+pair_auth_update_o _ _ _ _ _ _ pair_auth _ _
+    (agree_db_written pg) elem_b =
+    grind only (pair_auth (agree_db_written pg) elem_b)
+
+pub transition_update_key : (k : AlgKey) (tx : ℕ)
+    (v0 v1 : AlgVal)
+    (pinned ws pinned2 ws2 : List (AlgKey × AlgVal))
+    → lookup_assoc pinned2 k ≡ Some v1
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_assoc pinned2 k2 ≡ lookup_assoc pinned k2)
+    → no_dup_keys (assoc_keys pinned2) ≡ true
+    → lookup_assoc ws2 k ≡ Some v0
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_assoc ws2 k2 ≡ lookup_assoc ws k2)
+    → no_dup_keys (assoc_keys ws2) ≡ true
+    → (o : Part)
+    → Valid ([ auth_key k (committed v0) 1,
+        tx_view tx pinned ws, pin tx k v0 ] ++ o)
+    → Valid ([ auth_key k (uncommitted tx v1 v0) 1,
+        tx_view tx pinned2 ws2, pin tx k v1 ] ++ o)
+transition_update_key k tx v0 v1 pinned ws pinned2 ws2
+    pinned2_k pinned2_frame nodup_pinned2 ws2_k ws2_frame
+    nodup_ws2 o ok =
+    let old : Part = [ auth_key k (committed v0) 1,
+        tx_view tx pinned ws, pin tx k v0 ] in
+    let new : Part = [ auth_key k (uncommitted tx v1 v0) 1,
+        tx_view tx pinned2 ws2, pin tx k v1 ] in
+    let auth_elem : Elem (auth_key k (committed v0) 1)
+            (old ++ o) = inl refl in
+    let view_elem : Elem (tx_view tx pinned ws) (old ++ o) =
+        inr (inl refl) in
+    let pin_elem : Elem (pin tx k v0) (old ++ o) =
+        inr (inr (inl refl)) in
+    let auth_excluded : (b : Assert) → Elem b o
+        → same_id (auth_key k (uncommitted tx v1 v0) 1) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_key k (committed v0) 1) b (inl refl)
+            elem_b refl (grind only (same)) in
+    let view_excluded : (b : Assert) → Elem b o
+        → same_id (tx_view tx pinned2 ws2) b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (tx_view tx pinned ws) b (inr (inl refl))
+            elem_b refl (grind only (same)) in
+    let pin_excluded : (b : Assert) → Elem b o
+        → same_id (pin tx k v1) b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (pin tx k v0) b (inr (inr (inl refl))) elem_b
+            refl (grind only (same)) in
+    let pins_o_zero : total_pins k o ≡ 0 =
+        grind only (count_append _ old o,
+            budget_of_valid (old ++ o) ok k (committed v0)
+                1 auth_elem, key_eq_refl k) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, self_of_valid (old ++ o) ok
+                    (pin tx k v0) pin_elem))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            auth_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq, count_append _ new o,
+                    pins_o_zero, key_eq_refl k))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, pinned2_k, ws2_k,
+                                val_eq_refl v1,
+                                val_eq_refl v0)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b, key_eq_refl k,
+                                    val_eq_refl v1)
+                                | inr rest_b3 ↦ elim
+                                    rest_b3 [ ] ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_auth_update_o k tx v0 v1 o
+                            pins_o_zero
+                            (λ b2 elem_b2. pair_of_valid
+                                (old ++ o) ok
+                                (auth_key k (committed v0)
+                                    1) b2 auth_elem
+                                (elem_append_right b2 old
+                                    o elem_b2))
+                            (λ b2 elem_b2. pair_of_valid
+                                (old ++ o) ok (pin tx k v0)
+                                b2 pin_elem
+                                (elem_append_right b2 old
+                                    o elem_b2))
+                            (λ b2 elem_b2 same.
+                                view_excluded b2 elem_b2
+                                    (grind only (same)))
+                            b in_o_b) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq, nodup_pinned2, nodup_ws2,
+                        self_of_valid (old ++ o) ok
+                            (tx_view tx pinned ws)
+                            view_elem))
+                    (grind only (eq,
+                        count_append (same_id a) new o,
+                        count_zero_of_excluded (same_id a) o
+                            (λ b elem_b same.
+                                view_excluded b elem_b
+                                    (grind only (eq, same)))))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, pinned2_k, ws2_k,
+                                val_eq_refl v1,
+                                val_eq_refl v0)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b,
+                                        pinned2_k,
+                                        val_eq_refl v1)
+                                    | inr rest_b3 ↦ elim
+                                        rest_b3 [ ] ] ] ]
+                        | inr in_o_b ↦ grind (eq,
+                            pinned2_frame, ws2_frame,
+                            auth_excluded b in_o_b,
+                            pin_excluded b in_o_b,
+                            pair_of_valid (old ++ o) ok
+                                (tx_view tx pinned ws) b
+                                view_elem
+                                (elem_append_right b old o
+                                    in_o_b),
+                            key_eq_sym) ])
+                | inr rest2 ↦ elim rest2
+                    [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                        (grind only (eq, self_of_valid
+                            (old ++ o) ok (pin tx k v0)
+                            pin_elem))
+                        (grind only (eq, key_eq_refl k,
+                            count_append (same_id a) new o,
+                            count_zero_of_excluded
+                                (same_id a) o
+                                (λ b elem_b same.
+                                    pin_excluded b elem_b
+                                        (grind only (eq,
+                                            same)))))
+                        (grind only (eq))
+                        (λ b elem_b.
+                            elim (elem_append b new o
+                                elem_b)
+                            [ inl in_new_b ↦ elim in_new_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b, key_eq_refl k,
+                                    val_eq_refl v1)
+                                | inr rest_b ↦ elim rest_b
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b,
+                                        pinned2_k,
+                                        val_eq_refl v1)
+                                    | inr rest_b2 ↦ elim
+                                        rest_b2
+                                        [ inl eq_b ↦
+                                            grind only (eq,
+                                                eq_b)
+                                        | inr rest_b3 ↦ elim
+                                            rest_b3 [ ] ] ] ]
+                            | inr in_o_b ↦ grind (eq,
+                                auth_excluded b in_o_b,
+                                view_excluded b in_o_b,
+                                pair_of_valid (old ++ o) ok
+                                    (pin tx k v0) b pin_elem
+                                    (elem_append_right b old
+                                        o in_o_b),
+                                key_eq_sym) ])
+                    | inr rest3 ↦ elim rest3 [ ] ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b,
+                  pair_ok_sym a
+                      (auth_key k (uncommitted tx v1 v0) 1),
+                  pair_auth_update_o k tx v0 v1 o
+                      pins_o_zero
+                      (λ b2 elem_b2. pair_of_valid
+                          (old ++ o) ok
+                          (auth_key k (committed v0) 1) b2
+                          auth_elem
+                          (elem_append_right b2 old o
+                              elem_b2))
+                      (λ b2 elem_b2. pair_of_valid
+                          (old ++ o) ok (pin tx k v0) b2
+                          pin_elem
+                          (elem_append_right b2 old o
+                              elem_b2))
+                      (λ b2 elem_b2 same.
+                          view_excluded b2 elem_b2
+                              (grind only (same)))
+                      a in_o)
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind (eq_b, pinned2_frame,
+                      ws2_frame, auth_excluded a in_o,
+                      pin_excluded a in_o,
+                      pair_of_valid (old ++ o) ok
+                          (tx_view tx pinned ws) a view_elem
+                          (elem_append_right a old o in_o),
+                      key_eq_sym)
+                  | inr rest_b2 ↦ elim rest_b2
+                      [ inl eq_b ↦ grind (eq_b,
+                          auth_excluded a in_o,
+                          view_excluded a in_o,
+                          pair_of_valid (old ++ o) ok
+                              (pin tx k v0) a pin_elem
+                              (elem_append_right a old o
+                                  in_o),
+                          key_eq_sym)
+                      | inr rest_b3 ↦ elim rest_b3 [ ] ] ] ]) ])
+
+pub may_split_update_key : (k : AlgKey) (tx : ℕ)
+    (v0 v1 : AlgVal)
+    (pinned ws pinned2 ws2 : List (AlgKey × AlgVal))
+    → 1 ≤ tx
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → no_dup_keys (assoc_keys ws) ≡ true
+    → lookup_assoc pinned k ≡ Some v0
+    → lookup_assoc pinned2 k ≡ Some v1
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_assoc pinned2 k2 ≡ lookup_assoc pinned k2)
+    → no_dup_keys (assoc_keys pinned2) ≡ true
+    → lookup_assoc ws2 k ≡ Some v0
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_assoc ws2 k2 ≡ lookup_assoc ws k2)
+    → no_dup_keys (assoc_keys ws2) ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_key k (committed v0) 1 ])
+            (encode_part [ tx_view tx pinned ws,
+                pin tx k v0 ]))
+        (encode_part [ auth_key k (uncommitted tx v1 v0) 1 ],
+         encode_part [ tx_view tx pinned2 ws2,
+             pin tx k v1 ])
+may_split_update_key k tx v0 v1 pinned ws pinned2 ws2
+    tx_pos nodup_pinned nodup_ws pinned_k pinned2_k
+    pinned2_frame nodup_pinned2 ws2_k ws2_frame nodup_ws2 =
+    may_split_exchange [ auth_key k (committed v0) 1 ]
+        [ tx_view tx pinned ws, pin tx k v0 ]
+        [ auth_key k (uncommitted tx v1 v0) 1 ]
+        [ tx_view tx pinned2 ws2, pin tx k v1 ]
+        (valid_triple (auth_key k (committed v0) 1)
+            (tx_view tx pinned ws) (pin tx k v0)
+            refl
+            (grind only (tx_pos, nodup_pinned, nodup_ws))
+            (grind only (tx_pos))
+            (grind only (key_eq_refl k))
+            refl refl refl refl
+            (grind only (key_eq_refl k, val_eq_refl v0))
+            refl refl
+            (grind only (pinned_k, val_eq_refl v0))
+            (grind only (key_eq_refl k, val_eq_refl v0))
+            (grind only (pinned_k, val_eq_refl v0))
+            refl refl refl refl)
+        (valid_triple (auth_key k (uncommitted tx v1 v0) 1)
+            (tx_view tx pinned2 ws2) (pin tx k v1)
+            (grind only (tx_pos))
+            (grind only (tx_pos, nodup_pinned2, nodup_ws2))
+            (grind only (tx_pos))
+            (grind only (key_eq_refl k))
+            refl refl refl
+            (grind only (pinned2_k, ws2_k, val_eq_refl v1,
+                val_eq_refl v0))
+            (grind only (key_eq_refl k, val_eq_refl v1))
+            (grind only (pinned2_k, ws2_k, val_eq_refl v1,
+                val_eq_refl v0))
+            refl
+            (grind only (pinned2_k, val_eq_refl v1))
+            (grind only (key_eq_refl k, val_eq_refl v1))
+            (grind only (pinned2_k, val_eq_refl v1))
+            refl refl refl refl)
+        (λ o ok. transition_update_key k tx v0 v1 pinned ws
+            pinned2 ws2 pinned2_k pinned2_frame
+            nodup_pinned2 ws2_k ws2_frame nodup_ws2 o ok)
+
+pub lookup_cells_key_elem : (cells : List (AlgKey × List ℕ))
+    (k : AlgKey) (v : List ℕ)
+    → lookup_cells cells k ≡ Some v
+    → (v2 : List ℕ) × Elem (k, v2) cells
+lookup_cells_key_elem [] _ _ ok = grind only (ok)
+lookup_cells_key_elem ((k2, v2) ∷ cells) k v ok =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ (v2, inl (grind only
+            (key_eq_true k2 k eq_k)))
+      | inr neq_k ↦
+          let rest = lookup_cells_key_elem cells k v
+              (grind only (ok, neq_k)) in
+          (rest.0, inr rest.1) ]
+
+pub elem_lookup_cells_some : (cells : List (AlgKey × List ℕ))
+    (k : AlgKey) (v : List ℕ)
+    → Elem (k, v) cells
+    → (v2 : List ℕ) × lookup_cells cells k ≡ Some v2
+elem_lookup_cells_some [] _ _ elem = elim elem [ ]
+elem_lookup_cells_some ((k2, v2) ∷ cells) k v elem =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ (v2, grind only (eq_k))
+      | inr neq_k ↦ elim elem
+          [ inl eq ↦ grind only (eq, neq_k,
+                key_eq_refl k)
+          | inr rest ↦
+              let witness = elem_lookup_cells_some cells k v
+                  rest in
+              (witness.0, grind only (neq_k, witness.1)) ] ]
+
+pub page_range_ok_update : (chain : List (ℕ × Option AlgKey))
+    (pg : ℕ) (cells cells2 : List (AlgKey × List ℕ))
+    (k : AlgKey)
+    → page_range_ok chain pg cells ≡ true
+    → ((low high : Option AlgKey)
+       → allb (λ cell. in_range low high cell.0) cells
+         ≡ true
+       → in_range low high k ≡ true)
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_cells cells2 k2 ≡ lookup_cells cells k2)
+    → page_range_ok chain pg cells2 ≡ true
+page_range_ok_update chain pg cells cells2 k range_ok
+    k_in_range frame =
+    let cases : chain_range chain pg ≡ None
+        ⊎ ((low high : Option AlgKey)
+           × chain_range chain pg ≡ Some (low, high)) =
+        grind in
+    elim cases
+      [ inl none ↦ grind only (range_ok, none)
+      | inr some ↦ grind only (some.2,
+            allb_intro (λ cell. in_range some.0 some.1
+                cell.0) cells2
+                (λ cell elem_cell.
+                    let key_cases : key_eq cell.0 k ≡ true
+                        ⊎ key_eq cell.0 k ≡ false =
+                        grind in
+                    elim key_cases
+                      [ inl eq_k ↦ grind only
+                            (key_eq_true cell.0 k eq_k,
+                            k_in_range some.0 some.1
+                                (grind only (range_ok,
+                                    some.2)))
+                      | inr neq_k ↦
+                          let lookup_some =
+                              elem_lookup_cells_some cells2
+                                  cell.0 cell.1
+                                  (grind only (elem_cell)) in
+                          let old_lookup :
+                              lookup_cells cells cell.0
+                              ≡ Some lookup_some.0 =
+                              grind only (frame cell.0
+                                  neq_k, lookup_some.1) in
+                          let old_elem =
+                              lookup_cells_key_elem cells
+                                  cell.0 lookup_some.0
+                                  old_lookup in
+                          allb_elim (λ cell. in_range some.0
+                                  some.1 cell.0) cells
+                              (cell.0, old_elem.0)
+                              (grind only (range_ok, some.2))
+                              old_elem.1 ])) ]
+
+
+pub pair_page_update_o : (k : AlgKey) (tx budget pg lsn : ℕ)
+    (v0 v1 : AlgVal) (cells cells2 : List (AlgKey × List ℕ))
+    (dirty : Bool) (o : Part)
+    → lookup_cells cells2 k ≡ v1
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_cells cells2 k2 ≡ lookup_cells cells k2)
+    → ((low high : Option AlgKey)
+       → allb (λ cell. in_range low high cell.0) cells
+         ≡ true
+       → in_range low high k ≡ true)
+    → ((b : Assert) → Elem b o
+       → pair_ok (page_content pg cells lsn dirty) b
+         ≡ true)
+    → ((b : Assert) → Elem b o
+       → same_id (auth_key k (uncommitted tx v1 v0) budget)
+         b ≡ true → ⊥)
+    → (b : Assert) → Elem b o
+    → pair_ok (page_content pg cells2 lsn true) b ≡ true
+pair_page_update_o k tx budget pg lsn v0 v1 cells cells2
+    dirty o lookup2_k frame k_in_range pair_page
+    auth_excluded (tree_shape root seps chain ver) elem_b =
+    grind only (page_range_ok_update chain pg cells cells2 k
+        (pair_page (tree_shape root seps chain ver) elem_b)
+        k_in_range frame)
+pair_page_update_o k tx budget pg lsn v0 v1 cells cells2
+    dirty o lookup2_k frame _ pair_page auth_excluded
+    (auth_key k2 prov2 budget2) elem_b =
+    grind (lookup2_k, frame, val_eq_refl v1,
+        auth_excluded (auth_key k2 prov2 budget2) elem_b,
+        pair_page (auth_key k2 prov2 budget2) elem_b,
+        key_eq_sym)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (pin tx2 k2 v2) elem_b =
+    grind only (pair_page (pin tx2 k2 v2) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (page_content pg2 cells3 lsn2 dirty2) elem_b =
+    grind only (pair_page
+        (page_content pg2 cells3 lsn2 dirty2) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (tx_view tx2 pinned ws) elem_b =
+    grind only (pair_page (tx_view tx2 pinned ws) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (auth_session base cov syn) elem_b =
+    grind only (pair_page (auth_session base cov syn) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (auth_db_session written) elem_b =
+    grind only (pair_page (auth_db_session written) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (agree_synced s) elem_b =
+    grind only (pair_page (agree_synced s) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (agree_db_written pg2) elem_b =
+    grind only (pair_page (agree_db_written pg2) elem_b)
+pair_page_update_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (auth_tx_id next) elem_b =
+    grind only (pair_page (auth_tx_id next) elem_b)
+
+pub transition_update_page : (k : AlgKey) (tx budget pg lsn
+        : ℕ) (v0 v1 : AlgVal)
+    (cells cells2 : List (AlgKey × List ℕ)) (dirty : Bool)
+    → keys_ascending (cell_keys cells2) ≡ true
+    → lookup_cells cells2 k ≡ v1
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_cells cells2 k2 ≡ lookup_cells cells k2)
+    → ((low high : Option AlgKey)
+       → allb (λ cell. in_range low high cell.0) cells
+         ≡ true
+       → in_range low high k ≡ true)
+    → (o : Part)
+    → Valid ([ auth_key k (uncommitted tx v1 v0) budget,
+        page_content pg cells lsn dirty ] ++ o)
+    → Valid ([ auth_key k (uncommitted tx v1 v0) budget,
+        page_content pg cells2 lsn true ] ++ o)
+transition_update_page k tx budget pg lsn v0 v1 cells cells2
+    dirty ascending2 lookup2_k frame k_in_range o ok =
+    let old : Part = [ auth_key k (uncommitted tx v1 v0)
+            budget, page_content pg cells lsn dirty ] in
+    let new : Part = [ auth_key k (uncommitted tx v1 v0)
+            budget, page_content pg cells2 lsn true ] in
+    let auth_elem : Elem (auth_key k (uncommitted tx v1 v0)
+            budget) (old ++ o) = inl refl in
+    let page_elem : Elem (page_content pg cells lsn dirty)
+            (old ++ o) = inr (inl refl) in
+    let auth_excluded : (b : Assert) → Elem b o
+        → same_id (auth_key k (uncommitted tx v1 v0) budget)
+          b ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (auth_key k (uncommitted tx v1 v0) budget) b
+            (inl refl) elem_b refl same in
+    let page_excluded : (b : Assert) → Elem b o
+        → same_id (page_content pg cells2 lsn true) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (page_content pg cells lsn dirty) b
+            (inr (inl refl)) elem_b refl (grind only (same)) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, self_of_valid (old ++ o) ok
+                    (auth_key k (uncommitted tx v1 v0)
+                        budget) auth_elem))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            auth_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq, count_append _ new o,
+                    count_append _ old o,
+                    budget_of_valid (old ++ o) ok k
+                        (uncommitted tx v1 v0) budget
+                        auth_elem))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, lookup2_k,
+                                val_eq_refl v1)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_of_valid (old ++ o) ok
+                            (auth_key k (uncommitted tx v1
+                                v0) budget) b auth_elem
+                            (elem_append_right b old o
+                                in_o_b)) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq, ascending2))
+                    (grind only (eq,
+                        count_append (same_id a) new o,
+                        count_zero_of_excluded (same_id a) o
+                            (λ b elem_b same.
+                                page_excluded b elem_b
+                                    (grind only (eq, same)))))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b, lookup2_k,
+                                val_eq_refl v1)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2 [ ] ] ]
+                        | inr in_o_b ↦ grind only (eq,
+                            pair_page_update_o k tx budget pg
+                                lsn v0 v1 cells cells2 dirty
+                                o lookup2_k frame k_in_range
+                                (λ b2 elem_b2. pair_of_valid
+                                    (old ++ o) ok
+                                    (page_content pg cells
+                                        lsn dirty) b2
+                                    page_elem
+                                    (elem_append_right b2
+                                        old o elem_b2))
+                                auth_excluded b in_o_b) ])
+                | inr rest2 ↦ elim rest2 [ ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o (grind))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind (eq_b, key_eq_sym,
+                  pair_of_valid (old ++ o) ok
+                      (auth_key k (uncommitted tx v1 v0)
+                          budget) a auth_elem
+                      (elem_append_right a old o in_o))
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind only (eq_b,
+                      pair_ok_sym a
+                          (page_content pg cells2 lsn true),
+                      pair_page_update_o k tx budget pg lsn
+                          v0 v1 cells cells2 dirty o
+                          lookup2_k frame k_in_range
+                          (λ b2 elem_b2. pair_of_valid
+                              (old ++ o) ok
+                              (page_content pg cells lsn
+                                  dirty) b2 page_elem
+                              (elem_append_right b2 old o
+                                  elem_b2))
+                          auth_excluded a in_o)
+                  | inr rest_b2 ↦ elim rest_b2 [ ] ] ]) ])
+
+pub may_split_update_page : (k : AlgKey) (tx budget pg lsn
+        : ℕ) (v0 v1 : AlgVal)
+    (cells cells2 : List (AlgKey × List ℕ)) (dirty : Bool)
+    → 1 ≤ tx
+    → keys_ascending (cell_keys cells) ≡ true
+    → keys_ascending (cell_keys cells2) ≡ true
+    → lookup_cells cells2 k ≡ v1
+    → ((k2 : AlgKey) → key_eq k2 k ≡ false
+       → lookup_cells cells2 k2 ≡ lookup_cells cells k2)
+    → ((low high : Option AlgKey)
+       → allb (λ cell. in_range low high cell.0) cells
+         ≡ true
+       → in_range low high k ≡ true)
+    → (lookup_cells cells k ≡ None
+       ⊎ cell_agrees (uncommitted tx v1 v0)
+           (lookup_cells cells k) ≡ true)
+    → MaySplit composition
+        (composed composition
+            (encode_part [ auth_key k (uncommitted tx v1 v0)
+                budget ])
+            (encode_part [ page_content pg cells lsn dirty ]))
+        (encode_part [ auth_key k (uncommitted tx v1 v0)
+            budget ],
+         encode_part [ page_content pg cells2 lsn true ])
+may_split_update_page k tx budget pg lsn v0 v1 cells cells2
+    dirty tx_pos ascending ascending2 lookup2_k frame
+    k_in_range cell_ok =
+    may_split_exchange
+        [ auth_key k (uncommitted tx v1 v0) budget ]
+        [ page_content pg cells lsn dirty ]
+        [ auth_key k (uncommitted tx v1 v0) budget ]
+        [ page_content pg cells2 lsn true ]
+        (valid_pair (auth_key k (uncommitted tx v1 v0)
+                budget)
+            (page_content pg cells lsn dirty)
+            (grind only (tx_pos)) ascending (grind) refl
+            refl (grind only (cell_ok))
+            (grind only (cell_ok)) refl refl)
+        (valid_pair (auth_key k (uncommitted tx v1 v0)
+                budget)
+            (page_content pg cells2 lsn true)
+            (grind only (tx_pos)) ascending2 (grind) refl
+            refl (grind only (lookup2_k, val_eq_refl v1))
+            (grind only (lookup2_k, val_eq_refl v1)) refl
+            refl)
+        (λ o ok. transition_update_page k tx budget pg lsn
+            v0 v1 cells cells2 dirty ascending2 lookup2_k
+            frame k_in_range o ok)
+
+pub mem_nat_append : (n : ℕ) (xs ys : List ℕ)
+    → mem_nat n (xs ++ ys)
+      ≡ (mem_nat n xs || mem_nat n ys)
+mem_nat_append _ [] _ = refl
+mem_nat_append n (_ ∷ xs) ys =
+    grind only (mem_nat_append n xs ys)
+
+pub chain_pages_append : (xs ys : List (ℕ × Option AlgKey))
+    → chain_pages (xs ++ ys)
+      ≡ chain_pages xs ++ chain_pages ys
+chain_pages_append [] _ = refl
+chain_pages_append (_ ∷ xs) ys =
+    grind only (chain_pages_append xs ys)
+
+abbrev pub last_high : Option AlgKey
+    → List (ℕ × Option AlgKey) → Option AlgKey
+last_high prev [] = prev
+last_high _ ((_, high) ∷ rest) = last_high high rest
+
+pub chain_range_from_not_mem : (prev : Option AlgKey)
+    (before rest : List (ℕ × Option AlgKey)) (page : ℕ)
+    → mem_nat page (chain_pages before) ≡ false
+    → chain_range_from prev (before ++ rest) page
+      ≡ chain_range_from (last_high prev before) rest page
+chain_range_from_not_mem _ [] _ _ _ = refl
+chain_range_from_not_mem prev ((pg, high) ∷ before) rest
+    page not_mem =
+    grind only (not_mem,
+        chain_range_from_not_mem high before rest page
+            (grind only (not_mem)))
+
+pub chain_range_from_mem : (prev : Option AlgKey)
+    (before rest : List (ℕ × Option AlgKey)) (page : ℕ)
+    → mem_nat page (chain_pages before) ≡ true
+    → chain_range_from prev (before ++ rest) page
+      ≡ chain_range_from prev before page
+chain_range_from_mem _ [] _ _ mem = grind only (mem)
+chain_range_from_mem prev ((pg, high) ∷ before) rest page
+    mem =
+    let cases : eqb pg page ≡ true
+        ⊎ eqb pg page ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦ grind only (eq_pg)
+      | inr neq_pg ↦ grind only (neq_pg,
+            chain_range_from_mem high before rest page
+                (grind only (mem, neq_pg))) ]
+
+pub chain_range_none_of_not_mem
+    : (chain : List (ℕ × Option AlgKey)) (page : ℕ)
+    → mem_nat page (chain_pages chain) ≡ false
+    → chain_range chain page ≡ None
+chain_range_none_of_not_mem [] _ _ = refl
+chain_range_none_of_not_mem ((pg, high) ∷ chain) page
+    not_mem =
+    grind only (not_mem,
+        chain_range_none_of_not_mem chain page
+            (grind only (not_mem)))
+
+pub chain_range_splice_other
+    : (before after : List (ℕ × Option AlgKey))
+      (pg pg2 pg3 : ℕ) (high : Option AlgKey)
+      (high1 : AlgKey)
+    → mem_nat pg (chain_pages before) ≡ false
+    → eqb pg3 pg ≡ false → eqb pg3 pg2 ≡ false
+    → chain_range (before ++ (pg, Some high1)
+            ∷ (pg2, high) ∷ after) pg3
+      ≡ chain_range (before ++ (pg, high) ∷ after) pg3
+chain_range_splice_other before after pg pg2 pg3 high high1
+    pg_not_mem neq_pg neq_pg2 =
+    let cases : mem_nat pg3 (chain_pages before) ≡ true
+        ⊎ mem_nat pg3 (chain_pages before) ≡ false =
+        grind in
+    elim cases
+      [ inl mem ↦ grind only (
+            chain_range_from_mem None before
+                ((pg, Some high1) ∷ (pg2, high) ∷ after)
+                pg3 mem,
+            chain_range_from_mem None before
+                ((pg, high) ∷ after) pg3 mem)
+      | inr not_mem ↦ grind only (neq_pg, neq_pg2,
+            chain_range_from_not_mem None before
+                ((pg, Some high1) ∷ (pg2, high) ∷ after)
+                pg3 not_mem,
+            chain_range_from_not_mem None before
+                ((pg, high) ∷ after) pg3 not_mem) ]
+
+pub chain_range_splice_left
+    : (before after : List (ℕ × Option AlgKey))
+      (pg : ℕ) (high : Option AlgKey) (high1 : AlgKey)
+    → mem_nat pg (chain_pages before) ≡ false
+    → chain_range (before ++ (pg, Some high1) ∷ after) pg
+      ≡ Some (last_high None before, Some high1)
+chain_range_splice_left before after pg high high1
+    pg_not_mem =
+    grind only (chain_range_from_not_mem None before
+        ((pg, Some high1) ∷ after) pg pg_not_mem)
+
+pub chain_range_splice_right
+    : (before after : List (ℕ × Option AlgKey))
+      (pg pg2 : ℕ) (high : Option AlgKey) (high1 : AlgKey)
+    → mem_nat pg2 (chain_pages before) ≡ false
+    → eqb pg pg2 ≡ false
+    → chain_range (before ++ (pg, Some high1)
+            ∷ (pg2, high) ∷ after) pg2
+      ≡ Some (Some high1, high)
+chain_range_splice_right before after pg pg2 high high1
+    pg2_not_mem neq_pg =
+    grind only (neq_pg,
+        chain_range_from_not_mem None before
+            ((pg, Some high1) ∷ (pg2, high) ∷ after) pg2
+            pg2_not_mem)
+
+pub chain_range_splice_old
+    : (before after : List (ℕ × Option AlgKey))
+      (pg : ℕ) (high : Option AlgKey)
+    → mem_nat pg (chain_pages before) ≡ false
+    → chain_range (before ++ (pg, high) ∷ after) pg
+      ≡ Some (last_high None before, high)
+chain_range_splice_old before after pg high pg_not_mem =
+    grind only (chain_range_from_not_mem None before
+        ((pg, high) ∷ after) pg pg_not_mem)
+
+pub key_lt_irrefl : (k : AlgKey) → key_lt k k ≡ false
+key_lt_irrefl [] = refl
+key_lt_irrefl (_ ∷ xs) = grind only (key_lt_irrefl xs)
+
+pub key_lt_asym : (a b : AlgKey)
+    → key_lt a b ≡ true → key_lt b a ≡ false
+key_lt_asym [] [] ok = grind only (ok)
+key_lt_asym [] (_ ∷ _) _ = refl
+key_lt_asym (_ ∷ _) [] ok = grind only (ok)
+key_lt_asym (x ∷ xs) (y ∷ ys) ok =
+    let cases : eqb x y ≡ true ⊎ eqb x y ≡ false = grind in
+    elim cases
+      [ inl eq_xy ↦ grind only (ok, eq_xy,
+            key_lt_asym xs ys (grind only (ok, eq_xy)))
+      | inr neq_xy ↦ grind only (ok, neq_xy) ]
+
+pub key_le_lt_contra : (a b : AlgKey)
+    → key_le a b ≡ true → key_lt b a ≡ true → ⊥
+key_le_lt_contra a b le lt =
+    let cases : key_eq a b ≡ true
+        ⊎ key_eq a b ≡ false = grind in
+    elim cases
+      [ inl eq_ab ↦ grind only (key_eq_true a b eq_ab, lt,
+            key_lt_irrefl b)
+      | inr neq_ab ↦ grind only (le, neq_ab,
+            key_lt_asym a b (grind only (le, neq_ab)), lt) ]
+
+pub lookup_cells_append_left_some
+    : (cells1 cells2 : List (AlgKey × List ℕ))
+      (k : AlgKey) (v : List ℕ)
+    → lookup_cells cells1 k ≡ Some v
+    → lookup_cells (cells1 ++ cells2) k ≡ Some v
+lookup_cells_append_left_some [] _ _ _ ok = grind only (ok)
+lookup_cells_append_left_some ((k2, v2) ∷ cells1) cells2 k
+    v ok =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ grind only (eq_k, ok)
+      | inr neq_k ↦ grind only (neq_k,
+            lookup_cells_append_left_some cells1 cells2 k v
+                (grind only (ok, neq_k))) ]
+
+pub lookup_cells_none_of_bounds
+    : (cells : List (AlgKey × List ℕ)) (k high1 : AlgKey)
+    → allb (λ cell. key_le cell.0 high1) cells ≡ true
+    → key_lt high1 k ≡ true
+    → lookup_cells cells k ≡ None
+lookup_cells_none_of_bounds [] _ _ _ _ = refl
+lookup_cells_none_of_bounds ((k2, _) ∷ cells) k high1
+    bounds lt =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ grind only (key_eq_true k2 k eq_k,
+            key_le_lt_contra k high1
+                (grind only (bounds, key_eq_true k2 k eq_k))
+                lt)
+      | inr neq_k ↦ grind only (neq_k,
+            lookup_cells_none_of_bounds cells k high1
+                (grind only (bounds)) lt) ]
+
+pub lookup_cells_append_none_left
+    : (cells1 cells2 : List (AlgKey × List ℕ)) (k : AlgKey)
+    → lookup_cells cells1 k ≡ None
+    → lookup_cells (cells1 ++ cells2) k
+      ≡ lookup_cells cells2 k
+lookup_cells_append_none_left [] _ _ _ = refl
+lookup_cells_append_none_left ((k2, _) ∷ cells1) cells2 k
+    none =
+    grind only (none,
+        lookup_cells_append_none_left cells1 cells2 k
+            (grind only (none)))
+
+pub page_range_ok_split_left
+    : (before after : List (ℕ × Option AlgKey))
+      (pg pg2 : ℕ) (high : Option AlgKey) (high1 : AlgKey)
+      (cells cells1 cells2 : List (AlgKey × List ℕ))
+    → mem_nat pg (chain_pages before) ≡ false
+    → cells ≡ cells1 ++ cells2
+    → page_range_ok (before ++ (pg, high) ∷ after) pg cells
+      ≡ true
+    → allb (λ cell. key_le cell.0 high1) cells1 ≡ true
+    → page_range_ok (before ++ (pg, Some high1)
+        ∷ (pg2, high) ∷ after) pg cells1 ≡ true
+page_range_ok_split_left before after pg pg2 high high1
+    cells cells1 cells2 pg_not_mem cells_eq range_ok bounds =
+    let cells1_range : allb (λ cell. in_range
+            (last_high None before) (Some high1) cell.0)
+            cells1 ≡ true =
+        allb_intro _ cells1 (λ cell elem_cell. grind only (
+            allb_elim (λ cell2. in_range
+                    (last_high None before) high cell2.0)
+                cells cell
+                (grind only (range_ok,
+                    chain_range_splice_old before after pg
+                        high pg_not_mem))
+                (grind only (cells_eq,
+                    elem_append_left cell cells1 cells2
+                        elem_cell)),
+            allb_elim (λ cell2. key_le cell2.0 high1)
+                cells1 cell bounds elem_cell)) in
+    grind only (chain_range_splice_left before
+            ((pg2, high) ∷ after) pg high high1 pg_not_mem,
+        cells1_range)
+
+pub page_range_ok_split_right
+    : (before after : List (ℕ × Option AlgKey))
+      (pg pg2 : ℕ) (high : Option AlgKey) (high1 : AlgKey)
+      (cells cells1 cells2 : List (AlgKey × List ℕ))
+    → mem_nat pg (chain_pages before) ≡ false
+    → mem_nat pg2 (chain_pages before) ≡ false
+    → eqb pg pg2 ≡ false
+    → cells ≡ cells1 ++ cells2
+    → page_range_ok (before ++ (pg, high) ∷ after) pg cells
+      ≡ true
+    → allb (λ cell. key_lt high1 cell.0) cells2 ≡ true
+    → page_range_ok (before ++ (pg, Some high1)
+        ∷ (pg2, high) ∷ after) pg2 cells2 ≡ true
+page_range_ok_split_right before after pg pg2 high high1
+    cells cells1 cells2 pg_not_mem pg2_not_mem neq_pg
+    cells_eq range_ok bounds =
+    let cells2_range : allb (λ cell. in_range (Some high1)
+            high cell.0) cells2 ≡ true =
+        allb_intro _ cells2 (λ cell elem_cell. grind only (
+            allb_elim (λ cell2. in_range
+                    (last_high None before) high cell2.0)
+                cells cell
+                (grind only (range_ok,
+                    chain_range_splice_old before after pg
+                        high pg_not_mem))
+                (grind only (cells_eq,
+                    elem_append_right cell cells1 cells2
+                        elem_cell)),
+            allb_elim (λ cell2. key_lt high1 cell2.0)
+                cells2 cell bounds elem_cell)) in
+    grind only (chain_range_splice_right before after pg pg2
+            high high1 pg2_not_mem neq_pg,
+        cells2_range)
+
+
+pub pair_tree_split_o : (root pg pg2 ver : ℕ)
+    (seps seps2 : List AlgKey)
+    (before after : List (ℕ × Option AlgKey))
+    (high : Option AlgKey) (high1 : AlgKey)
+    (cells1 cells2 : List (AlgKey × List ℕ)) (lsn : ℕ)
+    (dirty : Bool) (o : Part)
+    → mem_nat pg (chain_pages before) ≡ false
+    → ((b : Assert) → Elem b o
+       → pair_ok (tree_shape root seps
+           (before ++ (pg, high) ∷ after) ver) b ≡ true)
+    → ((b : Assert) → Elem b o
+       → same_id (page_content pg cells1 lsn dirty) b
+         ≡ true → ⊥)
+    → ((b : Assert) → Elem b o
+       → same_id (page_content pg2 cells2 lsn dirty) b
+         ≡ true → ⊥)
+    → (b : Assert) → Elem b o
+    → pair_ok (tree_shape root seps2
+        (before ++ (pg, Some high1) ∷ (pg2, high) ∷ after)
+        (ver + 1)) b ≡ true
+pair_tree_split_o root pg pg2 ver seps seps2 before after
+    high high1 cells1 cells2 lsn dirty o pg_not_mem pair_tree
+    page_excluded page2_excluded
+    (page_content pg3 cells3 lsn3 dirty3) elem_b =
+    let cases_pg : eqb pg3 pg ≡ true
+        ⊎ eqb pg3 pg ≡ false = grind in
+    let cases_pg2 : eqb pg3 pg2 ≡ true
+        ⊎ eqb pg3 pg2 ≡ false = grind in
+    elim cases_pg
+      [ inl eq_pg ↦ grind only (eq_pg,
+            page_excluded (page_content pg3 cells3 lsn3
+                dirty3) elem_b (grind only (eq_pg)))
+      | inr neq_pg ↦ elim cases_pg2
+          [ inl eq_pg2 ↦ grind only (eq_pg2,
+                page2_excluded (page_content pg3 cells3 lsn3
+                    dirty3) elem_b (grind only (eq_pg2)))
+          | inr neq_pg2 ↦ grind only (
+                chain_range_splice_other before after pg pg2
+                    pg3 high high1 pg_not_mem neq_pg
+                    neq_pg2,
+                pair_tree (page_content pg3 cells3 lsn3
+                    dirty3) elem_b) ] ]
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (auth_key k prov budget) elem_b =
+    grind only (pair_tree (auth_key k prov budget) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (pin tx k v) elem_b =
+    grind only (pair_tree (pin tx k v) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (tree_shape root2 seps3 chain3 ver3) elem_b =
+    grind only (pair_tree (tree_shape root2 seps3 chain3
+        ver3) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (tx_view tx pinned ws) elem_b =
+    grind only (pair_tree (tx_view tx pinned ws) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (auth_session base cov syn) elem_b =
+    grind only (pair_tree (auth_session base cov syn) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (auth_db_session written) elem_b =
+    grind only (pair_tree (auth_db_session written) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (agree_synced s) elem_b =
+    grind only (pair_tree (agree_synced s) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (agree_db_written pg3) elem_b =
+    grind only (pair_tree (agree_db_written pg3) elem_b)
+pair_tree_split_o _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ pair_tree
+    _ _ (auth_tx_id next) elem_b =
+    grind only (pair_tree (auth_tx_id next) elem_b)
+
+pub pair_page1_split_o : (pg lsn : ℕ) (dirty : Bool)
+    (cells cells1 cells2 : List (AlgKey × List ℕ)) (o : Part)
+    → cells ≡ cells1 ++ cells2
+    → ((b : Assert) → Elem b o
+       → pair_ok (page_content pg cells lsn dirty) b
+         ≡ true)
+    → ((b : Assert) → Elem b o
+       → same_id (tree_shape 0 [] [] 0) b ≡ true → ⊥)
+    → (b : Assert) → Elem b o
+    → pair_ok (page_content pg cells1 lsn dirty) b ≡ true
+pair_page1_split_o pg lsn dirty cells cells1 cells2 o
+    cells_eq pair_page tree_excluded
+    (auth_key k prov budget) elem_b =
+    let cases : ((v : List ℕ)
+            × lookup_cells cells1 k ≡ Some v)
+        ⊎ lookup_cells cells1 k ≡ None = grind in
+    elim cases
+      [ inl some ↦ grind only (cells_eq, some.1,
+            lookup_cells_append_left_some cells1 cells2 k
+                some.0 some.1,
+            pair_page (auth_key k prov budget) elem_b)
+      | inr none ↦ grind only (none) ]
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page tree_excluded
+    (tree_shape root seps chain ver) elem_b =
+    grind only (tree_excluded (tree_shape root seps chain
+        ver) elem_b refl)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (pin tx k v) elem_b =
+    grind only (pair_page (pin tx k v) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (page_content pg2 cells3 lsn2 dirty2) elem_b =
+    grind only (pair_page (page_content pg2 cells3 lsn2
+        dirty2) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (tx_view tx pinned ws) elem_b =
+    grind only (pair_page (tx_view tx pinned ws) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (auth_session base cov syn) elem_b =
+    grind only (pair_page (auth_session base cov syn) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (auth_db_session written) elem_b =
+    grind only (pair_page (auth_db_session written) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (agree_synced s) elem_b =
+    grind only (pair_page (agree_synced s) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (agree_db_written pg2) elem_b =
+    grind only (pair_page (agree_db_written pg2) elem_b)
+pair_page1_split_o _ _ _ _ _ _ _ _ pair_page _
+    (auth_tx_id next) elem_b =
+    grind only (pair_page (auth_tx_id next) elem_b)
+
+pub pair_page2_split_o : (pg pg2 lsn : ℕ) (dirty : Bool)
+    (high1 : AlgKey)
+    (cells cells1 cells2 : List (AlgKey × List ℕ)) (o : Part)
+    → cells ≡ cells1 ++ cells2
+    → allb (λ cell. key_le cell.0 high1) cells1 ≡ true
+    → allb (λ cell. key_lt high1 cell.0) cells2 ≡ true
+    → ((b : Assert) → Elem b o
+       → pair_ok (page_content pg cells lsn dirty) b
+         ≡ true)
+    → ((b : Assert) → Elem b o
+       → same_id (tree_shape 0 [] [] 0) b ≡ true → ⊥)
+    → (b : Assert) → Elem b o
+    → pair_ok (page_content pg2 cells2 lsn dirty) b ≡ true
+pair_page2_split_o pg pg2 lsn dirty high1 cells cells1
+    cells2 o cells_eq bounds1 bounds2 pair_page
+    tree_excluded (auth_key k prov budget) elem_b =
+    let cases : ((v : List ℕ)
+            × lookup_cells cells2 k ≡ Some v)
+        ⊎ lookup_cells cells2 k ≡ None = grind in
+    elim cases
+      [ inl some ↦
+          let key_elem = lookup_cells_key_elem cells2 k
+              some.0 some.1 in
+          let lt_k : key_lt high1 k ≡ true =
+              allb_elim (λ cell. key_lt high1 cell.0) cells2
+                  (k, key_elem.0) bounds2 key_elem.1 in
+          grind only (cells_eq, some.1,
+              lookup_cells_none_of_bounds cells1 k high1
+                  bounds1 lt_k,
+              lookup_cells_append_none_left cells1 cells2 k
+                  (lookup_cells_none_of_bounds cells1 k
+                      high1 bounds1 lt_k),
+              pair_page (auth_key k prov budget) elem_b)
+      | inr none ↦ grind only (none) ]
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page
+    tree_excluded (tree_shape root seps chain ver) elem_b =
+    grind only (tree_excluded (tree_shape root seps chain
+        ver) elem_b refl)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (pin tx k v) elem_b =
+    grind only (pair_page (pin tx k v) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (page_content pg3 cells3 lsn2 dirty2) elem_b =
+    grind only (pair_page (page_content pg3 cells3 lsn2
+        dirty2) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (tx_view tx pinned ws) elem_b =
+    grind only (pair_page (tx_view tx pinned ws) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (auth_session base cov syn) elem_b =
+    grind only (pair_page (auth_session base cov syn) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (auth_db_session written) elem_b =
+    grind only (pair_page (auth_db_session written) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (agree_synced s) elem_b =
+    grind only (pair_page (agree_synced s) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (agree_db_written pg3) elem_b =
+    grind only (pair_page (agree_db_written pg3) elem_b)
+pair_page2_split_o _ _ _ _ _ _ _ _ _ _ _ _ pair_page _
+    (auth_tx_id next) elem_b =
+    grind only (pair_page (auth_tx_id next) elem_b)
+
+pub transition_split_page : (root pg pg2 lsn ver : ℕ)
+    (seps seps2 : List AlgKey)
+    (before after : List (ℕ × Option AlgKey))
+    (high : Option AlgKey) (high1 : AlgKey)
+    (cells cells1 cells2 : List (AlgKey × List ℕ))
+    (dirty : Bool)
+    → mem_nat pg (chain_pages before) ≡ false
+    → mem_nat pg2 (chain_pages
+        (before ++ (pg, high) ∷ after)) ≡ false
+    → eqb pg pg2 ≡ false
+    → keys_ascending seps2 ≡ true
+    → no_dup_nat (chain_pages (before ++ (pg, Some high1)
+        ∷ (pg2, high) ∷ after)) ≡ true
+    → cells ≡ cells1 ++ cells2
+    → keys_ascending (cell_keys cells1) ≡ true
+    → keys_ascending (cell_keys cells2) ≡ true
+    → allb (λ cell. key_le cell.0 high1) cells1 ≡ true
+    → allb (λ cell. key_lt high1 cell.0) cells2 ≡ true
+    → (o : Part)
+    → Valid ([ tree_shape root seps
+            (before ++ (pg, high) ∷ after) ver,
+        page_content pg cells lsn dirty ] ++ o)
+    → Valid ([ tree_shape root seps2
+            (before ++ (pg, Some high1) ∷ (pg2, high)
+                ∷ after) (ver + 1),
+        page_content pg cells1 lsn dirty,
+        page_content pg2 cells2 lsn dirty ] ++ o)
+transition_split_page root pg pg2 lsn ver seps seps2 before
+    after high high1 cells cells1 cells2 dirty pg_not_mem
+    pg2_not_mem neq_pg seps2_ascending chain2_nodup cells_eq
+    ascending1 ascending2 bounds1 bounds2 o ok =
+    let chain : List (ℕ × Option AlgKey) =
+        before ++ (pg, high) ∷ after in
+    let chain2 : List (ℕ × Option AlgKey) =
+        before ++ (pg, Some high1) ∷ (pg2, high) ∷ after in
+    let old : Part = [ tree_shape root seps chain ver,
+        page_content pg cells lsn dirty ] in
+    let new : Part = [ tree_shape root seps2 chain2
+            (ver + 1), page_content pg cells1 lsn dirty,
+        page_content pg2 cells2 lsn dirty ] in
+    let tree_elem : Elem (tree_shape root seps chain ver)
+            (old ++ o) = inl refl in
+    let page_elem : Elem (page_content pg cells lsn dirty)
+            (old ++ o) = inr (inl refl) in
+    let pg2_not_before : mem_nat pg2 (chain_pages before)
+            ≡ false =
+        grind only (pg2_not_mem, chain_pages_append before
+            ((pg, high) ∷ after),
+            mem_nat_append pg2 (chain_pages before)
+                (chain_pages ((pg, high) ∷ after))) in
+    let range_old : page_range_ok chain pg cells ≡ true =
+        pair_of_valid (old ++ o) ok
+            (tree_shape root seps chain ver)
+            (page_content pg cells lsn dirty) tree_elem
+            page_elem in
+    let tree_excluded : (b : Assert) → Elem b o
+        → same_id (tree_shape root seps2 chain2 (ver + 1)) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (tree_shape root seps chain ver) b (inl refl)
+            elem_b refl (grind only (same)) in
+    let page_excluded : (b : Assert) → Elem b o
+        → same_id (page_content pg cells1 lsn dirty) b
+          ≡ true → ⊥ =
+        λ b elem_b same. no_same_id_in_others old o ok
+            (page_content pg cells lsn dirty) b
+            (inr (inl refl)) elem_b refl (grind only (same)) in
+    let page2_excluded : (b : Assert) → Elem b o
+        → same_id (page_content pg2 cells2 lsn dirty) b
+          ≡ true → ⊥ =
+        λ b elem_b same. grind only (same,
+            pair_of_valid (old ++ o) ok
+                (tree_shape root seps chain ver) b tree_elem
+                (elem_append_right b old o elem_b),
+            chain_range_none_of_not_mem chain pg2
+                pg2_not_mem) in
+    valid_intro (new ++ o) (λ a elem_a.
+      elim (elem_append a new o elem_a)
+        [ inl in_new ↦ elim in_new
+            [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                (grind only (eq, seps2_ascending,
+                    chain2_nodup))
+                (grind only (eq,
+                    count_append (same_id a) new o,
+                    count_zero_of_excluded (same_id a) o
+                        (λ b elem_b same.
+                            tree_excluded b elem_b
+                                (grind only (eq, same)))))
+                (grind only (eq))
+                (λ b elem_b.
+                    elim (elem_append b new o elem_b)
+                    [ inl in_new_b ↦ elim in_new_b
+                        [ inl eq_b ↦ grind only (eq, eq_b)
+                        | inr rest_b ↦ elim rest_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b,
+                                page_range_ok_split_left
+                                    before after pg pg2 high
+                                    high1 cells cells1 cells2
+                                    pg_not_mem cells_eq
+                                    range_old bounds1)
+                            | inr rest_b2 ↦ elim rest_b2
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b,
+                                    page_range_ok_split_right
+                                        before after pg pg2
+                                        high high1 cells
+                                        cells1 cells2
+                                        pg_not_mem
+                                        pg2_not_before neq_pg
+                                        cells_eq range_old
+                                        bounds2)
+                                | inr rest_b3 ↦ elim
+                                    rest_b3 [ ] ] ] ]
+                    | inr in_o_b ↦ grind only (eq,
+                        pair_tree_split_o root pg pg2 ver seps
+                            seps2 before after high high1
+                            cells1 cells2 lsn dirty o
+                            pg_not_mem
+                            (λ b2 elem_b2. pair_of_valid
+                                (old ++ o) ok
+                                (tree_shape root seps chain
+                                    ver) b2 tree_elem
+                                (elem_append_right b2 old o
+                                    elem_b2))
+                            page_excluded page2_excluded b
+                            in_o_b) ])
+            | inr rest ↦ elim rest
+                [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                    (grind only (eq, ascending1))
+                    (grind only (eq, neq_pg,
+                        count_append (same_id a) new o,
+                        count_zero_of_excluded (same_id a) o
+                            (λ b elem_b same.
+                                page_excluded b elem_b
+                                    (grind only (eq, same)))))
+                    (grind only (eq))
+                    (λ b elem_b.
+                        elim (elem_append b new o elem_b)
+                        [ inl in_new_b ↦ elim in_new_b
+                            [ inl eq_b ↦ grind only (eq,
+                                eq_b,
+                                page_range_ok_split_left
+                                    before after pg pg2 high
+                                    high1 cells cells1 cells2
+                                    pg_not_mem cells_eq
+                                    range_old bounds1)
+                            | inr rest_b ↦ elim rest_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b)
+                                | inr rest_b2 ↦ elim
+                                    rest_b2
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b)
+                                    | inr rest_b3 ↦ elim
+                                        rest_b3 [ ] ] ] ]
+                        | inr in_o_b ↦ grind only (eq,
+                            pair_page1_split_o pg lsn dirty
+                                cells cells1 cells2 o cells_eq
+                                (λ b2 elem_b2. pair_of_valid
+                                    (old ++ o) ok
+                                    (page_content pg cells
+                                        lsn dirty) b2
+                                    page_elem
+                                    (elem_append_right b2
+                                        old o elem_b2))
+                                (λ b2 elem_b2 same.
+                                    tree_excluded b2 elem_b2
+                                        (grind only (same)))
+                                b in_o_b) ])
+                | inr rest2 ↦ elim rest2
+                    [ inl eq ↦ assertion_ok_intro a (new ++ o)
+                        (grind only (eq, ascending2))
+                        (grind only (eq, neq_pg,
+                            count_append (same_id a) new o,
+                            count_zero_of_excluded
+                                (same_id a) o
+                                (λ b elem_b same.
+                                    page2_excluded b elem_b
+                                        (grind only (eq,
+                                            same)))))
+                        (grind only (eq))
+                        (λ b elem_b.
+                            elim (elem_append b new o
+                                elem_b)
+                            [ inl in_new_b ↦ elim in_new_b
+                                [ inl eq_b ↦ grind only
+                                    (eq, eq_b,
+                                    page_range_ok_split_right
+                                        before after pg pg2
+                                        high high1 cells
+                                        cells1 cells2
+                                        pg_not_mem
+                                        pg2_not_before neq_pg
+                                        cells_eq range_old
+                                        bounds2)
+                                | inr rest_b ↦ elim rest_b
+                                    [ inl eq_b ↦ grind only
+                                        (eq, eq_b)
+                                    | inr rest_b2 ↦ elim
+                                        rest_b2
+                                        [ inl eq_b ↦
+                                            grind only (eq,
+                                                eq_b)
+                                        | inr rest_b3 ↦ elim
+                                            rest_b3 [ ] ] ] ]
+                            | inr in_o_b ↦ grind only (eq,
+                                pair_page2_split_o pg pg2 lsn
+                                    dirty high1 cells cells1
+                                    cells2 o cells_eq bounds1
+                                    bounds2
+                                    (λ b2 elem_b2.
+                                        pair_of_valid
+                                            (old ++ o) ok
+                                            (page_content pg
+                                                cells lsn
+                                                dirty) b2
+                                            page_elem
+                                            (elem_append_right
+                                                b2 old o
+                                                elem_b2))
+                                    (λ b2 elem_b2 same.
+                                        tree_excluded b2
+                                            elem_b2
+                                            (grind only
+                                                (same)))
+                                    b in_o_b) ])
+                    | inr rest3 ↦ elim rest3 [ ] ] ] ]
+        | inr in_o ↦ frame_others old new o a ok in_o
+            (cap_ok_frame old new o a ok in_o
+                (grind only (page2_excluded a in_o,
+                    same_id_sym a
+                        (page_content pg2 cells2 lsn
+                            dirty))))
+            (budget_ok_frame old new o a ok in_o
+                (λ _ . grind))
+            (λ b elem_b. elim elem_b
+              [ inl eq_b ↦ grind only (eq_b,
+                  pair_ok_sym a (tree_shape root seps2 chain2
+                      (ver + 1)),
+                  pair_tree_split_o root pg pg2 ver seps
+                      seps2 before after high high1 cells1
+                      cells2 lsn dirty o pg_not_mem
+                      (λ b2 elem_b2. pair_of_valid
+                          (old ++ o) ok
+                          (tree_shape root seps chain ver)
+                          b2 tree_elem
+                          (elem_append_right b2 old o
+                              elem_b2))
+                      page_excluded page2_excluded a in_o)
+              | inr rest_b ↦ elim rest_b
+                  [ inl eq_b ↦ grind only (eq_b,
+                      pair_ok_sym a (page_content pg cells1
+                          lsn dirty),
+                      pair_page1_split_o pg lsn dirty cells
+                          cells1 cells2 o cells_eq
+                          (λ b2 elem_b2. pair_of_valid
+                              (old ++ o) ok
+                              (page_content pg cells lsn
+                                  dirty) b2 page_elem
+                              (elem_append_right b2 old o
+                                  elem_b2))
+                          (λ b2 elem_b2 same.
+                              tree_excluded b2 elem_b2
+                                  (grind only (same)))
+                          a in_o)
+                  | inr rest_b2 ↦ elim rest_b2
+                      [ inl eq_b ↦ grind only (eq_b,
+                          pair_ok_sym a (page_content pg2
+                              cells2 lsn dirty),
+                          pair_page2_split_o pg pg2 lsn dirty
+                              high1 cells cells1 cells2 o
+                              cells_eq bounds1 bounds2
+                              (λ b2 elem_b2. pair_of_valid
+                                  (old ++ o) ok
+                                  (page_content pg cells lsn
+                                      dirty) b2 page_elem
+                                  (elem_append_right b2 old
+                                      o elem_b2))
+                              (λ b2 elem_b2 same.
+                                  tree_excluded b2 elem_b2
+                                      (grind only (same)))
+                              a in_o)
+                      | inr rest_b3 ↦ elim rest_b3 [ ] ] ] ]) ])
+
+pub may_split_split_page : (root pg pg2 lsn ver : ℕ)
+    (seps seps2 : List AlgKey)
+    (before after : List (ℕ × Option AlgKey))
+    (high : Option AlgKey) (high1 : AlgKey)
+    (cells cells1 cells2 : List (AlgKey × List ℕ))
+    (dirty : Bool)
+    → mem_nat pg (chain_pages before) ≡ false
+    → mem_nat pg2 (chain_pages
+        (before ++ (pg, high) ∷ after)) ≡ false
+    → eqb pg pg2 ≡ false
+    → keys_ascending seps ≡ true
+    → no_dup_nat (chain_pages
+        (before ++ (pg, high) ∷ after)) ≡ true
+    → keys_ascending seps2 ≡ true
+    → no_dup_nat (chain_pages (before ++ (pg, Some high1)
+        ∷ (pg2, high) ∷ after)) ≡ true
+    → cells ≡ cells1 ++ cells2
+    → keys_ascending (cell_keys cells) ≡ true
+    → keys_ascending (cell_keys cells1) ≡ true
+    → keys_ascending (cell_keys cells2) ≡ true
+    → allb (λ cell. key_le cell.0 high1) cells1 ≡ true
+    → allb (λ cell. key_lt high1 cell.0) cells2 ≡ true
+    → page_range_ok (before ++ (pg, high) ∷ after) pg cells
+      ≡ true
+    → MaySplit composition
+        (composed composition
+            (encode_part [ tree_shape root seps
+                (before ++ (pg, high) ∷ after) ver ])
+            (encode_part [ page_content pg cells lsn dirty ]))
+        (encode_part [ tree_shape root seps2
+            (before ++ (pg, Some high1) ∷ (pg2, high)
+                ∷ after) (ver + 1) ],
+         encode_part [ page_content pg cells1 lsn dirty,
+             page_content pg2 cells2 lsn dirty ])
+may_split_split_page root pg pg2 lsn ver seps seps2 before
+    after high high1 cells cells1 cells2 dirty pg_not_mem
+    pg2_not_mem neq_pg seps_ascending chain_nodup
+    seps2_ascending chain2_nodup cells_eq ascending
+    ascending1 ascending2 bounds1 bounds2 range_old =
+    let pg2_not_before : mem_nat pg2 (chain_pages before)
+            ≡ false =
+        grind only (pg2_not_mem, chain_pages_append before
+            ((pg, high) ∷ after),
+            mem_nat_append pg2 (chain_pages before)
+                (chain_pages ((pg, high) ∷ after))) in
+    may_split_exchange
+        [ tree_shape root seps
+            (before ++ (pg, high) ∷ after) ver ]
+        [ page_content pg cells lsn dirty ]
+        [ tree_shape root seps2
+            (before ++ (pg, Some high1) ∷ (pg2, high)
+                ∷ after) (ver + 1) ]
+        [ page_content pg cells1 lsn dirty,
+          page_content pg2 cells2 lsn dirty ]
+        (valid_pair (tree_shape root seps
+                (before ++ (pg, high) ∷ after) ver)
+            (page_content pg cells lsn dirty)
+            (grind only (seps_ascending, chain_nodup))
+            ascending refl refl refl range_old range_old
+            refl refl)
+        (valid_triple (tree_shape root seps2
+                (before ++ (pg, Some high1) ∷ (pg2, high)
+                    ∷ after) (ver + 1))
+            (page_content pg cells1 lsn dirty)
+            (page_content pg2 cells2 lsn dirty)
+            (grind only (seps2_ascending, chain2_nodup))
+            ascending1 ascending2 refl refl refl refl
+            (page_range_ok_split_left before after pg pg2
+                high high1 cells cells1 cells2 pg_not_mem
+                cells_eq range_old bounds1)
+            (page_range_ok_split_right before after pg pg2
+                high high1 cells cells1 cells2 pg_not_mem
+                pg2_not_before neq_pg cells_eq range_old
+                bounds2)
+            (page_range_ok_split_left before after pg pg2
+                high high1 cells cells1 cells2 pg_not_mem
+                cells_eq range_old bounds1)
+            refl refl
+            (page_range_ok_split_right before after pg pg2
+                high high1 cells cells1 cells2 pg_not_mem
+                pg2_not_before neq_pg cells_eq range_old
+                bounds2)
+            refl refl refl refl (grind only (neq_pg)))
+        (λ o ok. transition_split_page root pg pg2 lsn ver
+            seps seps2 before after high high1 cells cells1
+            cells2 dirty pg_not_mem pg2_not_mem neq_pg
+            seps2_ascending chain2_nodup cells_eq ascending1
+            ascending2 bounds1 bounds2 o ok)

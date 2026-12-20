@@ -465,8 +465,28 @@ semantics stay compatible; verified build green at each commit.
       per-returned pinned shadow, rollback restored-list
       runtime check. No public brand API (`Db<B>` not
       introduced; owner decision in design/10 section 14)
+- [x] Tier B algebra gate (design/10 sections 3.3, 15.2):
+      full counted assertion algebra over arbitrary
+      keys/txs/pages in `specs/Algebra.antt` +
+      `proofs/Algebra.antt` (AuthKey/Pin/PageContent/
+      TreeShape/TxView/AuthSession/AuthDbSession/
+      AgreeSynced/AgreeDbWritten, plus an AuthTxId
+      allocator assertion begin-tx MaySplit needs),
+      compose = append-or-invalid under capacity/budget/
+      pairwise-agreement validity, `IsAlgebra` proved,
+      MaySplit helpers for issue/return pin, update key,
+      update page, split page, deposit/withdraw page,
+      begin/end tx, advance session/db-session, issue
+      agree fragments. Negative controls: duplicated
+      AuthKey invalid by capacity (committed lemma);
+      update with an outstanding reader pin proved not
+      MaySplit in a scratch variant (not committed).
+      Standalone specs/proofs only: no runtime code uses
+      the algebra yet, no Tier B claim is made for the
+      running system
 - [ ] Tier B / literal brand claims: dynamic counted
-      pin-fragment algebra over arbitrary keys/txs/pages,
+      pin-fragment algebra plumbed into the code (brand
+      API, Element split/exchange call sites),
       lock-table transition in exchange form, tree
       abstract map, recovery content fold on real code,
       literal same-session WAL identity
