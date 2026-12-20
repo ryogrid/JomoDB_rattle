@@ -1,0 +1,562 @@
+// Buffer pool (design/01-architecture.md section 4,
+// design/03-concurrency-and-recovery.md section 2): the only path
+// between the B-link tree and the DB file. Fixed frames, Clock
+// eviction, per-frame RwLock latch, and the original's audited
+// claim/loading fetch protocol (defects F1/F3 in the original):
+// the requested page is claimed in the page table at victim
+// reservation, concurrent fetches of the claimed or evicting page
+// wait on the condvar, and the dirty flag is cleared under the
+// table mutex while holding the frame read latch, after the write.
+//
+// Plain rattle with contracts (D8); proofs deferred, so contracts
+// compile under --unproved and insert no runtime checks. Pin
+// counts and frame indices are bounds-checked explicitly
+// (design/01 section 8.3).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard,
+                RwLockWriteGuard};
+
+use crate::disk::DiskManager;
+use crate::error::{Error, ErrorState, Result};
+use crate::page::{Lsn, PageId, TreePage, PAGE_SIZE};
+
+/// The WAL-rule hook: before a dirty page is written back, the WAL
+/// must be flushed up to the page's page LSN (design/03 section 2).
+/// Phase 2 injects `NoopWalFlusher` (or a test fake); Phase 4 wires
+/// the log manager's `flush_up_to` in behind this trait, so the
+/// pool never depends on the WAL module directly.
+pub trait WalFlusher {
+    #[unconfined]
+    fn flush_up_to(&self, lsn: Lsn) -> Result<()>;
+}
+
+/// Flush hook that does nothing. Correct only while no WAL records
+/// exist yet (page LSNs are all 0); replaced in Phase 4.
+#[derive(Clone, Copy, Debug)]
+pub struct NoopWalFlusher;
+
+impl WalFlusher for NoopWalFlusher {
+    #[unconfined]
+    fn flush_up_to(&self, _lsn: Lsn) -> Result<()>
+        ensures { result ≡ Ok () }
+    {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LatchMode {
+    Read,
+    Write,
+}
+
+// Bookkeeping for one frame, under the pool state mutex. The page
+// image itself sits behind the frame latch, because the latch must
+// be acquirable after the state mutex is released.
+#[derive(Clone, Copy, Drop)]
+struct FrameMeta {
+    page_id: Option<PageId>, // None when the frame is empty
+    pin_count: u32,
+    dirty: bool,
+    ref_bit: bool,  // Clock second-chance bit
+    loading: bool,  // a disk load into this frame is in progress
+    evicting: bool, // the old page is being written back for reuse
+}
+
+impl FrameMeta {
+    #[total]
+    fn empty() -> FrameMeta {
+        FrameMeta {
+            page_id: None,
+            pin_count: 0,
+            dirty: false,
+            ref_bit: false,
+            loading: false,
+            evicting: false,
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Frame {
+    latch: RwLock<TreePage>,
+}
+
+#[derive(Drop)]
+struct PoolState {
+    table: HashMap<PageId, usize>,
+    meta: Vec<FrameMeta>,
+    clock_hand: usize,
+}
+
+/// RAII handle for a latched, pinned page. Dropping releases the
+/// latch first (Option take), then unpins, applying a requested
+/// dirty mark under the state mutex together with the unpin.
+/// The guard borrows the pool; latch coupling in the tree holds at
+/// most two guards borrowed from the same pool.
+pub struct PageGuard<'a> {
+    pool: &'a BufferPool,
+    frame: usize,
+    page_id: PageId,
+    mode: LatchMode,
+    read: Option<RwLockReadGuard<'a, TreePage>>,
+    write: Option<RwLockWriteGuard<'a, TreePage>>,
+    dirty_requested: bool,
+}
+
+impl<'a> PageGuard<'a> {
+    #[total]
+    pub fn page_id(&self) -> PageId {
+        self.page_id
+    }
+
+    #[total]
+    pub fn mode(&self) -> LatchMode {
+        self.mode
+    }
+
+    /// The latched page. Valid for both latch modes.
+    pub fn page(&self) -> &TreePage
+        ensures { length result.image ≡ 4096 }
+    {
+        match &self.read {
+            Some(g) => &**g,
+            None => match &self.write {
+                Some(g) => &**g,
+                None => panic!("page guard without a latch"),
+            },
+        }
+    }
+
+    /// The latched page, mutably. Write guards only; calling this
+    /// on a read guard is a programming error (panic = abort, as
+    /// everywhere in plain rattle). The caller must also call
+    /// `mark_dirty` (and stamp the page LSN) for the change to be
+    /// written back.
+    pub fn page_mut(&mut self) -> &mut TreePage
+        requires { self.mode ≡ types.LatchMode.Write }
+        ensures { length result.image ≡ 4096 }
+    {
+        match &mut self.write {
+            Some(g) => &mut **g,
+            None => panic!("page_mut on a read guard"),
+        }
+    }
+
+    /// Asks for the frame's dirty flag to be set under the state
+    /// mutex when the guard is dropped. Write guards only in
+    /// effect; a read guard requesting dirty would only cause a
+    /// redundant write-back, but callers must not do it.
+    pub fn mark_dirty(&mut self)
+        requires { self.mode ≡ types.LatchMode.Write }
+    {
+        self.dirty_requested = true;
+    }
+}
+
+impl Drop for PageGuard<'_> {
+    fn drop(&mut self) {
+        // Unlatch, then unpin: latch release strictly precedes the
+        // unpin (and the dirty mark applied with it).
+        self.read = None;
+        self.write = None;
+        self.pool.unpin(self.frame, self.dirty_requested);
+        self.dirty_requested = false;
+    }
+}
+
+#[derive(Drop)]
+pub struct BufferPool {
+    disk: Arc<DiskManager>,
+    wal: Arc<dyn WalFlusher + Send + Sync + Drop>,
+    frames: Vec<Frame>,
+    state: Mutex<PoolState>,
+    load_cv: Condvar,
+}
+
+impl BufferPool {
+    /// Allocates `frame_count` frames once; they never move, so a
+    /// frame index is a stable handle. `frame_count == 0` is
+    /// `Error::InvalidArgument` (design/01 section 4: in plain
+    /// rattle an allocation failure would abort, so validation is
+    /// load-bearing).
+    #[unconfined]
+    pub fn new(
+        disk: Arc<DiskManager>,
+        frame_count: usize,
+        wal: Arc<dyn WalFlusher + Send + Sync + Drop>,
+    ) -> Result<BufferPool>
+        requires { frame_count ≥ 1 }
+    {
+        if frame_count == 0 {
+            return Err(ErrorState::new(Error::InvalidArgument));
+        }
+        let mut frames: Vec<Frame> = Vec::new();
+        let mut meta: Vec<FrameMeta> = Vec::new();
+        let mut i = 0usize;
+        while i < frame_count {
+            frames.push(Frame {
+                latch: RwLock::new(TreePage::from_image([0u8; PAGE_SIZE])),
+            });
+            meta.push(FrameMeta::empty());
+            i += 1;
+        }
+        Ok(BufferPool {
+            disk: disk,
+            wal: wal,
+            frames: frames,
+            state: Mutex::new(PoolState {
+                table: HashMap::new(),
+                meta: meta,
+                clock_hand: 0,
+            }),
+            load_cv: Condvar::new(),
+        })
+    }
+
+    #[total]
+    pub fn frame_count(&self) -> usize
+        ensures { result ≥ 1 }
+    {
+        self.frames.len()
+    }
+
+    /// The single entry point used by the tree: pin + latch the
+    /// page, loading it (evicting a Clock victim) on a miss.
+    /// `Error::BufferFull` when every frame is pinned;
+    /// `Error::Corrupt` when the loaded page fails its checksum.
+    // TODO(proof): ensures Ok guard names page_id and the frame is
+    // pinned for the guard's whole lifetime (ghost pin count).
+    #[unconfined]
+    pub fn fetch(&self, page_id: PageId, mode: LatchMode)
+        -> Result<PageGuard<'_>>
+        requires { page_id ≥ 1 }
+    {
+        self.get_frame(page_id, mode, false)
+    }
+
+    /// Like `fetch`, but skips the disk read: the frame is
+    /// zero-filled and starts dirty; the caller is about to
+    /// overwrite the page (split allocation). Write latch only —
+    /// any other mode is `Error::InvalidArgument`.
+    #[unconfined]
+    pub fn fetch_new(&self, page_id: PageId, mode: LatchMode)
+        -> Result<PageGuard<'_>>
+        requires { page_id ≥ 1 }
+        requires { mode ≡ types.LatchMode.Write }
+    {
+        if mode != LatchMode::Write {
+            return Err(ErrorState::new(Error::InvalidArgument));
+        }
+        self.get_frame(page_id, mode, true)
+    }
+
+    /// Writes back every dirty frame (shutdown / internal close).
+    /// Attempts all frames; returns the first error encountered.
+    /// Frames being loaded or evicted are skipped: their write-back
+    /// is owned by the fetch in progress.
+    #[unconfined]
+    pub fn flush_all_dirty(&self) -> Result<()> {
+        let mut first_error: Option<ErrorState> = None;
+        let mut frame = 0usize;
+        while frame < self.frames.len() {
+            let pinned = {
+                let mut state = self.state.lock();
+                let meta = &mut state.meta[frame];
+                if meta.page_id.is_some() && meta.dirty && !meta.loading
+                    && !meta.evicting
+                {
+                    meta.pin_count += 1;
+                    true
+                } else {
+                    false
+                }
+            };
+            if pinned {
+                match self.write_back_frame(frame) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        if first_error.is_none() {
+                            first_error = Some(e);
+                        }
+                    }
+                }
+                let mut state = self.state.lock();
+                state.meta[frame].pin_count -= 1;
+            }
+            frame += 1;
+        }
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    // Clock sweep. Precondition: state mutex held. Two revolutions
+    // always suffice: the first clears every reference bit it
+    // passes, so the second finds any unpinned frame. Loading /
+    // evicting frames are pinned by their fetch, so the pin check
+    // also excludes them. Ending the loop means every frame is
+    // pinned.
+    fn pick_victim_locked(state: &mut PoolState) -> Option<usize>
+        ensures { result ≡ Some _ → true }
+    {
+        let frame_count = state.meta.len();
+        let mut steps = 0usize;
+        while steps < 2 * frame_count {
+            let idx = state.clock_hand;
+            state.clock_hand = (state.clock_hand + 1) % frame_count;
+            if state.meta[idx].pin_count == 0 {
+                if state.meta[idx].ref_bit {
+                    state.meta[idx].ref_bit = false; // second chance
+                } else {
+                    return Some(idx);
+                }
+            }
+            steps += 1;
+        }
+        None
+    }
+
+    // Writes the frame's current page back: WAL hook, seal
+    // checksum, positioned write, clear dirty. Precondition: the
+    // frame is pinned by the caller and its meta still names the
+    // page. The copy, WAL flush, seal and disk write all happen
+    // under the frame read latch, so no writer can change the
+    // image mid-write; the dirty flag is cleared under the state
+    // mutex while that read latch is still held (F3): the next
+    // writer can only take the write latch after this latch is
+    // released, which is after the clear, so its mark-dirty (at
+    // unpin) always lands after the clear. Taking the state mutex
+    // under the latch is safe: no path holds the state mutex while
+    // acquiring a latch (fetch pins under the mutex, latches after
+    // releasing it), so latch -> state mutex has no cycle.
+    #[unconfined]
+    fn write_back_frame(&self, frame: usize) -> Result<()> {
+        let page_id = {
+            let state = self.state.lock();
+            match state.meta[frame].page_id {
+                Some(id) => id,
+                None => return Err(ErrorState::corrupt()),
+            }
+        };
+        let read_guard = self.frames[frame].latch.read();
+        let mut copy = read_guard.image;
+        // WAL rule: flush the WAL up to the page LSN (the end
+        // offset of the modifying record) before writing the page.
+        let lsn = TreePage::from_image(copy).page_lsn();
+        self.wal.flush_up_to(lsn)?;
+        let mut sealed = TreePage::from_image(copy);
+        sealed.seal_checksum();
+        copy = sealed.image;
+        self.disk.write_page(page_id, &copy)?;
+        {
+            let mut state = self.state.lock();
+            if state.meta[frame].page_id == Some(page_id) {
+                state.meta[frame].dirty = false;
+            }
+        }
+        drop(read_guard);
+        Ok(())
+    }
+
+    fn unpin(&self, frame: usize, mark_dirty: bool) {
+        let mut state = self.state.lock();
+        if mark_dirty {
+            state.meta[frame].dirty = true;
+        }
+        // Pin count must never underflow (unchecked arithmetic):
+        // a zero here is a guard-accounting bug, abort loudly.
+        assert!(state.meta[frame].pin_count > 0);
+        state.meta[frame].pin_count -= 1;
+    }
+
+    #[unconfined]
+    fn get_frame(&self, page_id: PageId, mode: LatchMode, create: bool)
+        -> Result<PageGuard<'_>>
+    {
+        loop {
+            // Phase A, under the state mutex: hit, wait, or claim.
+            let claimed: Option<(usize, Option<PageId>, bool)> = {
+                let mut state = self.state.lock();
+                match state.table.get(&page_id) {
+                    Some(&frame) => {
+                        if state.meta[frame].loading
+                            || state.meta[frame].evicting
+                        {
+                            // Another fetch is loading this page (or
+                            // evicting its frame's old page): wait,
+                            // then start over — the frame may have
+                            // been remapped meanwhile. A second load
+                            // of the same page must never start (F1).
+                            let _state = self.load_cv.wait(state);
+                            None
+                        } else {
+                            state.meta[frame].pin_count += 1;
+                            state.meta[frame].ref_bit = true;
+                            // Pin precedes latch; the state mutex is
+                            // released before latching.
+                            drop(state);
+                            let mut guard = self.latch_guard(frame, page_id, mode);
+                            if create {
+                                // Defensive: fetch_new on an
+                                // already-cached page (callers pass
+                                // a fresh PageId). Zero it under the
+                                // write latch; dirty goes through
+                                // the guard like any other write.
+                                guard.page_mut().image = [0u8; PAGE_SIZE];
+                                guard.mark_dirty();
+                            }
+                            return Ok(guard);
+                        }
+                    }
+                    None => {
+                        // Miss: choose a victim and reserve it. The
+                        // victim's old page stays mapped while
+                        // eviction is in progress, so a concurrent
+                        // fetch of that page waits on the evicting
+                        // flag instead of loading a second, stale
+                        // copy. The new page is claimed in the table
+                        // at the same moment, before the write-back:
+                        // without the claim, a concurrent miss for
+                        // the same page would take its own victim
+                        // and load a second copy, orphaning the
+                        // first frame (F1). A fetch of the new page
+                        // now finds the claim and waits.
+                        match Self::pick_victim_locked(&mut state) {
+                            None => {
+                                return Err(ErrorState::new(Error::BufferFull));
+                            }
+                            Some(frame) => {
+                                let old_page = state.meta[frame].page_id;
+                                let old_dirty = state.meta[frame].dirty;
+                                state.meta[frame].evicting = true;
+                                state.meta[frame].pin_count = 1;
+                                state.table.insert(page_id, frame); // claim
+                                Some((frame, old_page, old_dirty))
+                            }
+                        }
+                    }
+                }
+            };
+            let (frame, old_page, old_dirty) = match claimed {
+                Some(c) => c,
+                None => continue, // waited on loading/evicting; retry
+            };
+
+            // Phase B, no state mutex: write back the victim if
+            // dirty (WAL rule inside write_back_frame).
+            if old_page.is_some() && old_dirty {
+                match self.write_back_frame(frame) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        // Unwind the claim; the old page stays
+                        // mapped and dirty, waiters wake to retry.
+                        let mut state = self.state.lock();
+                        state.table.remove(&page_id);
+                        state.meta[frame].evicting = false;
+                        state.meta[frame].pin_count = 0;
+                        drop(state);
+                        self.load_cv.notify_all();
+                        return Err(e);
+                    }
+                }
+            }
+
+            // Remap: drop the old mapping, meta now names the new
+            // page in loading state.
+            {
+                let mut state = self.state.lock();
+                if let Some(old) = old_page {
+                    state.table.remove(&old);
+                }
+                state.table.insert(page_id, frame);
+                let meta = &mut state.meta[frame];
+                meta.page_id = Some(page_id);
+                meta.loading = true;
+                meta.evicting = false;
+                meta.dirty = false;
+                meta.ref_bit = false;
+            }
+
+            // Phase C, no state mutex: fill the frame under its
+            // write latch (no guard for this page has been handed
+            // out; concurrent fetches wait on the loading flag).
+            let loaded: Result<()> = if create {
+                let mut write_guard = self.frames[frame].latch.write();
+                write_guard.image = [0u8; PAGE_SIZE];
+                drop(write_guard);
+                Ok(())
+            } else {
+                match self.disk.read_page(page_id) {
+                    Ok(image) => {
+                        let page = TreePage::from_image(image);
+                        if page.verify_checksum() {
+                            let mut write_guard =
+                                self.frames[frame].latch.write();
+                            *write_guard = page;
+                            drop(write_guard);
+                            Ok(())
+                        } else {
+                            Err(ErrorState::corrupt())
+                        }
+                    }
+                    Err(e) => Err(e),
+                }
+            };
+            {
+                let mut state = self.state.lock();
+                state.meta[frame].loading = false;
+                match &loaded {
+                    Ok(()) => {
+                        state.meta[frame].ref_bit = true;
+                        if create {
+                            state.meta[frame].dirty = true;
+                        }
+                    }
+                    Err(_) => {
+                        // Unwind: frame becomes empty, waiters wake
+                        // and retry (and fail consistently).
+                        state.table.remove(&page_id);
+                        state.meta[frame].page_id = None;
+                        state.meta[frame].pin_count = 0;
+                    }
+                }
+                drop(state);
+                self.load_cv.notify_all();
+            }
+            match loaded {
+                Ok(()) => return Ok(self.latch_guard(frame, page_id, mode)),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    // Takes the frame latch in the requested mode. The caller has
+    // already pinned the frame under the state mutex.
+    fn latch_guard(&self, frame: usize, page_id: PageId, mode: LatchMode)
+        -> PageGuard<'_>
+    {
+        match mode {
+            LatchMode::Read => PageGuard {
+                pool: self,
+                frame: frame,
+                page_id: page_id,
+                mode: mode,
+                read: Some(self.frames[frame].latch.read()),
+                write: None,
+                dirty_requested: false,
+            },
+            LatchMode::Write => PageGuard {
+                pool: self,
+                frame: frame,
+                page_id: page_id,
+                mode: mode,
+                read: None,
+                write: Some(self.frames[frame].latch.write()),
+                dirty_requested: false,
+            },
+        }
+    }
+}

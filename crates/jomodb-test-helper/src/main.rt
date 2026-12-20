@@ -1,6 +1,6 @@
 // jomodb-test-helper — unit/integration harness driver
 // (design/05-build-and-test.md section 3.1, decision D9).
-// Usage: jomodb-test-helper unit [crc|page|disk|all]
+// Usage: jomodb-test-helper unit [crc|page|disk|pool|all]
 // Exit code 0 iff every check passes.
 
 #![targets("x86_64-linux")]
@@ -8,10 +8,13 @@
 use std::env;
 use std::fs;
 use std::process;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
+use jomodb::buffer_pool::{BufferPool, LatchMode, WalFlusher};
 use jomodb::crc32c::{crc32c, Crc32c};
 use jomodb::disk::{open_or_create_files, wal_path_for, MetaAllocator};
-use jomodb::error::Error;
+use jomodb::error::{Error, ErrorState, Result as DbResult};
 use jomodb::page::{
     decode_meta_page, encode_meta_page, MetaPage, PageType, TreePage,
     MAX_KEY_SIZE, PAGE_SIZE,
@@ -238,6 +241,280 @@ fn test_disk(c: &mut Checks) {
     let _ = fs::remove_file(&db_path[..]);
 }
 
+
+// ---- buffer pool suite (Phase 2) ----
+
+#[derive(Drop)]
+struct FakeWalState {
+    watermark: u64,
+    calls: Vec<u64>,
+    fail: bool,
+}
+
+#[derive(Drop)]
+struct FakeWal {
+    state: Mutex<FakeWalState>,
+}
+
+impl FakeWal {
+    fn new() -> Arc<FakeWal> {
+        Arc::new(FakeWal {
+            state: Mutex::new(FakeWalState {
+                watermark: 0,
+                calls: Vec::new(),
+                fail: false,
+            }),
+        })
+    }
+    fn calls(&self) -> Vec<u64> {
+        self.state.lock().calls.clone()
+    }
+    fn set_fail(&self, fail: bool) {
+        self.state.lock().fail = fail;
+    }
+}
+
+impl WalFlusher for FakeWal {
+    #[unconfined]
+    fn flush_up_to(&self, lsn: u64) -> DbResult<()> {
+        let mut state = self.state.lock();
+        state.calls.push(lsn);
+        if state.fail {
+            return Err(ErrorState::new(Error::Io));
+        }
+        if lsn > state.watermark {
+            state.watermark = lsn;
+        }
+        Ok(())
+    }
+}
+
+// A sealed leaf page holding one cell key->value, stamped `lsn`.
+fn marker_page(key: &[u8], value: &[u8], lsn: u64) -> TreePage {
+    let mut page = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+    page.insert_leaf_cell(0, key, value).unwrap();
+    page.set_page_lsn(lsn);
+    page.seal_checksum();
+    page
+}
+
+fn pool_fixture(
+    tag: &str,
+    frame_count: usize,
+) -> (Arc<jomodb::disk::DiskManager>, Arc<FakeWal>, Arc<BufferPool>, String) {
+    let dir = env::temp_dir();
+    let base = format!(
+        "{}/jomodb-rattle-pool-{}-{}",
+        dir.display(),
+        process::id(),
+        tag
+    );
+    let db_path = format!("{base}.db");
+    let wal_path = wal_path_for(&db_path[..]);
+    let _ = fs::remove_file(&db_path[..]);
+    let _ = fs::remove_file(&wal_path[..]);
+    let opened = open_or_create_files(&db_path[..], 1).unwrap();
+    let disk = Arc::new(opened.disk);
+    let fake = FakeWal::new();
+    let wal: Arc<dyn WalFlusher + Send + Sync + Drop> = fake.clone();
+    let pool = Arc::new(BufferPool::new(disk.clone(), frame_count, wal).unwrap());
+    (disk, fake, pool, db_path)
+}
+
+fn pool_cleanup(disk: &Arc<jomodb::disk::DiskManager>, db_path: &str) {
+    disk.close_files();
+    let _ = fs::remove_file(db_path);
+    let _ = fs::remove_file(&wal_path_for(db_path)[..]);
+}
+
+fn test_pool(c: &mut Checks) {
+    // frame_count 0 is InvalidArgument.
+    {
+        let (disk, _fake, _pool, db_path) = pool_fixture("zero", 1);
+        let wal: Arc<dyn WalFlusher + Send + Sync + Drop> = FakeWal::new();
+        match BufferPool::new(disk.clone(), 0, wal) {
+            Err(e) => c.check("pool frame_count 0",
+                e.error == Error::InvalidArgument),
+            Ok(_) => c.check("pool frame_count 0", false),
+        }
+        pool_cleanup(&disk, &db_path[..]);
+    }
+
+    // fetch_new: write-only, zero-filled, dirty; BufferFull when
+    // every frame is pinned; pin protection releases on drop.
+    {
+        let (disk, _fake, pool, db_path) = pool_fixture("full", 2);
+        match pool.fetch_new(10, LatchMode::Read) {
+            Err(e) => c.check("fetch_new read rejected",
+                e.error == Error::InvalidArgument),
+            Ok(_) => c.check("fetch_new read rejected", false),
+        }
+        let mut g10 = pool.fetch_new(10, LatchMode::Write).unwrap();
+        c.check("fetch_new zero-filled",
+            g10.page().image.iter().all(|b| *b == 0));
+        *g10.page_mut() = marker_page(b"a", b"1", 100);
+        g10.mark_dirty();
+        let g11 = pool.fetch_new(11, LatchMode::Write).unwrap();
+        match pool.fetch_new(12, LatchMode::Write) {
+            Err(e) => c.check("all pinned BufferFull",
+                e.error == Error::BufferFull),
+            Ok(_) => c.check("all pinned BufferFull", false),
+        }
+        drop(g11);
+        // One frame free now: eviction of dirty 11 writes it back.
+        let g12 = pool.fetch_new(12, LatchMode::Write).unwrap();
+        c.check("fetch after unpin", g12.page_id() == 12);
+        drop(g12);
+        drop(g10);
+        // Resident hit returns the modified page.
+        let g = pool.fetch(10, LatchMode::Read).unwrap();
+        c.check("resident hit content",
+            g.page().leaf_cell(0).unwrap().key == b"a".to_vec());
+        drop(g);
+        pool_cleanup(&disk, &db_path[..]);
+    }
+
+    // Clock eviction order + dirty write-back honouring the WAL
+    // rule (flush_up_to(page_lsn) before the page reaches disk),
+    // and WAL failure unwinding the claim.
+    {
+        let (disk, fake, pool, db_path) = pool_fixture("clock", 3);
+        // Three dirty new pages, LSNs 10/20/30.
+        for (id, lsn) in [(10u64, 10u64), (11, 20), (12, 30)] {
+            let mut g = pool.fetch_new(id, LatchMode::Write).unwrap();
+            *g.page_mut() = marker_page(b"k", b"v", lsn);
+            g.mark_dirty();
+            drop(g);
+        }
+        // Nothing written back yet, no WAL flushes.
+        c.check("no writeback before eviction", fake.calls().len() == 0);
+        c.check("dirty page not on disk", disk.read_page(10).is_err());
+        // 4th page: all ref bits set, second chance clears them,
+        // victim is frame 0 (page 10). WAL flushed to its LSN first.
+        drop(pool.fetch_new(13, LatchMode::Write).unwrap());
+        c.check("evict flushes wal to page lsn",
+            fake.calls() == vec![10u64]);
+        let on_disk = TreePage::from_image(disk.read_page(10).unwrap());
+        c.check("evicted page on disk sealed",
+            on_disk.verify_checksum()
+                && on_disk.leaf_cell(0).unwrap().key == b"k".to_vec());
+        // Touch 11 (ref bit set); next victim must skip it and take
+        // 12 (ref bit cleared in the previous sweep).
+        drop(pool.fetch(11, LatchMode::Read).unwrap());
+        drop(pool.fetch_new(14, LatchMode::Write).unwrap());
+        c.check("clock skips referenced frame",
+            fake.calls() == vec![10u64, 30]);
+        c.check("page 12 written back", disk.read_page(12).is_ok());
+        // WAL failure during eviction: error surfaces, claim is
+        // unwound, retry after clearing the failure succeeds.
+        fake.set_fail(true);
+        match pool.fetch_new(15, LatchMode::Write) {
+            Err(e) => c.check("wal failure surfaces Io",
+                e.error == Error::Io),
+            Ok(_) => c.check("wal failure surfaces Io", false),
+        }
+        fake.set_fail(false);
+        let g15 = pool.fetch_new(15, LatchMode::Write).unwrap();
+        c.check("retry after wal failure", g15.page_id() == 15);
+        drop(g15);
+        // flush_all_dirty writes the rest (11, 13, 14, 15 dirty).
+        pool.flush_all_dirty().unwrap();
+        c.check("flush_all writes dirty", disk.read_page(11).is_ok());
+        let calls_before = fake.calls().len();
+        pool.flush_all_dirty().unwrap();
+        c.check("flush_all clean is no-op",
+            fake.calls().len() == calls_before);
+        pool_cleanup(&disk, &db_path[..]);
+    }
+
+    // Corrupt page on load: Corrupt, claim unwound, other pages
+    // still fetchable, retry fails consistently (no hang).
+    {
+        let (disk, _fake, pool, db_path) = pool_fixture("corrupt", 2);
+        let mut bad = marker_page(b"x", b"y", 0);
+        bad.image[100] ^= 0xFF; // break checksum
+        disk.write_page(20, &bad.image).unwrap();
+        disk.write_page(21, &marker_page(b"p", b"q", 0).image).unwrap();
+        match pool.fetch(20, LatchMode::Read) {
+            Err(e) => c.check("corrupt load", e.error == Error::Corrupt),
+            Ok(_) => c.check("corrupt load", false),
+        }
+        match pool.fetch(20, LatchMode::Read) {
+            Err(e) => c.check("corrupt retry consistent",
+                e.error == Error::Corrupt),
+            Ok(_) => c.check("corrupt retry consistent", false),
+        }
+        let g = pool.fetch(21, LatchMode::Read).unwrap();
+        c.check("other page fetchable after corrupt",
+            g.page().leaf_cell(0).unwrap().key == b"p".to_vec());
+        drop(g);
+        pool_cleanup(&disk, &db_path[..]);
+    }
+
+    // Concurrent fetch of the same uncached page: one load, every
+    // thread observes the same content (F1 claim/loading).
+    {
+        let (disk, _fake, pool, db_path) = pool_fixture("conc", 4);
+        disk.write_page(30, &marker_page(b"hot", b"v", 0).image).unwrap();
+        let seen = Arc::new(Mutex::new(0u32));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let p = pool.clone();
+            let seen = seen.clone();
+            handles.push(thread::spawn(move || {
+                for _ in 0..50 {
+                    let g = p.fetch(30, LatchMode::Read).unwrap();
+                    if g.page().leaf_cell(0).unwrap().key == b"hot".to_vec() {
+                        *seen.lock() += 1;
+                    }
+                    drop(g);
+                }
+            }));
+        }
+        for h in handles {
+            h.join();
+        }
+        let total = *seen.lock();
+        c.check("concurrent same-page fetch", total == 400);
+        // Concurrent misses on distinct pages with a small pool:
+        // evictions race loads; every fetch must succeed or
+        // BufferFull, never corrupt/hang.
+        for id in 40u64..48 {
+            disk.write_page(id, &marker_page(b"d", b"v", 0).image).unwrap();
+        }
+        let ok_count = Arc::new(Mutex::new(0u32));
+        let mut handles = Vec::new();
+        for t in 0..8u64 {
+            let p = pool.clone();
+            let ok_count = ok_count.clone();
+            handles.push(thread::spawn(move || {
+                for i in 0..50u64 {
+                    let id = 40 + ((t + i) % 8);
+                    match p.fetch(id, LatchMode::Read) {
+                        Ok(g) => {
+                            if g.page().verify_checksum() {
+                                *ok_count.lock() += 1;
+                            }
+                            drop(g);
+                        }
+                        Err(e) => {
+                            if e.error != Error::BufferFull {
+                                panic!("unexpected fetch error");
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+        for h in handles {
+            h.join();
+        }
+        let ok_total = *ok_count.lock();
+        c.check("concurrent distinct-page fetch", ok_total > 0);
+        pool_cleanup(&disk, &db_path[..]);
+    }
+}
+
 #[unconfined]
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -246,7 +523,7 @@ fn main() {
     } else if args.len() == 1 {
         String::from("all")
     } else {
-        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|all]");
+        eprintln!("usage: jomodb-test-helper unit [crc|page|disk|pool|all]");
         process::exit(2);
     };
     let mut c = Checks { passed: 0, failed: 0 };
@@ -259,7 +536,10 @@ fn main() {
     if area == "disk" || area == "all" {
         test_disk(&mut c);
     }
-    if area != "crc" && area != "page" && area != "disk" && area != "all" {
+    if area == "pool" || area == "all" {
+        test_pool(&mut c);
+    }
+    if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "all" {
         eprintln!("unknown area: {area}");
         process::exit(2);
     }

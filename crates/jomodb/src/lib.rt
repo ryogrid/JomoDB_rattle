@@ -2,11 +2,13 @@
 // ryogrid/JomoDB (C++23) to plain rattle with contracts; proofs
 // deferred (design/00-overview.md, decision D8).
 //
-// Phase 0/1 surface: error taxonomy, CRC-32C, page format, disk
-// manager. Db/Tx API lands in Phase 4 (design/04-api-and-repl.md).
+// Phase 0-2 surface: error taxonomy, CRC-32C, page format, disk
+// manager, buffer pool. Db/Tx API lands in Phase 4
+// (design/04-api-and-repl.md).
 
 #![targets("x86_64-linux")]
 
+pub mod buffer_pool;
 pub mod crc32c;
 pub mod disk;
 pub mod error;

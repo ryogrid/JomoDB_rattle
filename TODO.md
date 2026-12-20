@@ -56,15 +56,16 @@ Working rules:
 
 ## Phase 2 — Buffer pool
 
-- [ ] Frames (`RwLock` latch per frame, writer-preferring), page
+- [x] Frames (`RwLock` latch per frame, writer-preferring), page
       table, pin counts, Clock eviction with reference bits
-- [ ] Fetch/guard protocol: page-table claim at victim
+- [x] Fetch/guard protocol: page-table claim at victim
       reservation, loading/evicting state + condvar wait, dirty
       clear order (F3), `fetch_new` for allocated pages,
       `BufferFull` when no victim; concurrent-miss test (F1)
-- [ ] Dirty write-back honouring the WAL rule via a flush callback
-      (stubbed until Phase 4, then wired)
-- [ ] Unit tests: eviction order, pin protection, BufferFull
+- [x] Dirty write-back honouring the WAL rule via a flush callback
+      (`WalFlusher` trait; `NoopWalFlusher` stub until Phase 4)
+- [x] Unit tests: eviction order, pin protection, BufferFull
+      (pool suite, 21 checks; 76 total)
 - [ ] Agent review, commit, push
 
 ## Phase 3 — B-link tree
