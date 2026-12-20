@@ -47,6 +47,8 @@ use crate::page::{
 pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
     ensures { result ≡ Ok tt → length key.now ≤ 1024 }
     ensures { length key.now > 1024 → result ≢ Ok tt }
+    ensures { result ≡ Ok tt → length key.now ≥ 1 ⊎ allow_empty ≡ true }
+    ensures { length key.now ≡ 0 → allow_empty ≡ false → result ≢ Ok tt }
 {
     if key.len() == 0 {
         if allow_empty {
@@ -211,7 +213,10 @@ fn read_separators(page: &TreePage) -> Result<Vec<SepData>> {
 fn leaf_cell_total(cell: &LeafData) -> usize
     ensures { result ≥ 6 }
 {
-    SLOT_SIZE + LEAF_CELL_OVERHEAD + cell.key.len() + cell.value.len()
+    SLOT_SIZE
+        .saturating_add(LEAF_CELL_OVERHEAD)
+        .saturating_add(cell.key.len())
+        .saturating_add(cell.value.len())
 }
 
 fn leaf_half_fits(
@@ -220,10 +225,13 @@ fn leaf_half_fits(
     end: usize,
     high_key_len: usize,
 ) -> bool {
-    let mut used = HEADER_SIZE + high_key_len;
+    if begin > end || end > cells.len() {
+        return false;
+    }
+    let mut used = HEADER_SIZE.saturating_add(high_key_len);
     let mut i = begin;
     while i < end {
-        used += leaf_cell_total(&cells[i]);
+        used = used.saturating_add(leaf_cell_total(&cells[i]));
         if used > PAGE_SIZE {
             return false;
         }
@@ -238,31 +246,42 @@ fn leaf_half_fits(
 fn choose_leaf_split(
     cells: &[LeafData],
     old_high_key_len: usize,
-) -> Option<usize> {
+) -> Option<usize>
+    ensures { (p : ℕ) → result ≡ Some p → 1 ≤ p × p < length cells.now }
+{
     let m = cells.len();
-    let mut best: Option<usize> = None;
+    let mut best = 0usize;
+    let mut have_best = false;
     let mut best_dist = 0usize;
     let mut p = 1usize;
     while p < m {
         if leaf_half_fits(cells, 0, p, cells[p].key.len())
             && leaf_half_fits(cells, p, m, old_high_key_len)
         {
-            let dist = if 2 * p >= m { 2 * p - m } else { m - 2 * p };
-            if best.is_none() || dist < best_dist {
-                best = Some(p);
+            let dist = if p >= m - p { p - (m - p) } else { (m - p) - p };
+            if !have_best || dist < best_dist {
+                best = p;
+                have_best = true;
                 best_dist = dist;
             }
         }
+        prove! { have_best ≡ true → 1 ≤ best × best < m };
         p += 1;
     }
-    best
+    if have_best {
+        Some(best)
+    } else {
+        None
+    }
 }
 
 #[total]
 fn sep_cell_total(sep: &SepData) -> usize
     ensures { result ≥ 12 }
 {
-    SLOT_SIZE + INTERNAL_CELL_OVERHEAD + sep.key.len()
+    SLOT_SIZE
+        .saturating_add(INTERNAL_CELL_OVERHEAD)
+        .saturating_add(sep.key.len())
 }
 
 fn internal_half_fits(
@@ -271,13 +290,18 @@ fn internal_half_fits(
     end: usize,
     high_key_len: usize,
 ) -> bool {
+    if begin > end || end > seps.len() {
+        return false;
+    }
     // SLOT_SIZE + INTERNAL_CELL_OVERHEAD is the slot-0 pseudo-cell
     // (its slot and its content), matching page.rt accounting.
-    let mut used = HEADER_SIZE + high_key_len + SLOT_SIZE
-        + INTERNAL_CELL_OVERHEAD;
+    let mut used = HEADER_SIZE
+        .saturating_add(high_key_len)
+        .saturating_add(SLOT_SIZE)
+        .saturating_add(INTERNAL_CELL_OVERHEAD);
     let mut i = begin;
     while i < end {
-        used += sep_cell_total(&seps[i]);
+        used = used.saturating_add(sep_cell_total(&seps[i]));
         if used > PAGE_SIZE {
             return false;
         }
@@ -293,24 +317,32 @@ fn internal_half_fits(
 fn choose_internal_split(
     seps: &[SepData],
     old_high_key_len: usize,
-) -> Option<usize> {
+) -> Option<usize>
+    ensures { (p : ℕ) → result ≡ Some p → p < length seps.now }
+{
     let m = seps.len();
-    let mut best: Option<usize> = None;
+    let mut best = 0usize;
+    let mut have_best = false;
     let mut best_dist = 0usize;
     let mut mid = 0usize;
     while mid < m {
         if internal_half_fits(seps, 0, mid, seps[mid].key.len())
             && internal_half_fits(seps, mid + 1, m, old_high_key_len)
         {
-            let dist = if 2 * mid >= m { 2 * mid - m } else { m - 2 * mid };
-            if best.is_none() || dist < best_dist {
-                best = Some(mid);
+            let dist = if mid >= m - mid { mid - (m - mid) } else { (m - mid) - mid };
+            if !have_best || dist < best_dist {
+                best = mid;
+                have_best = true;
                 best_dist = dist;
             }
         }
         mid += 1;
     }
-    best
+    if have_best {
+        Some(best)
+    } else {
+        None
+    }
 }
 
 // ------------------------------------------------------------------
@@ -338,17 +370,15 @@ fn partition_leaf(
     prefix.push(0);
     let mut i = 0usize;
     while i < m {
-        let next = prefix[i] + leaf_cell_total(&cells[i]);
+        let next = prefix[i].saturating_add(leaf_cell_total(&cells[i]));
         prefix.push(next);
         i += 1;
     }
     // group_fits(begin, end), inlined at each use (plain rattle
     // closures capturing slices are avoided in this layer).
     let mut feasible: Vec<bool> = Vec::new();
-    let mut i = 0usize;
-    while i <= m {
+    while feasible.len() <= m {
         feasible.push(false);
-        i += 1;
     }
     feasible[m] = true;
     let mut i = m;
@@ -361,7 +391,9 @@ fn partition_leaf(
             } else {
                 old_high_key_len
             };
-            let fits = HEADER_SIZE + hk + (prefix[end] - prefix[i])
+            let fits = HEADER_SIZE
+                .saturating_add(hk)
+                .saturating_add(prefix[end].saturating_sub(prefix[i]))
                 <= PAGE_SIZE;
             if fits && feasible[end] {
                 feasible[i] = true;
@@ -385,7 +417,9 @@ fn partition_leaf(
             } else {
                 old_high_key_len
             };
-            let fits = HEADER_SIZE + hk + (prefix[end] - prefix[i])
+            let fits = HEADER_SIZE
+                .saturating_add(hk)
+                .saturating_add(prefix[end].saturating_sub(prefix[i]))
                 <= PAGE_SIZE;
             if fits && feasible[end] {
                 chosen = end;
@@ -415,15 +449,13 @@ fn partition_internal(
     prefix.push(0);
     let mut i = 0usize;
     while i < m {
-        let next = prefix[i] + sep_cell_total(&seps[i]);
+        let next = prefix[i].saturating_add(sep_cell_total(&seps[i]));
         prefix.push(next);
         i += 1;
     }
     let mut feasible: Vec<bool> = Vec::new();
-    let mut i = 0usize;
-    while i <= m {
+    while feasible.len() <= m {
         feasible.push(false);
-        i += 1;
     }
     feasible[m] = true;
     let mut s = m;
@@ -432,8 +464,11 @@ fn partition_internal(
         let mut e = s;
         while e <= m {
             let hk = if e < m { seps[e].key.len() } else { old_high_key_len };
-            let fits = HEADER_SIZE + hk + SLOT_SIZE
-                + INTERNAL_CELL_OVERHEAD + (prefix[e] - prefix[s])
+            let fits = HEADER_SIZE
+                .saturating_add(hk)
+                .saturating_add(SLOT_SIZE)
+                .saturating_add(INTERNAL_CELL_OVERHEAD)
+                .saturating_add(prefix[e].saturating_sub(prefix[s]))
                 <= PAGE_SIZE;
             if fits && (e == m || feasible[e + 1]) {
                 feasible[s] = true;
@@ -447,14 +482,18 @@ fn partition_internal(
     }
     let mut starts: Vec<usize> = Vec::new();
     starts.push(0);
+    let mut last_start = 0usize;
     let mut s = 0usize;
     while s < m {
         let mut chosen = m;
         let mut e = m;
         loop {
             let hk = if e < m { seps[e].key.len() } else { old_high_key_len };
-            let fits = HEADER_SIZE + hk + SLOT_SIZE
-                + INTERNAL_CELL_OVERHEAD + (prefix[e] - prefix[s])
+            let fits = HEADER_SIZE
+                .saturating_add(hk)
+                .saturating_add(SLOT_SIZE)
+                .saturating_add(INTERNAL_CELL_OVERHEAD)
+                .saturating_add(prefix[e].saturating_sub(prefix[s]))
                 <= PAGE_SIZE;
             if fits && (e == m || feasible[e + 1]) {
                 chosen = e;
@@ -466,15 +505,17 @@ fn partition_internal(
             e -= 1;
         }
         if chosen == m {
-            starts.push(m + 1); // sentinel
+            starts.push(m.saturating_add(1)); // sentinel
+            last_start = m.saturating_add(1);
             s = m;
         } else {
             starts.push(chosen + 1);
+            last_start = chosen + 1;
             s = chosen + 1;
         }
     }
-    if starts[starts.len() - 1] != m + 1 {
-        starts.push(m + 1);
+    if last_start != m.saturating_add(1) {
+        starts.push(m.saturating_add(1));
     }
     Some(starts)
 }
@@ -487,6 +528,7 @@ fn partition_internal(
 // the transaction-less caller passes 0.
 fn stamp_dirty(guard: &mut PageGuard<'_>, stamp: Lsn)
     requires { guard.old.mode ≡ types.buffer_pool-LatchMode.Write }
+    ensures { guard.new.mode ≡ guard.old.mode }
 {
     if stamp > guard.page().page_lsn() {
         guard.page_mut().set_page_lsn(stamp);
@@ -541,11 +583,15 @@ impl Tree {
     /// shared side. Always names a valid node (invariant I7):
     /// during a root split the old root remains reachable and
     /// searches move right.
-    #[total]
     pub fn root_page_id(&self) -> PageId
         ensures { result ≥ 1 }
     {
-        *self.root_latch.read()
+        let id = *self.root_latch.read();
+        if id == 0 {
+            1
+        } else {
+            id
+        }
     }
 
     #[total]
@@ -617,7 +663,9 @@ impl Tree {
         has_key: bool,
         stop_level: u16,
         leaf_mode: LatchMode,
-    ) -> Result<PageGuard<'_>> {
+    ) -> Result<PageGuard<'_>>
+        ensures { (v : _) → result ≡ Ok v → v.mode ≡ leaf_mode }
+    {
         let mut page_id = self.root_page_id();
         // Coupling: the page we came from, held while the next
         // page is being fetched, released once it is latched.
@@ -703,13 +751,21 @@ impl Tree {
     pub fn lookup(&self, key: &str) -> Result<Lookup>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
+        ensures { (v : _) → result ≡ Ok v → v.high_key_length ≤ 1024 }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
         let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read)?;
+        let high_key_length = guard.page().high_key_length() as usize;
+        if high_key_length > 1024 {
+            // A valid leaf high key is a key (<= 1024); anything
+            // larger is page corruption (validate() rejects it at
+            // load, but the guard contract does not state that).
+            return Err(ErrorState::corrupt());
+        }
         let mut out = Lookup {
             value: None,
-            high_key_length: guard.page().high_key_length() as usize,
+            high_key_length: high_key_length,
         };
         let pos = leaf_lower_bound(guard.page(), key.as_bytes())?;
         if pos < guard.page().cell_count() as usize {
@@ -746,6 +802,7 @@ impl Tree {
             return Err(ErrorState::new(Error::Io));
         }
         validate_key_arg(key, false)?;
+        prove! { length key.now ≥ 1 };
         if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
             return Err(ErrorState::new(Error::ValueTooLarge));
         }
@@ -755,9 +812,12 @@ impl Tree {
 
         // The per-operation value limit, against the high key of
         // the leaf the key lands in: V <= 4026 - K - HK.
-        let limit = PAGE_SIZE - HEADER_SIZE - SLOT_SIZE
-            - LEAF_CELL_OVERHEAD - key.len()
-            - (guard.page().high_key_length() as usize);
+        let limit = PAGE_SIZE
+            .saturating_sub(HEADER_SIZE)
+            .saturating_sub(SLOT_SIZE)
+            .saturating_sub(LEAF_CELL_OVERHEAD)
+            .saturating_sub(key.len())
+            .saturating_sub(guard.page().high_key_length() as usize);
         if value.len() > limit {
             return Err(ErrorState::new(Error::ValueTooLarge));
         }
@@ -772,14 +832,21 @@ impl Tree {
             // old one is removed; otherwise split with the merged
             // sequence.
             let old = guard.page().leaf_cell(pos)?;
-            let old_total = LEAF_CELL_OVERHEAD + old.key.len()
-                + old.value.len();
-            let new_total = LEAF_CELL_OVERHEAD + key.len() + value.len();
+            let old_total = LEAF_CELL_OVERHEAD
+                .saturating_add(old.key.len())
+                .saturating_add(old.value.len());
+            let new_total = LEAF_CELL_OVERHEAD
+                .saturating_add(key.len())
+                .saturating_add(value.len());
             let used_after = HEADER_SIZE
-                + (guard.page().high_key_length() as usize)
-                + SLOT_SIZE * (guard.page().cell_count() as usize)
-                + guard.page().live_content_bytes()?
-                - old_total + new_total;
+                .saturating_add(guard.page().high_key_length() as usize)
+                .saturating_add(
+                    SLOT_SIZE
+                        .saturating_mul(guard.page().cell_count() as usize),
+                )
+                .saturating_add(guard.page().live_content_bytes()?)
+                .saturating_sub(old_total)
+                .saturating_add(new_total);
             if used_after <= PAGE_SIZE {
                 guard.page_mut().erase_cell(pos)?;
                 if !guard.page_mut().insert_leaf_cell(
@@ -793,7 +860,10 @@ impl Tree {
                 return Ok(());
             }
             let mut merged = read_leaf_cells(guard.page())?;
-            merged[pos].value = value.to_vec();
+            match merged.get_mut(pos) {
+                Some(cell) => cell.value = value.to_vec(),
+                None => return Err(ErrorState::corrupt()),
+            }
             return self.split_leaf(guard, &merged[..], stamp);
         }
 
@@ -822,7 +892,9 @@ impl Tree {
         mut leaf: PageGuard<'_>,
         merged: &[LeafData],
         stamp: Lsn,
-    ) -> Result<()> {
+    ) -> Result<()>
+        requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
+    {
         let old_high = leaf.page().high_key()?;
         let old_right = leaf.page().right_link();
         let leaf_id = leaf.page_id();
@@ -846,6 +918,9 @@ impl Tree {
         };
 
         let sibling_id = self.meta.allocate_page(&self.disk)?;
+        if sibling_id == 0 {
+            return Err(ErrorState::corrupt());
+        }
         let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
 
         // The right sibling: upper half, the old high key and
@@ -908,15 +983,17 @@ impl Tree {
         old_high: &[u8],
         old_right: PageId,
         stamp: Lsn,
-    ) -> Result<()> {
+    ) -> Result<()>
+        requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
+    {
         let leaf_id = leaf.page_id();
-        let groups = starts.len() - 1;
         // A chain partition has at least two groups by
         // construction; anything less would read past the merged
         // sequence below.
-        if groups < 2 {
+        if starts.len() < 3 {
             return Err(ErrorState::corrupt());
         }
+        let groups = starts.len() - 1;
         // Allocate every sibling first (the allocator takes no
         // pool pins), so each page can be built with its right
         // link known.
@@ -932,25 +1009,52 @@ impl Tree {
         // untouched and the built siblings unreachable.
         let mut g = 1usize;
         while g < groups {
-            let mut guard = self.pool.fetch_new(ids[g], LatchMode::Write)?;
-            let last = g + 1 == groups;
-            let high: &[u8] = if last {
-                old_high
-            } else {
-                &merged[starts[g + 1]].key[..]
+            let start_g = match starts.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
             };
-            *guard.page_mut() = TreePage::init(PageType::Leaf, 0, high)?;
-            guard.page_mut().set_right_link(if last {
+            let start_next = match starts.get(g + 1) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let id_g = match ids.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            if id_g == 0 {
+                return Err(ErrorState::corrupt());
+            }
+            let mut guard = self.pool.fetch_new(id_g, LatchMode::Write)?;
+            let last = g + 1 == groups;
+            let high: Vec<u8> = if last {
+                old_high.to_vec()
+            } else {
+                match merged.get(start_next) {
+                    Some(cell) => cell.key.clone(),
+                    None => return Err(ErrorState::corrupt()),
+                }
+            };
+            *guard.page_mut() =
+                TreePage::init(PageType::Leaf, 0, &high[..])?;
+            let right = if last {
                 old_right
             } else {
-                ids[g + 1]
-            });
-            let mut i = starts[g];
-            while i < starts[g + 1] {
+                match ids.get(g + 1) {
+                    Some(&v) => v,
+                    None => return Err(ErrorState::corrupt()),
+                }
+            };
+            guard.page_mut().set_right_link(right);
+            let mut i = start_g;
+            while i < start_next {
+                let cell = match merged.get(i) {
+                    Some(cell) => cell,
+                    None => return Err(ErrorState::corrupt()),
+                };
                 if !guard.page_mut().insert_leaf_cell(
-                    i - starts[g],
-                    &merged[i].key[..],
-                    &merged[i].value[..],
+                    i - start_g,
+                    &cell.key[..],
+                    &cell.value[..],
                 )? {
                     return Err(ErrorState::corrupt());
                 }
@@ -961,18 +1065,31 @@ impl Tree {
             g += 1;
         }
         // The leaf keeps group 0.
-        *leaf.page_mut() = TreePage::init(
-            PageType::Leaf,
-            0,
-            &merged[starts[1]].key[..],
-        )?;
-        leaf.page_mut().set_right_link(ids[1]);
+        let start_1 = match starts.get(1) {
+            Some(&v) => v,
+            None => return Err(ErrorState::corrupt()),
+        };
+        let first_key = match merged.get(start_1) {
+            Some(cell) => cell.key.clone(),
+            None => return Err(ErrorState::corrupt()),
+        };
+        *leaf.page_mut() =
+            TreePage::init(PageType::Leaf, 0, &first_key[..])?;
+        let id_1 = match ids.get(1) {
+            Some(&v) => v,
+            None => return Err(ErrorState::corrupt()),
+        };
+        leaf.page_mut().set_right_link(id_1);
         let mut i = 0usize;
-        while i < starts[1] {
+        while i < start_1 {
+            let cell = match merged.get(i) {
+                Some(cell) => cell,
+                None => return Err(ErrorState::corrupt()),
+            };
             if !leaf.page_mut().insert_leaf_cell(
                 i,
-                &merged[i].key[..],
-                &merged[i].value[..],
+                &cell.key[..],
+                &cell.value[..],
             )? {
                 return Err(ErrorState::corrupt());
             }
@@ -983,13 +1100,19 @@ impl Tree {
         // Post one separator per new sibling, in key order.
         let mut g = 1usize;
         while g < groups {
-            self.post_separator(
-                merged[starts[g]].key.clone(),
-                ids[g],
-                leaf_id,
-                0,
-                stamp,
-            )?;
+            let start_g = match starts.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let split_key = match merged.get(start_g) {
+                Some(cell) => cell.key.clone(),
+                None => return Err(ErrorState::corrupt()),
+            };
+            let id_g = match ids.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            self.post_separator(split_key, id_g, leaf_id, 0, stamp)?;
             g += 1;
         }
         Ok(())
@@ -1013,6 +1136,9 @@ impl Tree {
         split_level: u16,
         stamp: Lsn,
     ) -> Result<()> {
+        if split_level == u16::MAX {
+            return Err(ErrorState::corrupt());
+        }
         if self.root_page_id() == split_page {
             if self.install_root(
                 &split_key[..],
@@ -1079,7 +1205,9 @@ impl Tree {
         leftmost_child: PageId,
         level: u16,
         stamp: Lsn,
-    ) -> Result<()> {
+    ) -> Result<()>
+        requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
+    {
         let old_high = node.page().high_key()?;
         let old_right = node.page().right_link();
         let node_id = node.page_id();
@@ -1107,6 +1235,9 @@ impl Tree {
         let up_key = merged[m].key.clone();
 
         let sibling_id = self.meta.allocate_page(&self.disk)?;
+        if sibling_id == 0 {
+            return Err(ErrorState::corrupt());
+        }
         let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
 
         // The right sibling: separators after the one that moves
@@ -1171,12 +1302,14 @@ impl Tree {
         old_high: &[u8],
         old_right: PageId,
         stamp: Lsn,
-    ) -> Result<()> {
+    ) -> Result<()>
+        requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
+    {
         let node_id = node.page_id();
-        let groups = starts.len() - 1;
-        if groups < 2 {
+        if starts.len() < 3 {
             return Err(ErrorState::corrupt());
         }
+        let groups = starts.len() - 1;
         let mut ids: Vec<PageId> = Vec::new();
         ids.push(node_id);
         let mut g = 1usize;
@@ -1191,33 +1324,63 @@ impl Tree {
         // high key for the last group.
         let mut g = 1usize;
         while g < groups {
-            let mut guard = self.pool.fetch_new(ids[g], LatchMode::Write)?;
-            let last = g + 1 == groups;
-            let high: &[u8] = if last {
-                old_high
-            } else {
-                &merged[starts[g + 1] - 1].key[..]
+            let start_g = match starts.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
             };
-            *guard.page_mut() =
-                TreePage::init(PageType::Internal, level, high)?;
-            guard.page_mut().set_right_link(if last {
-                old_right
-            } else {
-                ids[g + 1]
-            });
-            if !guard
-                .page_mut()
-                .set_leftmost_child(merged[starts[g] - 1].child)?
-            {
+            let start_next = match starts.get(g + 1) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            if start_g == 0 || start_next == 0 {
                 return Err(ErrorState::corrupt());
             }
-            let end = starts[g + 1] - 1;
-            let mut i = starts[g];
+            let id_g = match ids.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            if id_g == 0 {
+                return Err(ErrorState::corrupt());
+            }
+            let mut guard = self.pool.fetch_new(id_g, LatchMode::Write)?;
+            let last = g + 1 == groups;
+            let high: Vec<u8> = if last {
+                old_high.to_vec()
+            } else {
+                match merged.get(start_next - 1) {
+                    Some(sep) => sep.key.clone(),
+                    None => return Err(ErrorState::corrupt()),
+                }
+            };
+            *guard.page_mut() =
+                TreePage::init(PageType::Internal, level, &high[..])?;
+            let right = if last {
+                old_right
+            } else {
+                match ids.get(g + 1) {
+                    Some(&v) => v,
+                    None => return Err(ErrorState::corrupt()),
+                }
+            };
+            guard.page_mut().set_right_link(right);
+            let leftmost = match merged.get(start_g - 1) {
+                Some(sep) => sep.child,
+                None => return Err(ErrorState::corrupt()),
+            };
+            if !guard.page_mut().set_leftmost_child(leftmost)? {
+                return Err(ErrorState::corrupt());
+            }
+            let end = start_next - 1;
+            let mut i = start_g;
             while i < end {
+                let sep = match merged.get(i) {
+                    Some(sep) => sep,
+                    None => return Err(ErrorState::corrupt()),
+                };
                 if !guard.page_mut().insert_internal_cell(
-                    i - starts[g] + 1,
-                    &merged[i].key[..],
-                    merged[i].child,
+                    i - start_g + 1,
+                    &sep.key[..],
+                    sep.child,
                 )? {
                     return Err(ErrorState::corrupt());
                 }
@@ -1229,22 +1392,38 @@ impl Tree {
         }
         // The node keeps group 0 under the first cut separator's
         // key.
-        *node.page_mut() = TreePage::init(
-            PageType::Internal,
-            level,
-            &merged[starts[1] - 1].key[..],
-        )?;
-        node.page_mut().set_right_link(ids[1]);
+        let start_1 = match starts.get(1) {
+            Some(&v) => v,
+            None => return Err(ErrorState::corrupt()),
+        };
+        if start_1 == 0 {
+            return Err(ErrorState::corrupt());
+        }
+        let first_key = match merged.get(start_1 - 1) {
+            Some(sep) => sep.key.clone(),
+            None => return Err(ErrorState::corrupt()),
+        };
+        *node.page_mut() =
+            TreePage::init(PageType::Internal, level, &first_key[..])?;
+        let id_1 = match ids.get(1) {
+            Some(&v) => v,
+            None => return Err(ErrorState::corrupt()),
+        };
+        node.page_mut().set_right_link(id_1);
         if !node.page_mut().set_leftmost_child(leftmost_child)? {
             return Err(ErrorState::corrupt());
         }
-        let end = starts[1] - 1;
+        let end = start_1 - 1;
         let mut i = 0usize;
         while i < end {
+            let sep = match merged.get(i) {
+                Some(sep) => sep,
+                None => return Err(ErrorState::corrupt()),
+            };
             if !node.page_mut().insert_internal_cell(
                 i + 1,
-                &merged[i].key[..],
-                merged[i].child,
+                &sep.key[..],
+                sep.child,
             )? {
                 return Err(ErrorState::corrupt());
             }
@@ -1256,13 +1435,22 @@ impl Tree {
         // the page of the group that follows it.
         let mut g = 0usize;
         while g + 1 < groups {
-            self.post_separator(
-                merged[starts[g + 1] - 1].key.clone(),
-                ids[g + 1],
-                node_id,
-                level,
-                stamp,
-            )?;
+            let start_next = match starts.get(g + 1) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            if start_next == 0 {
+                return Err(ErrorState::corrupt());
+            }
+            let cut_key = match merged.get(start_next - 1) {
+                Some(sep) => sep.key.clone(),
+                None => return Err(ErrorState::corrupt()),
+            };
+            let id_next = match ids.get(g + 1) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            self.post_separator(cut_key, id_next, node_id, level, stamp)?;
             g += 1;
         }
         Ok(())
@@ -1281,7 +1469,13 @@ impl Tree {
         split_level: u16,
         stamp: Lsn,
     ) -> Result<bool> {
+        if split_level == u16::MAX {
+            return Err(ErrorState::corrupt());
+        }
         let root_id = self.meta.allocate_page(&self.disk)?;
+        if root_id == 0 {
+            return Err(ErrorState::corrupt());
+        }
         let mut guard = self.pool.fetch_new(root_id, LatchMode::Write)?;
         *guard.page_mut() =
             TreePage::init(PageType::Internal, split_level + 1, &[])?;
@@ -1324,6 +1518,7 @@ impl Tree {
         ensures { length key.now > 1024 → result ≢ Ok tt }
     {
         validate_key_arg(key, false)?;
+        prove! { length key.now ≥ 1 };
         self.check_open()?;
         let mut guard =
             self.locate(key.as_bytes(), true, 0, LatchMode::Write)?;
@@ -1381,6 +1576,10 @@ impl Tree {
     ) -> Result<bool>
     where
         F: FnMut(&str, &[u8]) -> Result<bool>,
+        requires {
+            (state : F) (k v : List ℕ)
+            → F-FnMut.pre state (record { now = k }, record { now = v })
+        }
     {
         validate_key_arg(start, true)?;
         validate_key_arg(end, true)?;

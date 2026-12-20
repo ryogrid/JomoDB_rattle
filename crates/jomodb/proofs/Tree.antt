@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tree ⦃this_target : ThisTarget⦄ where
+
+from Rattle.jomodb.crate.needs use
+    tree-choose_leaf_split-prove-goal, tree-choose_leaf_split-returns-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub tree-choose_leaf_split-prove {𝓁} : tree-choose_leaf_split-prove-goal {𝓁}
+tree-choose_leaf_split-prove known =
+  elim known.after-if-leaf_half_fits.branch
+    [ inl way ↦
+        elim way.after-if-not-have_best.branch
+          [ inl way2 ↦ grind (way.best-is, way.have_best-is,
+              way2.best-is, way2.have_best-is,
+              known.loop-p.invariant, known.loop-p-test.is)
+          | inr way2 ↦ grind (way.best-is, way.have_best-is,
+              way2.best-is, way2.have_best-is,
+              known.loop-p.invariant, known.loop-p-test.is) ]
+    | inr way ↦ grind (way.best-is, way.have_best-is,
+        known.loop-p.invariant) ]
+
+pub tree-choose_leaf_split-returns {𝓁} :
+    tree-choose_leaf_split-returns-goal {𝓁}
+tree-choose_leaf_split-returns known =
+  elim known.if-have_best.branch
+    [ inl way ↦ grind
+    | inr way ↦ grind ]

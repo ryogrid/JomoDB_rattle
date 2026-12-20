@@ -92,6 +92,8 @@ struct LogState {
     in_flight_begin: Lsn,
     in_flight_end: Lsn,
     sticky: Option<ErrorState>,
+    // Watermark invariant (see header): flushed <= written <= next.
+    ghost watermarks: { flushed_lsn ≤ written_lsn × written_lsn ≤ next_lsn },
 }
 
 #[derive(Drop)]
@@ -107,6 +109,7 @@ pub struct LogManager {
 fn max_lsn(a: Lsn, b: Lsn) -> Lsn
     ensures { result ≥ a }
     ensures { result ≥ b }
+    ensures { result ≡ a ⊎ result ≡ b }
 {
     if a >= b {
         a
@@ -119,6 +122,7 @@ fn max_lsn(a: Lsn, b: Lsn) -> Lsn
 fn min_lsn(a: Lsn, b: Lsn) -> Lsn
     ensures { result ≤ a }
     ensures { result ≤ b }
+    ensures { result ≡ a ⊎ result ≡ b }
 {
     if a <= b {
         a
@@ -270,7 +274,8 @@ impl LogManager {
                 state.write_in_flight = false;
                 match result {
                     Ok(()) => {
-                        state.written_lsn = max_lsn(state.written_lsn, end);
+                        state.written_lsn =
+                            max_lsn(state.written_lsn, min_lsn(end, state.next_lsn));
                         state.buffer_base_lsn = end;
                         self.cv.notify_all();
                         return Ok(lsn);
@@ -310,7 +315,10 @@ impl LogManager {
             state.write_in_flight = false;
             match result {
                 Ok(()) => {
-                    state.written_lsn = max_lsn(state.written_lsn, claim_end);
+                    state.written_lsn = max_lsn(
+                        state.written_lsn,
+                        min_lsn(claim_end, state.next_lsn),
+                    );
                     self.cv.notify_all();
                     // Retry: the record now fits, or is oversized
                     // against the empty buffer, or another write
@@ -432,7 +440,8 @@ impl LogManager {
             Some(e) => e,
             None => copy_base,
         };
-        state.written_lsn = max_lsn(state.written_lsn, copy_end);
+        state.written_lsn =
+            max_lsn(state.written_lsn, min_lsn(copy_end, state.next_lsn));
         let covered = min_lsn(goal, state.written_lsn);
         state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
         drop_flushed_prefix(&mut state);

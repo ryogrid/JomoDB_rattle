@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.jomodb_cli.crate.given use take_token-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ===== begin cli section =====
+abbrev pub take_token {𝓁} : take_token-given {𝓁, _}
+take_token = record {
+  loop-begin = λ now. now.begin ≤ length now.text.now;
+  loop-end = λ now. now.begin ≤ now.end × now.end ≤ length now.text.now;
+  loop-rest = λ now. now.begin ≤ now.end × now.end ≤ now.rest ×
+    now.rest ≤ length now.text.now;
+}
+-- ===== end cli section =====

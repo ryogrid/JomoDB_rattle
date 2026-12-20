@@ -17,17 +17,20 @@ file and its append-only WAL file (`<dbfile>.wal`, never truncated).
 The port is complete: all phases in [`TODO.md`](TODO.md) are
 implemented and the full test suite passes (see Tests below).
 
-- **Plain rattle with contracts; verification in progress.** The
+- **Plain rattle with contracts; verification complete.** The
   code is written in plain (non-dialect) rattle with
   `requires`/`ensures` contracts on the public API and internal
-  components. Formal verification via Bazel (see "Verified build"
-  below) is being discharged module by module; `TODO.md` tracks
-  which modules are fully proved. The `no-verification` branch
+  components, and every contract in the library and the CLI is
+  discharged: the verified Bazel build below succeeds with no
+  open goals and no axioms. The `no-verification` branch
   preserves the pre-verification state. `build.sh` remains an
-  `--unproved` build.
+  `--unproved` build (same sources, no proof checking).
   Contracts insert no runtime checks, so the implementation
   performs every check the contracts name (explicit bounds-checking
-  discipline, `design/01-architecture.md` section 8).
+  discipline, `design/01-architecture.md` section 8); the proofs
+  are what guarantee those checks suffice — in particular that
+  plain rattle's unchecked arithmetic and indexing never wrap
+  or go out of bounds on any path the contracts cover.
 - **Behavioural parity** with the C++ implementation: same API
   semantics, error taxonomy, isolation level (SS2PL No-Wait,
   phantoms possible), durability, recovery, and REPL.
@@ -75,17 +78,33 @@ points at the tree with an **absolute** `local_path_override`
 elsewhere.
 
 ```sh
-bazel build //crates/jomodb //crates/jomodb-cli
-bazel run //crates/jomodb:jomodb.dev -- --only page-   # open goals
+bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
+bazelisk run //crates/jomodb:jomodb.dev -- --only page-   # open goals
 ```
+
+(`bazel` works too if Bazel 9.3.1 is installed directly;
+bazelisk fetches the version pinned in `.bazelversion`.)
 
 `crates/jomodb` (library) and `crates/jomodb-cli` are the
 verification targets, with `specs/` and `proofs/` (AnTT) beside
-each crate. `crates/jomodb-test-helper` is deliberately
+each crate; both build with every goal discharged and no
+axioms. `crates/jomodb-test-helper` is deliberately
 `proved = False`: it is a test driver, not part of the verified
-surface. Until every module is proved, `bazel build` fails with
-the remaining open goals; `TODO.md` records the per-module
-status.
+surface.
+
+One caveat on what "proved" covers: functions that perform I/O
+(file access, WAL append, locking waits, the REPL) are
+`#[unconfined]`, because confinement would forbid the effects
+themselves. Their contracts are still stated and discharged —
+argument validation, error classification, state transitions,
+bounds — but the proofs say nothing about the outside world:
+that a write reached the disk, that `sync_all` made it durable,
+or that another process is not touching the files. Durability
+and recovery behaviour rest on the design
+(`design/03-concurrency-and-recovery.md`) and the crash tests,
+not on the proofs. Stronger functional claims (abstract-map
+semantics, lock grant rule, WAL round-trip) are likewise not
+yet stated; they are marked `TODO(proof)` in the sources.
 
 ## REPL
 
@@ -186,7 +205,7 @@ Notes:
 ./tests/run-all.sh
 ```
 
-Runs, in order: the unit suite (211 checks: page surgery, CRC
+Runs, in order: the unit suite (238 checks: page surgery, CRC
 vectors, buffer pool, tree model tests, lock/log/tx/db,
 recovery), the REPL transcript suite, the crash harness
 (`kill -9` loop plus torn-page rebuild and gate cases), a
@@ -229,9 +248,12 @@ Inherited from the original design, plus port-specific notes:
   keys, so phantoms are possible; there is no snapshot.
 - One `Db` per process; files are not locked against other
   processes.
-- Contracts are stated but not proved, and insert no runtime
-  checks; plain rattle arithmetic/indexing is unchecked, so safety
-  rests on the explicit bounds-checking discipline and the tests.
+- Contracts are proved (verified build above) but insert no
+  runtime checks; plain rattle arithmetic/indexing is unchecked,
+  so safety rests on the proofs plus the explicit bounds-checking
+  discipline. I/O-performing functions are `#[unconfined]` (see
+  "Verified build"), and the stronger functional properties
+  marked `TODO(proof)` are not yet stated, let alone proved.
 - Paths are `&str`; a non-UTF-8 filesystem path cannot be named
   through the API.
 - x86_64 Linux only (`#![targets("x86_64-linux")]`).

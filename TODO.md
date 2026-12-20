@@ -9,8 +9,9 @@ Working rules:
 
 - Commit (and push) at each phase boundary, after agent review of
   the diff. Design docs are reviewed before Phase 0 starts.
-- Plain rattle with `requires`/`ensures` contracts (D8); proofs
-  not discharged, build is `--unproved`. No FFI. Explicit
+- Plain rattle with `requires`/`ensures` contracts (D8),
+  discharged by the verified Bazel build (see Verification
+  below); `build.sh` is the `--unproved` path. No FFI. Explicit
   bounds-checking discipline for unchecked arithmetic/indexing
   (`design/01-architecture.md` section 8.3).
 - The original's `bench/` is explicitly not ported.
@@ -200,10 +201,29 @@ restated to the true statement and noted here.
       casts, `encode_image` length ensures, span guards in body
       readers) — 0 open goals
 
-### Phase C — Remaining modules (order TBD)
+### Phase C — Remaining modules
 
-- [ ] `disk` (4 functions), `lock_manager` (3), `log_manager` (3),
-      `recovery` (3), `buffer_pool` (9), `db` (5), `tx` (6),
-      `tree` (23), CLI `take_token` (1)
-- [ ] `bazel build //crates/jomodb //crates/jomodb-cli` green;
-      `tests/run-all.sh` still green; README status updated
+- [x] `disk`, `lock_manager`, `log_manager`, `recovery`, `db`,
+      `tx`, CLI `take_token` — 0 open goals
+- [x] `buffer_pool`: `fetch`/`fetch_new` ensures the returned
+      guard's mode is the requested mode (via `get_frame` /
+      `latch_guard` ensures); `PageGuard::page_mut` / `mark_dirty`
+      ensure mode is preserved — 0 open goals
+- [x] `tree` (46 goals were blocked on the buffer-pool mode
+      ensures above): unblocked, plus `Tree::lookup` ensures
+      `high_key_length ≤ 1024` (lookup itself returns `Corrupt`
+      on a larger high key), which let the redundant
+      `high_key_length > 1024` guard in `Tx::put` be removed —
+      0 open goals. The `scan_range_visit` callback precondition
+      needed no extra work at the `tx` caller.
+- [x] `bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli` green
+      (exit 0, no axioms); `tests/run-all.sh` still green;
+      README status updated
+
+Verification is complete for the library and CLI.
+`jomodb-test-helper` remains `proved = False`. Remaining
+`TODO(proof)` items in the sources are stronger functional
+claims not yet stated (abstract-map semantics, lock grant rule,
+WAL round-trip, pin lifetime, …), not open goals. I/O functions
+are `#[unconfined]`; see README "Verified build" for exactly
+what the proofs do and do not cover.

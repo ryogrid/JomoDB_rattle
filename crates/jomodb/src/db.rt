@@ -44,7 +44,9 @@ impl Default for Options {
 /// plain rattle an allocation failure aborts the process.
 pub const MAX_FRAME_COUNT: usize = 1_048_576;
 
-fn check_options(options: &Options) -> Result<()> {
+fn check_options(options: &Options) -> Result<()>
+    ensures { result ≡ Ok tt → options.now.frame_count ≥ 1 }
+{
     if options.frame_count == 0 || options.frame_count > MAX_FRAME_COUNT {
         return Err(ErrorState::new(Error::InvalidArgument));
     }
@@ -254,8 +256,10 @@ impl DbInner {
             let encoded = encode_log_record(&record);
             match self.wal.append(&encoded[..]) {
                 Ok(lsn) => {
-                    match self.wal.flush_up_to(lsn + (encoded.len() as u64))
-                    {
+                    match match lsn.checked_add(encoded.len() as u64) {
+                        Some(end) => self.wal.flush_up_to(end),
+                        None => Err(ErrorState::corrupt()),
+                    } {
                         Ok(()) => {}
                         Err(e) => {
                             if first_error.is_none() {
@@ -357,6 +361,13 @@ fn build_inner(
     tx_seed: u64,
     filepath: &str,
 ) -> Result<Arc<DbInner>> {
+    if meta.root_page_id == 0 {
+        // Page 0 is the meta page; no caller constructs this
+        // (open checks it, create/rebuild write root 1), but
+        // Tree::new requires root >= 1.
+        disk.close_files();
+        return Err(ErrorState::corrupt());
+    }
     let disk = Arc::new(disk);
     let meta_alloc = Arc::new(MetaAllocator::new(meta));
     let wal = Arc::new(LogManager::new(disk.clone(), log_start));
@@ -762,6 +773,11 @@ impl Db {
             return Err(sticky);
         }
         let id = self.inner.next_tx_id.fetch_add(1, Ordering::SeqCst);
+        if id == 0 {
+            // Tx IDs exhausted (wrapped past u64::MAX): no fresh
+            // ID exists that cannot repeat in the WAL.
+            return Err(ErrorState::corrupt());
+        }
         let state = Arc::new(Mutex::new(TxState::new(id)));
         if !self.inner.try_register_tx(&state) {
             return Err(ErrorState::new(Error::DbClosed));

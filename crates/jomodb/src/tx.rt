@@ -105,7 +105,10 @@ impl TxState {
 
     #[total]
     pub fn is_active(&self) -> bool {
-        self.phase == TxPhase::Active
+        match self.phase {
+            TxPhase::Active => true,
+            _ => false,
+        }
     }
 }
 
@@ -144,14 +147,24 @@ fn append_record(
     inner: &DbInner,
     state: &mut TxState,
     record: &mut LogRecord,
-) -> Result<(Lsn, usize)> {
+) -> Result<(Lsn, usize)>
+    ensures { (p : _) → result ≡ Ok p → p.0 + p.1 < 2 ^ 64 }
+    ensures { (p : _) → result ≡ Ok p → p.1 ≥ 25 }
+{
     record.tx_id = state.id;
     record.prev_lsn = state.last_lsn;
     let encoded = encode_log_record(record);
     let size = encoded.len();
     let lsn = inner.wal.append(&encoded[..])?;
+    // The record end offset is the page stamp; it must not wrap.
+    // A WAL this large cannot exist (the append itself wrote at
+    // lsn), so this is a corrupt-state guard, not a limit.
+    let end = match lsn.checked_add(size as u64) {
+        Some(end) => end,
+        None => return Err(ErrorState::corrupt()),
+    };
     state.last_lsn = lsn;
-    state.last_record_end = lsn + (size as u64);
+    state.last_record_end = end;
     Ok((lsn, size))
 }
 
@@ -202,10 +215,15 @@ pub fn abort_transaction(
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
 {
-    if state.phase == TxPhase::Aborted
-        || state.phase == TxPhase::Committed
-    {
+    if state.phase == TxPhase::Aborted {
         return Ok(());
+    }
+    if state.phase == TxPhase::Committed {
+        // No caller reaches this (force-abort, drop and the Tx
+        // methods all gate on Active/Aborting); answering Ok
+        // would break the ensures above, which promises the
+        // phase is Aborted on success.
+        return Err(ErrorState::new(Error::TxNotActive));
     }
     let mut first_error: Option<ErrorState> = None;
     if state.phase == TxPhase::Active {
@@ -361,6 +379,9 @@ impl Tx {
                 return Err(e);
             }
         };
+        // lookup.high_key_length <= 1024 by Tree::lookup's ensures
+        // (it returns Corrupt itself on a larger high key), so the
+        // subtraction below cannot underflow: key <= 1024 too.
         // Per-operation limit V <= 4026 - K - HK, after the lock,
         // before any WAL append or tree change: tx stays active.
         let limit = PAGE_SIZE - HEADER_SIZE - SLOT_SIZE

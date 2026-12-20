@@ -10,10 +10,11 @@
 // File out and calls the consuming File::close(self), which
 // shutdown(&self) could not otherwise do through Arc<DbInner>.
 // After close, operations observe None and fail with DbClosed.
-// Note: rattle std sync_all/set_len take &mut self (trait Logged),
-// so syncs run under the file mutex; read_at/write_at take &self.
+// Note: sync_all/set_len here are the inherent unconfined File
+// methods (the Logged trait versions would need a MayDo claim on
+// the stored file's session); syncs still run under the file
+// mutex, read_at/write_at take &self.
 
-use std::fs::logged::Logged;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -336,7 +337,7 @@ impl DiskManager {
         let mut guard = self.wal_file.lock();
         match &mut *guard {
             Some(file) => {
-                file.set_len(len as usize)?;
+                file.set_len(len)?;
                 self.wal_end.store(len, Ordering::SeqCst);
                 Ok(())
             }
@@ -521,7 +522,11 @@ impl MetaAllocator {
     pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId> {
         let mut guard = self.meta.lock();
         let id = guard.page_count;
-        guard.page_count += 1;
+        guard.page_count = match id.checked_add(1) {
+            Some(next) => next,
+            // PageId space exhausted: no ID can be handed out.
+            None => return Err(ErrorState::corrupt()),
+        };
         let meta = *guard;
         // Meta write under the allocator mutex, as in the original.
         // On failure the allocation did not happen: roll the

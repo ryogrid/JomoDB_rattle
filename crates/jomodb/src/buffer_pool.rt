@@ -90,6 +90,12 @@ struct PoolState {
     table: HashMap<PageId, usize>,
     meta: Vec<FrameMeta>,
     clock_hand: usize,
+    // Type invariant: at least one frame, clock hand in range.
+    // (Frame indices from the table are still checked at each
+    // use: a relocked state is a fresh value to the prover, so
+    // an index validated under an earlier lock hold does not
+    // carry over.)
+    ghost meta_nonempty: { 1 ≤ length meta × clock_hand < length meta },
 }
 
 /// RAII handle for a latched, pinned page. Dropping releases the
@@ -138,7 +144,11 @@ impl<'a> PageGuard<'a> {
     /// written back.
     pub fn page_mut(&mut self) -> &mut TreePage
         requires { self.old.mode ≡ types.buffer_pool-LatchMode.Write }
-        ensures { length result.new.image ≡ 4096 }
+        // result.old: the page as handed out. (result.new is the
+        // caller's future value, unconstrained in the model even
+        // though image is a [u8; 4096].)
+        ensures { length result.old.image ≡ 4096 }
+        ensures { self.new.mode ≡ self.old.mode }
     {
         match &mut self.write {
             Some(g) => &mut **g,
@@ -152,6 +162,7 @@ impl<'a> PageGuard<'a> {
     /// redundant write-back, but callers must not do it.
     pub fn mark_dirty(&mut self)
         requires { self.old.mode ≡ types.buffer_pool-LatchMode.Write }
+        ensures { self.new.mode ≡ self.old.mode }
     {
         self.dirty_requested = true;
     }
@@ -175,6 +186,8 @@ pub struct BufferPool {
     frames: Vec<Frame>,
     state: Mutex<PoolState>,
     load_cv: Condvar,
+    // Type invariant: new() rejects frame_count == 0.
+    ghost frames_nonempty: { 1 ≤ length frames },
 }
 
 impl BufferPool {
@@ -238,6 +251,7 @@ impl BufferPool {
     pub fn fetch(&self, page_id: PageId, mode: LatchMode)
         -> Result<PageGuard<'_>>
         requires { page_id ≥ 1 }
+        ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
     {
         self.get_frame(page_id, mode, false)
     }
@@ -251,6 +265,7 @@ impl BufferPool {
         -> Result<PageGuard<'_>>
         requires { page_id ≥ 1 }
         ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
+        ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
     {
         if mode != LatchMode::Write {
             return Err(ErrorState::new(Error::InvalidArgument));
@@ -269,14 +284,19 @@ impl BufferPool {
         while frame < self.frames.len() {
             let pinned = {
                 let mut state = self.state.lock();
-                let meta = &mut state.meta[frame];
-                if meta.page_id.is_some() && meta.dirty && !meta.loading
-                    && !meta.evicting
-                {
-                    meta.pin_count += 1;
-                    true
-                } else {
-                    false
+                match state.meta.get_mut(frame) {
+                    Some(meta) => {
+                        if meta.page_id.is_some() && meta.dirty
+                            && !meta.loading && !meta.evicting
+                            && meta.pin_count < u32::MAX
+                        {
+                            meta.pin_count += 1;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    None => false,
                 }
             };
             if pinned {
@@ -289,7 +309,9 @@ impl BufferPool {
                     }
                 }
                 let mut state = self.state.lock();
-                state.meta[frame].pin_count -= 1;
+                if let Some(meta) = state.meta.get_mut(frame) {
+                    meta.pin_count = meta.pin_count.saturating_sub(1);
+                }
             }
             frame += 1;
         }
@@ -311,17 +333,19 @@ impl BufferPool {
         let frame = {
             let mut state = self.state.lock();
             match state.table.get(&page_id) {
-                Some(&frame) => {
-                    if state.meta[frame].dirty
-                        && !state.meta[frame].loading
-                        && !state.meta[frame].evicting
-                    {
-                        state.meta[frame].pin_count += 1;
-                        Some(frame)
-                    } else {
-                        None
+                Some(&frame) => match state.meta.get_mut(frame) {
+                    Some(meta) => {
+                        if meta.dirty && !meta.loading && !meta.evicting
+                            && meta.pin_count < u32::MAX
+                        {
+                            meta.pin_count += 1;
+                            Some(frame)
+                        } else {
+                            None
+                        }
                     }
-                }
+                    None => None,
+                },
                 None => None,
             }
         };
@@ -330,7 +354,9 @@ impl BufferPool {
             Some(frame) => {
                 let written = self.write_back_frame(frame);
                 let mut state = self.state.lock();
-                state.meta[frame].pin_count -= 1;
+                if let Some(meta) = state.meta.get_mut(frame) {
+                    meta.pin_count = meta.pin_count.saturating_sub(1);
+                }
                 written
             }
         }
@@ -346,18 +372,37 @@ impl BufferPool {
     // and not loading/evicting; None implies every frame pinned.
     fn pick_victim_locked(state: &mut PoolState) -> Option<usize> {
         let frame_count = state.meta.len();
-        let mut steps = 0usize;
-        while steps < 2 * frame_count {
-            let idx = state.clock_hand;
-            state.clock_hand = (state.clock_hand + 1) % frame_count;
-            if state.meta[idx].pin_count == 0 {
-                if state.meta[idx].ref_bit {
-                    state.meta[idx].ref_bit = false; // second chance
+        if frame_count == 0 {
+            return None;
+        }
+        // Two revolutions, as before: the first clears every
+        // reference bit it passes, so the second finds any
+        // unpinned frame.
+        let mut pass = 0usize;
+        while pass < 2 {
+            let mut steps = 0usize;
+            while steps < frame_count {
+                let idx = state.clock_hand % frame_count;
+                state.clock_hand = if idx + 1 < frame_count {
+                    idx + 1
                 } else {
-                    return Some(idx);
+                    0
+                };
+                match state.meta.get_mut(idx) {
+                    Some(meta) => {
+                        if meta.pin_count == 0 {
+                            if meta.ref_bit {
+                                meta.ref_bit = false; // second chance
+                            } else {
+                                return Some(idx);
+                            }
+                        }
+                    }
+                    None => return None,
                 }
+                steps += 1;
             }
-            steps += 1;
+            pass += 1;
         }
         None
     }
@@ -379,12 +424,19 @@ impl BufferPool {
     fn write_back_frame(&self, frame: usize) -> Result<()> {
         let page_id = {
             let state = self.state.lock();
-            match state.meta[frame].page_id {
-                Some(id) => id,
+            match state.meta.get(frame) {
+                Some(meta) => match meta.page_id {
+                    Some(id) => id,
+                    None => return Err(ErrorState::corrupt()),
+                },
                 None => return Err(ErrorState::corrupt()),
             }
         };
-        let read_guard = self.frames[frame].latch.read();
+        let frame_ref = match self.frames.get(frame) {
+            Some(f) => f,
+            None => return Err(ErrorState::corrupt()),
+        };
+        let read_guard = frame_ref.latch.read();
         let mut copy = read_guard.image;
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
@@ -396,8 +448,10 @@ impl BufferPool {
         self.disk.write_page(page_id, &copy)?;
         {
             let mut state = self.state.lock();
-            if state.meta[frame].page_id == Some(page_id) {
-                state.meta[frame].dirty = false;
+            if let Some(meta) = state.meta.get_mut(frame) {
+                if meta.page_id == Some(page_id) {
+                    meta.dirty = false;
+                }
             }
         }
         drop(read_guard);
@@ -406,28 +460,37 @@ impl BufferPool {
 
     fn unpin(&self, frame: usize, mark_dirty: bool) {
         let mut state = self.state.lock();
-        if mark_dirty {
-            state.meta[frame].dirty = true;
+        if let Some(meta) = state.meta.get_mut(frame) {
+            if mark_dirty {
+                meta.dirty = true;
+            }
+            // Pin count must never underflow (unchecked
+            // arithmetic): a zero here is a guard-accounting
+            // bug, abort loudly.
+            assert!(meta.pin_count > 0);
+            meta.pin_count = meta.pin_count.saturating_sub(1);
         }
-        // Pin count must never underflow (unchecked arithmetic):
-        // a zero here is a guard-accounting bug, abort loudly.
-        assert!(state.meta[frame].pin_count > 0);
-        state.meta[frame].pin_count -= 1;
     }
 
     #[unconfined]
     fn get_frame(&self, page_id: PageId, mode: LatchMode, create: bool)
         -> Result<PageGuard<'_>>
+        ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
     {
         loop {
             // Phase A, under the state mutex: hit, wait, or claim.
+            // Frame indices from the table/victim pick are checked
+            // at each use (see PoolState invariant note); a missing
+            // meta entry is Corrupt, never an unchecked index.
             let claimed: Option<(usize, Option<PageId>, bool)> = {
                 let mut state = self.state.lock();
                 match state.table.get(&page_id) {
                     Some(&frame) => {
-                        if state.meta[frame].loading
-                            || state.meta[frame].evicting
-                        {
+                        let busy = match state.meta.get(frame) {
+                            Some(meta) => meta.loading || meta.evicting,
+                            None => return Err(ErrorState::corrupt()),
+                        };
+                        if busy {
                             // Another fetch is loading this page (or
                             // evicting its frame's old page): wait,
                             // then start over — the frame may have
@@ -437,19 +500,30 @@ impl BufferPool {
                             None
                         } else {
                             if create {
-                                // fetch_new names a freshly
-                                // allocated PageId, which cannot
-                                // already be cached: a hit means
-                                // the allocator handed out a live
-                                // ID (or the page table is wrong).
-                                // Zeroing the cached page would
-                                // silently destroy live data, so
-                                // this is Corrupt, never a
+                                // fetch_new names a freshly allocated
+                                // PageId, which cannot already be
+                                // cached: a hit means the allocator
+                                // handed out a live ID (or the page
+                                // table is wrong). Zeroing the cached
+                                // page would silently destroy live
+                                // data, so this is Corrupt, never a
                                 // defensive overwrite.
                                 return Err(ErrorState::corrupt());
                             }
-                            state.meta[frame].pin_count += 1;
-                            state.meta[frame].ref_bit = true;
+                            match state.meta.get_mut(frame) {
+                                Some(meta) => {
+                                    if meta.pin_count >= u32::MAX {
+                                        return Err(ErrorState::new(
+                                            Error::BufferFull,
+                                        ));
+                                    }
+                                    meta.pin_count += 1;
+                                    meta.ref_bit = true;
+                                }
+                                None => {
+                                    return Err(ErrorState::corrupt());
+                                }
+                            }
                             // Pin precedes latch; the state mutex is
                             // released before latching.
                             drop(state);
@@ -475,10 +549,20 @@ impl BufferPool {
                                 return Err(ErrorState::new(Error::BufferFull));
                             }
                             Some(frame) => {
-                                let old_page = state.meta[frame].page_id;
-                                let old_dirty = state.meta[frame].dirty;
-                                state.meta[frame].evicting = true;
-                                state.meta[frame].pin_count = 1;
+                                let (old_page, old_dirty) =
+                                    match state.meta.get_mut(frame) {
+                                        Some(meta) => {
+                                            let old = (meta.page_id, meta.dirty);
+                                            meta.evicting = true;
+                                            meta.pin_count = 1;
+                                            old
+                                        }
+                                        None => {
+                                            return Err(
+                                                ErrorState::corrupt(),
+                                            );
+                                        }
+                                    };
                                 state.table.insert(page_id, frame); // claim
                                 Some((frame, old_page, old_dirty))
                             }
@@ -501,8 +585,10 @@ impl BufferPool {
                         // mapped and dirty, waiters wake to retry.
                         let mut state = self.state.lock();
                         state.table.remove(&page_id);
-                        state.meta[frame].evicting = false;
-                        state.meta[frame].pin_count = 0;
+                        if let Some(meta) = state.meta.get_mut(frame) {
+                            meta.evicting = false;
+                            meta.pin_count = 0;
+                        }
                         drop(state);
                         self.load_cv.notify_all();
                         return Err(e);
@@ -518,22 +604,28 @@ impl BufferPool {
                     state.table.remove(&old);
                 }
                 state.table.insert(page_id, frame);
-                let meta = &mut state.meta[frame];
-                meta.page_id = Some(page_id);
-                meta.loading = true;
-                meta.evicting = false;
-                meta.dirty = false;
-                meta.ref_bit = false;
+                if let Some(meta) = state.meta.get_mut(frame) {
+                    meta.page_id = Some(page_id);
+                    meta.loading = true;
+                    meta.evicting = false;
+                    meta.dirty = false;
+                    meta.ref_bit = false;
+                }
             }
 
             // Phase C, no state mutex: fill the frame under its
             // write latch (no guard for this page has been handed
             // out; concurrent fetches wait on the loading flag).
             let loaded: Result<()> = if create {
-                let mut write_guard = self.frames[frame].latch.write();
-                write_guard.image = [0u8; PAGE_SIZE];
-                drop(write_guard);
-                Ok(())
+                match self.frames.get(frame) {
+                    Some(frame_ref) => {
+                        let mut write_guard = frame_ref.latch.write();
+                        write_guard.image = [0u8; PAGE_SIZE];
+                        drop(write_guard);
+                        Ok(())
+                    }
+                    None => Err(ErrorState::corrupt()),
+                }
             } else {
                 match self.disk.read_page(page_id) {
                     Ok(image) => {
@@ -546,11 +638,16 @@ impl BufferPool {
                         if page.verify_checksum()
                             && page.validate().is_ok()
                         {
-                            let mut write_guard =
-                                self.frames[frame].latch.write();
-                            *write_guard = page;
-                            drop(write_guard);
-                            Ok(())
+                            match self.frames.get(frame) {
+                                Some(frame_ref) => {
+                                    let mut write_guard =
+                                        frame_ref.latch.write();
+                                    *write_guard = page;
+                                    drop(write_guard);
+                                    Ok(())
+                                }
+                                None => Err(ErrorState::corrupt()),
+                            }
                         } else {
                             Err(ErrorState::corrupt())
                         }
@@ -560,20 +657,25 @@ impl BufferPool {
             };
             {
                 let mut state = self.state.lock();
-                state.meta[frame].loading = false;
                 match &loaded {
                     Ok(()) => {
-                        state.meta[frame].ref_bit = true;
-                        if create {
-                            state.meta[frame].dirty = true;
+                        if let Some(meta) = state.meta.get_mut(frame) {
+                            meta.loading = false;
+                            meta.ref_bit = true;
+                            if create {
+                                meta.dirty = true;
+                            }
                         }
                     }
                     Err(_) => {
                         // Unwind: frame becomes empty, waiters wake
                         // and retry (and fail consistently).
                         state.table.remove(&page_id);
-                        state.meta[frame].page_id = None;
-                        state.meta[frame].pin_count = 0;
+                        if let Some(meta) = state.meta.get_mut(frame) {
+                            meta.loading = false;
+                            meta.page_id = None;
+                            meta.pin_count = 0;
+                        }
                     }
                 }
                 drop(state);
@@ -590,14 +692,20 @@ impl BufferPool {
     // already pinned the frame under the state mutex.
     fn latch_guard(&self, frame: usize, page_id: PageId, mode: LatchMode)
         -> PageGuard<'_>
+        ensures { result.mode ≡ mode }
     {
+        let frame_ref = match self.frames.get(frame) {
+            Some(f) => f,
+            // Unreachable: callers pin a frame the pool allocated.
+            None => panic!("latch_guard frame out of range"),
+        };
         match mode {
             LatchMode::Read => PageGuard {
                 pool: self,
                 frame: frame,
                 page_id: page_id,
                 mode: mode,
-                read: Some(self.frames[frame].latch.read()),
+                read: Some(frame_ref.latch.read()),
                 write: None,
                 dirty_requested: false,
             },
@@ -607,7 +715,7 @@ impl BufferPool {
                 page_id: page_id,
                 mode: mode,
                 read: None,
-                write: Some(self.frames[frame].latch.write()),
+                write: Some(frame_ref.latch.write()),
                 dirty_requested: false,
             },
         }

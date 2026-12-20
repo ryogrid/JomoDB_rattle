@@ -70,6 +70,8 @@ fn read_record_at(
     offset: u64,
 ) -> Result<Option<DecodedRecord>>
     requires { offset ≤ wal_size }
+    ensures { (d : _) → result ≡ Ok (Some d) → offset + d.total_length ≤ wal_size }
+    ensures { (d : _) → result ≡ Ok (Some d) → d.total_length ≥ 25 }
 {
     // offset <= wal_size, so the subtraction cannot wrap.
     if wal_size - offset < LOG_RECORD_MIN_SIZE as u64 {
@@ -99,7 +101,14 @@ fn read_record_at(
     let mut bytes: Vec<u8> = vec![0u8; total as usize];
     disk.wal_read_at(offset, &mut bytes[..])?;
     match decode_log_record(&bytes[..]) {
-        Ok(decoded) => Ok(Some(decoded)),
+        Ok(decoded) => {
+            if decoded.total_length as u64 != total {
+                // The decoded length must be the length field
+                // checked against the file above.
+                return Ok(None);
+            }
+            Ok(Some(decoded))
+        }
         // CRC / structure failure: torn tail starts here.
         Err(_) => Ok(None),
     }
@@ -117,7 +126,10 @@ fn read_record_at(
 // prefix; last_checkpoint_lsn is the offset of its last
 // Checkpoint record (or 0).
 #[unconfined]
-pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis> {
+pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
+    ensures { (a : _) → result ≡ Ok a → a.last_checkpoint_lsn ≤ a.valid_log_end }
+    ensures { (a : _) → result ≡ Ok a → a.valid_log_end ≤ wal_size }
+{
     let mut analysis = WalAnalysis {
         valid_log_end: 0,
         last_checkpoint_lsn: 0,
@@ -334,6 +346,12 @@ pub fn run_recovery(
     disk: &DiskManager,
     analysis: &WalAnalysis,
 ) -> Result<()> {
+    if analysis.last_checkpoint_lsn > analysis.valid_log_end {
+        // Analysis never produces this (the checkpoint offset
+        // is inside the valid prefix); a caller-built analysis
+        // that claims it is corrupt.
+        return Err(ErrorState::corrupt());
+    }
     let mut facts = Some(RedoFacts {
         committed_keys: HashSet::new(),
         loser_first_before: HashMap::new(),

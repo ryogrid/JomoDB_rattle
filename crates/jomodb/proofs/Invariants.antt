@@ -2,9 +2,29 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.jomodb.crate.given use
+    tx-abort_transaction-given, db-impl-DbInner-active_tx_count-given,
+    recovery-analyze_wal-given, recovery-redo_pass-given,
     crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given,
     page-impl-TreePage-erase_cell-given,
-    page-impl-TreePage-live_content_bytes-given
+    page-impl-TreePage-live_content_bytes-given,
+    tree-compare_bytes-given, tree-child_for_key-given,
+    tree-leaf_half_fits-given, tree-choose_leaf_split-given,
+    tree-internal_half_fits-given, tree-choose_internal_split-given,
+    lock_manager-impl-LockManager-new-given,
+    log_manager-impl-LogManager-append-given,
+    log_manager-impl-LogManager-flush_up_to-given,
+    buffer_pool-impl-BufferPool-new-given,
+    buffer_pool-impl-BufferPool-pick_victim_locked-given,
+    tree-partition_leaf-given, tree-partition_internal-given,
+    tree-impl-Tree-locate-given, tree-impl-Tree-split_leaf-given,
+    tree-impl-Tree-split_leaf_chain-given,
+    tree-impl-Tree-post_separator-given,
+    tree-impl-Tree-split_internal-given,
+    tree-impl-Tree-split_internal_chain-given
+from Rattle.std.contracts use string-String-read-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden,
+    collections-hash_set-HashSet-read-Hidden,
+    sync-arc-object-ArcDyn-read-Hidden
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -18,6 +38,8 @@ from native.List use
 from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.jomodb.types use Write
 
 abbrev pub page-impl-TreePage-live_content_bytes {𝓁} :
     page-impl-TreePage-live_content_bytes-given {𝓁, _}
@@ -44,3 +66,197 @@ abbrev pub crc32c-impl-Crc32c-update {𝓁} : crc32c-impl-Crc32c-update-given {�
 crc32c-impl-Crc32c-update = record {
   loop-i = λ now. length now.data.now ≡ 0 → now.self.old.state ≡ now.args.self.old.state;
 }
+
+-- ===== tree section (tree agent) =====
+abbrev pub tree-compare_bytes {𝓁} : tree-compare_bytes-given {𝓁, _}
+tree-compare_bytes = record {
+  loop-i = λ now. now.i ≤ now.n × now.n ≤ length now.a.now
+    × now.n ≤ length now.b.now;
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub tree-child_for_key {𝓁} : tree-child_for_key-given {𝓁, _}
+tree-child_for_key = record {
+  loop-lo = λ now. 1 ≤ now.lo × now.lo ≤ now.count + 1 × now.hi ≤ now.count;
+}
+
+abbrev pub tree-leaf_half_fits {𝓁} : tree-leaf_half_fits-given {𝓁, _}
+tree-leaf_half_fits = record {
+  loop-i = λ now. now.i ≤ now.end × now.end ≤ length now.cells.now;
+}
+
+abbrev pub tree-choose_leaf_split {𝓁} : tree-choose_leaf_split-given {𝓁, _}
+tree-choose_leaf_split = record {
+  loop-p = λ now. 1 ≤ now.p × now.p ≤ now.m + 1 × now.m ≡ length now.cells.now
+    × (now.have_best ≡ true → 1 ≤ now.best × now.best < now.m);
+}
+
+abbrev pub tree-internal_half_fits {𝓁} : tree-internal_half_fits-given {𝓁, _}
+tree-internal_half_fits = record {
+  loop-i = λ now. now.i ≤ now.end × now.end ≤ length now.seps.now;
+}
+
+abbrev pub tree-choose_internal_split {𝓁} :
+    tree-choose_internal_split-given {𝓁, _}
+tree-choose_internal_split = record {
+  loop-mid = λ now. now.mid ≤ now.m × now.m ≡ length now.seps.now
+    × (now.have_best ≡ true → now.best < now.m);
+}
+abbrev pub tree-partition_leaf {𝓁} : tree-partition_leaf-given {𝓁, _}
+tree-partition_leaf = record {
+  loop-i = λ now. now.i ≤ now.m × length now.prefix ≡ now.i + 1
+    × now.m ≡ length now.cells.now;
+  loop-feasible = λ now. length now.feasible ≤ now.m + 1
+    × length now.prefix ≡ now.m + 1;
+  loop-i-2 = λ now. now.i ≤ now.m × length now.prefix ≡ now.m + 1
+    × length now.feasible ≡ now.m + 1;
+  loop-end = λ now. now.i < now.m × now.end ≤ now.m + 1
+    × length now.prefix ≡ now.m + 1 × length now.feasible ≡ now.m + 1;
+  loop-i-3 = λ now. now.i ≤ now.m × length now.prefix ≡ now.m + 1
+    × length now.feasible ≡ now.m + 1;
+  loop-end-2 = λ now. now.i < now.m × now.end ≤ now.m × now.chosen ≤ now.m
+    × length now.prefix ≡ now.m + 1 × length now.feasible ≡ now.m + 1;
+}
+
+abbrev pub tree-partition_internal {𝓁} :
+    tree-partition_internal-given {𝓁, _}
+tree-partition_internal = record {
+  loop-i = λ now. now.i ≤ now.m × length now.prefix ≡ now.i + 1
+    × now.m ≡ length now.seps.now;
+  loop-feasible = λ now. length now.feasible ≤ now.m + 1
+    × length now.prefix ≡ now.m + 1;
+  loop-s = λ now. now.s ≤ now.m × length now.prefix ≡ now.m + 1
+    × length now.feasible ≡ now.m + 1;
+  loop-e = λ now. now.s < now.m × now.e ≤ now.m + 1
+    × length now.prefix ≡ now.m + 1 × length now.feasible ≡ now.m + 1;
+  loop-s-2 = λ now. now.s ≤ now.m × length now.prefix ≡ now.m + 1
+    × length now.feasible ≡ now.m + 1;
+  loop-fits = λ now. now.s < now.m × now.s ≤ now.e × now.e ≤ now.m × now.chosen ≤ now.m
+    × length now.prefix ≡ now.m + 1 × length now.feasible ≡ now.m + 1;
+}
+abbrev pub tree-impl-Tree-locate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tree-impl-Tree-locate-given {𝓁, _} generics
+tree-impl-Tree-locate generics = record {
+  loop-page = λ now. now.page_id ≥ 1;
+}
+
+abbrev pub tree-impl-Tree-split_leaf {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tree-impl-Tree-split_leaf-given {𝓁, _} generics
+tree-impl-Tree-split_leaf generics = record {
+  loop-i = λ now. now.p ≤ now.i × now.i ≤ length now.merged.now
+    × now.sibling.mode ≡ Write;
+  loop-i-2 = λ now. now.i ≤ now.p × now.leaf.mode ≡ Write;
+}
+
+abbrev pub tree-impl-Tree-split_leaf_chain {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tree-impl-Tree-split_leaf_chain-given {𝓁, _} generics
+tree-impl-Tree-split_leaf_chain generics = record {
+  loop-g = λ now. now.g ≤ now.groups;
+  loop-g-2 = λ now. now.g ≤ now.groups;
+  loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
+  loop-i-2 = λ now. now.i ≤ now.start_1 × now.leaf.mode ≡ Write;
+  loop-g-3 = λ now. now.g ≤ now.groups;
+}
+
+abbrev pub tree-impl-Tree-post_separator {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tree-impl-Tree-post_separator-given {𝓁, _} generics
+tree-impl-Tree-post_separator generics = record {
+  loop-idx = λ now. now.idx ≤ length now.seps;
+}
+
+abbrev pub tree-impl-Tree-split_internal {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tree-impl-Tree-split_internal-given {𝓁, _} generics
+tree-impl-Tree-split_internal generics = record {
+  loop-i = λ now. now.m < now.i × now.i ≤ length now.merged.now
+    × now.sibling.mode ≡ Write;
+  loop-i-2 = λ now. now.i ≤ now.m × now.node.mode ≡ Write;
+}
+
+abbrev pub tree-impl-Tree-split_internal_chain {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tree-impl-Tree-split_internal_chain-given {𝓁, _} generics
+tree-impl-Tree-split_internal_chain generics = record {
+  loop-g = λ now. now.g ≤ now.groups;
+  loop-g-2 = λ now. now.g ≤ now.groups;
+  loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
+  loop-i-2 = λ now. now.i ≤ now.end × now.node.mode ≡ Write;
+  loop-g-3 = λ now. now.g ≤ now.groups;
+}
+-- ===== end tree section =====
+
+-- ===== begin tx/db/recovery section =====
+abbrev pub tx-abort_transaction {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → tx-abort_transaction-given {𝓁, _} generics
+tx-abort_transaction generics = record {
+  loop-state = λ now. ⊤;
+  loop-applied = λ now. now.backoff_us ≤ 2000;
+}
+
+abbrev pub db-impl-DbInner-active_tx_count {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → db-impl-DbInner-active_tx_count-given {𝓁, _} generics
+db-impl-DbInner-active_tx_count generics = record {
+  loop-i = λ now. now.count ≤ now.i × now.i ≤ length now.snapshot;
+}
+
+abbrev pub recovery-analyze_wal {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
+    (generics : _) → recovery-analyze_wal-given {𝓁, _} generics
+recovery-analyze_wal generics = record {
+  loop-disk = λ now. now.offset ≤ now.wal_size ×
+    now.analysis.last_checkpoint_lsn ≤ now.offset;
+  loop-tx = λ now. ⊤;
+}
+
+abbrev pub recovery-redo_pass {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → recovery-redo_pass-given {𝓁, _} generics
+recovery-redo_pass generics = record {
+  loop-offset = λ now. now.offset ≤ now.analysis.now.valid_log_end;
+}
+-- ===== end tx/db/recovery section =====
+
+-- ===== begin storage section (buffer_pool/disk/log_manager/lock_manager) =====
+abbrev pub lock_manager-impl-LockManager-new {𝓁} :
+    lock_manager-impl-LockManager-new-given {𝓁, _}
+lock_manager-impl-LockManager-new = record {
+  loop-i = λ now. length now.stripes ≡ now.i × now.i ≤ 64;
+}
+abbrev pub log_manager-impl-LogManager-append {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    (generics : _) → log_manager-impl-LogManager-append-given {𝓁, _} generics
+log_manager-impl-LogManager-append generics = record {
+  loop-state = λ now. now.state.debt.is_owed ≡ false;
+}
+
+abbrev pub log_manager-impl-LogManager-flush_up_to {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    log_manager-impl-LogManager-flush_up_to-given {𝓁, _} generics
+log_manager-impl-LogManager-flush_up_to generics = record {
+  loop-state = λ now. now.state.debt.is_owed ≡ false;
+}
+abbrev pub buffer_pool-impl-BufferPool-new {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → buffer_pool-impl-BufferPool-new-given {𝓁, _} generics
+buffer_pool-impl-BufferPool-new generics = record {
+  loop-i = λ now. length now.frames ≡ now.i × length now.meta ≡ now.i
+    × now.i ≤ now.frame_count × 1 ≤ now.frame_count;
+}
+
+abbrev pub buffer_pool-impl-BufferPool-pick_victim_locked {𝓁} :
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    buffer_pool-impl-BufferPool-pick_victim_locked-given {𝓁, _} generics
+buffer_pool-impl-BufferPool-pick_victim_locked generics = record {
+  loop-pass = λ now. length now.state.old.meta ≡ now.frame_count
+    × 1 ≤ now.frame_count × now.state.old.clock_hand < now.frame_count;
+  loop-steps = λ now. length now.state.old.meta ≡ now.frame_count
+    × 1 ≤ now.frame_count × now.state.old.clock_hand < now.frame_count;
+}
+-- ===== end storage section =====
