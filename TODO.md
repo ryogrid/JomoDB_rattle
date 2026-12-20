@@ -404,6 +404,15 @@ semantics stay compatible; verified build green at each commit.
       content = committed state, both paths)
 - [ ] Redo idempotence at content level on abstract model
 
+- [ ] Rollback correctness: for every write-set key the
+      before-image is restored (inserted key removed,
+      deleted key revived with original value, updated key
+      restored), other keys unchanged; pending-undo / drop /
+      shutdown force-abort paths included; provenance-level
+      vs content-level (cell bytes) distinction stated.
+      Placement: provenance-level in phase 2/3, content-level
+      with phase 4 abstract-map connection
+
 ### Phase 4: brand/token redesign (design doc + review first)
 - [ ] design/10 English design doc + agent review,
       review findings incorporated
