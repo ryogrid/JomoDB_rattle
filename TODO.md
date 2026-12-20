@@ -448,7 +448,7 @@ semantics stay compatible; verified build green at each commit.
       review findings incorporated; prototypes spot2
       (counted pin-fragment algebra, reduced one-key form)
       and spot3 (force-abort bundle) passed, negatives
-      refused as specified in design/10 section 15
+      refused as specified in design/10 section 13
 - [x] Stage (a) no-brand session fallback: `flush_exact`
       bound (Ok implies synced >= target, short sync
       poisons), commit `synced_shadow >= durable_end`,
@@ -465,7 +465,7 @@ semantics stay compatible; verified build green at each commit.
       per-returned pinned shadow, rollback restored-list
       runtime check. No public brand API (`Db<B>` not
       introduced; owner decision in design/10 section 14)
-- [x] Tier B algebra gate (design/10 sections 3.3, 15.2):
+- [x] Tier B algebra gate (design/10 sections 3.3, 13):
       full counted assertion algebra over arbitrary
       keys/txs/pages in `specs/Algebra.antt` +
       `proofs/Algebra.antt` (AuthKey/Pin/PageContent/
@@ -489,7 +489,38 @@ semantics stay compatible; verified build green at each commit.
       API, Element split/exchange call sites),
       lock-table transition in exchange form, tree
       abstract map, recovery content fold on real code,
-      literal same-session WAL identity
+      literal same-session WAL identity. First Tier B
+      implementation design reviewed: verdict not ready
+      for phase 0 (4 Critical, 10 Major). Design revised
+      in design/10 (disposition table section 0):
+      ownership range + tied state inside leaf/internal
+      assertions, TreeShape without leaf chain tolerating
+      unposted siblings, per-key tied residency with
+      Tier A validate comparison retained (whole-page
+      writer re-tie withdrawn), two-stage lazy recovery
+      with Unknown/learn and open scan as owner decision,
+      orphan page assertions + known_pages creation
+      exclusion vs MetaAllocator, Pin mode/obs transitions
+      incl. duplicate undo, finishing-path end-exchange
+      table, master-allocated begin under lifecycle,
+      per-path flush agree exchanges (wal_set_len premise
+      corrected: WAL never truncated), full lock-order
+      graph with per-call scratch agree fragments, sealing
+      export list + inject removal + test-mechanism spike,
+      one-brand-per-instance lifetime + initial_part
+      requires, invariants/ensures/derived split in
+      section 6. Phase 0 does not start until re-review
+      of the revised design passes. Plumbing phases 0-7
+      with gates in design/10 section 9; phase-0 specs
+      delta (Pin mode/obs, Leaf/Internal/Orphan tied
+      assertions, AuthMaster, AgreeSession, absence rule,
+      initial_part) in design/10 section 4. Open owner
+      decisions before their phases: re-review verdict;
+      load re-entry confirmation (per-key tied + validate
+      compare vs runtime image comparison); recovery open
+      scan vs lazy learn boundary (before phase 6);
+      brand lifetime + sealing consequences confirmation
+      (before phase 1)
 - [x] Docs: VERIFICATION/README/design10 status updated
       to the Tier A boundary; evidence re-captured in
       `docs/verification-build-output.txt` at 7f5b07b

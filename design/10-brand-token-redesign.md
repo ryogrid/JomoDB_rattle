@@ -1,25 +1,21 @@
 # 10. Brand/token redesign: connecting the abstract map to the code
 
-Status: implemented in part (phase 4, stages (a)-(c),
-Tier A / no-brand fallback). Prototypes spot 2 (counted
-pin-fragment algebra, reduced one-key/two-view form;
-writer-denied and duplicate-auth negatives refused) and
-spot 3 (force-abort bundle; shadow-check removal refused)
-passed. Landed: `flush_exact` bound + commit synced
-watermark + write-back exact flush; exact in-entry
-provenance with validate compare/learn (relearn after
-entry removal/reopen scoped out); Tx pinned shadow +
-generation invalidation with temporal ensures, scan
-ascending/in-range/pinned-shadow ensures, rollback
-restored-list runtime check. Not landed: public brand
-API `Db<B>`/`Tx<B>` (owner decision, section 14),
-dynamic Tier B pin-fragment algebra, lock-table
-transition in exchange form, whole-tree abstract map,
-recovery content fold on real code, literal same-session
-WAL identity. The review found five Critical defects in
-the first version of this document; this revision resolves
-each by redesign or explicitly scopes the affected claim
-out. Do not implement from the pre-review text.
+Status: Tier A implemented (phase 4, stages (a)-(c) of the
+section-5 proof program); Tier B (literal brand) commissioned
+by the owner 2026-12-21. The counted algebra landed standalone
+at 632f83f and a session/brand prototype proved placement
+(iii) under concurrency (section 13). No Tier B fragment is
+plumbed into runtime code yet and no Tier B claim is made for
+the running system until the phases of section 9 land.
+
+The first Tier B implementation design was reviewed and found
+**not ready for phase 0**: four Critical and ten Major
+findings. This revision is the response. It is not a patch
+list over the old text; where a finding showed a mechanism
+unsound or unprovable as placed, the mechanism is redesigned
+below and the old form is withdrawn. Phase 0 starts only
+after a re-review of this revision passes. Do not implement
+from any pre-review text.
 
 The question is what redesign would let contracts state, and
 the verified build prove, the statements that
@@ -46,108 +42,100 @@ record as inexpressible today:
   the commit record, `synced ≥ commit_end`, flush clamp,
   WAL sync before page write-back across the two sessions;
 - recovery content: the recovered abstract map equals the
-  fold of the committed records recovery read.
+  fold of the committed records recovery read, over a base
+  whose exact status is stated (section 5.7).
 
-The short answer, corrected: no single mechanism covers
-these, and two of the three mechanisms in the first version
-do not work as placed. What survives review is:
+The short answer: no single mechanism covers these. What
+survives both reviews is:
 
-1. **One brand per `Db` instance, with caller-supplied
-   pairs.** Every meeting across a mutex (`Half::update`,
-   `Element::exchange`/`join`) requires proving the two
+1. **One brand per `Db` instance, one caller-supplied
+   element.** Every meeting across a mutex
+   (`Element::exchange`/`join`) requires proving the two
    ghost names equal. The only way to state that equality
    for objects separated by a mutex is a brand trait whose
-   ghost names both sides' invariants cite
-   (`#[keyed_by(BrandTrait)]`, as in rattle's counter and
-   keyed-channel examples and the section 13 prototype).
-   A pair created inside generic code has a fresh name no
-   invariant can cite, so pairs are created by the caller
-   and the brand ghost names are instantiated from them in
-   the caller's `proofs/Invariants.antt`. Fixed-count names
-   (WAL session, DB session, log state, one algebra element
-   for the whole `Db`) fit this; a name per dynamic key
-   does not. The public API therefore becomes
-   `Db<B>`/`Tx<B>` with pairs supplied at open, or the
-   literal-identity claims are scoped out (section 7).
-   The first version's "public API unchanged, phantom
-   optional" claim is withdrawn.
-2. **Session tokens** (std `Half` pairs, brand-named):
-   mates in the disk wrappers and `LogState`, tokens in a
-   caller-held bundle. This is what the section 15.1
-   prototype proves, in single-owner shape. Concurrent
-   committers and write-back threads cannot each hold
-   `&mut Bundle`, so in the real code this mechanism alone
-   gives either a token mutex with weaker, existential
-   ensures plus an exact-flush bound, or it must be
-   combined with algebra agree fragments for caller-visible
-   identity (section 3.2). Placing the token inside
-   `LogState` or `BufferPool`, as the first version did,
-   does not work: disk I/O runs outside those mutexes and
-   commit/write-back ensures cannot name a token behind a
-   mutex.
+   ghost name both sides' invariants cite
+   (`#[keyed_by(BrandTrait)]`). A name created inside
+   generic code is fresh and no invariant can cite it, so
+   the element is created by the caller, passed to
+   `open(elem)`, and `element_name` is instantiated from
+   it in the caller's `proofs/Invariants.antt`
+   (section 7.1). One fixed name for the whole `Db` fits
+   this; a name per dynamic key does not, which is why
+   dynamic state is fragments split from the one element,
+   all sharing its name. The owner has authorized the
+   `Db<B>`/`Tx<B>` API change. One brand type serves one
+   `Db` instance for the life of the program, reopen
+   included (section 7.1, finding M8).
+2. **Session agree fragments** (placement (iii),
+   section 3.2): `AuthSession` in the WAL wrapper,
+   `AgreeSession(covered, synced)` per `Tx` handle and
+   per-call scratch agree fragments for write-back, spill
+   and shutdown, separate write/sync meetings, commit
+   ensures over the handle fragment. No `Half` pairs are
+   needed for identity. Prototype-proved under concurrency
+   (section 13).
 3. **Capacity-counted algebra fragments**
-   (`std::algebra::Element<A>`, one element name per `Db`,
-   brand-named): authoritative fragments in lock entries,
-   frames/deposits and `TxState`; no authoritative bundle
-   in the `Tx` handle. This is the only mechanism found
-   that ties cell bytes to provenance across split while
-   keeping read latches shared and keys dynamic, and the
-   only one that gives dynamic keys pin fragments at all
-   (split from the `Db` element, all sharing its name).
-   The compose function must count capacities; the first
-   version's assertion-set union is unsound for the update
-   frame arguments it was asked to carry (section 3.3).
-   It remains by far the most proof work.
+   (`std::algebra::Element<A>`, one element name per
+   `Db`): combined authoritative fragments per owner —
+   stripe fragment (`AuthKey` assertions), pool page
+   registry fragment (`LeafContent`/`InternalContent`/
+   `OrphanPage` assertions), `TxState` bundle fragment
+   (`TxView` + `Pin` assertions), `AuthMaster` fragment
+   in `DbInner`, `TreeShape` fragment in `Tree`, session
+   auth fragments in the disk wrappers. No authoritative
+   bundle in the `Tx` handle. The compose function counts
+   capacities (assertion-set union is unsound for the
+   update frame arguments, section 3.3) and is landed and
+   proved at 632f83f in its pre-review assertion set;
+   section 4 lists the exact phase-0 delta this revision
+   requires before any plumbing.
 
 Pin tokens as originally designed — one `Half` pair per
-granted key lock, mate in the entry, token in the `Tx`
-handle — are **withdrawn**, for two independent reasons:
-a `Half` pair has exactly two halves, so it cannot serve
-two shared holders of the same key (section 3.1), and a
-dynamically created pair's name cannot be cited by the
-token and entry invariants, so the meeting's name-equality
-precondition is unprovable (section 2). Per-holder pairs
-fix the first and not the second. Exact provenance with
-the value included does not need pin tokens: both halves
-stay in the entry as today (`09` section 6.1) with the
-count encoding the exact value, and `validate`/`mark_*`
-ensures state the exact provenance existentially. What
-pin fragments buy, if the algebra gate passes, is the
-table transition and temporal composition in contract
-form; without the algebra, those stay at the current
-boundary and the claim wording must say so.
+granted key lock — remain **withdrawn**: a `Half` pair has
+exactly two halves, so it cannot serve two shared holders
+of the same key, and a dynamically created pair's name
+cannot be cited by the token and entry invariants, so the
+meeting's name-equality precondition is unprovable.
+Per-holder pairs fix the first and not the second.
 
 Two boundaries survive every variant and must stay in the
 claim wording (section 6.3): bytes read from disk have no
-content ensures in std's filesystem model, so after a page
-is evicted and loaded again the cell-to-map tie is either
-scoped out for that page, restored by a runtime image
-comparison (a semantics change in the corrupt-media case),
-or trusted via `Owns` (sections 3.3, 5.4, 12) — keeping a
-deposit fragment does not by itself close this, contrary
-to the first version's section 6.2; and physical crash
-durability is a property of the storage stack, not of
-session histories. The redesign recovers literal
-*session-history* statements, not "data survives a crash"
-as a theorem about hardware.
+content ensures in std's filesystem model, so a loaded page
+image is tied to ghost state only per key, by the retained
+Tier A validate comparison or by construction (split,
+writer application), never wholesale by deposit retention
+(section 3.3, finding C2); and physical crash durability is
+a property of the storage stack, not of session histories.
+The redesign recovers literal *session-history* statements,
+not "data survives a crash" as a theorem about hardware.
 
-## 0. Review disposition
+## 0. Second-review disposition
 
-| Critical finding | Disposition in this revision |
+The review verdict was "not ready for phase 0". Each finding
+and its disposition in this revision:
+
+| Finding | Disposition |
 |---|---|
-| Pin token shared holders: one `Half` pair cannot serve multiple S holders; re-lock/upgrade/release-one-of-many unhandled | Pin `Half` tokens withdrawn (section 3.1). Shared holders get counted `Pin` algebra fragments split from the `Db` element, issued/returned by exchange with the entry's `AuthKey` fragment, which counts outstanding pins. Gated by prototype spot 2 (section 15.2). Without the algebra, exact provenance stays in-entry and table-transition/temporal claims are scoped out. |
-| Force-abort bundle ownership: bundle in the `Tx` handle is unreachable from shutdown force-abort of a live handle, and from pending-undo retry after drop | Authoritative bundle moves into `TxState` behind its mutex, where every finishing path already serializes (section 5.2). The handle carries only a runtime pinned-view shadow; temporal ensures are over the shadow, with a runtime correspondence check for the accessed key and view invalidation on the first post-force-abort call. Gated by prototype spot 3 (section 15.3). |
-| Algebra capacity counting: assertion-set union is idempotent, so authoritative assertions duplicate by split and update `MaySplit` arguments fail against hypothetical pin/duplicate fragments in `others` | Compose redesigned as capacity-counted assertion multisets: authoritative capacity 1 per key/page/shape/tx, pins counted against the `AuthKey` pin count, session agree fragments monotone and duplicable (section 3.3). Holder-list facts alone never discharge `MaySplit`; only compose validity restricts `others`. Gated by prototype spot 2. |
-| Load boundary contradiction: section 6.2 claimed cell = map for resident/deposited pages while section 6.3 scoped load out; attaching a deposit fragment to a loaded image is exactly the unprovable step | Reconciled by scoping: the cell/map theorem is conditional on the page not having been evicted-and-loaded since its fragment was deposited, unless the owner chooses runtime image comparison or trusted `Owns` (sections 3.3, 5.4, 6.2, 6.3, 14). Deposit retention is necessary but not sufficient and is no longer presented as closing load. |
-| Session token placement contradiction: token in `LogState`/`BufferPool` cannot meet at disk I/O (state mutex never held across I/O; spill/flush/write-back concurrency) and cannot be named by commit/write-back ensures | Placement redesigned (section 3.2): caller-held bundle in the prototype; in real code either a token mutex held only for the disk call plus exact-flush bound and existential session ensures, or algebra agree fragments per caller for literal identity. `LogState`/`BufferPool` placement withdrawn. Prototype spot 1 run (section 15.1). |
-| (Underlying several above) Name equality at meetings needs a brand; public API unchanged was false | Brand-per-`Db` with caller-supplied pairs is now a stated prerequisite and an owner decision (sections 2, 7, 14). If rejected, literal identity claims are scoped out and only the no-brand fallbacks (exact-flush runtime gate, in-entry exact provenance, shadow temporal ensures modulo correspondence check) remain. |
+| C1. B-link split absence/shape validity contradiction: absence rule used `TreeShape` leaf chain to name the owning leaf, but a split sibling is unposted (separator posted later by re-descent) while the parent no longer holds the upper cells; shape validity also rejected the unposted sibling's `PageContent`; root latch described as guarding shape | Ownership range `[low, high)` moves into the leaf/internal assertions themselves, exact at split activation, so absence is a pairwise `AuthKey`/`LeafContent` rule needing no shape (sections 3.3, 5.3). `TreeShape(root, level, epoch)` carries no leaf chain and no separators and tolerates unposted siblings by construction. Root latch factual fix: it is `RwLock<PageId>`, held only to copy the id or, on swap, across the meta `set_root` write; it guards no ghost state. The shape fragment has its own mutex, exchanged after a swap returns, never under the root latch. |
+| C2. Residency was a runtime frame flag outside `PageContent`; writer re-entry claimed to re-tie a whole loaded page after updating one key (unprovable for the other keys, and the deposit exchange itself invalid when the stale deposit cell matched neither new value nor relearned before-image); internal pages had no residency story | Residency moves inside the assertions as per-key/per-separator tied sets (`tied_keys`, `tied_seps`, or full-range tied), reset on load, set only by construction or by a writer's own application (section 3.3). Whole-page writer re-tie is withdrawn. The sound re-entry option chosen is per-key tied state **plus retention of the Tier A validate comparison** (observed cell compared against known provenance under the stripe mutex; mismatch aborts, as landed). Runtime whole-image comparison at load is evaluated and rejected as the default (unbounded deposit memory, corrupt-media semantics change, reopen still open); it remains an owner option in section 14. Internal pages get the same treatment via `InternalContent.tied_seps`/`header_tied`; an untied internal page routes by its validated image header, and no ensures quantifies over its deposit separators. |
+| C3. Recovery construction assumed one exchange splitting deposits for every recovered key and page: an unstated full open scan, including orphan and internal pages if done by page id, with cost/memory nowhere decided | Recovery construction is two-stage (section 5.7): stage B exchanges `initial_part` to base assertions only (master/session/shape, no key/page enumeration), redo/undo lazily create page assertions for routed pages and tie applied keys; first grant of an untouched key creates `AuthKey(Unknown)` and validate learns it, with the stale-relearn boundary stated exactly. Orphan pages are never fetched, hence never asserted; internal pages assert as `InternalContent`, never in map assembly. A full leaf-chain open scan buying unconditional first-read recovered equality is costed and left as an explicit owner decision (section 14), not assumed. |
+| C4. Page creation via `AuthMaster.next_page` increment was not atomic against `MetaAllocator` (meta write under the allocator mutex, counter rollback and id reuse on failure, `fetch_new` failure after allocation, concurrent allocations exchanging out of order); leaf and internal pages shared one assertion; `next_page` invariant unstated | Creation exclusion rests on `AuthMaster.known_pages`, not on a counter increment: an `OrphanPage` assertion is created by exchange only after `allocate_page` returns `Ok` (so a rolled-back, reused id is never known), activation to leaf/internal happens in the joined registry exchange that publishes the right link, and failure at any point leaves an excluded orphan (sections 3.3, 5.3, 5.4). Assertions split into `LeafContent`/`InternalContent`/`OrphanPage`, capacity-shared by page id. `next_page` is redefined as a monotone ghost bound: greater than every known page id, at most the allocator's `page_count`, equality not required across the allocation window. |
+| M1. `Pin` carried no lock mode; validity could not state shared-forces-committed or exclusive-is-sole | `Pin(tx, key, mode, obs)`; validity rules in section 3.1 (shared known pin forces committed provenance, an exclusive pin excludes every other pin for the key pairwise and forces `pin_count = 1` against the budget). |
+| M2. Pin-value transitions unenumerated, duplicate write-set undo/commit marks unhandled | Full transition table in section 3.1, including pending observation, validate learn/compare, mark-before-put, duplicate undo steps in reverse order, and idempotent duplicate `mark_committed_keep`. `TxView.write_set` is a duplicate-preserving list; the ghost invariant ties the last entry for a key to the uncommitted before-image. |
+| M3. Finishing paths' end exchanges not enumerated | Table in section 5.2: every finishing path, whether pins return, whether the bundle end exchange with `AuthMaster` runs, and the exactly-once bundle state machine. Pending undo and writing-drop retain the bundle and do not end it. |
+| M4. Begin atomicity and tx-id source: `AtomicU64` counter separate from `AuthMaster`, closing race, id consumed on failed registration | The master fragment is the id source. Begin holds the lifecycle mutex across closing check, master exchange (id allocation, `active_set` insertion, `TxView`/`AgreeSession` split) and registration, so a begin either lands in shutdown's snapshot or fails consuming no id (section 5.2). Exhaustion is an explicit master state, not a wrap. |
+| M5. Flush agree exchanges not enumerated per path; `wal_set_len` truncation premise false in this codebase | Per-path table in section 3.2 (copy-write+sync, sync-only, already-flushed learn meeting, clamp, exact-target error, sticky error, spill/direct, write-back, shutdown, open). `wal_set_len` is never called in normal operation — the WAL is never truncated, appends resume at `valid_log_end` overwriting the torn tail — so no in-life re-basing exists; the method is sealed `pub(crate)` and restricted to pre-publication, and the stale-agree-across-truncation hazard is removed by that restriction rather than by a meeting discipline. The always-meet rule is retained anyway for the already-flushed path, where it is what lets the caller learn the bound. |
+| M6. Lock ordering graph incomplete; scratch agree fragment sharing unspecified | Full graph in section 3.4, including exchange-mutex nesting order (master last), eviction write-back under a split latch, and condvar waits. Scratch agree fragments are per-call: split fresh at `(0, 0)` from a source fragment under a brief mutex, used by one call, dropped. No shared scratch fragment is held across I/O. |
+| M7. Sealing export list, inject methods and test mechanism unspecified | Exact export list, inject-method removal from the public surface, and a verification plan with a phase-1 mechanism spike and compile probes in section 7.3. A `pub test_support` re-export is explicitly rejected. |
+| M8. Brand lifetime across reopen and `initial_part` requires unstated | One brand type per `Db` instance for the program's life, reopen included; reopening needs a fresh brand type (section 7.1). `open` requires the supplied element's part to be exactly `initial_part` and its name to be `B::element_name`; without that requires the open exchange and ensures are false for an arbitrary element. |
+| M9. Section 6.2 mixed invariants with ensures; residency condition quantified over state no caller can name | Section 6 is split into composition-validity invariants, operation ensures over named fragments/shadows, and derived theorems. No ensures or derived statement quantifies over a frame flag; conditions are stated in pin/auth/tied terms at the operation's own linearization point. |
+| M10. Stale text and the undefined "history component" | Removed. There is no history assertion; the mark-before-put sequencing plus before-image in `Prov` is the whole intermediate-state story (section 3.3). Superseded placements and shapes are labelled historical evidence in section 13 only. |
 
-Recommendation, unchanged from the review: prototype the
-three key spots before implementing, session token first.
-Section 15 gives pass/fail criteria for each. Implementation
-phases in section 9 are gated on them; a failed gate stops
-at the corresponding scoped-out boundary with claim wording
-updated, not at a weakened contract.
+Recommendation: re-review this revision, then phase 0
+(specs delta, section 4) with its mutation checks. A failed
+gate at any phase stops at the corresponding scoped-out
+boundary with claim wording updated, not at a weakened
+contract.
 
 ## 1. Constraints
 
@@ -156,18 +144,23 @@ updated, not at a weakened contract.
   (section 14). Page format, WAL record format, meta page,
   error taxonomy, No-Wait SS2PL, scan phantom semantics,
   latch protocol and lock ordering are inputs, not
-  variables. Ghost tokens/fragments are zero-size; runtime
-  shadows already accepted as precedent (`durable_end`, the
-  `09` observed shadows) may grow only where listed. The
-  candidate behaviour changes are enumerated, not smuggled:
-  brand API at open (section 7), exact-flush error on a
-  target past `next_lsn` in states the current code clamps
-  (section 3.2), runtime image comparison on load
-  (section 5.4), pinned-view correspondence check answering
-  `Corrupt`/abort on a mismatch that is unreachable in
-  correct operation (section 5.2), and deposit/shadow memory
-  growth (sections 5.1, 5.4). Each needs the owner's
-  go-ahead before its phase starts.
+  variables. Ghost fragments are zero-size; runtime shadows
+  already accepted as precedent (`durable_end`, the `09`
+  observed shadows, Tier A exact-provenance fields) may
+  grow only where listed: master runtime sets
+  (`auth_keys`, `known_pages`), per-stripe deposit keys,
+  page-registry tied sets. The candidate behaviour changes
+  are enumerated, not smuggled: brand API at open and the
+  one-brand-per-instance lifetime (section 7.1), internal
+  sealing including removal of the public inject methods
+  (section 7.3), exact-flush error on a target past
+  `next_lsn` in states the current code clamps (landed in
+  Tier A), validate-compare abort on provenance mismatch
+  (landed in Tier A), a failed `begin` no longer consuming
+  a tx id (section 5.2), and deposit/registry memory growth
+  (sections 5.1, 5.4). Each needs the owner's go-ahead
+  before its phase starts; several are already landed or
+  already authorized, as section 14 records.
 - **No new trust base by default.** The current build uses
   no axioms and no user-defined `Owns`
   (`docs/VERIFICATION.md`, "Trust base"). A phase that
@@ -179,16 +172,15 @@ updated, not at a weakened contract.
   bypassing key locking, a second process on the same
   files, tx-id wrap. Section 7.3 closes the first by
   sealing the internal API, which is an API decision, not
-  a proof trick.
+  a proof trick. Tx-id wrap is closed by construction in
+  section 5.2 (exhaustion answers `Corrupt`, never wraps).
 - **Each phase lands proved**: verified build exit 0, no
   axioms, `tests/run-all.sh` green including C++
   bidirectional compatibility, README/`docs/VERIFICATION.md`
   claim wording updated in the same round. No phase may
   weaken an existing ensures to make room; the new
   contracts are strengthenings or new statements over new
-  ghost state. A prototype gate that fails scopes the
-  claim out in wording; it does not weaken a contract to
-  fit.
+  ghost state.
 
 ## 2. Why the current vocabulary cannot state these
 
@@ -205,78 +197,82 @@ use the one object.
   holder lists, the entry invariant is proved, but "the
   table now records this holder" has no contract form.
 - `Tree::get/put/erase/scan_range_visit(&self)`: pages sit
-  behind buffer-pool frame `RwLock`s, the root latch and
-  the disk files. There is no contract-visible value an
-  abstract-map ensures could quantify over; the
-  `TODO(proof)` items in `tree.rt` are inexpressible, not
-  merely unwritten.
+  behind buffer-pool frame `RwLock`s and the disk files.
+  The root latch is `RwLock<PageId>`, held only to copy the
+  id out or, in `swap_root_page_id`, across the meta
+  `set_root` write; it never guards page bytes and cannot
+  guard ghost state either, because separator posting does
+  not take it — posting re-descends to the parent and takes
+  that node's write latch, and only root installation
+  touches the root latch, at the swap. There is no
+  contract-visible value an abstract-map ensures could
+  quantify over; the `TODO(proof)` items in `tree.rt` are
+  inexpressible, not merely unwritten.
 - `Tx` state behind `Arc<Mutex<TxState>>`: `Tx::get`
   ensures can name the key, the result and shadow fields,
   never the read set, the locks held or what a previous
   `get` returned. Temporal composition is therefore not a
   contract, however good the per-step invariant is. Every
   `Tx` method and shutdown force-abort serialize on the
-  `TxState` mutex (`tx.rt`, `db.rt: force_abort_all`), and
-  a live handle can be idle in another thread while
-  shutdown force-aborts it; any authoritative per-tx ghost
-  state must therefore live in `TxState`, not in the
-  handle (section 5.2).
-- Disk wrappers behind `Mutex<DiskWalFile>` /
-  `Mutex<DiskDbFile>`, `LogState` behind
+  `TxState` mutex, and a live handle can be idle in another
+  thread while shutdown force-aborts it; any authoritative
+  per-tx ghost state must therefore live in `TxState`, not
+  in the handle (section 5.2).
+- Disk wrappers behind `Mutex<DiskDbFile>` /
+  `Mutex<DiskWalFile>`, `LogState` behind
   `Mutex<LogState>`: session identity, watermark-to-session
   tie and flush clamp are lost across lock releases
-  (`07` section 6). Cover degrades to a per-byte union over
-  any WAL-opened session. The lock discipline matters for
-  any token placement: the append mutex is never held
-  across file I/O, spill/direct writes and flush write+sync
-  run outside it, flushers serialize on `flush_mutex`,
-  appends never take `flush_mutex`, and the disk wrapper
-  mutex is held across each individual write/sync
-  (`log_manager.rt` header, `disk.rt: wal_write_at`,
-  `wal_flush`). Write-back holds a frame read latch, not
-  the pool state mutex, across WAL flush and page write
-  (`buffer_pool.rt: write_back_frame`).
+  (`07` section 6). The lock discipline matters for any
+  token placement: the append mutex is never held across
+  file I/O, spill/direct writes and flush write+sync run
+  outside it, flushers serialize on `flush_mutex`, appends
+  never take `flush_mutex`, and the disk wrapper mutex is
+  held across each individual write/sync. Write-back holds
+  a frame read latch, not the pool state mutex, across WAL
+  flush and page write.
 - `dyn WalFlusher`: `NoopWalFlusher` returns `Ok` without
   flushing, so a trait ensures "Ok ⇒ synced covering lsn"
   is false, and a ghost member on `dyn` has no generated
   proof. The write-back WAL rule cannot be stated at the
-  trait boundary at all.
-- `HashMap`'s contract model is its entry list
-  (`specs.hashed.Map`), in no canonical order. Encoding a
-  table into a ghost count therefore needs either an
-  order-insensitive encoding with a permutation-injectivity
-  proof, or a maintained shadow whose lookup agrees with
-  the map. The shadow is cheaper (section 5.1).
+  trait boundary at all. It is removed in phase 2.
+- `HashMap`'s contract model is its entry list, in no
+  canonical order. Encoding a table into a ghost count
+  therefore needs either an order-insensitive encoding or
+  a maintained shadow whose lookup agrees with the map.
+  The algebra part is a list of assertions, which is
+  already order-insensitive under the canonical Model
+  sort; runtime shadows are needed only where an exchange
+  must construct the new assertion from runtime state
+  (master sets, tied sets).
 - Read latches: exchanging a ghost fragment inside a frame
   needs `&mut` on it, i.e. the leaf write latch, for
-  `get`/scan. That changes concurrency behaviour
-  (`09` section 5.3). Any design that needs to *meet* the
-  page ghost on every read is disqualified by section 1;
-  the read side must be discharged by agreement validity,
-  not by meeting (section 3.3).
+  `get`/scan. That changes concurrency behaviour. Any
+  design that needs to *meet* the page ghost on every read
+  is disqualified by section 1; the read side is discharged
+  by agreement validity plus the validate comparison, not
+  by meeting the page fragment (section 3.3). The one
+  exception is validate-learn, which joins the page
+  registry fragment — a mutex exchange, not a latch
+  upgrade (section 3.1).
 - Dynamic keys and naming: a `Half` pair's name is fresh at
   `Half::pair()`; a brand trait's ghost names are
   instantiated in `proofs/Invariants.antt` from
-  caller-supplied pairs, fixed in count at construction.
+  caller-supplied element, fixed in count at construction.
   No proof term written beforehand denotes "the name for
-  key `k`" for arbitrary `k` (`09` section 5.1), and
+  key `k`" for arbitrary `k`, and
   `Half::update`/`Element::exchange` require proving the
-  two names equal. Designs must therefore either create
-  names at grant/open time and carry them in tokens whose
-  invariants can cite them — which, for a name created
-  inside generic code, they cannot — or use one
-  brand-named element for the whole `Db` and split
-  fragments dynamically, every fragment inheriting the
-  element name. The second is the only route found; it
-  makes the brand API of section 7 a prerequisite, not an
-  ergonomic option.
+  two names equal. One brand-named element for the whole
+  `Db`, split dynamically with every fragment inheriting
+  the element name, is the only route found; it makes the
+  brand API of section 7 a prerequisite, not an ergonomic
+  option.
 - Shared holders: a `Half` pair is two halves. One mate in
   the lock entry leaves exactly one token for however many
   shared holders the key has, and `Half` does not split.
   Any per-holder token design must give each holder its
-  own counted fragment or pair, and must handle re-lock by
-  the same transaction, S→X upgrade, and release of one
-  shared holder while others remain (section 3.1).
+  own counted fragment and handle re-lock, S→X upgrade,
+  and release of one shared holder while others remain
+  (section 3.1).
 - `MaySplit` quantifies over all `others` models:
   `Element::split`/`exchange` require that every `others`
   validly composing with the old whole still composes
@@ -286,348 +282,321 @@ use the one object.
   "no other pin can exist because the writer holds X" is
   therefore not a `MaySplit` proof unless compose validity
   itself excludes a pin fragment in `others` — which is
-  what capacity counting is for (section 3.3).
+  what capacity counting is for (section 3.3). The same
+  point kills two earlier drafts: creating a page fragment
+  for an existing page id by split (a hypothetical
+  duplicate in `others` composes with the old whole), and
+  learning provenance by exchange that does not include
+  the page registry fragment (a hypothetical tied cell
+  with a different value composes with `Unknown` and
+  conflicts with the learned value). Both are fixed by
+  creation exclusion through `AuthMaster` and by joining
+  the registry fragment at learn time, respectively.
 
 ## 3. Mechanisms
 
-### 3.1 Pin fragments: shared holders, exact provenance, table transition
+### 3.1 Pin fragments: mode, observation, transitions
 
-The original pin-token design is withdrawn. Two defects,
-either fatal:
+Tier A (landed) keeps exact provenance in the lock entry
+with validate compare/learn. Tier B replaces the entry
+halves with counted algebra fragments; the Tier A exact
+ensures are restated over the fragments, not weakened, and
+the validate comparison is retained as a runtime check
+(section 3.3 explains why it is load-bearing).
 
-1. **Shared holders.** One `Half` pair per key gives one
-   external token. Two transactions holding S on the same
-   key — the normal repeatable-read case — cannot both
-   hold it, `Half` cannot split, and releasing one holder
-   while the other remains has no meeting to perform.
-   Per-holder pairs (entry stores a mate per holder, all
-   counts equal by entry invariant, transitions only by
-   the sole X holder updating its own pair) fix the
-   counting, but not:
-2. **Naming.** A pair created at grant time inside
-   `try_acquire` has a fresh ghost name. The token
-   invariant cannot cite it, the entry invariant cannot
-   cite it, and `validate`/`mark_*`/`release` therefore
-   cannot discharge `Half::update`'s name-equality
-   precondition. Brand names are fixed in count at `Db`
-   construction and cannot name dynamic keys
-   (section 2). There is no runtime name to check; the
-   failure is a proof failure at every meeting site.
+Per key:
 
-What replaces it, in two tiers:
+- `AuthKey(key, prov, pin_count)` assertion in the stripe
+  fragment, capacity 1 per key. `prov` is
+  `Unknown | Committed(Option<Value>) |
+  Uncommitted(tx, new, before)`. `Unknown` exists because
+  recovery does not scan the tree by default (section 5.7):
+  a key that existed before open and has not been locked
+  since has no deposit, and its first grant cannot assert
+  `Committed(None)` — the cell may hold a value. `Unknown`
+  is learned exactly once, by validate, and never returns.
+- `Pin(tx, key, mode, obs)` assertion in the holder's
+  `TxState` bundle fragment, capacity 1 per `(tx, key)`,
+  total pins for `key` at most `AuthKey.pin_count` when
+  both compose. `mode` is `Shared | Exclusive` (M1).
+  `obs` is `Pending | Known(Option<Value>)`: `Pending`
+  from grant until the first pinning validation of that
+  key by that transaction; `Known(v)` thereafter, updated
+  by the transitions below. `TxView(tx, pinned, write_set)`
+  mirrors the pins: `pinned` is a duplicate-free assoc
+  list `key → (mode, obs)`, `write_set` is the
+  duplicate-preserving list of `(key, before)` in write
+  order, mirroring the runtime write set exactly.
 
-**Tier A (no algebra, no brand): exact provenance in
-entry.** Keep both halves in the `LockEntry` as today
-(`lock_manager.rt: LockEntry`, `09` section 6.1), with
-the count encoding exact provenance, value included:
+Validity rules involving pins (section 3.3 gives the full
+set; heredity over sub-multisets constrains every rule to
+be pairwise or budget-shaped):
+
+- A `Known` shared pin agrees with provenance:
+  `AuthKey(k, Committed(v))` and pin obs `Known(v)`.
+  A shared pin composing with `Uncommitted` provenance is
+  invalid, known or pending: a writer's uncommitted state
+  excludes every other holder, and the writer's own pin is
+  exclusive. A shared pin composing with `Unknown` must be
+  `Pending` (nothing has been learned yet; the first
+  validate by any holder learns it and updates that
+  holder's pin in the same exchange — other holders' pins
+  stay `Pending` against now-known provenance until their
+  own validate, which is why the next rule exists).
+- A `Pending` pin of either mode composing with
+  `Committed(v)` is valid (granted, not yet validated).
+  Its validate exchange compares the observed cell against
+  `v` and moves obs to `Known(v)`, or aborts on mismatch.
+- An exclusive pin excludes every other pin for the key
+  pairwise (pin/pin rule), and against the budget:
+  `AuthKey(k, _, pin_count)` composing with an exclusive
+  pin requires `pin_count = 1`. Together these are what
+  exclude a hypothetical second pin in `others` at every
+  writer exchange; holder-list facts alone would not.
+- An exclusive `Known` pin composing with
+  `Committed(v)` has obs `Known(v)` (before-image
+  validation, undo steps, post-commit-mark release window);
+  composing with `Uncommitted(tx, new, before)` it is the
+  writer's own pin (`holder = tx`) with obs `Known(new)`;
+  composing with `Unknown` it is `Pending`.
+- `Pin` implies the matching `TxView` pinned entry with
+  the same mode and obs, when both compose. The converse
+  (pinned entry implies a pin in the same fragment) is not
+  validity — a sub-multiset may drop the pin — it is the
+  `TxState` bundle invariant, maintained at every exchange
+  site, and no `MaySplit` argument may assume it of
+  `others`.
+- `Uncommitted(tx, new, before)` composing with
+  `TxView(tx, pinned, write_set)` requires pinned entry
+  `(Exclusive, Known(new))` for the key and the *last*
+  `write_set` entry for the key to carry `before`
+  (duplicate writes chain before-images; section 3.1
+  table). Composing with another transaction's `TxView`
+  is unrestricted by this rule; exclusion runs on pins.
+
+Grant is an exchange under the stripe mutex between the
+stripe fragment and the requester's bundle fragment:
+`pin_count` increments and a `Pin` appears in the bundle.
+First grant of a never-locked key additionally exchanges
+with `AuthMaster` (adding the key to `auth_keys`, creating
+`AuthKey(k, Unknown, 0)` then granting against it in the
+same joined exchange); a hypothetical `AuthKey(k)` in
+`others` was invalid against the old master
+(`k ∉ auth_keys`), which is the creation exclusion
+`MaySplit` needs. Grant against a deposit (entry removed
+earlier, assertion retained in the stripe fragment)
+withdraws nothing — the assertion never left the stripe
+fragment; only the runtime holder entry is recreated.
+Denial performs no exchange; the denial ensures (named
+conflicting holder, bundle unchanged) plus the fact that
+no fragment changed is the table-unchanged statement in
+the only form contracts can state.
+
+Pin transitions, exhaustively (M2). "Exchange" names the
+fragments joined; all are under the `TxState` mutex the
+caller already holds, plus the stripe mutex, plus the
+registry/master mutex where stated, in the order of
+section 3.4.
+
+| Event | Pin / AuthKey / TxView transition |
+|---|---|
+| Grant S, prov known committed `v` | Pin `(Shared, Pending)` issued, `pin_count` +1. Obs stays pending until validate even though prov is known: grant precedes the cell read for point operations, and the pin must not assert an observation not yet made. Scan grants under the leaf read latch and validates immediately, so its pin is `Known` before the visitor returns. |
+| Grant S or X, prov `Unknown` (first grant, or deposit never learned) | Pin `(mode, Pending)` issued. No value is asserted anywhere. |
+| Grant X, prov committed `v` | Pin `(Exclusive, Pending)`, `pin_count` becomes 1. |
+| Re-lock S holding S | `AlreadyHeld`, no exchange, obs unchanged. |
+| Re-lock S holding X | `AlreadyHeld`, no exchange, mode stays `Exclusive` (never downgrade). |
+| Re-lock X holding X | `AlreadyHeld`, no exchange. |
+| Upgrade S→X, sole holder | Exchange stripe+bundle: mode `Shared → Exclusive`, `pin_count` unchanged (1), obs unchanged (`Pending` or `Known(before)`). Prov unchanged. |
+| Upgrade S→X, other shared holders | Denied by the grant rule before any exchange; caller aborts. |
+| Validate, prov `Unknown`, observed `o` | Learn exchange joining bundle + stripe + **page registry** fragments: prov `Unknown → Committed(o)`, pin obs `Pending → Known(o)`. The registry fragment is joined because a hypothetical tied cell for the key with a different value composes validly with `Unknown` and would conflict with `Committed(o)`; including the actual registry assertions makes the tied cell, if any, part of the exchanging whole, and the runtime observed value is that cell when tied, so the new whole is valid and `MaySplit` holds against the remaining `others` (capacity excludes duplicate `AuthKey`/page assertions; budget excludes extra pins beyond `pin_count`, and any pin in `others` is pending-or-known against the new committed value only if its obs is pending or equal — a known shared pin with a different obs cannot compose with the old whole either, because before the learn the prov was `Unknown` and a known shared pin against `Unknown` is invalid; an exclusive known pin likewise. This is why the validity rules above are shaped as they are.) Learn is sound for the observation claim because any uncommitted writer would hold the entry X and retain a known `Uncommitted` provenance; `Unknown` therefore means no writer since open or since creation, and the observed cell is committed-or-stale. The stale case is the stated boundary of section 5.7, not hidden. |
+| Validate, prov `Committed(v)`, observed `o = v` | Compare passes (Tier A check retained). Exchange bundle+stripe: pin obs `Pending → Known(v)` (or already `Known(v)`, no-op exchange). This is the per-key re-entry after load: the observed cell is proved equal to provenance by the runtime comparison at this linearization point, whatever the page's tied state. |
+| Validate, prov `Committed(v)`, observed `o ≠ v` | Compare fails: no exchange, caller aborts the transaction (existing Tier A behaviour). The pin returns through the abort path; prov stays `Committed(v)`. A stale or corrupt cell is never learned over a known provenance. |
+| Validate own write, prov `Uncommitted(tx, new, before)`, observed `new` | Read-your-writes validation after tree put: pin already `Known(new)` from the mark exchange; compare passes; no transition. |
+| Before-image validate in put/delete, prov committed or own-uncommitted | Obs becomes `Known(before)` where `before` is the committed value or the own previous `new` (duplicate write). This is the value the write-set entry records and the temporal ensures frame against. |
+| Put/delete apply: WAL append, write-set push, then mark | Mark exchange bundle+stripe, sequenced **after the WAL append and before the tree put/erase**: prov `Committed(before) → Uncommitted(tx, new, before)` (or own `Uncommitted(tx, prev_new, prev_before) → Uncommitted(tx, new, prev_new)` for a duplicate write), pin obs `Known(before) → Known(new)`, `TxView.write_set` gains `(key, before)` at the end. Mark-before-put is required by validity: put-then-mark would compose a tied cell `new` against `Committed(before)`, and insert-then-mark a tied cell against `Committed(None)`, both invalid intermediates. The runtime provenance fields in the entry move with the ghost exchange; there is no ghost-ahead-of-runtime state. Crash visibility is unchanged: the WAL Update record is already appended, recovery undoes a loser either way, and no reader can validate meanwhile (writer holds X). |
+| Tree put/erase failure after mark (incl. residual split-placement `ValueTooLarge`) | Prov stays `Uncommitted(tx, new, before)`, cell is `before` (put atomicity) or a split may have redistributed cells value-preservingly; caller aborts; undo restores `before` and marks committed. No transition at the failure site. |
+| Put value-too-large against per-operation limit (after before-validate, before WAL) | No mark, no write-set entry; pin `(Exclusive, Known(before))` retained; transaction stays active. |
+| Commit mark, per write-set entry | `mark_committed_keep` exchange bundle+stripe: prov `Uncommitted(tx, new, _) → Committed(new)`, pin obs stays `Known(new)`. **Duplicate entries are idempotent**: the second mark for the same key finds prov already `Committed(new)` and is a no-op exchange with the same ensures. The exchange precondition is therefore `prov ∈ {Uncommitted(tx, new, _), Committed(new)}`, never "must be uncommitted". |
+| Abort undo step, per write-set entry in reverse order | Tree put/erase of `before` first (cell becomes `before`; prov still `Uncommitted(tx, new, before)`, tied cell agrees as the before-image), then mark exchange: prov `→ Committed(before)`, pin obs `Known(new) → Known(before)`, `TxView.write_set` pops that entry. Duplicate keys undo as a chain: entries `(k, b0), (k, b1)` with `b1` the first write's `new`; reverse undo restores `b1` and marks `Committed(b1)` with pin obs `Known(b1)`, then restores `b0` and marks `Committed(b0)`. Between the two steps prov is committed while the transaction still holds X and still has a pending undo entry for the key; validity admits this (exclusive known pin against committed), and the `TxView` rule ties only `Uncommitted` provenance to the last write-set entry, so no rule is violated. |
+| Abort undo step failure (pending undo) | No mark for the failed or earlier entries; prov stays `Uncommitted` for not-yet-undone keys, committed for already-undone duplicate steps; pins and write set retained; bundle not ended (section 5.2). Retry resumes from the retained entries; already-undone steps are not repeated because their entries were popped. |
+| Release one shared holder | Exchange bundle+stripe: pin removed, `pin_count` −1, prov unchanged (committed or unknown), other holders' pins untouched. Budget validity is the frame argument. |
+| Release exclusive holder at finish | As above; prov must already be committed or unknown (commit mark, undo mark, poisoned-commit mark, or never wrote). Release-to-empty removes the runtime holder entry; the `AuthKey` assertion stays in the stripe fragment as the deposit, `pin_count = 0`. It is never dropped while the `Db` lives, so provenance survives entry removal exactly and relearn-after-removal does not exist in Tier B for a learned key. |
+| Scan return of an already-pinned key | Mode and obs as held; validate compare as above; an own X pin returns the own `new` value. Scan of a key denied S | No pin issued; scan aborts the transaction through the normal abort path. |
+
+What this buys: the table transition at
+grant/denial/re-lock/upgrade/release in exchange form,
+exact `ObservedOk` with the real value tied to the cell at
+the validate linearization point, and temporal composition
+over the `TxState` bundle plus handle shadow (section 5.2).
+What it costs: the algebra of section 3.3 and the brand
+API of section 7.
+
+Two prototype results fix details. Two shared S holders
+with counted pins, release of one while the other remains,
+and writer exclusion against the outstanding pin are
+proved (section 13); this is the case pin `Half` tokens
+could not express. And `TxView`/`Pin` agreement in algebra
+validity is one-way and pairwise only, for the heredity
+reason above; exclusion arguments run on pin counting,
+mode rules and capacity only.
+
+### 3.2 Session fragments: WAL rule, flush clamp, commit sync
+
+Placement (iii) is the Tier B design, prototype-proved
+under concurrency (section 13). No `Half` pairs are needed
+for identity: the caller supplies one algebra element at
+open (section 7.1), every fragment split from it carries
+the brand `element_name`, and name equality at meetings is
+discharged from that one invariant. `AuthSession(base,
+covered, synced)` capacity-1 assertion in the WAL wrapper
+fragment, `AuthDbSession(written_pages)` capacity-1 in the
+DB wrapper fragment, and duplicable monotone agree
+assertions:
 
 ```
-Prov ::= Committed(Option<Value>)
-       | Uncommitted(TxId, Option<Value>, Option<Value>)
-         -- new value, before-image
+AgreeSession(covered, synced)  -- per Tx handle; per-call scratch
+AgreeDbWritten(page)           -- per write-back call, duplicable
 ```
 
-`Value` is a byte list of at most 4025 bytes; encoding
-into a count is base-256 folding with a length prefix,
-decode its inverse on bounded inputs, plus a pending bit
-(section 4). The entry invariant ties decoded provenance
-to holders as today, now with the value:
-`Uncommitted(U, v, before)` implies holders is exactly
-`[(U, Exclusive)]`. `try_acquire` grant ensures state the
-provenance class and, existentially, the exact provenance
-at grant; `mark_uncommitted`/`mark_committed`/
-`mark_committed_keep` ensures state the exact new
-provenance; `validate` ensures `ObservedOk` in class form
-with the actual status/tx and the observed value as the
-witness value — exactly today's claim with a stronger
-ghost. This tier does **not** state the table transition,
-does not tie cell bytes to the provenance value (`09`
-step 3), and does not compose temporally. It is cheap,
-brand-free, and strictly stronger ghost state than today;
-it is the fallback if the algebra gate fails, and the
-claim wording must keep the step-3 and table-transition
-boundaries explicit.
+`AgreeSession` carries both watermarks in one fragment:
+the write meeting and the sync meeting are separate
+exchanges with `AuthSession` inside the WAL wrapper mutex —
+write advances agree `covered` to the auth value after the
+write, sync advances agree `synced` to the auth value
+after the sync — and one fragment is what lets commit
+ensures state both bounds over the same handle state.
+Validity: `agree.covered ≤ auth.covered` and
+`agree.synced ≤ auth.synced` when both compose, and
+`synced ≤ covered` as agree self-consistency; auth updates
+are monotone within a `Db` life (base fixed at open,
+section 5.7), so `MaySplit` for advancing
+`covered`/`synced` holds against any agree fragments in
+`others`. A fresh agree fragment is issued at `(0, 0)`
+only (issuing a nonzero agree value by split would not be
+`MaySplit`: a hypothetical `AuthSession` with a smaller
+`synced` in `others` composes with the old whole and
+conflicts with the new agree fragment; nonzero agree
+values are learned only by meeting the auth fragment).
+`flush_exact(target, &mut AgreeSession)` ensures
+`agree.synced ≥ target` on `Ok`; commit ensures are then
+over the handle's agree fragment:
 
-Entry removal and re-creation, exact form: removal on
-release-to-empty forgets the committed value, and a
-re-created entry's initial count must encode
-`Committed(v)` for the value the cell actually holds.
-Options as before: (a) never remove entries (memory ∝
-distinct keys ever locked); (b) deposit committed
-provenance in a per-stripe shadow on removal and withdraw
-on re-creation (runtime shadow duplicating values, memory
-cost); (c) re-learn `v` from the cell at first grant
-under the leaf latch and set provenance from the observed
-bytes — sound for the observation claim because any
-uncommitted writer would still hold the entry, so removal
-only happens committed and re-creation cannot observe an
-uncommitted value; the invariant statement becomes
-"provenance is the value at first grant since removal,
-updated by every writer transition since", and the
-no-dirty-reads derivation must cover the gap explicitly.
-Route (c) is the default, (b) the fallback, (a) only if
-memory is accepted. Note (c) needs grant and cell read in
-the existing order (lock before tree access in
-`get`/`put`/`delete_`; scan already grants under the leaf
-read latch), value read after grant before validation,
-where `validate` runs today. In Tier B the deposit
-fragment of section 3.3 plays role (b) in ghost form,
-subject to the load boundary.
+```
+commit Ok ⇒ agree.synced ≥ durable_end
+          ∧ agree.name = B::element_name
+```
 
-**Tier B (algebra): counted `Pin` fragments.** The
-`Db` element (section 3.3) splits dynamically; every
-fragment carries the brand element name, so meetings
-discharge name equality from invariants. Per key:
+literal same-session identity in contract form, composable
+across calls on that handle, including concurrent
+committers (group commit: another committer's flush
+advances the auth fragment; this handle's exchange then
+learns `synced ≥ target` at its own meeting — the bound is
+learned at the meeting, never assumed from a watermark
+read across a lock release). Write-back is ordered ensures
+over the two sessions in one body: `flush_exact(page_lsn)`
+with a per-call scratch agree fragment ensures
+`agree.synced ≥ page_lsn` first, then the DB write
+exchange adds `page` to `AuthDbSession.written_pages` and
+issues `AgreeDbWritten(page)`, ensuring
+`page ∈ written_pages` at return with the WAL bound
+already established — the WAL rule as an ordered
+conjunction, order by body sequence. `written_pages` is a
+set (list) of page ids, not a mask: page ids are unbounded
+over the life of a `Db`, and a fixed-width mask would
+silently cap the statement.
 
-- `AuthKey(key, prov, pin_count)` fragment in the lock
-  entry, capacity 1 (section 3.3).
-- `Pin(tx, key, value)` fragment per holder, stored in
-  the holder's `TxState` bundle (section 5.2), counted
-  against `AuthKey.pin_count` by compose validity:
-  the total number of `Pin` assertions for `key` in any
-  valid composition is at most `pin_count`, and at most
-  one per `(tx, key)`.
+**Per-call scratch agree fragments (M5, M6).** No caller
+shares a scratch fragment across calls or holds one across
+I/O. The log manager and the buffer pool each hold an
+agree *source* fragment (`AgreeSession(0, 0)`) behind a
+brief mutex; a call that needs a scratch fragment locks
+the source mutex, splits a fresh `AgreeSession(0, 0)`
+(duplicable, `MaySplit` by monotonicity), unlocks, uses
+the fragment for that call's meetings, and drops it.
+Shutdown and open/recovery do the same from the log
+source. The `Tx` handle agree fragment is the only
+long-lived agree fragment, issued at begin (section 5.2).
 
-Grant is an exchange, under the stripe mutex, between
-the entry's `AuthKey` fragment and the requester's
-`TxView` fragment (also in `TxState`): `pin_count`
-increments and a `Pin(tx, key, prov.value)` assertion
-appears in the requester's fragment. Denial performs no
-exchange; the denial ensures (named conflicting holder,
-requester bundle unchanged) plus the fact that no fragment
-changed is the table-unchanged statement in the only form
-contracts can state. Re-lock by the same transaction is
-not a second grant: the bundle already holds the `Pin`,
-`try_acquire` returns `AlreadyHeld` and issues nothing;
-the bundle invariant (keys ↔ pins bijection, section 5.2)
-is what makes "already held" and "holds a pin" the same
-fact. S→X upgrade by the sole holder exchanges
-`AuthKey`+`TxView` to record the mode change with
-`pin_count` unchanged (still 1, the upgrader's own pin);
-upgrade with other shared holders present is denied by
-the grant rule before any exchange. Release of one
-shared holder exchanges `AuthKey`+that holder's `TxView`:
-`pin_count` decrements, its `Pin` disappears, other
-holders' pins and the committed provenance are untouched
-— compose validity (total pins ≤ `pin_count`) is what
-makes the frame argument go through, not the holder list.
-Release-to-empty additionally removes the entry and
-deposits or drops the `AuthKey` fragment per the
-re-creation route above. `mark_uncommitted`/
-`mark_committed` are exchanges between `AuthKey` and the
-writer's `TxView` requiring `pin_count = 1` with the
-writer's own pin present in the exchanging fragment;
-`MaySplit` then excludes any other pin in `others`
-(total would exceed `pin_count`), any duplicate
-`AuthKey` (capacity), and — via the history component —
-a lagging `PageContent` (section 3.3). `validate` needs
-no exchange: the reader's `Pin` value, the `AuthKey`
-provenance and the cell agree by composition validity
-under the shared latch, which is the point of the
-algebra.
+**Per-path flush exchanges (M5).** `flush_up_to` today has
+five exits; each gets a stated exchange discipline.
+`flush_exact` is `flush_up_to` plus the exact-bound check,
+restructured so the check and the agree meeting are inside
+the call rather than a watermark read after it:
 
-What Tier B buys over Tier A: the table transition at
-grant/denial/upgrade/release in exchange form, exact
-`ObservedOk` with the real value tied to the cell
-(subject to load scope), and temporal composition over
-the `TxState` bundle plus handle shadow (section 5.2).
-What it costs: the whole algebra of section 3.3 and the
-brand API of section 7. Prototype spot 2 (section 15.2)
-gates it with two shared readers, which is the case the
-original design could not express at all.
+| Path | Exchange discipline |
+|---|---|
+| Copy-write + sync (buffered prefix covering goal) | Write meeting in the WAL wrapper mutex after `wal_write_at` succeeds: auth `covered` and agree `covered` advance to the wrapper's covered watermark. Sync meeting after `wal_flush` succeeds: auth `synced` and agree `synced` advance to auth `covered` at that meeting. Then append-mutex watermarks advance as today. |
+| Sync-only (prefix already written by spill/direct/earlier flush) | No write meeting. Sync meeting as above. Agree `covered` is also overwritten from auth at the sync meeting, so a stale agree `covered` below the synced value cannot violate self-consistency. |
+| Already flushed (`flushed_lsn ≥ target`, or clamp goal already flushed) | No disk I/O, as today — but the call still performs a **learn meeting**: exchange with `AuthSession` in the wrapper mutex, overwriting agree `covered`/`synced` from auth. This is what makes `agree.synced ≥ target` provable for group commit without a redundant sync, and it is never skipped on the basis of the agree fragment's existing value. Mutation check in phase 2: skip the learn meeting when `agree.synced ≥ target` already holds, commit ensures must be refused. |
+| Clamp goal (`flush_clamp`, target past `next_lsn`) | Goal is `min(target, next at entry)` as today; write/sync/learn meetings as above against the goal; ensures state `agree.synced ≥ goal` with the goal existential and the disjunction, as in the prototype. The test helper's clamp use stays on this variant. |
+| Exact target past `next_lsn` | Error and poison, as landed in Tier A. No sync meeting; agree fragment unchanged; sticky error set under the append mutex. Reachable commit (`commit_end` just appended) and write-back (page LSN is an appended record end) targets are never past `next`, so reachable behaviour is unchanged; a corrupt page LSN past `next` fails the write-back instead of writing the page ahead of the WAL. |
+| Sticky error at entry or while waiting | No meeting; agree unchanged; error returned. |
+| Write succeeds, sync fails | Write meeting has happened (agree `covered` advanced); no sync meeting; agree `synced` keeps its pre-call value; sticky poison set. Ensures state the error case explicitly; no bound is claimed. |
+| Spill claim write / oversized direct write in `append` | Per-call scratch agree fragment split from the log source; write meeting in the wrapper mutex after `wal_write_at`; no sync meeting (appends never sync); scratch dropped. Fitting appends meet nothing and advance `next_lsn` in `LogState` only. |
+| Write-back (`write_back_frame`) | Per-call scratch agree from the pool source; `flush_exact(page_lsn, &mut scratch)` meetings as above, frame read latch held, pool state mutex not held; then DB write exchange in the DB wrapper mutex. Scratch dropped at return. Concurrent write-backs each hold their own scratch fragment; they serialize only where they already did (flush mutex, wrapper mutexes). |
+| Shutdown checkpoint flush, open/recovery WAL sync | Per-call scratch agree from the log source; meetings as above. Open's prefix sync happens before publication, single-threaded, and sets the auth base (section 5.7). |
+| `close_files` | Final exchange of both auth fragments against a per-call scratch agree fragment, then files close. Shutdown ordering (force-abort, write-back, sync, checkpoint, close) is unchanged; meetings are inserted at existing sync points. |
 
-### 3.2 Session tokens: WAL rule, flush clamp, commit sync
+`dyn WalFlusher` is removed: the buffer pool holds
+`Arc<LogManager<B>>` directly and calls `flush_exact`;
+`NoopWalFlusher` leaves the verified surface and the test
+helper constructs a real log manager over a scratch disk
+(section 7.3). A generic trait with a vacuous no-op token
+is rejected: it would state the WAL rule only for the real
+instantiation while keeping a second, meaningless
+instantiation in the surface.
 
-Three brand-named `Half` pairs, created by the caller at
-open (section 7): WAL session, DB session, log state.
-Mates live in `DiskWalFile`, `DiskDbFile` and `LogState`
-respectively, each wrapper invariant tying the count to
-the runtime shadows it already tracks (`base`/`covered`/
-`synced`; page-write code; `next`/`written`/`flushed`),
-with a pending bit in each count (section 4, prototype
-section 15.1). Tokens live in a bundle. Where the bundle
-lives is the placement question the first version got
-wrong; there are three placements, with different claims:
+**The `wal_set_len` premise was false (M5).** Normal
+operation never truncates the WAL: checkpoint appends a
+record, recovery resumes appends at `valid_log_end`
+overwriting the torn tail in place (`set_wal_end`), and
+`wal_set_len` has no runtime caller. Earlier text that
+re-based `AuthSession` at checkpoint/recovery truncation,
+and worried about stale agree fragments across the
+re-base, described a mechanism that does not exist. In
+Tier B: `AuthSession.base` is fixed once at open
+(`valid_log_end` for existing files, 0 fresh, after the
+prefix sync), auth watermarks are monotone for the life of
+the `Db`, `wal_set_len` becomes `pub(crate)` and is
+restricted to pre-publication setup with no agree
+fragments outstanding (or deleted if the relocated tests
+do not need it; phase 2 decides by grep, not by keeping it
+for symmetry), and `set_wal_end` additionally resets the
+disk wrapper's base/covered/synced shadows to
+`valid_log_end` before publication, so the wrapper
+invariant and the auth assertion agree from the first
+meeting. Reopen creates a new element under a new brand
+type (section 7.1); no claim crosses `Db::open`.
 
-**(i) Caller-held bundle (prototype shape).** Append,
-flush and write-back take `&mut Bundle`. Meetings happen
-inside the wrapper mutexes; ensures are stated over the
-bundle counts before/after, so successive calls compose
-and the WAL rule is a conjunction over bundle components
-at return with the order given by the body sequence.
-Section 15.1 proves this shape, including exact flush,
-clamp flush, commit-shaped append+flush, and write-back
-on a spawned thread through the moved bundle. Its limit
-is ownership: one bundle, one owner at a time. Real
-commit, write-back, spill and shutdown callers are
-concurrent and cannot each hold `&mut Bundle`; group
-commit means one committer's flush syncs another's
-record. This placement alone does not fit the real code.
+Contents remain partial: occupancy and synced bounds do
+not prove bytes. With the record encode/decode round-trip
+lemma (section 5.6) and append ensures tying the appended
+byte list to the record, "the write covering
+`[lsn, durable_end)` carried the Commit record's encoding"
+is statable at the append site. Byte content of the synced
+prefix would need the session encoding to carry written
+ranges with their byte lists — the whole WAL in ghost
+state. Possible, listed as an optional separately-gated
+phase (section 9), not assumed.
 
-**(ii) Token mutex inside `LogManager`/`BufferPool`
-(real-code default without algebra).** The WAL token sits
-behind a dedicated `Mutex<SessionToken>` in `LogManager`,
-the DB token behind a mutex in `BufferPool` taken only
-for the `write_page` call, not across the WAL flush. The
-log-state pair of the prototype is dropped in this
-placement: ensures are over returned watermarks, and
-meeting a log token under the append mutex while a spill
-holds the WAL token across its write and then needs the
-append mutex to advance `written` would deadlock. Disk
-methods take `&mut` token and meet the mate inside the
-wrapper mutex. Lock order is token mutex → wrapper
-mutex; the token mutex is never held across a `LogState`
-condvar wait and never acquired while holding the append
-mutex. `flush_exact` therefore snapshots, waits out
-in-flight writes and copies bytes under the append mutex
-first, drops it, and only then takes the token mutex for
-write+sync; a spill takes the token mutex only after
-dropping the append mutex, and re-takes the append mutex
-after releasing the token. Fitting appends never take
-the token mutex and are unaffected; spill-vs-flush
-serialization does not change in kind (they already
-serialize on the WAL wrapper mutex). Ensures at this placement cannot name
-the token (behind a mutex), so they are stated over
-returned watermarks and existential session predicates —
-stronger than Tier 2 in exactly one respect, the bound:
+Historical placements, for the record only: a caller-held
+bundle (prototype spot 1) proved the meeting shape but
+cannot serve concurrent committers; a token mutex inside
+`LogManager`/`BufferPool` was the no-algebra fallback
+shape. Tier B implements agree fragments only; neither
+fallback is built. If the brand API had been rejected, the
+session phase would have reduced to the landed Tier A
+bound (`flush_exact` runtime check, existential session
+predicates); that state is the landed boundary until
+phase 2 replaces its wording.
 
-- `flush_exact(target)` returns `synced` with ensures
-  `synced ≥ target` and `SyncedCover` for some WAL-opened
-  session over `[base, synced)`, or returns an error.
-  Inside, it snapshots `next`/`written` under the append
-  mutex, errors if `target > next`, waits out in-flight
-  writes intersecting the target as today, copies the
-  buffered prefix, drops the append mutex, then under the
-  token mutex copy-writes meeting the WAL token
-  (`covered` advances to at least `target`) and syncs
-  meeting it again (`synced = covered` at the meeting,
-  exact because the meeting is inside the wrapper mutex),
-  then re-takes the append mutex to advance `flushed`. The bound `synced ≥ target` is proved from the
-  token counts inside the body and exported as a returned
-  value; no watermark monotonicity across lock releases
-  is needed, because the target-vs-`next` check is inside
-  the same call. This replaces the clamp for commit and
-  write-back callers. Behaviour: a target past `next`
-  errors instead of clamping. Reachable commit
-  (`commit_end` just appended) and write-back (page LSN
-  is an appended record end) targets are never past
-  `next`, so reachable behaviour is unchanged; the error
-  path is a poison/`Io` path like other flush failures.
-  It is still listed as a behaviour decision (section 14)
-  because the internal contract changes.
-- `flush_clamp(target)` keeps today's semantics and
-  ensures: `synced ≥ goal`, `goal = min(target, next at
-  entry)` stated existentially with the disjunction, as
-  in the prototype. The test helper's clamp use
-  (`flush_up_to(1_000_000)`) stays on this variant.
-- Commit ensures: writing commit `Ok` ⇒
-  `synced_shadow ≥ durable_end` (both handle shadows,
-  updated from `flush_exact`'s return) and a synced
-  WAL-opened session covering `[base, synced_shadow)`.
-  Same-session identity across the append, the write and
-  the sync is proved inside `flush_exact` at the meetings
-  but exported only existentially; the wording must not
-  claim literal identity at the `Tx` boundary.
-- Write-back ensures: `Ok` ⇒ returned `synced ≥ page_lsn`
-  from the `flush_exact` call that precedes `write_page`
-  in the same body, and a DB-opened session covering the
-  page range. Cross-session order is body sequence plus
-  the bound; again, identity is existential at this
-  boundary.
-- Spill/direct writes meet the WAL token under the token
-  mutex, so `covered` in the count is exact at every
-  meeting; appends that fit the buffer meet no token and
-  advance `next` in `LogState` only. The first version's
-  "`LogState` invariant: count decode equals runtime
-  watermarks across waits" is withdrawn: while a flusher
-  holds the token across sync, fitting appends advance
-  `next`, and no invariant can tie a count the appenders
-  cannot meet to watermarks they are changing. Watermark
-  facts are snapshot values inside bodies plus the token
-  count at meetings, not a `LogState` type invariant
-  tying the two.
-
-`dyn WalFlusher` is removed in all placements: the buffer
-pool holds `Arc<LogManager<B>>` directly and calls
-`flush_exact`; `NoopWalFlusher` leaves the verified
-surface and the test helper constructs a real log manager
-over a scratch disk (section 14). A generic trait with a
-vacuous no-op token is rejected: it would state the WAL
-rule only for the real instantiation while keeping a
-second, meaningless instantiation in the surface.
-
-**(iii) Algebra agree fragments (literal identity).**
-`AuthSession(base, covered, synced)` capacity-1 fragment
-in the WAL wrapper, `AuthDbSession` likewise, and
-duplicable monotone agree fragments
-`AgreeSynced(s)` / `AgreeDbWritten(page)` split from the
-`Db` element into each `Tx` handle (commit), each
-write-back call (split from a pool-held master agree
-fragment under the pool state mutex, returned or dropped
-after), and shutdown. Compose validity: agree `s` with
-auth `synced` is valid iff `s ≤ synced` (and base/session
-components match); auth updates are monotone, so
-`MaySplit` for advancing `covered`/`synced` holds against
-any agree fragments in `others`. `flush_exact` takes
-`&mut` agree fragment, exchanges it with the auth
-fragment inside the wrapper mutex at sync, and ensures
-the agree component `≥ target`; commit ensures are then
-over the handle's agree fragment, whose name is the `Db`
-element name — literal same-session identity in contract
-form, composable across calls on that handle. Spill
-writes advance auth `covered` by exchange with a scratch
-fragment held in the wrapper; no caller fragment is
-needed because agree validity is monotone. This is the
-only placement that states the literal WAL rule at the
-commit/write-back boundary, and it depends on the algebra
-gate. A stale agree fragment in a force-aborted handle is
-harmless (monotone lower bound, droppable), unlike a pin
-fragment (section 5.2).
-
-Contents remain partial in all placements: occupancy and
-synced bounds do not prove bytes. With the record
-encode/decode round-trip lemma (section 5.6) and append
-ensures tying the appended byte list to the record,
-"the write covering `[lsn, durable_end)` carried the
-Commit record's encoding" is statable at the append site.
-Byte content of the synced prefix would need the session
-encoding to carry written ranges with their byte lists —
-the whole WAL in ghost state. Possible, listed as
-optional phase 8b with its own gate, not assumed.
-
-`wal_set_len` (truncation at checkpoint/recovery) resets
-`base`; the token/agree meeting there re-encodes with the
-new base and ensures state that cover/sync claims restart
-from it. Reopen creates new pairs/element under a new
-brand instantiation; no claim crosses `Db::open`,
-matching Tier 2's base-relative statements. `close_files`
-meets both session tokens a final time in placement (ii);
-in placement (iii) it exchanges auth fragments with the
-scratch fragment and drops them. Shutdown ordering
-(force-abort, checkpoint, close) is unchanged.
-
-**No-brand fallback.** If the brand API is rejected
-(section 14), placements (i)–(iii) are all unavailable —
-meetings cannot discharge name equality — and the session
-phase reduces to: `wal_flush` returns the synced
-watermark with its Tier 2 ensures, `flush_exact` checks
-`synced ≥ target` at runtime and errors otherwise, commit
-and write-back ensures state the bound over returned
-values with existential session predicates. The bound is
-then proved by the runtime check, not by token meetings,
-and identity remains Tier 2 existential. This is still a
-strict strengthening of Tier 2 wording (`synced ≥
-durable_end`, `synced ≥ page_lsn`) and should be landed
-even if the brand is rejected, with the error-on-short-sync
-behaviour decision stated.
-
-### 3.3 Algebra fragments: capacity counting, cell bytes, abstract map
+### 3.3 Algebra fragments: capacity counting, tied residency, abstract map
 
 The page tie needs ghost state that (i) lives with the
 cell wherever it moves (frame, split sibling, deposit on
 eviction), (ii) agrees with the lock entry's provenance
-and the transaction's pinned view without meeting on
-every read, and (iii) splits/merges as pages split and
+and the transaction's pinned view without meeting on every
+read, and (iii) splits/merges as pages split and
 transactions begin/end. That is a separation algebra, and
 std provides the mechanism: `Element<A>` where
 `A: Algebra` supplies a ghost `compose` on `Model` parts.
@@ -640,713 +609,1427 @@ the desired ensures unprovable, provided `IsAlgebra` is
 actually discharged at each split/exchange (it is a
 `requires`). Section 8 audits the remaining trust.
 
-**Why set union fails.** The first version defined a part
-as a set of assertions and compose as union-or-invalid.
-Union is idempotent, so `split` can duplicate an
-authoritative assertion (`AuthKey` into `AuthKey` +
-`AuthKey`: the new whole equals the old, `MaySplit`
-holds trivially), and an update exchange then cannot
-prove `MaySplit`: `others` may contain the duplicate
-`AuthKey` with the old provenance, or a `Pin` agreeing
-with the old value, both validly composing with the old
-whole and conflicting with the new. Holder-list facts do
-not restrict `others` (section 2). Every authoritative
-assertion therefore needs capacity counting, and every
-agree assertion needs either counting against an
-authoritative budget or monotonicity.
+**Why set union fails.** A part as a set of assertions
+with compose as union-or-invalid is idempotent, so `split`
+can duplicate an authoritative assertion (`AuthKey` into
+`AuthKey` + `AuthKey`) and an update exchange then cannot
+prove `MaySplit`: `others` may contain the duplicate with
+the old provenance, or a pin agreeing with the old value.
+Holder-list facts do not restrict `others` (section 2).
+Every authoritative assertion therefore needs capacity
+counting, and every agree assertion needs either counting
+against an authoritative budget or monotonicity.
 
-**Part design (capacity-counted assertion multisets).**
-A part encodes a finite multiset of assertions with
-counts; compose adds counts, or is `invalid` if the sum
-violates a capacity or consistency rule:
+**Part design.** As landed at 632f83f, with the phase-0
+delta of section 4 applied: a part is literally a list of
+assertions (a counted multiset); merge is append; compose
+is append-or-`invalid`, where validity is a decidable Bool
+(`valid_bool`) over the whole list. The Model encoding
+canonicalizes by insertion sort under the Model-tree
+order, so compose is commutative as a Model equality;
+associativity is append associativity plus heredity of
+validity. The assertion set after the delta:
 
 ```
+Prov ::= Unknown
+       | Committed(Option<Value>)
+       | Uncommitted(tx, new, before)
+Obs  ::= Pending | Known(Option<Value>)
+Mode ::= Shared | Exclusive
+Tied ::= Keys(set of keys) | FullRange
+
 Assert ::=
-    AuthKey(key, Prov, pin_count)   -- lock entry, cap 1/key
-  | Pin(tx, key, Option<Value>)     -- TxState bundle,
-                                    -- cap 1/(tx,key),
-                                    -- total ≤ pin_count
-  | PageContent(page_id, Cells, lsn, dirty)
-                                    -- frame/deposit, cap 1/page
-  | TreeShape(root, separators, leaf_chain, version)
-                                    -- Tree, cap 1
-  | TxView(tx, pinned_map, write_set)
-                                    -- TxState, cap 1/tx
-  | AuthSession(base, covered, synced)
-                                    -- WAL wrapper, cap 1
-  | AuthDbSession(written_pages)    -- DB wrapper, cap 1
-  | AgreeSynced(s)                  -- duplicable, s ≤ synced
-  | AgreeDbWritten(page)            -- duplicable, monotone
+    AuthKey(key, Prov, pin_count)        -- stripe fragment,
+                                         -- cap 1/key
+  | Pin(tx, key, Mode, Obs)              -- TxState bundle,
+                                         -- cap 1/(tx,key),
+                                         -- total ≤ pin_count
+  | LeafContent(page, low, high, right, cells,
+                lsn, dirty, header_tied, range_known, tied)
+                                         -- pool registry,
+                                         -- cap 1/page (shared
+                                         -- with the two below)
+  | InternalContent(page, level, low, high, right,
+                leftmost, separators, lsn, dirty,
+                header_tied, range_known, tied_seps)
+                                         -- pool registry
+  | OrphanPage(page)                     -- pool registry:
+                                         -- allocated, excluded
+  | TreeShape(root, level, epoch)        -- Tree, cap 1
+  | TxView(tx, pinned, write_set)        -- TxState, cap 1/tx
+  | AuthMaster(next_tx, active_set, auth_keys,
+               known_pages, page_bound)  -- DbInner, cap 1
+  | AuthSession(base, covered, synced)   -- WAL wrapper, cap 1
+  | AuthDbSession(written_pages)         -- DB wrapper, cap 1
+  | AgreeSession(covered, synced)        -- handle / per-call,
+                                         -- duplicable
+  | AgreeDbWritten(page)                 -- duplicable, monotone
 ```
 
-Validity of a composed whole requires, per key/page/tx:
-authoritative counts at most 1; total `Pin` count for a
-key at most that key's `AuthKey.pin_count` (and if no
-`AuthKey` for the key is present in the whole, pins for
-it are still valid alone — validity is hereditary, so a
-part by itself must be valid; the budget bites exactly
-when `AuthKey` and pins compose, which is the `MaySplit`
-frame situation); every `Pin(tx,k,v)` agrees with
-`AuthKey(k,prov)` as committed-or-own with value `v`;
-every `PageContent` cell for `k` equals `prov.value`, or
-equals the before-image while `prov` is
-`Uncommitted(tx, new, before)` and the page version lags
-the provenance version (history component, bounded by
-the in-flight writer); `TxView` pinned entries agree
-with its `Pin`s; `TreeShape` leaf ranges agree with
-`PageContent` high keys and cell key ranges; agree
-components are at most the corresponding auth components
-when both are present. Encoding is a canonical sorted
-assoc list / finite map from assertion identity to
-(count, payload), so compose is structural addition and
-the `IsAlgebra` lemmas are about finite-map merge:
-commutativity, associativity, and heredity (a sub-multiset
-of a valid whole is valid — note `AuthKey(pin_count=2)`
-alone is valid as reserved capacity; the budget is an
-upper bound, not an equality, precisely so heredity
-holds).
+Field meanings that the review forced to be explicit:
+
+- `LeafContent.low/high` is the ownership range
+  `[low, high)` (`low = None` is −∞, `high = None` is
+  +∞), carried in the assertion itself (C1). It is exact
+  when `range_known` is set — at split activation, at
+  create/rebuild root construction, or after an open scan
+  if the owner chooses one — and is a stale deposit value,
+  ignored by validity, when `range_known` is clear (lazy
+  creation on load, section 5.4). `cells` is the deposit
+  cell list; only tied entries claim equality with the
+  frame image. `tied = Keys(S)` claims presence/value
+  equality for exactly the keys in `S` (a tied key with no
+  cell claims absence); `tied = FullRange` claims the
+  whole range, presence and absence alike, and requires
+  `range_known`. `header_tied` claims `high`/`right` (and
+  level, implicit in the variant) equal the image header.
+  `lsn`/`dirty` mirror the frame meta at the last
+  exchange; they are bookkeeping for write-back ensures,
+  not content claims.
+- `InternalContent` is the same shape for routing pages
+  (C4): `separators` is the deposit separator list,
+  `tied_seps` the separator keys whose child mapping
+  claims image equality (or `FullRange`), `header_tied`
+  claims `level`/`high`/`right`/`leftmost`. Internal
+  assertions never enter abstract-map assembly.
+- `OrphanPage(page)` is an allocated page excluded from
+  every content claim: prepared root that lost the swap,
+  split sibling built but never published, allocated id
+  whose `fetch_new` failed. It exists so that creation
+  exclusion (`known_pages`) has an assertion to attach to
+  from allocation until activation or forever, and so that
+  range-disjointness and cell agreement never see it.
+- `TreeShape(root, level, epoch)` records the last
+  published root and a monotone epoch bumped at each root
+  publication. It has no leaf chain and no separators, so
+  an unposted split sibling — reachable through the right
+  link, separator not yet posted by re-descent — is not a
+  validity event at all (C1). Locate/scan ensures are
+  derived from page headers and move-right, not from
+  shape exactness. Validity ties `root < page_bound`
+  against `AuthMaster` when both compose, and nothing
+  else: in particular not that the root assertion is
+  tied, reachable-complete, or range-full, because during
+  root installation the runtime root changes before the
+  shape exchange, and the old root's range is
+  `[None, split_key)` after its split.
+- `AuthMaster(next_tx, active_set, auth_keys, known_pages,
+  page_bound)` generalizes the landed `AuthTxId(next)`.
+  Validity ties, when `AuthMaster` composes with the
+  assertion in question: every `TxView(tx)`/`Pin(tx, …)`
+  to `tx ∈ active_set`; every `AuthKey(k, …)`, every
+  `Pin(·, k, …)` and every pinned/write-set key of a
+  `TxView` to `k ∈ auth_keys` (without the pin tie, a
+  hypothetical pin for a never-locked key in `others`
+  would break the first-grant budget); every page
+  assertion for `page` to
+  `page ∈ known_pages ∧ page < page_bound`; `TreeShape`
+  root to `root < page_bound`; uncommitted provenance tx
+  to `tx ∈ active_set` (a loser whose bundle ended cannot
+  leave uncommitted provenance composing with the master —
+  finishing paths mark committed before ending, section
+  5.2, and pending undo does not end the bundle).
+  `active_set`, `auth_keys` and `known_pages` are dynamic
+  sets (lists), not masks: concurrency, distinct keys and
+  distinct pages are unbounded, and a mask would cap both
+  the statement and the system. `next_tx` is the next id
+  begin will allocate, or one past `u64::MAX` in the
+  exhausted state (ghost natural; runtime mirror is an
+  `Option`). `page_bound` is a monotone ghost bound
+  greater than every known page id and at most the
+  allocator's `page_count` (C4); it is updated to
+  `max(page_bound, id + 1)` at page-assertion creation
+  exchanges and seeded to the effective page count at
+  open. It is deliberately not a mirror of the allocator
+  counter: allocation and ghost creation are separate
+  steps (section 5.3), and equality across that window is
+  neither true nor needed, because creation exclusion
+  rests on `known_pages` membership.
+
+**Validity, in full.** A composed whole is valid iff every
+assertion is self-consistent and every pair agrees:
+
+- Self-consistency: authoritative identities at most once
+  (capacity; page assertions share identity by page id
+  across the three variants); cell keys ascending and
+  duplicate-free; separator keys ascending; pinned keys
+  duplicate-free (write-set duplicates allowed); sets
+  duplicate-free; `base ≤ synced ≤ covered` for
+  `AuthSession`; `synced ≤ covered` for `AgreeSession`;
+  tied keys/separators duplicate-free; `FullRange`
+  requires `range_known`; `low < high` when both present
+  and `range_known`.
+- Pin budget and mode rules: section 3.1.
+- Pin/provenance and pin/view agreement: section 3.1.
+- Cell/provenance agreement, tied entries only: for a
+  `LeafContent` and key `k` tied by `Keys(S ∋ k)` or by
+  `FullRange` with `k ∈ [low, high)`, the deposit lookup
+  of `k` (present value or absence) agrees with
+  `AuthKey(k, prov)` when both compose: equal to the
+  committed value; equal to `new` or `before` while
+  uncommitted; unconstrained while `Unknown` (the learn
+  exchange joins the registry fragment precisely so this
+  case is decided by the actual assertion, section 3.1).
+  Untied deposit entries are unconstrained: they are
+  stale by definition after a load and claim nothing.
+- Absence: the tied case above with deposit absence is
+  the absence rule. If `AuthKey(k, Committed(Some v))`
+  composes with a leaf assertion tying `k`, that leaf
+  contains cell `k = v`; if `Committed(None)`, it
+  contains no cell for `k`. No `TreeShape`, no chain, no
+  third assertion is involved, so heredity is immediate
+  and an unposted sibling tying its upper keys satisfies
+  absence for those keys from the moment of split
+  activation, before any separator exists (C1). The dual
+  intermediate states fix the mark order for writers
+  (section 3.1): mark before tree put/erase,
+  mark-committed after undo application.
+- Range discipline: two leaf assertions with
+  `range_known` have disjoint `[low, high)` ranges; two
+  internal assertions at the same level with
+  `range_known` likewise; tied cells lie in range when
+  `range_known`; tied separators lie in range when
+  `range_known`. Assertions with `range_known` clear, and
+  orphans, are exempt — a lazily loaded page's deposit
+  range may be stale, and excluding it from the rule is
+  what makes load a valid exchange. The price is stated
+  plainly: range disjointness is a theorem about
+  split-constructed and scan-constructed pages, not about
+  every resident page, and locate ensures do not rest on
+  it (they rest on image headers under latch).
+- Separator/child agreement is deliberately weak:
+  a tied separator `(key, child)` claims the image maps
+  `key` to `child`; it does not claim the child's range
+  starts at `key`, because the child may be an unposted
+  sibling whose assertion was activated with exact range
+  while the parent separator did not yet exist, and
+  conversely a separator may name a deleted key as a
+  routing fence. Routing correctness is the B-link
+  protocol's, proved per descent step from headers.
+- Master ties and session agree rules: above and
+  section 3.2.
+
+Heredity holds rule by rule: dropping assertions drops
+pair obligations, budgets are upper bounds, tied sets only
+shrink the constrained keys. `AuthKey` with reserved
+`pin_count` alone is valid; a leaf assertion tying no keys
+is valid against any provenance.
+
+**Residency and re-entry (C2), decided.** Load resets the
+page assertion's tied state: `tied = Keys(∅)`,
+`tied_seps = Keys(∅)`, `header_tied = false`,
+`range_known = false`, deposit cells/separators retained
+but claiming nothing. The frame image is then tied to
+ghost state only where a later operation ties it:
+
+- a writer applying put/erase to key `k` under the leaf
+  write latch exchanges the registry fragment to tie `k`
+  with the applied presence/value and copies the current
+  header into the assertion (`header_tied = true` at that
+  moment; range stays unknown unless it already was
+  known). Other keys on the page stay exactly as tied or
+  untied as they were. There is no whole-page re-tie.
+- a split builds both images from the merged cell/separator
+  sequence read under the write latch, so activation ties
+  every cell/separator on both pages, `FullRange` where
+  the range is exact (siblings always; the parent only if
+  its low bound was already known, section 5.3). This is
+  the only whole-page tie besides create/rebuild roots
+  and an optional open scan.
+- separator posting into an internal page ties that
+  separator and the copied header; other separators stay
+  as they were.
+- a reader ties nothing. Its exactness comes from the
+  validate comparison against known provenance, or from
+  learn against `Unknown` with the registry fragment
+  joined. A reader of a key whose provenance is known is
+  therefore exact after any number of evict/load cycles,
+  at the cost of aborting on a stale cell — behaviour
+  already landed in Tier A. A reader of an unknown key
+  learns the observed cell; equality of that cell to the
+  recovered base map is the one scoped boundary
+  (section 5.7), removable only by open scan or image
+  comparison, both owner decisions in section 14.
+
+Runtime whole-image comparison at load was the alternative
+re-entry: deposit retains the 4096-byte image, load
+compares and answers `Corrupt` on mismatch, after which
+the whole page re-ties. It is rejected as the default for
+the reasons already recorded — memory proportional to
+distinct evicted pages at 4096 bytes each for the life of
+the `Db`, defeating the buffer pool as the memory bound;
+a corrupt-media semantics change (stale-but-checksum-valid
+data today returned becomes `Corrupt`); and it closes only
+intra-session eviction-load, not reopen. Per-key tied
+state plus validate comparison closes the same
+intra-session case for every key that has ever been
+locked, at memory proportional to tied keys on known
+pages and with no semantics change beyond Tier A's.
+
+**Abstract map.** The map is defined in specs from the
+composed assertions, not from residency: for a key with
+`AuthKey` known committed, the map value is the committed
+value; while uncommitted, the committed map value is the
+before-image and the writer's own view is `new`; for a key
+with `Unknown` or no `AuthKey`, the map value is the tied
+cell if some leaf assertion ties it, and otherwise is the
+base-map value of section 5.7 (existential, not
+enumerated). Validity makes the tied-cell and provenance
+definitions agree wherever both exist. `get`/`put`/`erase`/
+scan ensures are stated over pin obs and provenance
+transitions (section 6.2), which is the observable form of
+the map theorem; the assembly definition is what the
+derived statement of section 6.3 quantifies over.
 
 **Where the proof weight sits.**
 
-1. `IsAlgebra` over the `Model` encoding of counted
-   multisets, plus `MaySplit` helper lemmas per exchange
-   kind (issue/return pin, update key, split page,
-   deposit/withdraw page, begin/end tx, advance session).
-   Self-contained specs/proofs module, prototyped before
-   any code plumbing (section 15.2 gate). The encoding
-   must make conflict detection a decidable symmetric
-   function of the two parts; if the finite-map merge
-   proof is too large, the gate fails and Tier A
-   (section 3.1) is the final state for provenance.
-2. `MaySplit` at updates, now discharged by counting:
-   updating key `k` exchanges `AuthKey` (stripe mutex)
-   and later `PageContent` (leaf write latch), never both
-   held at once (section 5.3 ordering audit), with the
-   history component covering the gap. Others cannot
-   contain a second `AuthKey(k)` (capacity), a pin beyond
-   the writer's own (`pin_count = 1` and the writer's pin
-   is in the exchanging fragment, so any further pin
-   exceeds the budget), or a conflicting `PageContent`
-   (capacity, and the lagging-page rule). The holder-list
-   lemmas of `08` section 2 and pinned-key lemmas of
-   `08` section 2.1 are still consumed — to prove the
-   runtime grant/mode facts that set `pin_count` and mode
-   correctly — but they are not the frame argument.
-3. Version/history discipline for the page lagging the
-   provenance during a put (mark after tree put today:
-   append WAL, tree put, then `mark_uncommitted`). The
-   composed whole must be valid at every intermediate
-   state the proof can observe, including panic/abort
-   paths and pending-undo. Either the mark moves before
-   the tree put (behaviour-visible only through crash
-   states, which recovery already handles by undo; needs
-   its own audit), or `AuthKey` carries the before-image
-   as in section 3.1 and `PageContent` may match either
-   value while the writer is active. The second is
-   recommended; the undo path needs the before-image
-   anyway.
+1. `IsAlgebra` over the counted-multiset encoding plus
+   `MaySplit` helpers per exchange kind: done at 632f83f
+   for the pre-review assertion set; phase 0 re-proves
+   against the delta (section 4) with mutation checks that
+   each new rule is load-bearing.
+2. `MaySplit` at updates, discharged by counting and mode
+   rules: updating key `k` exchanges bundle+stripe at mark
+   (stripe mutex) and the registry fragment at tree
+   application (leaf write latch), sequenced, never both
+   mutex sets at once. Others cannot contain a second
+   `AuthKey(k)` (capacity), a pin beyond the writer's own
+   (exclusive pin rules and budget), or a conflicting tied
+   cell (capacity by page id, and the registry fragment is
+   the exchanging whole at application time).
+3. Intermediate states: mark-before-put with before-image
+   in provenance is the whole story. There is no history
+   assertion and no version component (M10); every
+   intermediate composition the proof can observe —
+   including panic/abort paths and pending undo — is valid
+   by the pairwise rules above, and section 5.2's bundle
+   state machine names the fragment-absent intermediates
+   inside exchanges.
 
-**Abstract map and the load boundary.** With `AuthKey`
-per locked key and `PageContent` per resident/deposited
-page, the abstract map is defined in specs as the finite
-map assembled from page contents over the leaf chain
-(`TreeShape`). Keys with no entry and no cell are absent;
-keys with a cell but no entry are committed with the cell
-value (section 3.1 re-creation). The map definition must
-not depend on which pages are resident: deposit fragments
-on eviction (section 5.4) keep the assertion multiset
-complete. Load is where this breaks, and the first
-version contradicted itself about it: withdrawing a
-deposit fragment and attaching it to a frame whose image
-was just read is an exchange whose `MaySplit` requires
-the loaded cells to agree with every pin/auth assertion
-in `others` — i.e. image cells = deposit cells — which
-no contract proves (`read_page` has no content ensures;
-`09` section 5.2). Keeping the deposit does not close
-this; it is what makes the load exchange unprovable.
-Exactly three resolutions, owner chooses (section 14):
+### 3.4 Fragment ownership and lock ordering
 
-- **Scope out (default).** On load, the deposit fragment
-  is dropped and a fresh `PageContent` fragment is created
-  from the loaded image cells, redefining the abstract
-  map for that page to what load returned. The cell/map
-  theorem and exact repeatable read are then conditional:
-  they hold for a key while its page has been continuously
-  resident (or deposited-and-not-yet-loaded) since the pin
-  was issued, and the claim ends for keys on a page that
-  is evicted and loaded again. Pin/provenance class claims
-  (Tier A) are unaffected. Wording must state the
-  residency condition; a checksum-valid stale image is
-  the excluded case, as today.
-- **Runtime comparison.** Deposit retains the page image
-  bytes (memory ∝ distinct evicted pages); load compares
-  the read image against the deposit and answers
-  `Corrupt` on mismatch, after which the exchange proves.
-  Closes the boundary, changes corrupt-media semantics
-  (stale-but-checksum-valid data that today is returned
-  becomes `Corrupt`), costs memory. A bounded variant
-  deposits only dirty-evicted images and scopes clean
-  loads out.
-- **Trusted `Owns`.** The load step's content assertion
-  is a trusted definition (section 12). Closes the
-  boundary on paper, adds to the trust base forever.
+Fragments are combined parts per owner, not one fragment
+per assertion. An exchange joins the owners' fragments,
+exchanges the joined part to the new assertion multiset,
+and splits it back by ownership, all while holding the
+owners' mutexes in the order below; each owner's invariant
+names the fragment-absent intermediate state inside the
+exchange, discriminated by the operation's phase fields
+where the owner has them (section 5.2).
 
-Recovery is not the same problem: at open there are no
-pins and no deposit, the initial element is built from
-loaded pages, and the fold theorem is base-relative to
-the map load returned (section 5.7). The contradiction
-was only ever about eviction-load during operation with
-outstanding pins, and the revised claim wording in
-section 6 keeps the two apart.
+| Ghost state | Owner | Created | Destroyed / returned |
+|---|---|---|---|
+| The one element | caller, passed to `open(elem)` | caller, part exactly `initial_part` | held as open reservoir across attempts (section 5.7), split at each wiring, reclaimed on failed attempts; no claim crosses open |
+| `AuthMaster` fragment + runtime mirror sets | `DbInner` master mutex, `Arc` shared to pool/tree/lock manager | stage-B open exchange | shutdown; dropped with `DbInner` |
+| Stripe fragments (`AuthKey` assertions, entries + deposits) | each lock stripe mutex | first grant via master exchange | never while `Db` lives |
+| Page registry fragment (leaf/internal/orphan assertions) | buffer pool registry mutex | orphan creation after allocation; lazy creation on first routed fetch; create/rebuild root | never while `Db` lives; load resets tied state in place |
+| `TreeShape` fragment | `Tree` shape mutex | stage-B open exchange | shutdown |
+| `TxView` + `Pin` bundle fragment | `TxState` | begin exchange with master; pins at grant | end exchange with master, exactly once (section 5.2) |
+| `AuthSession` / `AuthDbSession` fragments | WAL / DB wrapper mutexes | stage-B open exchange, re-based at open only | `close_files` final exchange |
+| `AgreeSession` handle fragment | `Tx` handle | begin exchange, `(0, 0)` | dropped with handle; stale after force-abort, harmless |
+| Agree source fragments + per-call scratch | log manager / pool source mutexes | stage-B open exchange | scratch dropped per call |
+| `AgreeDbWritten` | write-back call | DB write exchange | dropped at return |
 
-**Relation to Tier A.** `AuthKey`/`Pin` fragments and the
-in-entry `Half` pair carry the same provenance
-information. Migration introduces Tier A first (cheap,
-brand-free, exact provenance), then replaces the entry
-halves with the `AuthKey` fragment if the algebra gate
-passes, keeping `validate`/`mark_*` signatures shaped so
-`tx.rt` changes once. If the gate fails, Tier A remains
-and no work is wasted.
+**Lock ordering graph (M6).** Locks: `close_mutex`,
+lifecycle mutex, `TxState` mutex (one per transaction),
+lock stripes (64, one at a time), master mutex, shape
+mutex, root latch (`RwLock<PageId>`), meta allocator
+mutex, pool state mutex, page registry mutex, frame
+latches (parent→child, left→right, at most two held, scan
+coupling included), log `flush_mutex`, log append mutex,
+WAL wrapper mutex, DB wrapper mutex, agree source
+mutexes. Condvars: log `cv` (waits release the append
+mutex, `flush_mutex` may be held across the wait as
+today), pool `load_cv` (waits release the pool state
+mutex; a scan may hold its current leaf read latch across
+a fetch wait for the right sibling, as today).
 
-### 3.4 Brand ownership summary
+Edges (holder → acquires), existing protocol first, then
+the exchange edges Tier B adds:
 
-One brand trait per `Db` instance type, ghost names for
-the WAL session, DB session, log state and algebra
-element, instantiated by the caller from supplied pairs
-(section 7). All token/fragment-bearing types are
-`#[keyed_by(...)]` over it and generic in `B`; that
-genericity propagates through `DbInner`, `Tx`, `Tree`,
-`BufferPool`, `LogManager`, `DiskManager`, `LockManager`
-and the registry. There is no non-generic internal core
-with tokens bolted on: name equality is proved from
-invariants citing `B`'s ghost names at every meeting.
+- `close_mutex` → lifecycle (brief), → `TxState`
+  (force-abort pass, lifecycle released), → pool state /
+  frame read latch (flush-all), → DB wrapper (sync), →
+  log append/flush (checkpoint). Shutdown is the only
+  `close_mutex` holder path.
+- lifecycle → `TxState` (registry prune/snapshot phase
+  checks), → master (begin exchange, M4). No path takes
+  lifecycle while holding any of those.
+- `TxState` → stripe (grant/validate/mark/release, one
+  stripe at a time), → leaf/internal frame latches (tree
+  operations; scan holds `TxState` across the whole scan),
+  → log append/flush (record append, commit flush; the
+  state mutex is held across commit flush as today),
+  → master (end exchange, after stripe releases),
+  → registry only through the stripe edge below.
+- Leaf read latch → stripe (scan visitor grant/validate),
+  → registry (guard snapshot after latch acquisition;
+  validate-learn exchange), → frame latch of right sibling
+  (scan coupling; fetch may wait on `load_cv` holding the
+  current leaf).
+- Leaf/internal write latch → meta allocator (split
+  allocation; meta → DB wrapper for the meta write),
+  → pool state (fetch-new claim), → victim frame read
+  latch (eviction write-back of the claimed victim while
+  the split latch is held; victim is pinned by the claim
+  and is never a page the holder has latched), → registry
+  (page assertion exchanges), → master only through the
+  registry edge below. Write-back under a frame read latch
+  → log flush → WAL wrapper, → DB wrapper, → pool state
+  (dirty clear, F3 order preserved).
+- Root latch write → meta allocator → DB wrapper (swap).
+  Root latch read is held only to copy the id; no edge out
+  of the read side. Shape mutex is taken after the swap
+  returns, never under the root latch: registry → shape
+  (orphan activation joined with shape publication).
+- Pool state mutex: held only for table/meta work and
+  condvar waits; no latch, registry, master or wrapper
+  acquisition while holding it. Fetch pins under pool
+  state, latches after releasing it; lazy page-assertion
+  creation (registry → master) happens after load with
+  pool state released, before the loading flag is cleared
+  under pool state again.
+- `flush_mutex` → append mutex; append mutex released
+  before WAL wrapper write/sync; spill/direct write takes
+  WAL wrapper with append mutex released, re-takes append
+  mutex after. Agree source mutexes are leaf locks: held
+  only to split a scratch fragment, never across I/O or
+  another acquisition.
+- Exchange nesting order, whenever several owner mutexes
+  are held for one joined exchange:
+  lifecycle → master; `TxState` → stripe → registry →
+  master; `TxState` → stripe → master (first grant);
+  leaf latch → registry → master (orphan creation);
+  registry → master (lazy page creation);
+  registry → shape (root publication);
+  `TxState` → master (end). **Master is always last**:
+  no path acquires any other lock while holding master,
+  and master is held only for the exchange itself, never
+  across I/O, tree access or a condvar wait. Registry is
+  likewise held only for the exchange; the one long hold
+  is validate-learn joining bundle+stripe+registry, which
+  is ghost-only work under mutexes the caller already
+  holds or takes in the order above.
 
-| Ghost state | Created | Authoritative owner | Agree/token owner | Returned/destroyed |
-|---|---|---|---|---|
-| WAL/DB `Half` pairs (+ log pair in placement i) | caller, at open | disk wrappers (+ `LogState` in i) | bundle: caller (i), token mutexes (ii), — (iii) | close files (final meeting) |
-| `AuthSession`/`AuthDbSession` fragment | `Element::new` split at open | disk wrappers | agree fragments in `Tx` handle / write-back call / shutdown | close files |
-| `AuthKey` fragment | first grant / recovery | lock entry | — | entry removal: deposit or drop per load scope |
-| `Pin`/`TxView` fragment | `Db::begin` / grant exchange | — | `TxState` bundle (never the handle) | commit/rollback/force-abort exchange in `TxState` |
-| `PageContent` fragment | page creation / load | frame | — | eviction deposit; split redistributes; load per section 3.3 |
-| `TreeShape` fragment | `Tree::new` / recovery | `Tree` (root latch) | scan accumulator snapshots (agree, versioned) | shutdown |
+Deadlock freedom remains a design property audited
+against this graph plus stress tests, not a contract
+theorem (section 6.3). The two edges that deserve explicit
+phase-gate attention are eviction write-back under a split
+write latch (victim latch acquisition order is not
+left-to-right in general; the existing protocol's safety
+argument — victim pinned by claim, waiters wait before
+latching — must be re-audited with registry/master edges
+present) and scan's leaf-read → stripe → registry learn
+exchange (registry wait while holding a leaf read latch
+and the state mutex; registry holders never wait on a
+latch, stripe or state mutex, by the graph above).
 
-## 4. Ghost state definitions (specs)
+## 4. Ghost state definitions and the phase-0 specs delta
 
-New specs modules beside `specs/Lib.antt`; existing
-predicates (`HoldersOk`, `ProvHoldersOk`, `ObservedOk`,
-`KeyStep`/`KeyTrace`, Tier 2 cover predicates) are reused
-or strengthened, not replaced wholesale.
+Existing specs modules are reused or strengthened, not
+replaced wholesale: `specs/Lib.antt` (Tier 2 cover,
+provenance class), `specs/Page.antt` (page key sequence),
+`specs/Recovery.antt` (analysis), `specs/Abstract.antt`
+(abstract model theorems). New or changed:
 
 - `specs/Map.antt`: `AbstractMap` as a sorted assoc list
-  `List (Key × Value)` with `lookup`, `update`, `erase`,
-  `range` (in-range restriction), sortedness/no-duplicate
-  predicate, and the algebra lemmas (lookup-update same/
-  other, range of update, ascending scan characterisation).
-  Keys/values are `List ℕ` (byte lists), compared
-  lexicographically as `compare_bytes` does; the comparison
-  function's contract must be strengthened to state it
-  decides the specs order (currently only −1/0/1 range).
-- `specs/Prov.antt`: exact `Prov` with value and
-  before-image, encode/decode for the in-entry count
-  (status, tx, value bytes, before-image bytes, version,
-  pending bit — the prototypes in sections 13 and 15.1
-  show why pending-ness must be in the count itself: the
-  invariant alone allows a stored pending state, and the
-  next meeting must be able to prove cleanliness),
-  `CommittedOrOwn`, exact `ObservedOk`.
-- `specs/Algebra.antt`: `Model` encoding of counted
-  assertion multisets (section 3.3), `compose`,
-  `IsAlgebra` proof, `MaySplit` helper lemmas (issue/
-  return pin, update key, split page, deposit/withdraw
-  page, begin/end transaction, advance session, issue
-  agree fragment). This module is the prototype spot 2
-  gate artifact; nothing else in the algebra phase starts
-  until it proves standalone with two shared readers.
-- `specs/Session.antt`: session count encodings
-  (identity is the brand ghost name, not a count
-  component; counts carry `covered`/`synced`, page-write
-  code, `next`/`written`/`flushed`, each with a pending
-  bit), transition predicates for write/sync/truncate,
-  exact-flush and clamp statements, strengthening the
-  Tier 2 predicates rather than duplicating them. No
-  runtime session-id predicate: a specs predicate over a
-  runtime id that is not tied to the session history by
-  construction would be meaningless identity wording and
-  is explicitly not used.
-- `specs/TreeShape.antt`: leaf chain, separators, high
-  keys, page-content assembly into `AbstractMap`,
-  locate/scan characterisations, residency condition for
-  the load scope (section 3.3).
+  with `lookup`, `update`, `erase`, `range`, sortedness
+  predicate and algebra lemmas. Keys/values are `List ℕ`,
+  compared lexicographically as `compare_bytes` does; the
+  comparison function's contract must be strengthened to
+  state it decides the specs order (currently only the
+  −1/0/1 range).
+- `specs/Prov.antt`: exact `Prov` including `Unknown`,
+  `CommittedOrOwn`, exact `ObservedOk`, and the Tier A
+  in-entry count encode/decode (retained until phase 4
+  replaces the halves; pending bit in the count, as the
+  prototypes showed the invariant alone allows a stored
+  pending state the next meeting cannot distinguish).
+- `specs/Session.antt`: agree/auth transition predicates,
+  exact-flush and clamp statements per path (section 3.2),
+  strengthening the Tier 2 predicates. No runtime
+  session-id predicate: a specs predicate over a runtime
+  id not tied to the session history by construction would
+  be meaningless identity wording.
+- `specs/TreeShape.antt`: ownership ranges, tied sets,
+  page-assertion assembly into `AbstractMap`, locate/scan
+  characterisations from headers. No leaf-chain assembly:
+  the chain is a runtime traversal, not a ghost index
+  (C1).
 
-Encoding discipline, from the prototypes and `09`: every
-encode has a decode and an inverse lemma on bounded
-inputs, proved by induction in `proofs/` and added to the
-default tactic ruleset; every `change` function is
-instantiated per call site in `proofs/Invariants.antt`
-and references only call arguments and the old count
-(transitions are therefore written as functions of the
-decoded old count plus arguments, which is why wrapper
-helpers meet first with identity `change` to learn that
-the token count equals the mate count before computing
-the pending transition); intermediate states inside an
-operation get explicit pending encodings, because struct
-invariants are checked at every field assignment, not
-only at lock release; helper methods are shaped
-`&mut self` on the wrapped state with the mutex layer
-thin, because guard-value field paths in proof clauses do
-not connect to the dereferenced value without extra
-lemmas (section 13).
+**Phase-0 delta to `specs/Algebra.antt` /
+`proofs/Algebra.antt`, exactly.** The landed algebra
+(632f83f) has `auth_key`, `pin` (no mode/obs),
+`page_content`, `tree_shape` (separators + leaf chain),
+`tx_view`, `auth_session`, `auth_db_session`,
+`agree_synced`, `agree_db_written`, `auth_tx_id`, with
+present-cells-only page/provenance agreement. Phase 0
+changes the assertion definitions and re-proves
+`IsAlgebra` plus every `MaySplit` helper; no runtime code
+changes. The delta:
+
+1. `pin tx key mode obs` (M1/M2): mode and observation
+   fields; pin/provenance, pin/pin and pin/view validity
+   per section 3.1; helpers for grant, upgrade, validate
+   learn (registry joined), validate compare, mark,
+   duplicate mark, undo step, release-one.
+2. `page_content` splits into `leaf_content`,
+   `internal_content`, `orphan_page` (C4) with ownership
+   range, header/range-known flags and tied sets inside
+   the assertions (C1/C2); same-id capacity across the
+   three variants; tied-only cell/separator agreement;
+   absence as the tied pairwise rule; range disjointness
+   for `range_known` assertions only; helpers for lazy
+   creation, load reset, writer tie, split activation
+   (parent + sibling joined, chain form included),
+   separator tie, orphan creation/activation.
+3. `tree_shape root level epoch`: separators and leaf
+   chain deleted (C1); validity only against master
+   bound; helper for root publication joined with orphan
+   activation.
+4. `auth_tx_id` replaced by
+   `auth_master next_tx active_set auth_keys known_pages
+   page_bound` (C3/C4/M4): master validity ties per
+   section 3.3; helpers for begin (active insertion, id
+   allocation, view/agree split), end (active removal
+   against empty view, pin exclusion by the one-way
+   pin/view rule), first-grant key creation, page
+   creation (orphan and lazy), bound update.
+5. `agree_synced s` replaced by `agree_session covered
+   synced` with separate write/sync/learn advance helpers
+   and scratch issuance at `(0, 0)` (M5).
+6. `Prov` gains `unknown`; `tx_view` pinned entries gain
+   mode/obs and `write_set` becomes duplicate-preserving
+   with the last-entry before-image rule (M2).
+7. `initial_part` defined: exactly
+   `[AuthMaster(1, ∅, ∅, ∅, 2), AuthSession(0, 0, 0),
+   AuthDbSession(∅), TreeShape(1, 0, 0),
+   AgreeSession(0, 0), AgreeSession(0, 0)]`
+   (master, both auth sessions, shape, and the two agree
+   sources; the create path's root leaf assertion is
+   created at wiring by exchange against `known_pages`,
+   section 5.7). Stage-B open exchange helper: from
+   `initial_part` to any base part satisfying the
+   section 5.7 shape, `MaySplit` against `others` excluded
+   by capacity and master ties. The `open` requires over
+   the supplied element (part exactly `initial_part`, name
+   exactly `B::element_name`) is stated in section 7.1
+   and is part of this delta's contract surface (M8).
+
+Encoding discipline, from the prototypes: every encode
+has a decode and an inverse lemma on bounded inputs,
+proved by induction in `proofs/`; intermediate states
+inside an operation get explicit named states in owner
+invariants, because struct invariants are checked at every
+field assignment, not only at lock release; helper methods
+are shaped `&mut self` on the wrapped state with the mutex
+layer thin, because guard-value field paths in proof
+clauses do not connect to the dereferenced value without
+extra lemmas (section 13).
+
+Phase-0 gate: helpers proved; mutation checks — drop the
+active-set tie (begin helper unprovable), drop the
+`auth_keys` tie (first-grant creation unprovable), drop
+the `known_pages` tie (page creation unprovable), drop
+the exclusive-pin pairwise rule (writer update with a
+reader pin outstanding becomes provable in scratch,
+demonstrating the rule is load-bearing, then restore),
+drop tied-only agreement back to present-cells (load-reset
+helper or absence lemma must fail), drop the absence rule
+(erase/get-absence lemma must fail), issue a nonzero agree
+fragment by split (must be unprovable).
 
 ## 5. Plumbing per module
 
 ### 5.1 `lock_manager.rt`
 
-Stripes stay `Mutex<HashMap<String, LockEntry>>`. Tier A:
-the entry keeps both `Half`s with exact-provenance count
-(section 3.1); `try_acquire`/`validate`/`mark_*`/
-`release_all` signatures unchanged, ensures strengthened
-to exact provenance. Tier B: the entry holds the
-`AuthKey` fragment instead of the halves;
-`try_acquire` takes `&mut TxView` fragment (from the
+Stripes stay `Mutex<HashMap<String, LockEntry>>`; each
+stripe struct additionally holds the stripe fragment
+(`AuthKey` assertions for live entries and deposits alike)
+and a runtime deposit key set mirroring which assertions
+have no live holder entry. Tier B replaces the entry
+halves with the assertion; runtime exact-provenance fields
+(`prov_value`/`prov_before`/`prov_known`) are retained as
+the exchange-construction shadow and must agree with the
+assertion at every stripe-mutex boundary — the entry
+invariant states the agreement, including `Unknown` ⇔
+`prov_known = false` for a never-learned deposit.
+`try_acquire` takes `&mut` bundle fragment (from the
 requester's `TxState`, passed by `acquire_lock`) and
-returns `Granted`/`AlreadyHeld`/`Denied(conflicting
-holder)`, performing the pin-issuance exchange on grant
-and no exchange on denial or re-lock; `validate` becomes
-a validity argument plus holder check; `mark_*` and
-release take the writer's/holder's `TxView` fragment and
-exchange. A per-stripe ghost shadow assoc list, maintained
-alongside the `HashMap` (insert/remove in the same
-critical section, invariant: shadow lookup agrees with
-map lookup, no duplicate keys), gives contracts a
-canonical table value to state transitions over without
-replacing the `HashMap` or paying assoc-list lookup cost;
-the shadow is runtime keys only, memory proportional to
-locked keys, which the table already pays. Stripe index,
+returns `Granted` / `AlreadyHeld` / `Denied(conflicting
+holder)`, performing the section 3.1 exchanges. First
+grant exchanges with `AuthMaster` (stripe → master order,
+section 3.4); the lock manager holds an `Arc` to the
+master state for this. `validate` performs learn/compare
+as tabled, joining the registry fragment only on learn;
+the lock manager therefore also holds an `Arc` to the
+pool registry state, or validate-learn is sequenced in
+`tx.rt` where both are reachable — phase 4 chooses by
+which keeps the stripe → registry edge in one place, and
+records the choice in the diff. `mark_*` and release take
+the bundle fragment and exchange, with `mark_uncommitted`
+sequenced after the WAL append and before the tree
+put/erase (section 3.1); the runtime provenance fields
+move in the same critical section. Release-to-empty
+removes the holder entry and records the deposit key; the
+assertion is never dropped. Deposit memory is keys only,
+proportional to distinct keys ever locked. Stripe index,
 No-Wait rule and holder transitions are unchanged;
 `grantable`/`merged_holders`/`without_holder` contracts
-are reused verbatim. Re-creation route (c) of section 3.1
-needs the observed cell value passed to the grant path
-that creates an entry; that plumbing (grant, then read,
-then set provenance, then validate) is sequenced in
-`tx.rt` where the order already exists, not inside the
-stripe mutex across tree access.
+are reused verbatim, now also discharging the runtime
+mode facts that set `pin_count` and pin mode correctly.
+They are not the frame argument; validity is.
 
-### 5.2 `tx.rt` / `db.rt`: bundle in `TxState`, shadow in the handle
+### 5.2 `tx.rt` / `db.rt`: bundle in `TxState`, shadow in the handle, begin and finishing paths
 
-This section resolves the force-abort ownership Critical.
 The authoritative per-transaction ghost state — `Pin`
-fragments per locked key and the `TxView` fragment in
-Tier B, nothing authoritative in Tier A — lives in
-`TxState`, behind the mutex every finishing path already
-takes: `Tx` methods, read-only `Drop`, writing `Drop`
-(pending-undo marking), shutdown `force_abort_all` over
-the registry snapshot, and pending-undo retry by rollback
-or shutdown (`tx.rt: abort_transaction`, `Drop`;
-`db.rt: force_abort_all`). `abort_transaction(inner,
+assertions and the `TxView` assertion in the bundle
+fragment — lives in `TxState`, behind the mutex every
+finishing path already takes: `Tx` methods, read-only
+`Drop`, writing `Drop` (pending-undo marking), shutdown
+force-abort over the registry snapshot, and pending-undo
+retry by rollback or shutdown. `abort_transaction(inner,
 &mut TxState)` therefore always has the bundle, whether
 the handle is live in another thread, dropped, or driving
-the abort itself. The registry needs no deposit slot;
-the first version's deposit-on-drop design is withdrawn
-because it cannot reach a live handle's bundle at
-shutdown, and a bundle released without its pin meetings
-leaves `AuthKey.pin_count` permanently positive and stale
-pin fragments composing invalidly with later entries.
+the abort itself. The registry needs no deposit slot.
 
 The `Tx` handle carries only runtime shadows: id,
-`durable_end`, `synced_shadow`, agree session fragment
-in placement (iii) (monotone, droppable, harmless stale),
-and a pinned-view shadow `Vec<(key, value, own)>` plus a
-view-valid flag. Temporal ensures are over the shadow:
-each successful pinning method ensures the shadow
-transition (entry for the accessed key set to the
-observed value/own flag, other entries unchanged, valid
-flag set); finishing methods and the first method after
-force-abort ensure the shadow cleared and valid flag
-unset. Successive successful calls compose by
-substitution, which is the temporal contract. Two
-mechanisms make the shadow honest:
+`durable_end`, `synced_shadow`, the `AgreeSession`
+fragment (monotone, droppable, harmless stale), and the
+pinned-view shadow plus view-valid flag (Tier A, landed).
+Temporal ensures are over the shadow; the correspondence
+check and generation invalidation that make the shadow
+honest are landed Tier A mechanisms and are unchanged,
+except that the `TxState` pinned map they check against
+is now also the bundle invariant's mirror (pinned keys =
+pins held, modes and obs equal, `lock_keys` = pinned keys,
+write-set keys ⊆ exclusive pinned keys while active or
+aborting).
 
-- **Correspondence check.** The shadow can be stale
-  exactly when force-abort ran between calls (phase no
-  longer `Active`) or, defensively, if bookkeeping ever
-  diverged. Each pinning method, under the state mutex
-  after `check_usable`, compares the shadow entry for the
-  accessed key against the `TxState` pinned map (Tier B:
-  the bundle `Pin` value; Tier A: a runtime pinned map in
-  `TxState` mirroring the shadow). On mismatch it aborts
-  the transaction (`Corrupt`/`TxAborted` per existing
-  taxonomy). This is what lets the body prove "result
-  equals the old shadow entry" for a re-read without an
-  invariant relating handle and state across the mutex,
-  which cannot be stated. Cost is a linear scan of the
-  pinned view for the accessed key, same order as
-  `lock_keys` handling today; semantics change is confined
-  to a state that correct operation never reaches, and is
-  listed in section 14. Whole-view comparison is not
-  needed: ensures quantify over the accessed entry and
-  frame the rest by construction.
-- **Invalidation.** Force-abort increments a generation
-  counter in `TxState` and clears its pinned map/bundle
-  through the normal abort exchanges. The handle shadow
-  is not touched (it cannot be). The next handle method
-  observes phase/generation mismatch under the state
-  mutex, clears the shadow, and answers `DbClosed`/
-  `TxNotActive` as today. The temporal claim is therefore
-  conditional on successive successful calls, exactly as
-  `08` section 1.4 ends the claim at shutdown/drop/
-  finishing errors. `Drop` of a handle whose transaction
-  was force-aborted does nothing to ghost state: bundle
-  already completed in `TxState`, shadow and agree
-  fragment drop with the handle.
+Bundle state machine, named in the `TxState` invariant as
+an explicit disjunction discriminated by phase and a
+bundle-state field, because invariants are checked at
+every field assignment:
 
-Commit/rollback meet every pin through the bundle in
-`TxState` (Tier B exchanges), transition provenance,
-release, and clear the shadow. Poisoned commit,
-`BufferFull` abort, residual split-placement
-`ValueTooLarge` and every other finishing path in `08`
-section 1.4 must complete or retain the bundle exactly as
-it retains locks today; the audit table is `09`
-section 6.2's transition coverage extended with a bundle
-column. Panic paths: token/fragment types are `Drop`
-without panicking and without I/O, so drop order cannot
-introduce the `Drop` + `requires claim` problem `07`
-section 4 solved for files. `Tx::from_parts` is removed
-or made `pub(crate)` taking the state and id only; a
-lying id shadow becomes impossible because the id is
-checked against `TxState` under the mutex at first use
-(correspondence check) or carried in the `TxView`
-fragment. `Db::begin` splits the `TxView` fragment from
-the `Db` element (Tier B) into the new `TxState`, or
-creates the empty pinned map (Tier A); registration and
-closing races are unchanged.
+- `PresentActive`: bundle fragment present, phase
+  `Active`. Pins return one by one only on finishing
+  paths, which first move to `PresentFinishing`.
+- `PresentFinishing`: bundle present, phase `Committed` /
+  `Aborted` / `Aborting` with finishing in progress or
+  pending undo retained. Pending undo stays here across
+  retries; the bundle is not ended.
+- `AbsentEnded`: bundle fragment exchanged back to
+  `AuthMaster`, `tx ∉ active_set`. Every entry point
+  treats this as already-finished (closing error, no-op
+  in `Drop`), never as a state to split a new bundle into.
+  The end exchange runs exactly once, guarded by the
+  state transition under the `TxState` mutex; a second
+  finishing attempt observes `AbsentEnded` and exchanges
+  nothing.
 
-### 5.3 `tree.rt`
+**Begin (M4).** `Db::begin` no longer allocates from a
+separate `AtomicU64`. Sequence: lock lifecycle; if closing
+or closed, fail `DbClosed` consuming no id; check poison
+(sticky WAL error; lifecycle → append-mutex brief edge,
+section 3.4) and fail consuming no id; exchange with
+`AuthMaster` under the lifecycle mutex — allocate
+`id = next_tx` (or fail `Corrupt` in the exhausted state,
+consuming nothing), insert `id` into `active_set`, split
+out `TxView(id, [], [])` into the new bundle fragment and
+`AgreeSession(0, 0)` into the handle; construct `TxState`
+with the bundle; register it; unlock lifecycle. Because
+registration and the master exchange are inside the same
+lifecycle hold that shutdown's `set_closing` + snapshot
+serialize against, a begun transaction is either in
+shutdown's force-abort snapshot with its bundle, or begin
+failed before any exchange. There is no
+registered-but-no-bundle or bundle-but-unregistered
+window. The seed is `seed_after_wal` as today, installed
+in the master at stage-B open; `next_tx` increments
+checked, exhaustion is `next_tx = u64::MAX + 1` in ghost
+terms with runtime mirror `None`, and begin then answers
+`Corrupt` forever rather than wrapping to 0. Behaviour
+difference from today, stated in section 14: a failed
+begin (closing, poisoned, exhausted) consumes no id.
 
-`Tree<B>` gains the `TreeShape` fragment under the root
-latch (Tier B). `locate` ensures the returned leaf's
-range contains the key and its `PageContent` fragment is
-the one shape assembly uses for that range.
-`get`/`lookup` ensure the result is the abstract map's
-value at the leaf-latch linearization point, stated over
-the caller's pin/view fragment passed from `TxState`, not
-over `&self`, and conditional on the residency scope of
-section 3.3. `put`/`erase` ensure the map update and
-page-content transition including split: split
-redistributes `PageContent` fragments between leaves
-(split the frame fragment, join separator assertions into
-`TreeShape`), ensures the assembled map is unchanged by
-split itself and updated exactly at the key by the put.
-`scan_range_visit` keeps the visitor closure; the
-accumulator carries per-entry pins issued under the leaf
-read latch into the scanning transaction's `TxState`
-bundle (the state mutex is held across the scan today,
-so bundle access in the visitor is already serialized;
-force-abort waits for the scan, as it waits for any
-operation). Scan ensures are per-entry exact
+**Finishing paths (M3), exhaustively.** "End exchange" is
+the joined bundle+master exchange that removes `tx` from
+`active_set` against `TxView(tx, [], [])` with all pins
+already returned; a hypothetical outstanding pin in
+`others` conflicts with the empty pinned map by the
+one-way pin/view rule, which is the exclusion the end
+helper needs. Shadow clearing and generation increment
+are runtime handle/state effects as landed; the handle
+shadow is cleared by the finishing method itself or, for
+force-abort, on the handle's next call via generation
+mismatch.
+
+| Path | Provenance / pin completion | End exchange |
+|---|---|---|
+| Commit `Ok`, writing | Commit record appended, `flush_exact` with handle agree; `mark_committed_keep` per write-set entry (duplicates idempotent); all pins released | Yes, after releases |
+| Commit `Ok`, read-only | No record, no flush; pins released (shared, committed-or-unknown prov) | Yes |
+| Commit append failure (poisoned) | `mark_committed_keep` per write-set entry before release (committed-or-poisoned class; poisoned observations excluded by `check_usable`); pins released; no runtime undo | Yes |
+| Commit flush failure (poisoned) | As append failure; agree fragment keeps pre-flush synced value | Yes |
+| Rollback, active | `abort_transaction`: Abort record if owed, undo steps with marks (section 3.1), pins released | Yes, on undo completion |
+| Rollback retry, `Aborting` | Resumes retained undo; Abort record appended at most once (`abort_record_done`) | Yes, on completion; no exchange on a further pending-undo failure |
+| Abort from conflict / validate mismatch / scan denial / tree apply failure / corrupt observation | Same `abort_transaction` path as rollback | Yes, on completion; pending undo retains bundle |
+| Put per-operation `ValueTooLarge` | Not a finishing path: pin retained, transaction active | No |
+| `Drop`, read-only active | Pins released in `Drop` (stripe exchanges, no I/O); phase `Aborted` | Yes, in `Drop` (master exchange is ghost-only, no I/O; ordering `TxState` → stripe → master as tabled) |
+| `Drop`, writing active | Marked `Aborting`, abort record owed, write set and pins retained; no undo attempted (Drop does no I/O) | **No** — bundle retained for shutdown force-abort or rollback retry through the registry |
+| `Drop`, already `Aborting` | No-op; bundle retained | No |
+| `Drop`, committed/aborted/ended | No-op | No (already ended exactly once) |
+| Shutdown force-abort, active or aborting, undo completes | `abort_transaction` through `TxState`, live idle handle included; handle shadow/agree stale afterwards | Yes |
+| Shutdown force-abort, undo fails (pending) | Bundle retained, shutdown stops before write-back/checkpoint (H1 gate unchanged), retry resumes | No, until a retry completes |
+| `abort_transaction` on already `Aborted` | Runtime no-op as today; bundle already `AbsentEnded` | No second exchange |
+| `abort_transaction` on `Committed` | `TxNotActive` error as today; no exchange | No |
+| Last `Db`/`Tx` handle drop without shutdown | Drop does no I/O; dirty pages and unflushed WAL buffer are lost as today; bundle fragments drop with `TxState`/`DbInner` when the last `Arc` goes. No end exchange is performed and no claim is made across the drop; recovery at next open is the loser-undo path. | No |
+
+Poisoned commit, `BufferFull` abort, residual
+split-placement `ValueTooLarge` and every other finishing
+path in `08` section 1.4 complete or retain the bundle
+exactly as they retain locks today; the audit table is
+`09` section 6.2's transition coverage extended with the
+bundle column above. Panic paths: fragment types are
+`Drop` without panicking and without I/O, so drop order
+cannot introduce the `Drop` + `requires claim` problem
+`07` section 4 solved for files. `Tx::from_parts` is
+removed or made `pub(crate)` taking state and id only,
+with the id checked against `TxState` under the mutex at
+first use.
+
+### 5.3 `tree.rt`: split activation, separator posting, root installation, scan
+
+`Tree<B>` holds the `TreeShape` fragment under its own
+shape mutex. The root latch remains `RwLock<PageId>` for
+the runtime id only (C1): read side copies the id, write
+side in `swap_root_page_id` holds across the meta
+`set_root` write, and no ghost state is guarded by it.
+
+`locate` ensures the returned page's image range contains
+the key — `low ≤ key < high` where `low` is the previous
+page's high key along the descent/move-right path and
+`high` is the returned page's image high key — and its
+level is the stop level. This is derived per descent step
+from validated image headers under latch, not from
+`TreeShape` and not from deposit ranges, so it holds for
+untied internal pages and unposted siblings alike.
+`get`/`lookup` ensure the result is the cell observed
+under the leaf read latch, stated over the caller's pin
+fragment passed from `TxState`; exactness against
+provenance is established at the subsequent validate
+(compare or learn), and the composed ensures are section
+6.2's. `put`/`erase` ensure the registry-fragment
+transition tying the applied key, including split
+activation below. Scan ensures are per-entry exact
 `ObservedOk`, strictly ascending keys, no duplicates,
-every key in range, every value equal to the map value at
-its pin moment, residency condition per entry. A
-snapshot-equality scan theorem is false under phantom
-semantics and is not claimed. Latch ordering audit: the
-algebra update for a put meets `AuthKey` (stripe mutex)
-and `PageContent` (leaf write latch) at the points where
-each lock is already held, sequenced, never both at once,
-with the history component covering the gap. If a meeting
-order turns out to need both locks held, that phase stops
-— lock ordering is behaviour.
+every key in range, every value validated at its pin
+moment under the leaf read latch. A snapshot-equality
+scan theorem is false under phantom semantics and is not
+claimed. The scan visitor holds `TxState` (outer), the
+leaf read latch, and takes stripe (grant/validate) and,
+on learn or first grant, registry/master in the section
+3.4 order; force-abort waits for the scan on the state
+mutex, as it waits for any operation.
 
-### 5.4 `buffer_pool.rt`
+**Split activation (C1/C4).** The ghost sequence mirrors
+the runtime publication points, never ahead of them:
 
-Frames gain the `PageContent` fragment (Tier B) beside
-`RwLock<TreePage>`, moved only under the frame write
-latch or pool state mutex, never under a read latch.
-`fetch` ensures the guard's page id and that the frame
-fragment is that page's content assertion; read guards
-expose it only as an agree snapshot for ensures, write
-guards may exchange it. Eviction deposits the fragment
-into a pool-owned deposit map keyed by page id
-(zero-size values; runtime cost is the map structure,
-proportional to distinct pages evicted — memory decision
-in section 14; dropping clean deposits widens the load
-scope-out and must be worded as such). Load follows the
-owner's section 3.3 choice: scope-out (drop deposit,
-fresh fragment from image, residency condition ends),
-runtime comparison (deposit also retains image bytes,
-`Corrupt` on mismatch, then withdraw), or trusted
-`Owns`. The load path's claim/loading protocol (F1/F3)
-is unchanged; fragment deposit/withdraw happens at the
-remap points under the state mutex, image fill under the
-write latch as today. `fetch_new` creates a fresh
-fragment. Write-back calls `flush_exact(page_lsn)` on
+1. Allocate: `meta.allocate_page` under the meta mutex
+   (meta page write inside, counter rollback on failure).
+   Only after it returns `Ok(id)` does the orphan-creation
+   exchange run (registry + master: `id` added to
+   `known_pages`, `OrphanPage(id)` asserted,
+   `page_bound` updated). A failed allocation reuses the
+   id later with no ghost trace, exactly as the allocator
+   intends. Concurrent allocations exchange in any order;
+   `known_pages` membership, not counter order, is the
+   exclusion.
+2. Build: `fetch_new` zero-fills a frame (eviction
+   write-back of the victim proceeds as today, under the
+   split latch; section 3.4 edge), the sibling image is
+   constructed exact from the merged sequence. The
+   assertion stays `OrphanPage` throughout the build: the
+   page is unreachable, and no content claim is made for
+   it yet. Any failure here — `BufferFull`, cell-insert
+   `Corrupt`, chain partition failure after some siblings
+   are built — leaves built siblings as orphans and the
+   parent image untouched, matching today's runtime
+   outcome.
+3. Activate: parent image rewritten to its half with the
+   right link naming the sibling (chain form: every
+   sibling built first, then the parent rewritten naming
+   the first sibling), and in the same latch hold the
+   joined registry exchange transitions the parent
+   assertion to its shrunken half and each sibling
+   `OrphanPage → LeafContent` (or `InternalContent`).
+   Sibling ranges are exact (`[split_key, old_high)`, chain
+   groups likewise) and tied `FullRange`. The parent's
+   high key becomes the split key exact; its low bound is
+   exact only if its range was known before the split, so
+   the parent is tied `FullRange` with known range in that
+   case, and otherwise tied `Keys(cells)` with range still
+   unknown — the image is exact, but an unknown low bound
+   must not be asserted as `−∞` against a left sibling's
+   known range. Activation is atomic in ghost state: there
+   is no composition in which upper keys are tied in both
+   parent and sibling, or in neither while a committed
+   provenance for them composes — absence for upper keys
+   is satisfied by the sibling assertion from activation
+   onward, before any separator is posted. The triggering
+   put's key is tied in whichever page received it, with
+   cell `new` agreeing against the already-marked
+   uncommitted provenance.
+4. Post: both pages unlatched, separator posted by
+   re-descent to the parent internal node (write latch on
+   that node only), or root installation if the split
+   node is still root. Posting ties the posted separator
+   in the internal assertion; it changes no leaf assertion
+   and no shape assertion. Posting failure (duplicate
+   separator `Corrupt`, split of the parent recursing
+   through the same activation protocol) leaves the
+   sibling reachable by right link and tied; the tree
+   remains B-link correct, as today.
+
+Internal split is the same protocol at its level: sibling
+orphan at allocation, exact separator construction,
+activation joined with the node assertion, moved-up
+separator posted by re-descent. Chain forms allocate every
+sibling id first (orphan exchange per id as each
+allocation succeeds), build one guard at a time, activate
+all groups in one joined registry exchange at parent
+rewrite.
+
+**Root installation.** Prepare the new root as an orphan
+(allocation exchange), build exact internal image,
+`flush_page` + `sync_db` as today (C1 ordering: root page
+durable before meta names it), then `swap_root_page_id`
+under the root latch write side. On swap success, the
+joined registry+shape exchange activates
+`OrphanPage → InternalContent` full-range tied and
+publishes `TreeShape(new_root, level + 1, epoch + 1)`.
+Between the runtime swap and the ghost exchange, descent
+from the new root routes by image headers and the orphan
+assertion claims nothing; locate ensures are unaffected.
+On swap failure (root changed meanwhile) or flush/sync
+failure, the prepared page stays `OrphanPage` forever —
+excluded from range disjointness against the winning
+root, from map assembly, and from recovery (never
+fetched). This is the orphan exclusion C3/C4 require, in
+operation and at open alike.
+
+### 5.4 `buffer_pool.rt`: registry fragment, load reset, write-back
+
+The pool holds the page registry fragment under its
+registry mutex, plus runtime mirrors the exchanges need:
+per-page tied sets and deposit cells/separators are
+reconstructed from the assertion at exchange time where
+the specs encoding allows, or mirrored in runtime maps
+keyed by page id where it does not; phase 5 chooses and
+the invariant states the mirror agreement. Frames
+themselves hold no fragment; a `PageGuard` carries the
+page id, mode, and a snapshot model of the page assertion
+taken under the registry mutex after the latch is acquired
+(frame latch → registry edge, section 3.4; a snapshot
+taken before latching could predate a writer's tie
+exchange). The snapshot is stable for the
+guard's life because every assertion transition for a
+page requires either its write latch held (writer tie,
+split activation, separator tie) or its pin count zero
+under pool state (load reset, orphan activation of an
+unreachable page), and a guard pins the frame. Read guards
+expose the snapshot for ensures; write guards exchange
+through the pool registry method while holding the write
+latch.
+
+`fetch` on a hit: pin under pool state, latch after
+releasing it, snapshot from the registry. `fetch` on a
+miss: claim and victim reservation as today (F1/F3
+protocol unchanged), victim write-back, remap, load and
+validate image, then — before clearing the loading flag —
+the registry exchange: if the page is unknown, lazy
+creation joined with master (`known_pages` insertion;
+assertion is leaf or internal by the loaded image's
+type/level, tied state empty, header untied, range
+unknown, deposit cells/separators from the loaded image
+claiming nothing); if known, load reset of its tied state
+(section 3.3). Load failure (`Corrupt` checksum/structure,
+short read) creates no assertion and adds nothing to
+`known_pages`; a known page's tied state is reset at claim
+time, before the load attempt, so a failed load cannot
+leave stale tied claims for the next successful load to
+inherit. `fetch_new` for an allocated id requires the
+orphan assertion to exist (allocation exchange precedes
+it, section 5.3) and changes no assertion; the caller
+builds the image and activation follows. Eviction
+deposits nothing new: the assertion stays in the registry
+fragment, tied state intact, until a later load resets it.
+Registry assertions are retained for the life of the `Db`:
+dropping one would make the page's later writer tie or
+learn exchange unprovable in the same way fragment
+creation on load is, so retention is not optional in
+Tier B. Memory is page ids, tied sets and deposit
+cells/separators for known pages — proportional to
+distinct pages ever routed to, stated in section 14.
+
+Write-back calls `flush_exact(page_lsn, &mut scratch)` on
 `Arc<LogManager<B>>` directly (`dyn WalFlusher` removed,
-section 3.2), then `write_page` meeting the DB token
-(placement ii) or exchanging agree/auth fragments
-(placement iii); it does not hold a DB token across the
-WAL flush. Clock eviction, pin counts and latch modes
-are unchanged; `pick_victim_locked` ensures gain "victim
-unpinned" in fragment terms, closing the existing
-`TODO(proof)` there.
+section 3.2) with a per-call scratch agree fragment, then
+`write_page` exchanging `AgreeDbWritten`/`AuthDbSession`;
+ensures are the ordered conjunction of section 3.2. It
+holds no DB fragment across the WAL flush and changes no
+page assertion (dirty flag clearing is runtime meta; the
+assertion `dirty` mirror is updated at the next registry
+exchange for that page, and no ensures rests on its
+freshness between exchanges — phase 5 either updates it
+in the dirty-clear critical section via a registry
+exchange under the frame read latch, or drops `dirty`
+from the assertion; the choice is recorded, not assumed).
+Clock eviction, pin counts and latch modes are unchanged;
+`pick_victim_locked` ensures gain "victim unpinned" in
+fragment terms, closing the existing `TODO(proof)` there.
 
 ### 5.5 `log_manager.rt` / `disk.rt`
 
-As section 3.2, placement (ii) by default, (iii) if the
-algebra gate passes, no-brand fallback if the brand is
-rejected. `DiskManager<B>::new` takes the caller-supplied
-pairs and returns the token bundle to the wiring code
-(`build_inner`), which places it behind the token mutex
-in `LogManager<B>` / `BufferPool<B>` or splits agree
-fragments. Wrapper invariants tie counts to shadows with
-pending bits; every disk method that touches a file meets
-the corresponding token inside the wrapper mutex.
-`append` ensures record occupancy (existing) plus, on
-spill/direct write, the WAL token transition; fitting
-appends meet no token. `flush_exact`/`flush_clamp` as
-section 3.2; sticky-error paths preserve wrapper
-invariants and leave token counts at their last meeting
-values, with ensures stating the error case explicitly.
-`close_files` meets both session tokens a final time;
-shutdown ordering is unchanged, token meetings inserted
-at existing sync points. Recovery/open paths that call
-`wal_flush`/`sync_db` before `Db` publication use the
-bundle directly (single-threaded phase, placement (i)
-shape) and hand it to `build_inner` afterwards.
+As section 3.2. `DiskManager<B>` takes the
+`AuthSession`/`AuthDbSession` fragments split from the
+stage-B base part at wiring and places them in the WAL/DB
+wrappers; wrapper invariants tie assertion components to
+the runtime shadows (`base`/`covered`/`synced`,
+written-page set) with named intermediate states per
+section 5.2's discipline. Every disk method that touches
+a file exchanges with the corresponding auth fragment
+inside the wrapper mutex — write and sync meetings
+separate for WAL, learn meeting on the already-flushed
+path, per-path table in section 3.2. `append` ensures
+record occupancy (existing) plus, on spill/direct write,
+the scratch-agree write meeting; fitting appends meet
+nothing. Sticky-error paths preserve wrapper invariants
+and leave auth assertions at their last meeting values,
+with ensures stating the error case explicitly.
+`wal_set_len` is sealed and pre-publication only
+(section 3.2); `set_wal_end` resets wrapper shadows to
+`valid_log_end` before publication. Recovery/open paths
+that sync before `Db` publication use a per-call scratch
+agree fragment directly (single-threaded phase).
 
 ### 5.6 `log_record.rt` / `page.rt`
 
-Pure-codec lemmas, no tokens: encode/decode round-trip
+Pure-codec lemmas, no fragments: encode/decode round-trip
 for legal records and meta pages, page invariant from
-successful validation (cell order, non-overlap, keys
-below high key, level/type match — validation already
-runs on every load; the missing piece is the ensures that
-a validated image satisfies the abstract page invariant,
-which `PageContent` assembly needs), cell insert/delete/
-split content transitions over `LeafData`/`SepData`
-lists. Prerequisites for sections 5.3/5.7, can land
-early and independently. Note the validated-page
-invariant is about the image's internal structure, not
-about equality with any deposited image; it does not
-close the load boundary.
+successful validation (cell order, non-overlap, keys below
+high key, level/type match — validation already runs on
+every load; the missing piece is the ensures that a
+validated image satisfies the abstract page invariant,
+which tied-state construction needs), cell
+insert/delete/split content transitions over
+`LeafData`/`SepData` lists. Prerequisites for sections
+5.3/5.7; can land early and independently. The
+validated-page invariant is about the image's internal
+structure, not about equality with any deposited image; it
+does not close the load boundary, and no wording may
+present it as doing so.
 
-### 5.7 `recovery.rt` / open paths
+### 5.7 `recovery.rt` / open paths: two-stage construction
 
-Recovery builds the initial element: analysis reads the
-WAL prefix (record reads already ensure bounds/monotone
-offsets); redo/undo apply records through the tree with
-fragment exchanges per `apply_image`, so the recovered
-map ensures is a fold over the records actually read:
-`recovered_map = fold apply base_map committed_records`,
-loser undo restoring before-images. The base map is the
-boundary: torn-page rebuild has empty base and the
-theorem is complete; normal recovery's base is the map
-assembled from loaded pages, defined by what load
-returned, and the theorem states the fold over that base.
-No pins exist at open, so the eviction-load scope-out
-does not apply here; residency conditions start at
-publication. Checkpoint/shutdown writes the checkpoint
-LSN as today; the `wal_set_len` meeting re-bases cover
-claims. `Db::open` ensures gain: the returned `Db<B>`'s
-brand names are those instantiated from the supplied
-pairs, its abstract map is the recovered map as above,
-and no token/fragment from a previous instance can meet
-it (name inequality by brand instantiation, stated where
-the vocabulary allows).
+Recovery construction is two-stage (C3). Stage A is
+today's analysis and validation, unchanged: WAL analysis
+before the meta page is trusted, meta decode, effective
+page count `max(meta.page_count, file_pages)`, root
+checksum/structure pre-check, WAL prefix sync, tx seed.
+Stage B constructs ghost state and runs redo/undo, in
+this order:
+
+1. **Base exchange.** The supplied element's whole
+   fragment, whose part is exactly `initial_part`
+   (section 7.1 requires), is exchanged to the base part:
+   `AuthMaster(next_tx = seed, active = ∅, auth_keys = ∅,
+   known_pages = ∅, page_bound = effective page_count)`,
+   `AuthSession(base = covered = synced = valid_log_end)`
+   (0 for a fresh database), `AuthDbSession(∅)`,
+   `TreeShape(root = meta.root_page_id, level = root
+   image level, epoch = 0)`, and the two agree sources.
+   `MaySplit` against `others` is excluded by capacity
+   (duplicate auth/shape assertions) and master ties: a
+   hypothetical pin/view assertion composes invalidly with
+   the initial master (active set empty), a hypothetical
+   `AuthKey` or pin for any key likewise (auth-key set
+   empty, section 3.3 pin tie), a hypothetical page
+   assertion likewise (known-page set empty), and a
+   hypothetical nonzero agree assertion conflicts with the
+   initial auth sessions. No key or page enumeration
+   happens here.
+2. **Wiring.** Fragments split to their owners
+   (section 3.4). Create path: root leaf page 1 is
+   constructed exact by the create code, so its assertion
+   is created tied `FullRange` with empty cells by
+   exchange against `known_pages` at wiring. Rebuild
+   path: same for the fresh root leaf. Existing path: no
+   page assertion yet, root included.
+3. **Redo/undo.** `run_recovery` / `replay_committed`
+   apply images through the tree as today. Routed fetches
+   lazily create untied page assertions (section 5.4);
+   applied put/erase ties the applied key; splits
+   activate exact pages; separator posting ties posted
+   separators. No `AuthKey` deposits are created for
+   touched keys: provenance for every key starts
+   `Unknown`-on-first-grant, and the first validate learns
+   the recovered value. This is sound for the observation
+   claim (section 3.1 learn rule) and keeps recovery
+   memory proportional to the replay segment and routed
+   pages, as today.
+4. **Publication.** `Db::open` ensures: fragments carry
+   `B::element_name` from the supplied element; the
+   abstract map is the fold statement below; `auth_keys`
+   is empty and `known_pages` is the pages routed to
+   during recovery across attempts (plus create/rebuild
+   root); no fragment from a previous instance can meet it
+   (brand lifetime, section 7.1).
+
+**Multiple inner instances inside one open.** The existing
+open path constructs up to three `DbInner` instances under
+one supplied element: the first recovery attempt, the
+torn-page rebuild temporary inner, and the final reopen
+attempt. Fragments cannot be created fresh per attempt
+(one element, one name) and cannot be dropped with a
+failed attempt and recreated. Open therefore holds a
+fragment reservoir: the element's combined fragment,
+stage-B exchanged once at the first wiring with that
+attempt's root/page-bound/seed parameters. Each attempt
+splits owner fragments from the reservoir at `build_inner`
+and, on failure, reclaims them by joining every owner
+fragment back into the reservoir before the inner is
+dropped (single-threaded, no transaction has begun, agree
+scratch fragments already dropped; file closing on drop is
+unchanged). Between attempts the reservoir is adjusted by
+exchange, never reset wholesale — a reset of
+`written_pages` or auth watermarks would not be `MaySplit`
+against hypothetical agree assertions the earlier attempt
+made valid, and is not needed: auth base is
+`valid_log_end` in every attempt, watermarks and
+`written_pages` are monotone facts about the same WAL and
+page ids, `known_pages` and orphan assertions carry over
+(allocated ids stay allocated), and `page_bound`/`next_tx`
+only grow. What must not carry over is tied content: the
+rebuild replaces the DB file, so before a subsequent
+attempt every page assertion's tied state is reset
+(tied empty, header untied, range unknown) and
+`TreeShape` is exchanged to the next attempt's root and
+level. Tied reset only relaxes validity, so its exchange
+is `MaySplit` against the remaining `others`. The final
+attempt's publication ensures above are stated over the
+carried reservoir state, with tied claims arising only
+from that attempt's own applications and constructions.
+
+The fold theorem, stated with its base honestly:
+`recovered_map = fold apply base_map segment_records`,
+where for torn-page rebuild `base_map` is empty and the
+segment is the whole committed prefix (complete theorem),
+and for normal recovery the segment is the
+post-checkpoint committed/loser segment and `base_map` is
+the map assembled from the DB file pages as loaded during
+recovery, certified for pre-checkpoint keys by the
+checkpoint protocol (no transaction spans a checkpoint,
+pre-checkpoint effects durable in the DB file). The
+theorem does not enumerate `base_map`. Consequences,
+stated rather than smoothed over: a key untouched by the
+segment and never locked since open has no `AuthKey`; its
+first validate learns the observed cell. If that cell is
+stale-but-checksum-valid (evicted and loaded again before
+first lock, or stale in the file at open), the learned
+provenance is the stale value and equality to
+`base_map` for that key is **not** claimed. From the learn
+onward the key is known and validate comparison protects
+every later observation. Keys touched by the segment are
+tied at application; if evicted and loaded before first
+lock, their provenance is still `Unknown` (no deposit was
+created), so the same learn boundary applies — creating
+deposits for segment-touched keys at publication would
+close that sub-case at memory proportional to segment
+keys, and is listed as a phase-6 option with its cost,
+not assumed.
+
+**Open scan, costed and left as a decision (C3).** The
+alternative stage B′ walks the leaf chain from the root
+following right links before publication, depositing
+`AuthKey(k, Committed(v), 0)` for every key and
+`LeafContent` tied `FullRange` with exact ranges for
+every leaf, optionally traversing internal nodes for
+`InternalContent`. Following the chain (not page-id
+order) excludes orphan pages by construction and asserts
+internal pages only as internal. Cost: open time and I/O
+proportional to database size, frame thrash through the
+buffer pool, memory proportional to distinct keys plus
+pages for the life of the `Db`, and a behaviour change in
+failure classification — a corrupt leaf deep in the chain
+fails open (or triggers rebuild) where today open succeeds
+and the corruption surfaces on first access. Benefit:
+every key's provenance is known at publication, validate
+comparison protects the first read of every key, and the
+recovered-map equality holds unconditionally at first
+observation. Recommendation: do not scan by default; the
+lazy boundary above is one stated sentence in the claim
+wording, and the scan's cost is paid by every open forever
+to remove it. Owner decision before phase 6
+(section 14); if chosen, it is a separate gated sub-phase
+with its own failure-classification audit.
+
+Checkpoint/shutdown writes the checkpoint LSN as today;
+no truncation or re-basing occurs (section 3.2).
 
 ### 5.8 CLI
 
-The CLI defines a brand type, creates the pairs, and
-instantiates the brand ghost names in its
-`proofs/Invariants.antt` from the pair arguments, exactly
-as `with_names` does in the prototypes. Its IO claim
-threading is otherwise untouched. This is the visible
-cost of the brand API and the reason section 14 asks the
-owner before phase 1: every library user does what the
-CLI does here.
+The CLI defines a brand type, creates one element with
+part `initial_part`, and instantiates `element_name` in
+its `proofs/Invariants.antt` from the element argument.
+One open per process fits the brand lifetime rule. Its IO
+claim threading is otherwise untouched; it imports only
+the sealed export list (section 7.3), including
+`is_db_path` re-exported at the crate root. This is the
+visible cost of the brand API, accepted by the owner:
+every library user does what the CLI does here, and a
+user who reopens in-process defines a second brand type.
 
 ## 6. Theorems that become statable
 
-### 6.1 Without the algebra (Tier A + session placement ii or fallback)
+Invariants, ensures and derived statements are kept apart
+(M9). An invariant is a validity fact about composed
+fragments; it is not an ensures and no caller observes it
+directly. An ensures quantifies only over values the
+contract names: arguments, results, handle shadows, and
+the models of fragments the caller holds or passes. No
+statement in this section quantifies over a frame flag, a
+residency bit, or any other state a caller cannot name;
+where an earlier draft said "while the page has been
+continuously tied since the pin", the condition is now
+expressed at the operation's own linearization point in
+pin/provenance/tied terms.
 
-- Exact provenance ghost: grant/mark/validate ensures
-  state the actual provenance including value,
-  committed-or-own, Shared forcing committed. `09` steps
-  1–2 exact at the provenance level; step 3 (cell =
-  provenance value) still open and worded as such.
-- Flush bound and clamp: `flush_exact` Ok ⇒ returned
-  `synced ≥ target` with a synced WAL-opened session
-  covering `[base, synced)`; `flush_clamp` Ok ⇒
-  `synced ≥ min(target, next at entry)` in existential
-  goal form. Commit Ok ⇒ `synced_shadow ≥ durable_end`.
-  Write-back Ok ⇒ a `flush_exact(page_lsn)` with
-  `synced ≥ page_lsn` preceded the page write in the same
-  body, DB session covering the page range. Session
-  identity at these boundaries is existential (placement
-  ii) or Tier 2 (fallback); literal identity is not
-  claimed here.
-- Temporal repeatable read over the handle shadow,
-  modulo the page tie: successive successful pinning
-  calls compose by shadow-transition ensures, re-read of
-  a pinned key returns the shadow value (correspondence
-  check, section 5.2), pinned view stable across other
-  transactions' commits by the `08` section 2.1 per-step
-  lemmas plus exact provenance. The claim ends at
-  finishing errors, drop and shutdown force-abort, with
-  shadow invalidation ensures on the next call. Phantoms
-  remain exactly as `08` section 1.3 states. The abstract
-  trace theorem's correspondence is replaced by
-  per-operation ensures for point keys; scan remains
-  per-entry.
+### 6.1 Without the algebra (Tier A, landed)
+
+- Exact provenance ghost in entry: grant/mark/validate
+  ensures state the actual provenance including value,
+  committed-or-own, shared forcing committed; validate
+  compare/learn with relearn after entry removal/reopen
+  scoped out. Cell = provenance value (`09` step 3) still
+  open and worded as such.
+- Flush bound: `flush_exact` Ok ⇒ returned
+  `synced ≥ target`; commit Ok ⇒
+  `synced_shadow ≥ durable_end`; write-back flushes the
+  exact page LSN before the page write. Session identity
+  existential (Tier 2), not literal.
+- Temporal repeatable read over the handle shadow, modulo
+  the page tie, with correspondence check and generation
+  invalidation. Phantoms as `08` section 1.3.
 - Lock-table transition: **not** stated at this tier.
-  Grant/denial/upgrade/release are proved over holder
-  lists and entry invariants as today. Wording must not
-  upgrade this to a table theorem.
 
-### 6.2 With algebra fragments added (Tier B + placement iii)
+### 6.2 With algebra fragments (Tier B)
 
-- Cell bytes = provenance value for every key with an
-  entry, and = abstract map value for every key in a
-  resident page, at every linearization point the
-  contracts name — **conditional on residency**: the
-  page has not been evicted and loaded again since the
-  relevant pin/fragment was issued, unless the owner
-  chose runtime image comparison or trusted `Owns` at
-  load (section 3.3), in which case the condition is
-  dropped and the chosen cost is stated in the wording.
-- Lock-table transition at grant/denial/re-lock/upgrade/
-  release, in exchange form with pin counting, including
-  release of one shared holder among many.
-- Tree abstract map under the same residency condition:
-  `get`/`lookup` value, `put`/`erase` map update, split
-  map-preservation, locate range, scan ascending/in-range/
-  no-duplicate with per-entry map-value-at-pin-moment.
-- No dirty reads exact and repeatable read temporal
-  without the modulo clause, for point keys whose pages
-  satisfy the residency condition; scan phantoms
+**Composition-validity invariants** (section 3.3 rules,
+restated as the theorem surface): capacity and budget
+counting; exclusive pin excludes other pins and forces
+`pin_count = 1`; shared known pin forces committed
+provenance equal to its obs; tied cell presence/value
+agrees with known provenance, absence included; range
+disjointness among `range_known` leaf assertions and
+same-level internal assertions; master membership ties;
+agree watermarks at most auth watermarks. These hold of
+every composition of fragments split from the one element,
+at every intermediate state the proof can observe,
+including unposted-sibling and pending-undo states.
+
+**Operation ensures**, over named fragments and shadows:
+
+- Grant/denial/re-lock/upgrade/release: bundle fragment
+  transition exactly as tabled in section 3.1; denial
+  leaves bundle and stripe fragments unchanged and names
+  a conflicting holder; first grant creates
+  `AuthKey(k, Unknown, ·)` through the master exchange.
+- Validate: on success pin obs becomes `Known(o)` where
+  `o` is the observed cell, and provenance is
+  `Committed(o)` (learned or compared) or own
+  `Uncommitted(tx, o, before)`; on compare mismatch the
+  operation aborts and no fragment changes.
+- Put/delete: before-image obs, WAL append, mark exchange
+  to `Uncommitted(tx, new, before)` with pin obs
+  `Known(new)` and write-set entry appended, registry
+  exchange tying the applied key; result ensures pin obs
+  `Known(new)` and shadow transition as Tier A.
+- Get: result equals the validated observed value; pin
+  obs `Known(result)` on success, `Known(None)` on
+  `NotFound`; successive successful calls compose by
+  shadow substitution, and a re-read of a pinned key
+  returns the shadow value (correspondence check plus
+  validate compare/learn at each pinning call).
+- Scan: per returned entry, pin issued and validated
+  under the leaf read latch with obs equal to the returned
+  value; keys strictly ascending, duplicate-free, in
+  range; no statement about unreturned keys.
+- Commit: `agree.synced ≥ durable_end ∧
+  agree.name = B::element_name` on writing-commit Ok;
+  bundle ended exactly once on every finishing path in
+  the section 5.2 table, retained on pending undo.
+- Begin/end: begun id is fresh (`next_tx` allocation,
+  `active_set` insertion, no prior `TxView`/`Pin` for it
+  by master validity); after end, id removed from
+  `active_set` and no pin/view for it composes with the
+  master.
+- Write-back: `agree.synced ≥ page_lsn` established
+  before `page ∈ AuthDbSession.written_pages`, ordered
+  conjunction over the per-call scratch fragments.
+- Fetch: guard names the page id and mode, and carries
+  the page assertion snapshot model; load ensures tied
+  state empty in the snapshot; split activation ensures
+  sibling exact range and `FullRange` tied state, parent
+  tied cells and shrunken high key, in the registry
+  fragment transition.
+- Open: section 5.7 publication ensures, including the
+  fold statement with its base status.
+
+**Derived theorems** (wording for README/VERIFICATION,
+each condition in observable terms):
+
+- No dirty reads, exact: a successful pinning observation
+  returns a value that is committed provenance or the
+  observer's own uncommitted `new`, established at the
+  validate linearization point by compare or learn. The
+  learn case carries the section 5.7 boundary: equality
+  of a first-learned value to the recovered base map is
+  claimed only when the key was tied at application or
+  scan-deposited; otherwise the claim starts at the learn.
+- Repeatable read, temporal: successive successful reads
+  of a pinned key on one handle return the same value
+  across other transactions' commits, until a finishing
+  path, drop or force-abort ends the claim with shadow
+  invalidation ensures on the next call. Phantoms
   unchanged.
-- Literal session identity: commit ensures over the
-  handle agree fragment (`synced ≥ durable_end` in the
-  `Db` element's session), write-back WAL rule as ordered
-  agree/auth statements across the two sessions.
-- Recovery fold theorem (section 5.7), complete for
-  rebuild, base-relative for normal recovery.
-- Buffer pool: fetch returns the named page's content
-  assertion; eviction/write-back preserve the assembled
-  map; load per the chosen boundary resolution.
+- Abstract map: `get` returns the map value as defined in
+  section 3.3 at its validate point; `put`/`erase` update
+  the map at the key and frame other keys' provenance;
+  split preserves the map; locate returns a page whose
+  image range contains the key; scan is ascending,
+  in-range, duplicate-free with per-entry map value at
+  pin moment. For keys with known provenance these are
+  unconditional; for unknown keys the map value is the
+  tied cell or base value as defined, with the learn
+  boundary above.
+- Lock-table transition in exchange form, including
+  release of one shared holder among many, first-grant
+  creation, and deposit retention across entry removal
+  with provenance intact.
+- Literal session identity for commit and the write-back
+  WAL rule, as ensures above.
+- Recovery fold: complete for rebuild, base-relative for
+  normal recovery, exactly as section 5.7 states.
 
 ### 6.3 Still not claimed
 
-- Load content under the default scope-out: a
-  checksum-valid stale image after eviction/reopen is not
-  excluded, and theorems in section 6.2 carry the
-  residency condition until the owner chooses runtime
-  comparison (semantics + memory) or trusted `Owns`
-  (section 12). Deposit retention alone does not close
+- First-learn equality to the recovered base map for an
+  untouched, untied key (section 5.7), unless the owner
+  chooses the open scan or image comparison
+  (section 14). Deposit retention alone does not close
   this and must not be worded as if it does.
+- Cell equality for untied deposit entries, separator
+  equality for untied separators, range disjointness for
+  pages whose range is unknown. These are excluded by
+  construction of the validity rules, not overlooked.
 - Physical durability across crash/power loss; sync
   semantics of the storage stack; torn writes below the
   page/WAL granularity the format already handles by
   CRC/rebuild (tested, not proved).
 - Scan snapshot equality / serializability / snapshot
   isolation. Phantoms are semantics, not a proof gap.
-- Deadlock freedom and liveness: unlevelled mutexes and
-  latch ordering remain design properties; No-Wait makes
-  key-lock deadlock impossible by construction, latch
-  deadlock is excluded by ordering discipline, neither is
-  a contract theorem here. Token-mutex lock order
-  (section 3.2) joins the ordering discipline to audit.
-  (Leveled locks are a separate redesign; the counter
-  example shows the vocabulary exists, at the cost of
-  level annotations everywhere.)
-- Second process on the same files, tx-id wrap, and —
-  until section 7.3 lands — internal `pub` bypass.
-- Literal session identity and table transition at tiers
-  that do not include the mechanism that states them
-  (section 6.1). Each tier's wording is separate; do not
-  carry Tier B wording into a Tier A build.
+- Deadlock freedom and liveness: latch/mutex ordering
+  (section 3.4) remains a design property audited against
+  the graph and stress tests. No-Wait makes key-lock
+  deadlock impossible by construction; neither is a
+  contract theorem here.
+- Second process on the same files; literal session
+  identity and table transition at tiers that do not
+  include the mechanism that states them (section 6.1).
+  Each tier's wording is separate; do not carry Tier B
+  wording into a Tier A build.
 
 ## 7. API impact
 
-### 7.1 Public API: brand-generic, or claims scoped out
+### 7.1 Public API: one caller element, one brand per instance (decided, M8)
 
-The first version claimed the public API could stay
-unchanged. That is false for any design that meets ghost
-state across a mutex: name equality needs a brand trait
-whose ghost names the invariants cite, instantiated from
-caller-supplied pairs (section 2). The public shape is
-therefore:
+The owner has authorized this API change (Tier B
+commission, 2026-12-21):
 
 ```rust
 pub trait DbBrand {
-    ghost wal_name: { ℕ };
-    ghost db_name: { ℕ };
     ghost element_name: { ℕ };
 }
 pub struct Db<B: DbBrand> { ... }
 pub struct Tx<B: DbBrand> { ... }
 impl<B: DbBrand> Db<B> {
-    pub fn open(path, pairs: BrandPairs) -> Result<Db<B>>;
+    pub fn open(path, options, elem: Element<DbAlgebra, B>)
+        -> Result<Db<B>>
+        requires { elem.part ≡ initial_part
+                   × elem.name ≡ B::element_name };
     pub fn begin(&self) -> Result<Tx<B>>;
     pub fn shutdown(&self) -> Result<()>;
 }
 ```
 
-The caller defines a brand type (or uses `std::marker::
-Brand` for a single instance in a program), creates two
-`Half` pairs and one algebra element, passes them to
-`open`, and instantiates the brand ghost names from the
-pair arguments in their `proofs/Invariants.antt` — the
-`with_names` pattern of the prototypes and rattle's
-keyed-channel example. Two `Db` instances in one program
-need two brand types; reusing one brand type for two
-instances makes the second instance's invariants
-unprovable, which is the mechanism working as intended.
+The caller defines a brand type (or uses
+`std::marker::Brand` for a single instance in a program),
+creates one element whose ghost part is exactly the
+specs-defined `initial_part` (section 4), passes it to
+`open`, and instantiates `element_name` from the element
+argument in their `proofs/Invariants.antt`. The `requires`
+is load-bearing (M8): an element with an arbitrary part —
+a pre-populated `active_set`, a synced watermark from
+nowhere, a second shape assertion — would make the
+stage-B base exchange unprovable against `others` and the
+open ensures false. `Element::new(initial_part)` at the
+call site plus the `Invariants.antt` instantiation is how
+the caller discharges it; a library helper that creates
+the element inside generic code is not offered, because
+the fresh name it would create is exactly what the caller
+must instantiate from the element they hold.
+
+**Brand lifetime.** One brand type serves one `Db`
+instance for the life of the program, including across
+shutdown and reopen. The mechanism is the instantiation:
+`element_name` is fixed in the caller's
+`proofs/Invariants.antt` to the first element's name; a
+second element for a reopened instance has a fresh name,
+its fragments cannot satisfy invariants citing
+`B::element_name`, and the second `open` under the same
+`B` is unprovable — the mechanism working as intended,
+now stated as a restriction instead of discovered as a
+proof failure. Consequences, stated plainly:
+
+- Reopening in-process (tests, REPL restart, reopen after
+  shutdown) requires a fresh brand type per instance.
+  Callers that open many instances define brand types per
+  open site; a macro that defines the brand struct and its
+  instantiation together is the expected ergonomic answer
+  and phase 1 provides one in the CLI/test-helper shape if
+  the toolchain supports it, or documents the manual
+  pattern if it does not.
+- Two concurrent `Db` instances need two brand types, as
+  before. A `Tx<B>` from a shut-down instance keeps its
+  `Arc<DbInner>` and answers closing errors; it can never
+  meet fragments of a reopened instance, under any brand.
+- `shutdown` does not return the element and drop does not
+  reassemble fragments; there is no element-reuse path.
+  Existential/dyn erasure of `B` is not assumed (`dyn`
+  ghost members have no generated proof today) and is not
+  part of Tier B; if hiding `B` is later wanted it is a
+  separate prototype with its own gate, and it would have
+  to answer the lifetime restriction, not just the syntax.
+
 Method signatures, errors and the liveness table are
 otherwise unchanged; `Db<B>` stays cheap-clone
 `Send + Sync`, `Tx<B>` stays `Send` not `Sync`. Proof
 obligations for library users grow by exactly the brand
-instantiation; the `IsDbPath` precondition precedent is
-not extended. Whether an existential/dyn erasure can hide
-`B` inside a non-generic `Db` without losing the invariant
-tie at later `begin`/`shutdown` calls is unproven —
-`dyn` ghost members have no generated proof today
-(section 2) — and is not assumed; if the owner wants it,
-it is a fourth prototype spot with its own gate, not a
-design assertion.
-
-If the owner rejects the brand API, the scoped-out
-alternative is Tier A plus the no-brand session fallback
-(sections 3.1, 3.2): public API unchanged, exact
-provenance ghost, flush/commit/write-back bounds over
-returned values, temporal shadow ensures, and explicit
-wording that table transition, cell tie and literal
-session identity remain unproved. That is a coherent
-stopping point, not a failure mode.
+instantiation and the `initial_part` requires. The
+scoped-out alternative (Tier A, public API unchanged)
+remains the landed state until phase 1, and its wording
+stays in force until each Tier B phase replaces it.
 
 ### 7.2 Internal API: breaking, deliberately
 
 Genericity in `B` throughout the internal types;
-`LockManager::try_acquire` exchange signature (Tier B);
-disk method token parameters; `WalFlusher` removal;
-`flush_exact`/`flush_clamp` split; tree method fragment
-parameters; `Tx::from_parts` removal; bundle fields in
-`TxState`. All internal; CLI and test helper are fixed in
-the same phases. Each change is listed in its phase
-(section 9) so the diff is auditable against behaviour:
-signatures change, semantics do not, except the enumerated
-decisions in section 14.
+`LockManager::try_acquire`/`validate`/`mark_*`/release
+exchange signatures; disk method agree parameters;
+`WalFlusher` removal; `flush_exact`/`flush_clamp` split
+with agree parameters; tree/pool fragment parameters and
+guard snapshot; `Tx::from_parts` removal; bundle field in
+`TxState`; master state shared by `Arc` to pool, tree and
+lock manager; `wal_set_len` sealed and restricted. All
+internal; CLI and test helper are fixed in the same
+phases. Signatures change, semantics do not, except the
+enumerated decisions in section 14.
 
-### 7.3 Sealing the internal surface
+### 7.3 Sealing the internal surface (decided: `pub(crate)`, M7)
 
-Today `tree`, `lock_manager`, `tx::TxState` etc. are
-`pub` modules, and every claim in `08`/`09` excludes
-direct use of them. With fragments, bypass becomes harder
-(a caller without a pin fragment cannot mark or validate),
-but `Tree::put` without a key lock would still break the
-map theorem's hypotheses. Making the modules `pub(crate)`
-and re-exporting only `Db`, `Tx`, `Options`, errors and
-`Entry` closes the exclusion and lets claim wording drop
-it. Breaking change for external users of the internal
-modules — in practice CLI and test helper — needs the
-owner's explicit go-ahead, separate from the proof work.
+Today every module is `pub` (`buffer_pool`, `crc32c`,
+`db`, `disk`, `error`, `lock_manager`, `log_manager`,
+`log_record`, `page`, `recovery`, `tree`, `tx`), and every
+claim in `08`/`09` excludes direct use of them. With
+fragments, bypass becomes harder (a caller without a pin
+fragment cannot mark or validate), but `Tree::put` without
+a key lock would still break the map theorem's hypotheses.
+The owner has authorized the breaking change. The exact
+public export list after sealing is:
+
+- Types: `Db<B>`, `Tx<B>`, `DbBrand`, `DbAlgebra` (the
+  algebra type parameter callers name to construct the
+  element), `Options`, `Entry`, `Error`, `ErrorState`,
+  `OsError`, `Result`.
+- Functions: `is_db_path` (re-exported at the crate root;
+  the CLI's one internal import today, changed to the root
+  path).
+- Constants: `VERSION_MAJOR`, `VERSION_MINOR`,
+  `CREATED_WITH_VERSION`, `MAX_KEY_SIZE`, `MAX_VALUE_SIZE`,
+  `DEFAULT_FRAME_COUNT`.
+- Methods on `Db`/`Tx` as today minus the inject methods
+  below. `initial_part` is a specs definition callers
+  reference in ghost position, not a runtime export.
+
+Everything else is `pub(crate)`, including all modules
+above and `DbInner`, `TxState`, `Tree`, `BufferPool`,
+`LockManager`, `LogManager`, `DiskManager`,
+`MetaAllocator` and the recovery functions. Claim wording
+then drops the internal-bypass exclusion.
+
+**Inject methods.** `Db::inject_wal_write_failure_for_test`,
+`Db::inject_wal_flush_failure_for_test` and
+`Db::inject_tree_put_failure_for_test` are public today
+and used by the test helper. They are removed from the
+public surface in the sealing phase; the underlying
+`DiskManager`/`Tree` inject methods become `pub(crate)`
+and are called only by in-crate tests. Keeping them public
+would leave a documented bypass in the sealed surface —
+a caller could poison a `Db` the claims describe as
+healthy — so retention is not an option; this is listed
+as a breaking-change consequence in section 14.
+
+**Test mechanism and verification plan.** The test helper
+is a separate crate importing internal modules for unit
+tests; `pub(crate)` breaks those imports, and a
+`pub test_support` re-export would reopen exactly the
+bypass sealing closes, so it is rejected in advance.
+Phase 1 begins with a mechanism spike, in preference
+order, and does not proceed past sealing until one is
+demonstrated working with run-all at unchanged check
+count:
+
+1. A Bazel binary/test target inside the `jomodb` crate
+   compiling the same `src/` modules with `pub(crate)`
+   visibility, `proved = False`, driven by
+   `tests/run-all.sh` exactly as the helper is today.
+2. Conditional-compilation test modules in-crate
+   (`cfg(test)`-style) if the rattle toolchain supports
+   them, with the test entry built as a separate target.
+3. A `pub(crate)` unit-test entry function in the library
+   plus a binary crate root inside `crates/jomodb/` that
+   includes the library modules by path — no library
+   export added.
+
+Whichever mechanism lands: internal unit tests move
+in-crate, the helper keeps only public-API/integration
+suites (crash harness, stress, compat, REPL transcript),
+and each suite that opens a `Db` gets its own brand type
+(section 7.1). Verification of sealing itself is by
+compile probes, run in phase 1 and kept as a script:
+a scratch crate importing each internal module path must
+fail to compile; a scratch crate importing exactly the
+export list above and opening a database must compile and
+run; a grep audit over `lib.rt` shows no `pub mod` and
+`pub use` only for the export list. The gate is run-all
+green with the same check count as before sealing, so
+coverage cannot silently shrink, plus the probes. If no
+mechanism in the list works, sealing stops at its gate
+and returns to the owner with the spike evidence; the
+fallback is not a public test-support surface by default.
+
+Sealing lands with the brand plumbing (phase 1), while
+signatures are already changing, not as a separate later
+break.
 
 ## 8. Trust base audit
 
@@ -1357,20 +2040,11 @@ no `#[unconfined]` in library or CLI. Per mechanism:
 
 - **Brand trait ghost names: no new trust.** The brand
   trait has ghost members and no methods; instantiation
-  from caller-supplied pairs is checked in the caller's
-  `Invariants.antt`. A wrong instantiation makes the
-  invariants unprovable, not false ensures provable. The
-  cost is API surface (section 7), not trust.
-- **`Half` session tokens: no new trust.** `Half` is
-  `Element<Halves>`; its `Owns` impl is std's, already
-  trusted like `Mutex`'s. User-written parts are specs
-  encodings, ghost invariants, contracts and
-  `Invariants.antt` ghost instantiations — all checked.
-  A wrong encode/decode pair makes ensures unprovable,
-  not false ones provable, as long as inverse lemmas are
-  proved rather than assumed; phase gates require the
-  lemmas, and mutation checks (section 9) verify the
-  contracts have teeth.
+  from the caller-supplied element is checked in the
+  caller's `Invariants.antt`. A wrong instantiation makes
+  the invariants unprovable, not false ensures provable.
+  The cost is API surface and the lifetime restriction
+  (section 7.1), not trust.
 - **`Element<A>` algebra fragments: one new definition,
   checked where it matters.** `unsafe impl Algebra`
   supplies only the ghost `compose`. It is `unsafe` so a
@@ -1378,157 +2052,215 @@ no `#[unconfined]` in library or CLI. Per mechanism:
   trusted: `split`/`exchange` require `IsAlgebra compose`
   and `MaySplit` as proof obligations at every use. Audit
   points: (i) `IsAlgebra` must be proved for the actual
-  counted-multiset compose, not a simplification;
-  (ii) validity must actually encode inconsistency and
-  capacity — a compose that never returns `invalid`, or
-  that forgets a capacity rule, satisfies `IsAlgebra`
-  trivially and proves nothing, and worse, an update
-  `MaySplit` that should fail will succeed against a
-  compose that forgot pin counting; the gate is that
-  section 6.2 ensures are proved *from* validity and
-  mutation checks (drop each capacity/conflict rule,
+  counted-multiset compose with the phase-0 assertion set,
+  not a simplification; (ii) validity must actually encode
+  inconsistency and capacity — a compose that never returns
+  `invalid`, or that forgets a capacity/mode/tied rule,
+  satisfies `IsAlgebra` trivially and proves nothing, and
+  worse, an update `MaySplit` that should fail will
+  succeed against a compose that forgot pin counting; the
+  gate is that section 6.2 ensures are proved *from*
+  validity and the phase mutation checks (drop each rule,
   expect the build to refuse the corresponding exchange)
-  verify each rule is load-bearing; (iii) `Element::new`
-  initial part is a ghost argument instantiated in
-  `Invariants.antt` — it must match the recovered/empty
-  map construction, checked by the open ensures.
-- **`unsafe impl Send/Sync` for token/brand phantoms:**
+  verify each rule is load-bearing; (iii) the element's
+  initial part is a ghost argument constrained by the
+  `open` requires (section 7.1), checked at the call site,
+  not trusted.
+- **Runtime shadows that construct exchanges** (master
+  sets, tied sets, deposit keys, provenance fields): a
+  wrong shadow makes the constructed new part invalid or
+  the owner invariant unprovable, not false ensures
+  provable, provided the invariant states shadow/assertion
+  agreement and every exchange constructs from the shadow
+  under the owner mutex. Phase gates audit that agreement
+  statement exists for each shadow; a shadow with no
+  invariant tie is a review finding, not a shortcut.
+- **`unsafe impl Send/Sync` for fragment/brand phantoms:**
   same class as existing `Tx`/`Db` phantoms and the
-  prototypes. Audit: token types contain only zero-size
+  prototypes. Audit: fragment types contain only zero-size
   ghost state plus existing handle fields; no new interior
-  mutability. Each new impl is listed in its phase diff.
+  mutability beyond the mutexes in section 3.4. Each new
+  impl is listed in its phase diff.
 - **Counter-style `unsafe impl Owns`: new trust, not in
-  the default plan.** In the counter example,
-  `Tally<Brand>` owns `is_sum (names_in Brand) count` and
-  `Part<Brand>` owns the other half; the definitions are
-  trusted assertions — a wrong `definition` makes false
-  ensures provable and no goal checks it. Adopting this
-  for `Tree`/`LockEntry`/frame/`Tx` means hand-auditing
-  each definition as part of the trust base, forever,
-  across rattle upgrades. Section 12 bounds that fallback
-  if it is ever needed, including for the load boundary.
+  the default plan.** In the counter example, the owned
+  definitions are trusted assertions — a wrong `definition`
+  makes false ensures provable and no goal checks it.
+  Adopting this for tree/lock/frame/`Tx` means
+  hand-auditing each definition as part of the trust base,
+  forever, across rattle upgrades. Section 12 bounds that
+  fallback if it is ever needed, including for the load
+  boundary.
 - **Axioms / `proved = False` / `#[unconfined]`:** none
-  added. The test helper remains `proved = False` and
-  outside the surface; `WalFlusher` removal changes stay
-  in the helper.
+  added to library or CLI. The test helper and any in-crate
+  test target remain `proved = False` and outside the
+  sealed surface.
 
-## 9. Migration phases
+## 9. Implementation phases (Tier B plumbing order)
 
-Each phase: behaviour and file format preserved unless
-listed as a decision; gate is verified build exit 0, no
-axioms, run-all green, claim wording updated, and at
-least one mutation check (break the new contract's
-load-bearing step on purpose, confirm the build refuses,
-revert). Prototype gates (section 15) precede the phases
-that depend on them. Phases 0–4 are independent of the
-algebra decision and valuable alone; phase 5 is the gate
-for section 6.2; phases 6–8 build on whichever tier is in
-place.
+Tier A and both prototype gates are landed. What remains
+is the phase-0 specs delta and plumbing, in the order
+below. The order is dependency-driven: specs delta first
+because every exchange helper must exist before call
+sites; brand genericity and sealing once, before fragment
+fields are added to types; session fragments before lock
+fragments because they are disjoint and prototype-proved;
+master begin/end and the `TxState` bundle before grant
+exchanges, because grant exchanges with the bundle; lock
+fragments before page fragments, because pin counting and
+mode rules are what exclude other writers in the page
+update `MaySplit` — with the one dependency noted in
+phase 5, that validate-learn gains its registry join when
+page assertions enter the algebra; page/tree before
+recovery, because the fold theorem's redo/undo exchanges
+are page exchanges. Each phase: behaviour and file format
+preserved unless listed as a decision in section 14; gate
+is verified build exit 0, no axioms, no new
+`Owns`/`#[unconfined]` in library or CLI, run-all green
+including C++ bidirectional compatibility, claim wording
+in README/`docs/VERIFICATION.md` updated in the same
+commit to exactly what the phase proves, at least one
+mutation check (break the phase's load-bearing step on
+purpose, confirm the build refuses, revert), agent review
+of the diff, then commit and push. No phase may weaken an
+existing ensures to make room.
 
-- **Phase 0 — decisions and specs.** Owner decisions:
-  brand API or scoped-out alternative (section 7.1),
-  exact-flush error semantics, load-boundary resolution,
-  sealing. Then `specs/Map.antt`, exact `Prov`
-  encode/decode, record/meta round-trips, validated-page
-  invariant, `compare_bytes` order contract. No code
-  behaviour change; contracts only. Gate: lemmas proved,
-  existing build still green.
-- **Phase 1 — session tokens / exact flush.** Brand
-  genericity through disk/log/pool (or no-brand fallback),
-  token mutex placement (ii), `flush_exact`/`flush_clamp`
-  split, commit/write-back bound ensures, `dyn WalFlusher`
-  removal (test-helper adjustment). Gate: section 6.1
-  session statements proved; Tier 2 wording in `07`
-  section 6 and `docs/VERIFICATION.md` updated; crash/
-  compat suites green; mutation check: sync meeting
-  removed or bound weakened by one, build refuses.
-  Depends on prototype spot 1 (done, section 15.1) for
-  the meeting/encoding shape; the token-mutex placement
-  and spill/flush interleavings are not prototyped and
-  are this phase's own risk, stated in its gate.
-- **Phase 2 — exact provenance in entry (Tier A).**
-  Count encoding with value and before-image, exact
-  grant/mark/validate ensures, re-creation route (c) with
-  its invariant. Observed/before shadows retired where
-  ensures supersede them. Gate: `09` steps 1–2 exact at
-  provenance level, step 3 wording unchanged; concurrency
-  stress green; mutation checks on grant rule and mark
-  guard.
-- **Phase 3 — lock-table shadow.** Per-stripe shadow,
-  shadow↔map agreement invariant. Gate: shadow transition
-  ensures proved; memory note. (Table transition in
-  exchange form waits for Tier B; this phase does not
-  claim it.)
-- **Phase 4 — `TxState` bundle and shadow temporal
-  contracts.** Pinned map in `TxState`, handle shadow,
-  correspondence check, generation invalidation,
-  per-method shadow transition ensures, force-abort/drop/
-  pending-undo bundle completion. Gate: prototype spot 3
-  passed first (section 15.3); successive-read ensures
-  chain proved in a worked example in proofs; drop/
-  pending-undo/shutdown paths covered by existing tests
-  plus bundle-completion ensures; mutation check:
-  correspondence check removed, re-read ensures refused.
-- **Phase 5 — algebra prototype gate (scratch, no staging
-  code).** Prototype spot 2 (section 15.2):
-  `specs/Algebra.antt` standalone with counted compose,
-  `IsAlgebra`, `MaySplit` lemmas, two shared readers +
-  writer exclusion + release-one + update, cell agreement
-  under shared latch, session agree advance. Gate is a
-  decision point for the owner with measured proof size:
-  proceed to Tier B, or stop at Tier A with section 6.1
-  wording. No staging change if stopped.
-- **Phase 6 — page/tree fragments.** Frame fragments,
-  deposit map, split redistribution, `TreeShape`,
-  locate/get/put/erase/scan ensures of section 6.2 with
-  residency condition (or chosen load resolution); entry
-  halves replaced by `AuthKey`, pin issuance exchanges,
-  session agree fragments (placement iii). Gate:
-  abstract-map theorems proved under stated residency;
-  split/evict/load paths under stress + compat; load
-  wording explicit; mutation checks per capacity rule.
-- **Phase 7 — recovery fold.** Initial element
-  construction, redo/undo fragment exchanges, fold
-  theorem (complete for rebuild, base-relative otherwise).
-  Gate: crash harness green; recovered-map ensures proved
-  for both open paths.
-- **Phase 8 — sealing and wording.** `pub(crate)` internal
-  modules (owner decision, section 7.3), remove scope
-  exclusions now closed, final claim wording in README/
-  `docs/VERIFICATION.md`/`08`/`09` boundary sections
-  updated to the tier actually landed.
-- **Phase 8b (optional) — WAL byte content in session
-  encoding.** Only if the owner wants commit-record bytes
-  in the synced-prefix statement; separate gate on proof
-  size.
-
-Ordering note: phases 1 and 2 touch disjoint subsystems
-(disk/log/pool vs lock/tx) and can run in parallel once
-phase 0 decisions land; phase 4 depends on the bundle
-placement decision, not on the algebra; phase 6 is the
-long pole and the only one that changes frame/tree types
-pervasively. Brand genericity (phase 1) touches every
-internal type signature once; doing it after Tier A
-phases would repeat that churn, so if the brand is
-accepted it lands first even though Tier A does not need
-it.
+- **Phase 0 — specs delta.** Section 4 exactly: pin
+  mode/obs, leaf/internal/orphan assertions with tied
+  state inside, shape without chain, `AuthMaster`,
+  `AgreeSession`, `Unknown` provenance, duplicate-preserving
+  write set, `initial_part` and the stage-B base exchange
+  helper. Specs/proofs only, no runtime code. Gate:
+  helpers proved and the section 4 mutation checks behave
+  as stated. **Entry gate: re-review of this revision
+  passes.** The previous verdict was not-ready-for-phase-0;
+  implementing phase 0 against an unreviewed revision
+  repeats the error the review caught.
+- **Phase 1 — brand plumbing + sealing.** `Db<B>`/`Tx<B>`/
+  `open(path, options, elem)` with the `initial_part`
+  requires (section 7.1), genericity through `DbInner`,
+  `Tree`, `BufferPool`, `LogManager`, `DiskManager`,
+  `LockManager`, registry; element split at wiring with
+  fragments parked in their owners (master, shape, auth
+  sessions, agree sources) but no exchange call sites yet
+  beyond open/shutdown; sealing per section 7.3 including
+  the test-mechanism spike, inject-method removal, export
+  list and compile probes; CLI defines its brand and
+  passes one element; test suites get per-instance brand
+  types. Gate: build + run-all green at unchanged check
+  count; probes behave as specified; no claim wording
+  change (Tier A wording still exact); mutation check:
+  second instance under one brand type refused in scratch.
+- **Phase 2 — session fragments.** `AuthSession` exchanges
+  in the WAL wrapper per the section 3.2 path table (write,
+  sync and learn meetings separate), `AuthDbSession`
+  written-pages set in the DB wrapper, per-call scratch
+  agree fragments from log/pool sources, handle
+  `AgreeSession(0, 0)` issued at begin (master exchange
+  arrives in phase 3; until then split from a `DbInner`
+  agree source at `(0, 0)`, `MaySplit`-sound by
+  monotonicity), `flush_exact(target, &mut AgreeSession)`,
+  commit ensures over the handle fragment, write-back
+  ordered ensures, `dyn WalFlusher` removed,
+  `wal_set_len` sealed/restricted and `set_wal_end` shadow
+  reset. Gate: literal-identity wording for commit/
+  write-back only; concurrent-committer, spill/flush and
+  already-flushed group-commit interleavings under stress;
+  mutation checks: sync meeting removed (commit ensures
+  refused), learn meeting skipped when agree already
+  covers target (commit ensures refused).
+- **Phase 3 — `AuthMaster` begin/end + `TxState` bundle
+  skeleton.** Master state with runtime mirror sets,
+  begin under lifecycle with master as id source
+  (section 5.2), `TxView` fragment in `TxState`, bundle
+  state machine with named intermediates, finishing-path
+  end exchanges per the section 5.2 table (pins do not
+  exist yet; `TxView` pinned/write sets mirror the Tier A
+  runtime maps), agree issuance moved into the begin
+  exchange, `AtomicU64` counter removed. Gate: begin/end
+  slot-exclusion ensures proved; shutdown force-abort of a
+  live idle handle, writing-drop pending undo and retry
+  covered by tests plus bundle-completion ensures; failed
+  begin consumes no id, tested; mutation check:
+  active-set removal omitted, end ensures refused.
+- **Phase 4 — lock fragments.** Stripe fragments with
+  `AuthKey` assertions replacing entry halves, first-grant
+  creation via master, grant/denial/re-lock/upgrade/
+  release-one exchanges with pin mode/obs transitions
+  (section 3.1 table), two shared holders, validate
+  learn/compare (learn joins the registry fragment only
+  from phase 5; until page assertions exist there is no
+  tied cell in `others` and learn is bundle+stripe),
+  mark-before-put sequencing with runtime fields moving in
+  the same critical section, duplicate mark/undo
+  idempotence. Gate: lock-table transition wording;
+  relearn-after-removal scope-out retired for learned
+  keys; mutation checks: pin budget bypass (second pin
+  without counting) and denial performing an exchange,
+  both refused; duplicate `mark_committed_keep` requiring
+  uncommitted provenance, refused by the duplicate-write
+  test's proof obligations.
+- **Phase 5 — page/tree fragments + tied residency.**
+  Registry fragment in the pool, leaf/internal/orphan
+  assertions, lazy creation on routed fetch, load reset,
+  writer tie, split activation (two-way and chain, leaf
+  and internal), separator tie, root publication with
+  orphan exclusion, shape fragment exchanges, guard
+  snapshot, validate-learn registry join added, locate/
+  get/put/erase/scan ensures of section 6.2. Gate:
+  abstract-map theorems proved in the section 6.2 form;
+  split/evict/load/unposted-sibling under stress + compat;
+  load/learn wording explicit in README/VERIFICATION;
+  mutation checks per capacity/mode/tied rule and: tied
+  state not reset on load (get ensures refused), sibling
+  activated before parent shrink in a scratch variant
+  (activation exchange refused), shape chain reintroduced
+  in scratch (unposted-sibling helper refused — the C1
+  regression check).
+- **Phase 6 — recovery fold on real code.** Two-stage
+  construction (section 5.7), base exchange, redo/undo
+  tied application, fold theorem (complete for rebuild,
+  base-relative otherwise), publication ensures. Owner
+  decision on open scan taken before this phase starts;
+  if chosen, it lands as a gated sub-phase with
+  failure-classification audit, otherwise the learn
+  boundary wording is final. Optional segment-key deposits
+  decided here with their memory cost stated. Gate: crash
+  harness green; recovered-map ensures proved for both
+  open paths; fragment reservoir reclaim across
+  attempt/rebuild/reopen tested with tied reset between
+  attempts; orphan/internal exclusion tested (prepared
+  root losing the swap, split crash leaving unposted
+  sibling and allocated-unwritten page); mutation check:
+  undo exchange omitting before-image restoration refused.
+- **Phase 7 — final wording and evidence.** Remove scope
+  exclusions now closed (internal bypass, table
+  transition, literal identity, relearn-after-removal for
+  learned keys, tx-id wrap), keep learn/base and physical
+  durability boundaries explicit, re-capture verification
+  evidence, update `08`/`09` boundary sections and this
+  document's status to the landed tier.
+- **Optional, separately gated:** open scan (section 5.7,
+  if not taken in phase 6), runtime image comparison at
+  load (section 3.3), WAL byte content in the session
+  encoding (section 3.2), dyn brand erasure (section 7.1).
+  None is a Tier B prerequisite.
 
 ## 10. Proof obligations per module
 
 | Module | New obligations |
 |---|---|
-| `specs/` | Map algebra lemmas; Prov/session encode-decode inverses with pending bits; counted-multiset `IsAlgebra` + `MaySplit` helpers (phase 5); tree-shape assembly lemmas; residency predicate |
+| `specs/` | Map algebra lemmas; prov/session predicates; counted-multiset `IsAlgebra` + `MaySplit` helpers against the phase-0 assertion set; ownership-range/tied assembly lemmas; `initial_part` and base-exchange helper |
 | `page.rt` | Validated image ⇒ abstract page invariant; cell insert/delete/split content transitions; meta round-trip |
 | `log_record.rt` | Encode/decode round-trip for legal records; field truncation exactness |
-| `disk.rt` | Wrapper invariant count↔shadows with pending bits; every file method meets token, transition ensures; close/truncate re-base; brand name invariants |
-| `log_manager.rt` | Snapshot/flush meetings tie log token to watermarks; append spill/direct token transitions; exact bound and clamp ensures; sticky-error paths preserve invariants; token-mutex lock order |
-| `buffer_pool.rt` | Frame fragment ownership; fetch/fetch_new ensures; eviction deposit, victim unpinned; write-back exact-flush bound + DB meeting/agree exchange; load boundary per chosen resolution, stated not proved under scope-out |
-| `lock_manager.rt` | Tier A exact provenance transitions and re-creation invariant; Tier B pin issuance/return counting, denial no-exchange, upgrade, release-one-of-many; shadow↔map agreement |
-| `tree.rt` | Locate range; get/put/erase map ensures under residency; split fragment redistribution + map preservation; scan ascending/in-range/per-entry; root swap shape transition |
-| `tx.rt` | Bundle in `TxState`: pin/view transitions per method; shadow transition ensures + correspondence check; commit/rollback bundle completion; drop/pending-undo retention; error paths leave bundle/shadow as stated |
-| `db.rt` | Begin fragment split into `TxState`; shutdown force-abort bundle completion for live and dropped handles; generation invalidation; open initial element + recovered map ensures; brand pair wiring |
-| `recovery.rt` | Analysis bounds (existing) + fold construction; redo/undo per-record fragment exchange; rebuild vs normal base distinction |
-| CLI | Brand definition, pair creation, ghost instantiation in its `Invariants.antt`; otherwise recompiling against `Db<B>`/`Tx<B>` |
+| `disk.rt` | Wrapper invariant assertion↔shadows; every file method exchanges, per-path ensures; close final exchange; `wal_set_len` restriction; brand name invariants |
+| `log_manager.rt` | Flush path table meetings tie auth assertion to watermarks; spill/direct scratch meetings; exact bound and clamp ensures; sticky-error paths preserve invariants |
+| `buffer_pool.rt` | Registry fragment ownership; fetch/fetch-new guard snapshot ensures; lazy creation and load reset exchanges; victim unpinned; write-back exact-flush bound + DB exchange; orphan retention |
+| `lock_manager.rt` | Pin issuance/return counting with mode/obs transitions; denial no-exchange; upgrade; release-one-of-many; validate learn (registry joined) and compare; deposit retention |
+| `tree.rt` | Locate range from headers; get/put/erase ensures; split activation and map preservation, chain forms; separator tie; root publication and orphan exclusion; scan ascending/in-range/per-entry |
+| `tx.rt` | Bundle in `TxState`: pin/view transitions per method; shadow transition ensures + correspondence check; finishing-path completion per table; drop/pending-undo retention; error paths leave bundle/shadow as stated |
+| `db.rt` | Begin under lifecycle with master id allocation; shutdown force-abort bundle completion for live and dropped handles; generation invalidation; two-stage open and recovered-map ensures; brand wiring |
+| `recovery.rt` | Analysis bounds (existing) + fold construction; redo/undo tied application; rebuild vs normal base distinction; orphan/internal exclusion |
+| CLI | Brand definition, element creation with `initial_part`, ghost instantiation in its `Invariants.antt`; sealed imports only |
 
 ## 11. Risks and alternatives
 
@@ -1537,103 +2269,86 @@ it.
   induction + informal correspondence. The redesign's
   value over this is exactly the correspondence and the
   page tie becoming contracts. If the owner judges the
-  informal bridge acceptable permanently, phases 1–2 are
-  still worth it for the flush bound and exact provenance;
-  phase 5+ is where the cost concentrates.
-- **Brand API rejected.** Tier A + no-brand session
-  fallback + shadow temporal ensures (sections 3.1, 3.2,
-  5.2, 6.1). Public API unchanged; table transition, cell
-  tie and literal identity scoped out in wording. This is
-  the main alternative, not a degraded version of the
-  brand design: several mechanisms simply do not exist
-  without name equality.
-- **Runtime shadow map.** Maintain a real
-  `HashMap<String, Option<Vec<u8>>>` mirror of the
+  informal bridge acceptable permanently, Tier A already
+  landed the flush bound and exact provenance; Tier B
+  phases 4–5 are where the remaining cost concentrates.
+- **Brand API rejected.** Tier A wording stands; table
+  transition, cell tie and literal identity scoped out.
+  Several mechanisms simply do not exist without name
+  equality. (The owner has accepted the brand; this is
+  recorded as the alternative not taken.)
+- **Runtime shadow map.** Maintain a real mirror of the
   database, check cell reads against it, `Corrupt` on
-  divergence (`09` section 7.2). Proves exact observation
-  by construction and closes the load boundary, at memory
-  cost duplicating the data set and a semantics change.
-  Rejected as default; the bounded variant — deposited
-  page images compared on load — is the section 3.3
-  runtime-comparison option and stays an owner decision.
+  divergence. Proves exact observation by construction at
+  memory cost duplicating the data set and a semantics
+  change. Rejected as default; the bounded variant —
+  deposited page images compared on load — is evaluated
+  in section 3.3 and likewise not recommended.
+- **Open scan at recovery.** Costed in section 5.7;
+  removes the learn boundary at O(database) open cost.
+  Owner decision, not assumed either way.
 - **Write-latch reads.** Meet the page ghost on every
-  `get`/scan under the leaf write latch. Simpler algebra
-  (no agree validity), but reader/reader and reader/writer
-  concurrency on a leaf serialises; scan latch coupling
-  must be re-audited. Behaviour change, rejected under
-  section 1.
-- **Global auth mutex.** One `Mutex<AbstractMap>`-style
-  authoritative ghost state every operation meets.
-  Serialises the proof-relevant state and, because
-  meetings need the lock, effectively serialises
-  operations or forces a lock-order redesign. Rejected.
+  `get`/scan under the leaf write latch. Simpler algebra,
+  but reader concurrency on a leaf serialises. Behaviour
+  change, rejected under section 1.
+- **Global auth mutex.** One authoritative ghost state
+  every operation meets. Serialises the proof-relevant
+  state and effectively serialises operations or forces a
+  lock-order redesign. Rejected; the owner-fragment design
+  with master-last ordering (section 3.4) is the bounded
+  form of this idea.
 - **Per-holder `Half` pairs.** Fixes shared-holder
   counting, fails naming (section 3.1). Rejected; recorded
   here so it is not re-proposed without a naming answer.
-- **Assoc-list lock table / BTreeMap.** Replacing
-  `HashMap` stripes with a canonical-order structure
-  avoids the shadow but changes lookup cost or allocation
-  behaviour on a hot path. Shadow keeps behaviour; revisit
-  only if shadow maintenance proofs prove harder than
-  expected.
 - **Proof size and tactic fragility.** Encode/decode
-  lemmas, `change` instantiation per call site, pending
-  encodings, existential witnesses given explicitly to
-  `grind` — all observed in the `09` prototypes and
-  sections 13/15.1. Budget for `proofs/` growth comparable
-  to the current 4,300 lines again across phases 1–7, with
-  the algebra module the largest single piece. Incremental
-  `.dev --only` per function is the working loop;
-  whole-crate re-proof per edit is minutes, not seconds,
-  at current size. Ghost count size: exact provenance
-  encodes values up to 4025 bytes into a natural; proof
-  terms manipulate these symbolically, never by computing
-  the number, but `grind`/`omega` must not be asked to
-  normalise them; lemma discipline in section 4 exists for
-  this reason.
-- **Token/fragment loss paths.** Drop, shutdown
-  force-abort, poisoned commit, `BufferFull` abort,
-  residual split-placement `ValueTooLarge`: every
-  finishing path in `08` section 1.4 must complete or
-  retain bundle meetings, now always reachable in
-  `TxState` (section 5.2). A path that drops a pin
-  fragment while holding the lock makes later exchanges
-  unprovable (safe failure, build refuses) rather than
-  unsound — the failure mode is proof blockage, not false
-  theorems. That asymmetry is the main safety property of
-  the token/fragment approach, and it holds only because
-  capacity counting makes a lost pin visible to
-  `MaySplit`; under set union it would not.
-- **Concurrency placement risk.** Token mutex (placement
-  ii) adds a lock to spill/flush/write-back paths. It is
-  held only for one disk call and the wrapper mutex
-  already serializes that call, but lock-order audit
-  against `flush_mutex`, append mutex, frame latches and
-  stripe mutexes is a phase-1 gate item, with stress
-  tests as evidence; deadlock freedom remains a design
+  lemmas, exchange helper instantiation per call site,
+  named intermediate states, existential witnesses given
+  explicitly to `grind` — all observed in the prototypes.
+  Budget for `proofs/` growth comparable to the current
+  size again across phases 0–7, with the algebra module
+  the largest single piece. Incremental `.dev --only` per
+  function is the working loop; whole-crate re-proof per
+  edit is minutes, not seconds, at current size. Ghost
+  values encode byte lists up to 4025 bytes; proof terms
+  manipulate these symbolically, never by computing them.
+- **Fragment loss paths.** Every finishing path in
+  section 5.2 completes or retains bundle meetings, always
+  reachable in `TxState`. A path that drops a pin fragment
+  while holding the lock makes later exchanges unprovable
+  (safe failure, build refuses) rather than unsound — the
+  failure mode is proof blockage, not false theorems. That
+  asymmetry holds only because capacity counting and mode
+  rules make a lost pin visible to `MaySplit`.
+- **Concurrency placement risk.** New mutex edges are
+  enumerated in section 3.4 with the two audit-worthy
+  edges named. Exchange mutexes are held only for ghost
+  work, never across I/O or condvar waits, except where
+  the existing protocol already holds `TxState` across
+  commit flush and scan. Deadlock freedom remains a design
   property, not a theorem (section 6.3).
 
 ## 12. Fallback if `Owns` is unavoidable
 
-Trigger: phase 5 gate fails (algebra proof too large or
-`MaySplit` frame arguments do not close for split/evict),
-or the owner requires the load-content boundary closed
-without runtime comparison. The fallback is deliberately
-minimal and isolated:
+Trigger: a section 9 phase gate fails in a way redesign
+cannot close (e.g. `MaySplit` frame arguments do not
+close for split activation in phase 5), or the owner
+requires the learn/load boundary closed without open scan
+or runtime comparison. The algebra gate itself has passed
+(632f83f), so this is a contingency, not the plan. The
+fallback is deliberately minimal and isolated:
 
 - Trusted definitions only where the mechanism gap is:
-  frame/page content (`PageContent`-style definition over
-  a brand, in the counter pattern) and, if load must
-  close, the load step's content assertion. Lock table,
-  session, provenance and `TxState` bundle stay on
-  tokens/fragments or Tier A; do not migrate proved
-  plumbing to `Owns` for uniformity.
-- Definitions live in one module (`src/trusted.rt` or
-  equivalent), each with a written audit note: what the
-  definition asserts, why it is true of the runtime
-  object, what false ensures a wrong version would admit,
-  and the mutation check that demonstrates the current
-  version's teeth where a check is possible.
+  frame/page content, and if load must close, the load
+  step's content assertion. Lock table, session,
+  provenance and `TxState` bundle stay on fragments or
+  Tier A; do not migrate proved plumbing to `Owns` for
+  uniformity.
+- Definitions live in one module, each with a written
+  audit note: what the definition asserts, why it is true
+  of the runtime object, what false ensures a wrong
+  version would admit, and the mutation check that
+  demonstrates the current version's teeth where a check
+  is possible.
 - `docs/VERIFICATION.md` trust-base section lists every
   user `Owns` definition by name; README claim wording
   says "modulo the audited definitions in …" wherever the
@@ -1644,284 +2359,150 @@ minimal and isolated:
   only, so a later algebra success can replace the module
   without touching call sites.
 
-## 13. Earlier prototype result (brand token over a mutex table)
-
-Scratch crate on the owner's machine (`/tmp/brand-proto`),
-rattle tree `~/work/rattle`, proved build exit 0, run
-exit 42, no axioms, no `#[unconfined]`, no user
-`unsafe impl Owns` (only `Send`/`Sync` for the brand
-phantom, as in the `09` prototypes). 279 lines code,
-46 specs, 243 proofs/invariants.
-
-Shape: the riskiest plumbing piece that had not been
-shown before — a branded token over a `Mutex` table whose
-transition and reread equality are contract-visible.
-`Table<Brand>` behind `Mutex` holds 8 slots
-(`Vec<u64>`, 0 = absent, `v+1` = present) and one `Half`;
-its ghost invariant ties the count to `encode slots`
-(base-256 fold), modulo a pending encoding
-`encode (set_slot slots pk pv) + BIG` while a put is
-between exchange and slot assignment. `Token<Brand>`
-holds the other half; its invariant ties the half's name
-to the brand trait's ghost name, instantiated from the
-caller-supplied pair in `proofs/Invariants.antt`
-(`with_names` pattern). `Db::put(&self, &mut Token, k, v)`
-requires `bit (count token.old) ≡ 0` and ensures
-`nth (view (count token.new)) k ≡ v+1`, other slots
-unchanged in the token view, and bit back to 0;
-`Db::get` ensures `result ≡ nth (view (count token.new)) k`
-with the count unchanged. `run` puts slot 3, rereads it
-on a spawned thread through the same token
-(`thread::join` with closure requires/ensures over the
-token view), rereads again on the main thread, checks an
-absent slot, and ensures `result ≡ 42` — temporal
-composition across calls and threads, stated as contracts
-over the token, which is precisely what `Tx` cannot do
-today. Negative variant (get ensures `result ≡ nth … + 1`)
-is refused: 3 unproved goals, build failure.
-
-What it shows: brand naming from a caller pair, token
-threading through `&Mutex` methods, table transition and
-reread equality as ensures, encode/decode inverse lemmas
-by induction (`decode_len_encode`, `view_encode`,
-bit lemmas) discharging through the default tactic
-ruleset, and ghost `change` instantiation per helper
-(`meet`/`pend`/`clear`) with the change threaded as a
-ghost parameter where it depends on call arguments.
-
-What it does not show, and the friction found:
-
-- **One token only.** A second transaction needs a second
-  fragment agreeing with the table; `Half` pairs do not
-  split. This is the shared-holder defect that withdrew
-  pin tokens (section 3.1); the algebra-fragment route is
-  prototype spot 2 (section 15.2), untested here. Note
-  also what this prototype did show and the first version
-  of this document under-weighted: the token invariant
-  ties the half's name to a brand ghost name instantiated
-  from a caller-supplied pair. That is not decoration;
-  without it the meeting's name-equality precondition is
-  unprovable (sections 2, 7).
-- **Pending-state encoding is load-bearing.** The first
-  invariant (`count ≡ encode slots`) fails at the
-  intermediate assignment; a boolean stale flag fails
-  because the invariant alone allows a stored stale table
-  that the next operation cannot distinguish. The working
-  shape encodes pending-ness in the count itself (the
-  `+ BIG` bit) and requires bit = 0 at operation entry,
-  so the token proves cleanliness at the meeting. Expect
-  the same pattern in pin/session encodings (section 4).
-- **Helper-method shape matters.** Putting the logic in
-  `Table::apply/read(&mut self, &mut Token)` — where
-  `self.old.slots` is nameable in `prove!` — closed goals
-  that the same code inline under a mutex guard did not,
-  because guard-value field paths in proof clauses do not
-  connect to the dereferenced table value without extra
-  lemmas. Internal APIs should be shaped as `&mut`
-  helper methods on the wrapped state, with the mutex
-  layer thin.
-- Bounded slots (8 × u8) and `Vec` instead of `HashMap`:
-  dynamic keys, byte-string values, hash-table shadow and
-  striping are untested; encode/decode over byte lists is
-  the same induction with a length prefix.
-
-## 14. Open decisions for the owner
-
-1. **Brand API** (section 7.1): accept `Db<B>`/`Tx<B>`
-   with caller-supplied pairs and per-instance brand
-   types, or scope literal identity/table-transition/cell
-   claims out and land Tier A + no-brand fallback with
-   public API unchanged. Default recommendation: accept
-   only if the section 6.2 wording is wanted; Tier A
-   wording is honest without it. Gates phases 1 and 5+.
-2. **Exact-flush semantics** (section 3.2): internal
-   `flush_exact` errors on target past `next` instead of
-   clamping (reachable commit/write-back behaviour
-   unchanged), `flush_clamp` retained for clamp callers.
-   Default: accept.
-3. **Load-boundary resolution** (section 3.3): scope out
-   with residency condition (default), runtime image
-   comparison (`Corrupt` semantics + deposit memory), or
-   trusted `Owns` (section 12).
-4. **Pinned-view correspondence check** (section 5.2):
-   abort/`Corrupt` on shadow↔state mismatch in a state
-   correct operation never reaches, as the price of
-   temporal shadow ensures. Default: accept.
-5. Phase 5 gate criteria: maximum acceptable algebra
-   proof size / schedule before stopping at Tier A
-   (section 6.1 boundary as final).
-6. Internal sealing `pub(crate)` (section 7.3): breaking
-   API decision, independent of proof phases.
-7. `WalFlusher` removal: test helper moves to a real log
-   manager over scratch disk. Default: removal.
-8. Entry re-creation route (section 3.1): (c) re-learn
-   from cell under grant (default), (b) provenance shadow
-   (memory), (a) never remove entries (memory).
-9. Deposit map retention on eviction (section 5.4):
-   keep deposits (memory ∝ distinct evicted pages) or
-   drop clean deposits and widen the load scope-out.
-   Default: keep, with the understanding that keeping
-   deposits does not close load (section 3.3).
-10. WAL byte content in session encoding (phase 8b):
-    only if commit-record bytes in the synced statement
-    are wanted.
-11. Existential/dyn brand erasure prototype (section 7.1):
-    only if hiding `B` from the public API is worth a
-    fourth prototype spot with its own gate.
-
-## 15. Prototype plan for the three key spots
+## 13. Prototype evidence (historical)
 
 Scratch crates on the owner's machine, rattle tree
-`~/work/rattle`, `bazelisk` at `/tmp/bazelisk`. Each spot:
-proved build exit 0, run exit as stated, no axioms, no
-`#[unconfined]`, no user `unsafe impl Owns` (only
-`Send`/`Sync` for brand phantoms), plus a negative variant
-that the build refuses. A spot that passes only by
-weakening its ensures, adding a `requires` the real caller
-cannot discharge, or assuming the fact under test is a
-fail, and the corresponding claim is scoped out in
-section 6 wording instead of implemented.
+`~/work/rattle`. Each spot: proved build exit 0, run exit
+42, no axioms, no `#[unconfined]`, no user
+`unsafe impl Owns` (only `Send`/`Sync` for brand
+phantoms), plus a negative variant the build refuses.
+These results are evidence for the mechanisms above; the
+shapes that were superseded are labelled as such and are
+not implementation guidance (M10).
 
-### 15.1 Spot 1: session token / WAL rule — run
+- **Brand token over a mutex table** (`/tmp/brand-proto`):
+  branded `Half` token over a `Mutex` table, transition
+  and reread equality as ensures, temporal composition
+  across calls and a spawned thread; negative variant
+  refused. Showed brand naming from a caller pair,
+  pending-state encoding in the count itself (a boolean
+  stale flag fails: the invariant alone allows a stored
+  stale table the next operation cannot distinguish), and
+  `&mut` helper-method shape for wrapped state. One token
+  only — the shared-holder defect that withdrew pin tokens.
+- **Session token, caller-held bundle** (`/tmp/session-proto`):
+  three brand-named `Half` pairs, exact flush, clamp flush,
+  commit-shaped append+flush, write-back on a spawned
+  thread through the moved bundle; negative variant
+  (flush removed from write-back) refused with the
+  WAL-rule ensures as the unproved goal. Single-owner
+  bundle is the placement limit that forced agree
+  fragments for concurrent callers; the meeting discipline
+  (meet first with identity change, pending bit in the
+  count) carries over.
+- **Counted pin-fragment algebra** (landed 632f83f, not
+  scratch): full assertion set over arbitrary
+  keys/txs/pages, `specs/Algebra.antt` 700 lines,
+  `proofs/Algebra.antt` 4048 lines, `IsAlgebra` plus a
+  `MaySplit` helper per exchange kind, two shared readers
+  with release-one and writer exclusion. Findings carried
+  forward: an allocator assertion is required for begin
+  `MaySplit` (generalized to `AuthMaster`); page/auth
+  agreement was present-cells-only (now tied-only with the
+  absence rule, section 3.3); `TxView`/pin agreement is
+  one-way pairwise (section 3.1). Negative controls:
+  duplicated `AuthKey` invalid by capacity; update with an
+  outstanding reader pin not `MaySplit` in a scratch
+  variant. The assertion set of that landing is the
+  pre-review set; section 4 is the delta.
+- **Force-abort bundle + session/brand placement (iii)
+  under concurrency**: one caller element, no `Half`
+  pairs; `AuthSession` in the WAL wrapper,
+  `AgreeSession(covered, synced)` per handle with separate
+  write/sync meetings, commit ensures over the handle
+  fragment, write-back ordered ensures, force-abort bundle
+  in `TxState` in full form against a live idle handle,
+  two shared S holders with release of one, concurrent
+  committers and write-back threads. Adjustments it forced,
+  all incorporated: master/active-set assertion with
+  dynamic sets not masks, `AgreeSession` as one fragment,
+  written-pages as a set, one-element API. Friction, now
+  design rules: intermediate invariant states must be
+  named (checked at every field assignment), and the
+  bundle-freed state must be admitted by the `TxState`
+  invariant and treated as already-finished at every entry
+  point (section 5.2). What it does not show: real file
+  I/O and the IO claim, spill/condvar protocol in the real
+  log manager, page/tree fragments, recovery, split
+  activation, load reset — those are phase gates, not
+  prototype claims, and the second review's findings were
+  exactly in the unprototyped area.
 
-Shape: three brand-named `Half` pairs (WAL session, DB
-session, log state), mates in wrapper structs behind
-mutexes with pending-bit count encodings
-(`enc2(covered, synced)`, DB page-write code,
-`enc3(next, written, flushed)`), tokens in a caller-held
-`Bundle<B>` whose invariant is the inequality chain
-`flushed ≤ synced ≤ covered ≤ next`, `written ≤ covered`,
-pending bits zero. Helpers are `&mut` methods on the
-wrapped state: meet with identity `change` first (learns
-token count = mate count and that the stored state is
-clean), set pending fields, pend update, assign fields,
-clear update. `LogManager::append` reserves under the
-append mutex meeting the log token; `flush_exact(target)`
-requires `target ≤ next` over the bundle, copy-writes
-`[written, target)` meeting the WAL token, syncs meeting
-it again, advances `flushed` meeting the log token, and
-ensures `synced ≥ target ∧ flushed ≥ target`;
-`flush_clamp(target)` ensures the existential goal form
-`synced ≥ goal`, `goal = min(target, next)`.
-`Pool::write_back(bundle, page_lsn, page)` requires
-`page_lsn ≤ next`, calls `flush_exact(page_lsn)`, then
-`write_page` meeting the DB token, and ensures
-`synced ≥ page_lsn ∧ db_code = page + 1` at return —
-the WAL-rule shape, order by body sequence. `run` appends
-a 25-byte commit record and exact-flushes to its end
-(`synced ≥ 25` by ensures chain), appends to 55, moves
-the bundle to a spawned thread that write-backs page 7 at
-`page_lsn = 55` (`synced ≥ 55`, DB code 8, `next = 55`
-in the join ensures), clamp-flushes past `next`, checks
-watermarks `(55, 55)`, returns 42.
+## 14. Decisions: made, recommended, remaining
 
-Pass criteria: proved build and run as above; negative
-variant (write-back ensures `synced ≥ page_lsn` with the
-flush removed, or flush ensures `synced ≥ target + 1`)
-refused. Fail criteria: meeting name equality needs
-anything beyond the brand invariants; pending-state
-encoding cannot exclude a stored pending state at
-operation entry; exact-flush bound needs watermark
-monotonicity across lock releases rather than the
-in-call target check.
+Made by the owner (Tier B commission, 2026-12-21):
 
-Result: scratch crate `/tmp/session-proto` on the owner's
-machine, proved build (`/tmp/bazelisk build //:session`)
-exit 0, run exit 42, no axioms, no `#[unconfined]`, no
-user `unsafe impl Owns` (only `Send`/`Sync` for brand
-phantoms). 769 lines code, 55 specs, 244
-proofs/invariants. The `.dev` trial passed before the
-proved build. Friction found, all consistent with the
-design above: pending-ness must be a bit in the count
-plus meet-first identity update, or a stored pending
-state satisfies the invariant and the next operation
-cannot prove cleanliness; ghost `change` instantiation
-shape differs per call site (record vs `λ args` record)
-depending on the caller's plain parameters; bundle
-invariant preservation needs pend-bit and name-preservation
-ensures on every helper, or the invariant goal fails at
-the first call boundary. Negative variant (`/tmp/session-proto-neg`, flush call
-removed from `write_back`, ensures unchanged): refused,
-1 unproved goal (`impl-Pool-B-write_back` returns,
-`synced ≥ page_lsn` with counterexample
-`synced = 0 < page_lsn = 1`). The WAL-rule ensures have
-teeth.
+1. **Brand API accepted**: `Db<B>`/`Tx<B>`/`open(elem)`,
+   one caller element, per-instance brand types
+   (section 7.1). The scoped-out Tier A alternative is
+   the landed state until phase 1, not the target.
+2. **Internal sealing accepted**: `pub(crate)` with
+   test-helper relocation (section 7.3), landing in
+   phase 1.
+3. **Exact-flush semantics**: landed in Tier A stage (a)
+   (`flush_exact` bound, short sync poisons);
+   `flush_clamp` retained for clamp callers.
+4. **Pinned-view correspondence check and validate
+   comparison**: landed in Tier A stages (b)/(c); retained
+   as load-bearing in Tier B (section 3.3).
+5. **`WalFlusher` removal**: accepted as part of phase 2
+   (test helper moves to a real log manager over scratch
+   disk); a vacuous no-op instantiation is not kept.
 
-What it does not show, by construction: concurrent
-callers sharing one session (single-owner bundle — the
-placement limit that forces section 3.2 placements
-(ii)/(iii) in real code); spill/oversized/condvar-wait
-protocol and in-flight write intersection; real file I/O
-and the IO claim (wrappers model covered/synced shadows
-only, as `disk.rt` does); group commit; sticky-error
-paths; `wal_set_len` re-base; byte contents. Phase 1's
-gate therefore still carries token-mutex placement and
-interleaving risk explicitly.
+Decided in this revision, owner to confirm at re-review
+before the phase that depends on each:
 
-### 15.2 Spot 2: pin fragments with shared holders (algebra gate)
+6. **Load re-entry: per-key tied state + validate
+   comparison** (section 3.3). Whole-page writer re-tie
+   withdrawn as unprovable; runtime whole-image comparison
+   rejected as default (unbounded deposit memory,
+   corrupt-media semantics change, reopen still open) and
+   retained only as an optional separately-gated phase.
+7. **Recovery: two-stage lazy construction, no open scan
+   by default** (section 5.7), with the first-learn
+   boundary stated in claim wording. The open scan —
+   O(database) open time/I/O, O(keys + pages) memory,
+   failure-classification change — is the owner's to
+   choose before phase 6 if unconditional first-read
+   recovered equality is wanted; segment-key deposits at
+   publication are the smaller optional variant, decided
+   in phase 6 with cost stated.
+8. **Brand lifetime restriction** (section 7.1): one brand
+   type per `Db` instance for the program's life, reopen
+   included; `open` requires part exactly `initial_part`.
+   This is a consequence of the accepted brand API, stated
+   here so it is confirmed rather than discovered.
+9. **Sealing consequences** (section 7.3): exact export
+   list; public inject methods removed; no `pub
+   test_support`; phase-1 mechanism spike with stop gate
+   if no in-crate test mechanism works.
 
-Shape: counted-multiset compose for a reduced assertion
-set — `AuthKey(k, prov, pin_count)`, `Pin(tx, k, v)`,
-`PageContent(page, cells)`, `TxView(tx, pinned)` for two
-keys and one resident page, plus `AuthSession`/
-`AgreeSynced` for the monotone agree rule — with
-`IsAlgebra` proved standalone, then exchanges: grant S to
-reader 1 and reader 2 on the same key (two pins counted),
-writer X denied/no exchange, re-lock by reader 1
-(`AlreadyHeld`, no second pin), release reader 1 while
-reader 2 remains, writer update attempted with reader 2's
-pin outstanding (must be unprovable: `MaySplit` fails
-against the counted pin), release reader 2, writer X
-grant + update exchange + page exchange, reader 3 grant
-observing the new value by validity under a shared latch
-model, session agree advance against outstanding agree
-fragments. Negative variants: drop the pin-count budget
-from compose (update with pin outstanding must become
-provable — demonstrating the rule is load-bearing, then
-restore), duplicate `AuthKey` by split (must be invalid
-under capacity), set-union compose in place of counted
-compose (update `MaySplit` must fail, reproducing the
-review finding).
+Consequences stated for the record, no separate decision
+needed unless the owner objects before the phase starts:
 
-Pass criteria: `IsAlgebra` and all exchanges proved;
-negatives behave as stated; measured specs/proofs size
-reported for the owner's phase-5 decision. Fail criteria:
-compose encoding cannot make validity hereditary with
-pin budgeting; `MaySplit` helpers need holder facts
-beyond compose validity; proof size beyond the owner's
-gate. On fail: Tier A final, section 6.1 wording, no
-staging algebra code.
+10. **Deposit/registry/master memory**: `AuthKey` deposits
+    per stripe, `auth_keys` and `known_pages` sets in the
+    master mirror, page registry assertions with tied sets
+    and deposit cells/separators, `written_pages` set in
+    the DB wrapper — memory proportional to distinct keys
+    ever locked and distinct pages ever routed to or
+    written. This is what exact provenance across entry
+    removal and per-key re-entry after load cost.
+11. **`mark_uncommitted` sequencing**: after WAL append,
+    before tree put/erase, runtime provenance fields moving
+    with the ghost exchange (section 3.1). Crash visibility
+    unchanged; audited in phase 4.
+12. **Failed `begin` consumes no tx id** (section 5.2),
+    and tx-id exhaustion answers `Corrupt` without wrap.
+13. **Lock-order edges** of section 3.4, master always
+    last, audited per phase with stress tests; deadlock
+    freedom remains a design property.
 
-### 15.3 Spot 3: force-abort bundle ownership
+Remaining open, not Tier B prerequisites:
 
-Shape: `TxState` behind `Arc<Mutex<..>>` in a registry,
-bundle (pin fragments or Tier A pinned map) inside
-`TxState`, handle with pinned-view shadow + valid flag +
-generation shadow, `abort_transaction(&mut TxState)`
-completing bundle meetings, shutdown force-abort over the
-registry snapshot. Scenarios in one `run`: successive
-`get` on one handle composing by shadow ensures (re-read
-equals first read); shutdown force-aborts a second,
-live, idle handle, whose next `get` answers the closing
-error and clears its shadow (ensures stated); writing
-handle dropped, pending undo retained in `TxState`,
-shutdown retry completes it; read-only handle dropped,
-locks/bundle released in `Drop`; commit and rollback
-complete the bundle; correspondence check mismatch
-variant refused or answered as designed. Negative
-variant: bundle moved into the handle (force-abort
-ensures must become unprovable for the live-handle
-scenario, reproducing the review finding).
-
-Pass criteria: all scenarios proved with bundle
-completion ensures on every finishing path, no
-authoritative ghost state in the handle, temporal ensures
-compose across successful calls and invalidate after
-force-abort. Fail criteria: shadow correspondence needs
-an invariant across the mutex that cannot be stated and
-the runtime check does not discharge it; scan-visitor
-bundle access cannot serialize on the state mutex as
-today; generation invalidation cannot be stated in
-ensures. On fail: temporal claim stays at the `08`
-boundary (per-step invariant + abstract trace), bundle
-placement still moves to `TxState` for any Tier B work.
+14. Open scan (decision 7), runtime image comparison at
+    load, WAL byte content in the session encoding, and
+    existential/dyn brand erasure — each a separate
+    prototype/phase with its own gate if wanted.
+15. Re-review verdict on this revision. Phase 0 does not
+    start without it.
