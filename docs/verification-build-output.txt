@@ -1,8 +1,8 @@
 JomoDB_rattle - verified build evidence
 =======================================
 
-date: 2026-12-20T14:29:30+09:00
-commit: ffa7f166acc9777daaec9b1a1abb87adcc6b0e2a (master)
+date: 2026-12-20T15:18:09+09:00
+commit: ee02b9cd882cefdadeb6f17b7bef3a2890903330 (master)
 rattle tree: commit 3237c1496bb7566637d2bacf51c67d8c984d4e56 (no version number)
 machine: <redacted> (x86_64 Linux); user and home paths redacted below
 bazel: 9.3.1 (pinned in .bazelversion; bazelisk-downloaded binary
@@ -11,14 +11,17 @@ invoked directly, recorded as bazelisk below)
 What this shows: a clean verified build of the library and CLI
 succeeds (exit 0), which in rattle means every contract goal is
 discharged -- including the pinned-key stability lemmas
-(proofs/Pinned.antt) and the strengthened try_acquire denial /
+(proofs/Pinned.antt), the abstract trace induction over the
+single-key grant/deny/mark/release model (specs.KeyStep/KeyTrace,
+proofs/Trace.antt; model-to-program correspondence informal,
+design/08 section 2.2) and the strengthened try_acquire denial /
 mark_* ensures; no axiom is printed (grep count 0); run-all
 passes; and a negative control -- removing the provenance
 transition from mark_uncommitted -- is rejected (exit 1), so
 the mark_* ensures (version >= 1, actual-entry witness) is not
 vacuous.
 Claim scope and boundaries: docs/VERIFICATION.md, design/08
-sections 2.1 and 3, design/09 sections 2.2-2.3. The test
+sections 2.1, 2.2 and 3, design/09 sections 2.2-2.3. The test
 helper crate is proved = False and outside this evidence.
 
 ----------------------------------------------------------------
@@ -36,115 +39,54 @@ Loading: 0 packages loaded
 Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 
-INFO: Analyzed 2 targets (175 packages loaded, 8333 targets configured).
+INFO: Analyzed 2 targets (175 packages loaded, 8334 targets configured).
 [5 / 81] Action external/rattle+/bazel/compiler_logic.hashes; 0s linux-sandbox ... (3 actions, 1 running)
 [9 / 81] Running the object step of @rattle//library/core:core; 0s linux-sandbox ... (6 actions, 2 running)
-[34 / 81] Checking the logic of @rattle//bazel:checked_logic; 0s linux-sandbox ... (3 actions, 2 running)
+[34 / 81] Checking the logic of @rattle//bazel:checked_logic; 1s linux-sandbox ... (3 actions, 2 running)
 [42 / 81] Checking the logic of @rattle//bazel:checked_logic; 2s linux-sandbox
 [43 / 81] [Prepa] Checking the logic of @rattle//bazel:checked_linux_logic
 [43 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 1s linux-sandbox ... (3 actions running)
 [44 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 3s linux-sandbox ... (2 actions running)
 [45 / 81] Checking the contracts of @rattle//library/core:core; 5s linux-sandbox
-[45 / 81] Checking the contracts of @rattle//library/core:core; 16s linux-sandbox
-[46 / 81] [Prepa] Checking the contracts of @rattle//library/os:os ... (4 actions, 0 running)
-[48 / 81] Checking the contracts of @rattle//library/os:os; 1s linux-sandbox ... (6 actions running)
-[52 / 81] Checking the theorem of @rattle//library/core:core; 2s linux-sandbox ... (6 actions, 3 running)
-[54 / 81] Checking the theorem of @rattle//library/core:core; 3s linux-sandbox ... (4 actions running)
-[55 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (6 actions, 5 running)
-[56 / 81] Checking the theorem of @rattle//library/core:core; 5s linux-sandbox ... (6 actions running)
-[60 / 81] Checking the theorem of @rattle//library/core:core; 6s linux-sandbox ... (6 actions, 5 running)
-[62 / 81] Checking the theorem of @rattle//library/core:core; 8s linux-sandbox ... (5 actions, 4 running)
-[62 / 81] Checking the theorem of @rattle//library/core:core; 17s linux-sandbox ... (5 actions, 4 running)
-[65 / 81] Checking the theorem of @rattle//library/core:core; 19s linux-sandbox ... (4 actions, 2 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 20s linux-sandbox ... (3 actions, 2 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 31s linux-sandbox ... (3 actions running)
-[69 / 81] Checking the theorem of @rattle//library/core:core; 32s linux-sandbox ... (3 actions, 2 running)
-[69 / 81] Checking the theorem of @rattle//library/core:core; 34s linux-sandbox ... (3 actions running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 35s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 45s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 76s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 128s linux-sandbox ... (5 actions running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 129s linux-sandbox ... (5 actions running)
-[72 / 81] Checking the theorem of @rattle//library/std:std; 99s linux-sandbox ... (4 actions, 3 running)
-[72 / 81] Checking the theorem of @rattle//library/std:std; 100s linux-sandbox ... (4 actions running)
-[73 / 81] Checking the theorem of @rattle//library/std:std; 104s linux-sandbox ... (3 actions running)
-[74 / 81] Checking the theorem of @rattle//library/std:std; 114s linux-sandbox ... (2 actions running)
-[75 / 81] Checking the theorem of @rattle//library/std:std; 119s linux-sandbox ... (2 actions, 1 running)
-[75 / 81] Checking the theorem of @rattle//library/std:std; 121s linux-sandbox ... (2 actions running)
-[76 / 81] Checking the theorem of @rattle//library/std:std; 123s linux-sandbox
-[76 / 81] Checking the theorem of @rattle//library/std:std; 131s linux-sandbox
+[45 / 81] Checking the contracts of @rattle//library/core:core; 15s linux-sandbox
+[46 / 81] [Prepa] Checking the theorem of @rattle//library/global:global.tests ... (4 actions, 0 running)
+[48 / 81] Checking the theorem of @rattle//library/global:global.tests; 1s linux-sandbox ... (6 actions running)
+[51 / 81] Checking the theorem of @rattle//library/core:core; 2s linux-sandbox ... (6 actions, 3 running)
+[52 / 81] Checking the theorem of @rattle//library/core:core; 3s linux-sandbox ... (8 actions, 5 running)
+[54 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (7 actions, 6 running)
+[58 / 81] Checking the theorem of @rattle//library/core:core; 5s linux-sandbox ... (6 actions, 5 running)
+[59 / 81] Checking the theorem of @rattle//library/core:core; 7s linux-sandbox ... (5 actions running)
+[61 / 81] Checking the theorem of @rattle//library/core:core; 9s linux-sandbox ... (6 actions, 3 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 10s linux-sandbox ... (5 actions, 4 running)
+[63 / 81] Checking the theorem of @rattle//library/core:core; 14s linux-sandbox ... (5 actions, 3 running)
+[64 / 81] Checking the theorem of @rattle//library/core:core; 16s linux-sandbox ... (4 actions, 3 running)
+[65 / 81] Checking the theorem of @rattle//library/core:core; 22s linux-sandbox ... (4 actions, 2 running)
+[65 / 81] Checking the theorem of @rattle//library/core:core; 23s linux-sandbox ... (4 actions, 3 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 27s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 35s linux-sandbox ... (3 actions running)
+[67 / 81] Checking the theorem of @rattle//library/core:core; 36s linux-sandbox ... (5 actions, 2 running)
+[69 / 81] Checking the theorem of @rattle//library/core:core; 37s linux-sandbox ... (3 actions, 2 running)
+[69 / 81] Checking the theorem of @rattle//library/core:core; 38s linux-sandbox ... (3 actions running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 40s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 50s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 80s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 116s linux-sandbox ... (5 actions running)
+[72 / 81] Checking the theorem of @rattle//library/std:std; 78s linux-sandbox ... (4 actions, 3 running)
+[72 / 81] Checking the theorem of @rattle//library/std:std; 79s linux-sandbox ... (4 actions running)
+[73 / 81] Checking the theorem of @rattle//library/std:std; 84s linux-sandbox ... (3 actions running)
+[74 / 81] Checking the theorem of @rattle//library/std:std; 93s linux-sandbox ... (2 actions running)
+[75 / 81] Checking the theorem of @rattle//library/std:std; 98s linux-sandbox ... (2 actions, 1 running)
+[76 / 81] Checking the theorem of @rattle//library/std:std; 100s linux-sandbox
+[76 / 81] Checking the theorem of @rattle//library/std:std; 109s linux-sandbox
 [77 / 81] [Prepa] Checking the typing of @rattle//library/std:std ... (2 actions, 0 running)
 [77 / 81] Checking the typing of @rattle//library/std:std; 1s linux-sandbox ... (2 actions running)
 [78 / 81] Checking the typing of @rattle//library/std:std; 5s linux-sandbox ... (2 actions, 1 running)
 INFO: Found 2 targets...
-INFO: Elapsed time: 222.907s, Critical Path: 204.51s
+INFO: Elapsed time: 208.096s, Critical Path: 189.07s
 INFO: 81 processes: 12 internal, 69 linux-sandbox.
 INFO: Build completed successfully, 81 total actions
-exit: 0
-
-command: grep -ci axiom <clean+build log above, excluding this
-evidence header text>
-0
-
-----------------------------------------------------------------
-command: ls -l bazel-bin/crates/jomodb/ bazel-bin/crates/jomodb-cli/
-----------------------------------------------------------------
-bazel-bin/crates/jomodb-cli/:
-total 4696
--r-xr-xr-x 1 <user> <user>  441704 Dec 20 14:33 jomodb_cli
--r-xr-xr-x 1 <user> <user>       0 Dec 20 14:29 jomodb_cli.repo_mapping
--r-xr-xr-x 1 <user> <user>   48170 Dec 20 14:29 jomodb_cli.rtb
--r-xr-xr-x 1 <user> <user>    1882 Dec 20 14:29 jomodb_cli.rtg
-drwxrwxr-x 3 <user> <user>    4096 Dec 20 14:29 jomodb_cli.runfiles
--r-xr-xr-x 1 <user> <user>     338 Dec 20 14:29 jomodb_cli.runfiles_manifest
--r-xr-xr-x 1 <user> <user>       0 Dec 20 14:32 jomodb_cli.tests.theorem
-dr-xr-xr-x 2 <user> <user>    4096 Dec 20 14:32 jomodb_cli.tests.theorem.cache
--r-xr-xr-x 1 <user> <user> 3814374 Dec 20 14:32 jomodb_cli.theorem
-dr-xr-xr-x 2 <user> <user>   20480 Dec 20 14:32 jomodb_cli.theorem.cache
--r-xr-xr-x 1 <user> <user>  441704 Dec 20 14:33 jomodb_cli.verdict
-dr-xr-xr-x 2 <user> <user>   12288 Dec 20 14:33 jomodb_cli.verdict.cache
-
-bazel-bin/crates/jomodb/:
-total 71684
--r-xr-xr-x 1 <user> <user> 18010472 Dec 20 14:30 jomodb.contracts
--r-xr-xr-x 1 <user> <user>    36035 Dec 20 14:30 jomodb.contracts.below
-dr-xr-xr-x 2 <user> <user>    12288 Dec 20 14:30 jomodb.contracts.cache
--r-xr-xr-x 1 <user> <user>    73464 Dec 20 14:30 jomodb.contracts.layouts
--r-xr-xr-x 1 <user> <user>    47153 Dec 20 14:30 jomodb.contracts.records
--r-xr-xr-x 1 <user> <user>   514072 Dec 20 14:29 jomodb.rtb
--r-xr-xr-x 1 <user> <user>    29971 Dec 20 14:29 jomodb.rtc
--r-xr-xr-x 1 <user> <user>   115383 Dec 20 14:29 jomodb.rtg
--r-xr-xr-x 1 <user> <user>    88307 Dec 20 14:29 jomodb.rti
--r-xr-xr-x 1 <user> <user>  1045181 Dec 20 14:29 jomodb.rto
--r-xr-xr-x 1 <user> <user>   762272 Dec 20 14:29 jomodb.rts
--r-xr-xr-x 1 <user> <user>        0 Dec 20 14:30 jomodb.tests.theorem
-dr-xr-xr-x 2 <user> <user>     4096 Dec 20 14:30 jomodb.tests.theorem.cache
--r-xr-xr-x 1 <user> <user> 25802022 Dec 20 14:32 jomodb.theorem
-dr-xr-xr-x 2 <user> <user>    32768 Dec 20 14:32 jomodb.theorem.cache
--r-xr-xr-x 1 <user> <user> 26792229 Dec 20 14:32 jomodb.typing
-dr-xr-xr-x 2 <user> <user>     4096 Dec 20 14:32 jomodb.typing.cache
-exit: 0
-
-----------------------------------------------------------------
-command: bazelisk run //crates/jomodb:jomodb.dev -- --only lock_manager
-----------------------------------------------------------------
-Computing main repo mapping: 
-Loading: 
-Loading: 0 packages loaded
-Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
-Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
-
-INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 1 target configured).
-[5 / 6] [Prepa] runfiles for //crates/jomodb:jomodb.dev
-INFO: Found 1 target...
-Target //crates/jomodb:jomodb.dev up-to-date:
-  bazel-bin/crates/jomodb/jomodb.dev
-INFO: Elapsed time: 3.851s, Critical Path: 0.77s
-INFO: 6 processes: 6 internal.
-INFO: Build completed successfully, 6 total actions
-INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
-jomodb passes its trial, given --only lock_manager. Only a build checks the rest, and gives a verdict.
-exit: 0
+axiom grep count: 0
+build_exit=0
 
 ----------------------------------------------------------------
 command: ./tests/run-all.sh
@@ -407,7 +349,7 @@ stress: ok
 compat: C++ jomodb-cli built
 compat: create/read/write both directions ok
 compat: seeded DB both directions ok
-compat: C++ recovers rattle crash DB (30 entries, min 29)
+compat: C++ recovers rattle crash DB (44 entries, min 43)
 compat: rattle rebuilds torn C++ DB ok
 compat: ok
 all suites passed
@@ -422,6 +364,11 @@ bazelisk run //crates/jomodb:jomodb.dev -- --only lock_manager-impl-LockManager-
 +                        /* negative control: transition removed */
 exit: 1
 error: `transition-ghosts` is not a field of record `lock_manager-impl-LockManager-mark_uncommitted-given` — it has no fields
-found 5 errors
+   --> crates/jomodb/proofs/Invariants.antt:387:3
+    |
+--
+error: `record {in-Some-holder_mode : record {field-0 : lock_manager-LockMode-Value; is : Equal {𝓁} (option-Option-Value lock_manager-LockMode-Value) way.holder_mode.result (option-Option-make-Some {𝓁} lock_manager-LockMode-Value field-0)}; in-Exclusive : record {is : Equal {𝓁} lock_manager-LockMode-Value in-Some-holder_mode.field-0 (lock_manager-LockMode-make-Exclusive {𝓁})}; value-is : Equal {𝓁} Bool way.after-match-holder_mode.value true}`
+   --> crates/jomodb/proofs/LockManager.antt:547:29
+    |
 negative control reverted; working tree restored to the
 committed state above.
