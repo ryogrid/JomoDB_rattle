@@ -559,6 +559,30 @@ semantics stay compatible; verified build green at each commit.
       AuthKey deposits/auth_keys so final attempt starts
       auth_keys empty (segment/scan deposits final attempt
       only), page_bound seeded/raised to at least root+1.
+      Further re-review of that revision: verdict again not
+      ready for phase 0 (Major A/B + 8 minors); design
+      amended again in design/10 (further re-review
+      disposition table section 0): root publication
+      range-normalizes non-group internal assertions at
+      the new root level in the publication exchange
+      (range_known/header_tied cleared, FullRange
+      downgraded to Keys(deposit separator keys);
+      sections 3.3/4/5.3/6.2, phase-5 gate mutation)
+      (Major A); writer/recovery tie normalizes its own
+      target (range_known cleared, FullRange downgraded
+      to Keys(deposit cell keys + {k}), if k outside the
+      known range or the copied header disagrees)
+      (Major B); minors: activation normalization
+      composition Keys(deposit keys - group_tied_keys),
+      separator posting joins registry+master stated,
+      bundle+stripe activation-context signature shape
+      for split_leaf/split_leaf_chain, activation range
+      normalization same-kind/same-level wording,
+      tied_seps absence semantics defined,
+      flush-under-guard clears dirty_requested on
+      success, claim point named evicting+table-claim+pin,
+      normalization runtime reverse indexes with
+      complexity bound.
       Phase 0 does not start until a further re-review of
       the amended design passes. Plumbing phases 0-7 with
       gates in design/10 section 9; phase-0 specs delta
