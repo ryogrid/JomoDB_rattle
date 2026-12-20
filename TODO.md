@@ -321,3 +321,34 @@ cover.
       Remaining boundary: exact value tie (design/09
       section 2.3 step 3) and temporal reread equality
       (design/08 section 3), both unproved
+
+### Pinned-key stability (`design/08` section 2.1)
+
+- [x] Per-step invariant proved: 16 lemmas in
+      `proofs/Pinned.antt` -- while `T` pins a key (S or X
+      holder), no other `U` holds or can be granted X on
+      it (nor S if `T` holds X), denial names a
+      conflicting holder, the `mark_*` transition guard is
+      unsatisfiable for `U != T`, provenance class while
+      pinned is committed (S) / committed-or-own (X), and
+      holder + class are preserved across other
+      transactions' grants/releases. `try_acquire` denial
+      ensures names the conflicting holder; `mark_*`
+      ensures version >= 1 with actual-entry witness
+      (mutation-checked)
+- [x] Mutation-path audit: no in-scope counterexample;
+      every path is own-transaction, grant-denied before
+      tree access, value-preserving cell movement
+      (split/evict/load; inspection + tests only), or a
+      finishing path. Residuals recorded in `design/08`
+      section 2.1: cell-byte tie, stripe-mutex table
+      plumbing, temporal composition, ignored `mark_*`
+      false (unreachable by inspection), poisoned-commit
+      non-sticky LSN-overflow corner (practically
+      unreachable), second `Db::open` / tx-id wrap /
+      internal `pub` scope exclusions
+- [x] Docs: `design/08` section 2.1, `design/09` status
+      cross-reference, `docs/VERIFICATION.md` section 3,
+      README proof summary; verified build + run-all
+      green, evidence re-captured in
+      `docs/verification-build-output.txt`

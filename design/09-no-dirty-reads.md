@@ -10,7 +10,16 @@ build exit 0, no axioms, run-all green; claim wording in
 `08` section 2, `docs/VERIFICATION.md` section 3 and the
 README. The exact value tie remains the section 2.3
 step-3 boundary, and reread equality (`08` section 3)
-remains unproved. One mechanism differs from section
+remains unproved as a temporal contract. A later round
+(`08` section 2.1, `proofs/Pinned.antt`) proved the
+pinned-key stability per-step invariant on top of this
+claim: while `T` pins a key, no other transaction holds or
+can be granted Exclusive on it, no `mark_*` transition by
+another actor can fire, and the provenance class
+(committed under a Shared pin, committed-or-own under an
+Exclusive pin) is preserved across other transactions'
+grants and releases -- repeatable read for point keys
+modulo the same step-3 cell-byte tie. One mechanism differs from section
 6.3's sketch: the scan visitor validates each key under
 the leaf read latch as designed, but the per-key facts
 are carried out of the closure by a `ScanAcc`

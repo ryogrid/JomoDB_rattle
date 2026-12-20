@@ -385,6 +385,21 @@ impl LockManager {
             result ≡ true
             → (p : specs.Prov) × specs.CommittedOrOwn tx p
         }
+        // Denial names a conflicting holder: another
+        // transaction h ≠ tx held the key, and the request
+        // or the held mode was Exclusive (the witness is
+        // grantable's, over the entry's actual holder list;
+        // the list itself is behind the stripe Mutex, whose
+        // model is Unit, so the Elem tie cannot be stated
+        // here — proofs/Pinned.antt pinned_x_conflict_witness
+        // is the holder-list form, with the pinner as
+        // witness).
+        ensures denial {
+            result ≡ false
+            → (h : _) × (m : _) × h ≢ tx
+              × (mode ≡ types.lock_manager-LockMode.Exclusive
+                 ⊎ m ≡ types.lock_manager-LockMode.Exclusive)
+        }
     {
         let mut table = self.stripes[stripe_index(key)].lock();
         if table.contains_key(key) {
@@ -476,7 +491,14 @@ impl LockManager {
     /// (the runtime check that discharges the transition
     /// requires); false is unreachable on that path and the
     /// caller ignores it — the entry invariant, hence every
-    /// later validation, holds either way.
+    /// later validation, holds either way. The ensures'
+    /// provenance is the entry's actual decoded count after
+    /// the transition, whose version the transition
+    /// incremented, hence version ≥ 1 (likewise
+    /// mark_committed / mark_committed_keep below); the
+    /// sole-Exclusive-holder fact itself is
+    /// proofs/Pinned.antt mark_guard_sole over the holder
+    /// list, which the stripe Mutex model cannot name here.
     pub fn mark_uncommitted(
         &self,
         tx: TxId,
@@ -486,7 +508,10 @@ impl LockManager {
         ensures {
             result ≡ true
             → (p : specs.Prov) × p.status ≡ 1 × p.tx ≡ tx
-              × p.present ≡ present
+              × p.present ≡ present × p.version ≥ 1
+        }
+        ensures actor {
+            result ≡ true → tx ≥ 1
         }
     {
         if tx == 0 {
@@ -521,6 +546,7 @@ impl LockManager {
         ensures {
             result ≡ true
             → (p : specs.Prov) × p.status ≡ 0 × p.present ≡ present
+              × p.version ≥ 1
         }
     {
         let mut table = self.stripes[stripe_index(key)].lock();
@@ -549,6 +575,7 @@ impl LockManager {
     pub fn mark_committed_keep(&self, tx: TxId, key: &str) -> bool
         ensures {
             result ≡ true → (p : specs.Prov) × p.status ≡ 0
+              × p.version ≥ 1
         }
     {
         let mut table = self.stripes[stripe_index(key)].lock();

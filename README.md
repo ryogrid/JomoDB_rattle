@@ -135,27 +135,36 @@ section 6 states that boundary precisely. That a write
 reached the disk, that `sync_all` made it durable, or that
 another process is not touching the files still rests on the
 design (`design/03-concurrency-and-recovery.md`) and the
-crash tests. The repeatable-read compositional core is
-proved — the No-Wait lock grant rule and holder-list
-transitions exactly over holder lists, the lock-entry
-invariant, the exclusion lemmas (no other transaction
-grantable Exclusive on a held key), the transaction lock
-bookkeeping (`design/08-repeatable-read.md` section 2),
-and the no-dirty-reads provenance-class claim: every
-pinning access (`get`, `put`/`delete_` before-image and
-read-your-writes, each key `scan_range` returns) states
-`ObservedOk` — classified committed-or-own by the key's
-provenance ghost, Shared-only forcing committed
-(`design/09-no-dirty-reads.md` section 2.2; the exact
-value tie, cell bytes equal to the provenance value,
-remains the section 2.3 step-3 boundary) — but the
-temporal repeatable-read statement itself (successive
-reads returning the same value despite concurrent
-commits) is inexpressible as a contract on the current
-API and is not proved; section 3 there states the
-boundary. Other stronger functional claims (abstract-map
-semantics, WAL round-trip) are likewise not yet stated;
-they are marked `TODO(proof)` in the sources.
+crash tests.
+
+**What is proved, in one paragraph.** Every contract in the
+library and CLI is discharged with no axioms and no
+`#[unconfined]`: safety of the unchecked arithmetic/indexing,
+the Tier 1 IO call-shape claim and Tier 2 occupancy ensures
+above, the No-Wait lock grant rule and holder transitions
+exactly over holder lists, transaction lock bookkeeping,
+no dirty reads in provenance-class form (every pinning
+access -- `get`, `put`/`delete_` before-image and
+read-your-writes, each key `scan_range` returns -- observes
+a value classified committed-or-own, Shared-only forcing
+committed), and pinned-key stability: while a transaction
+holds Shared or Exclusive on a key, no other transaction
+holds or can be granted Exclusive on it, no provenance
+transition by another actor can fire on it, and its
+provenance class (committed under Shared, committed-or-own
+under Exclusive) survives other transactions' grants and
+releases -- repeatable read for point keys modulo the
+cell-byte tie (that cell bytes equal the provenance value),
+which, like the temporal reread-equality composition over
+interleavings, is not a proved contract; phantoms remain
+possible for keys a scan does not return. The full
+inventory and boundaries are in
+[`docs/VERIFICATION.md`](docs/VERIFICATION.md)
+(`design/08-repeatable-read.md` section 2.1,
+`design/09-no-dirty-reads.md` section 2.2). Other stronger
+functional claims (abstract-map semantics, WAL round-trip)
+are likewise not yet stated; they are marked `TODO(proof)`
+in the sources.
 
 ## REPL
 
@@ -325,9 +334,10 @@ a minute.
   the durability boundary)
 - [`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   — the repeatable-read claim stated precisely (pinned
-  keys, phantoms explicit), the compositional core that is
-  proved, and the boundary: the temporal statement is
-  inexpressible on the current API
+  keys, phantoms explicit), the proved compositional core
+  including pinned-key stability (section 2.1), and the
+  boundary: temporal composition and the cell-byte tie
+  are not proved contracts
 - [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
   — no dirty reads via a per-key provenance ghost: the
   provenance-class claim proved for every pinning access
@@ -354,9 +364,10 @@ Inherited from the original design, plus port-specific notes:
 - Isolation is REPEATABLE READ level: scans lock only returned
   keys, so phantoms are possible; there is no snapshot
   (`design/08-repeatable-read.md` states the claim exactly;
-  its compositional core and the no-dirty-reads
-  provenance-class claim are proved, the temporal
-  statement is not — see "Verified build").
+  its compositional core, pinned-key stability and the
+  no-dirty-reads provenance-class claim are proved, the
+  temporal composition and cell-byte tie are not — see
+  "Verified build").
 - One `Db` per process; files are not locked against other
   processes.
 - Contracts are proved (verified build above) but insert no

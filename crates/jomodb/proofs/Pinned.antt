@@ -1,0 +1,255 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pinned ⦃this_target : ThisTarget⦄ where
+
+-- Pinned-key stability core (design/08 sections 1.2, 2;
+-- design/09 section 2.3 step 2): while a transaction T
+-- holds a key in either mode, no other transaction U can
+-- be its Exclusive holder, so no provenance transition
+-- (mark_uncommitted / mark_committed / mark_committed_keep,
+-- each guarded at runtime on the actor being the Exclusive
+-- holder) can fire for U, and U's No-Wait request is denied
+-- (Exclusive always; Shared when T holds Exclusive). The
+-- provenance class while pinned is committed (T holds
+-- Shared) or committed-or-own (T holds Exclusive), and a
+-- grant to, or release by, U ≠ T preserves T's holder
+-- entry and the entry invariant. These are theorems about
+-- the spec predicates; the code-side connection is the
+-- LockEntry ghost invariant (ProvHoldersOk), holder_mode's
+-- ensures (the runtime guard check), and the
+-- grantable / merged_holders / without_holder ensures in
+-- lock_manager.rt, whose `others` clauses are exactly the
+-- preservation hypothesis below. What is not stated here,
+-- as elsewhere, is the temporal claim over the table
+-- behind the stripe Mutexes (design/08 section 3): each
+-- lemma is about one holder list at one moment, and
+-- stability over time is the composition of these steps
+-- with strict 2PL holding T's entry until T finishes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.proofs.Prov use
+    prov_grant, prov_without, sole_x_holders
+from Rattle.jomodb.specs use
+    CommittedOrOwn, ConflictingHolder, Elem, HoldersOk, MarkGuard,
+    NoConflict, PinnedBy, Prov, ProvHoldersOk
+
+-- (a) A holder T in any mode excludes every other
+-- transaction from Exclusive holding: Xsole applied to
+-- U's Exclusive entry and T's entry identifies them.
+pub pinned_no_other_x : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (t u : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → PinnedBy holders t → u ≢ t
+    → ¬ Elem (u, x) holders
+pinned_no_other_x x holders t u p ok pinned u-ne held-x =
+    u-ne (sym (ok.0.1 u t pinned.0 held-x pinned.1))
+
+-- Stronger form when T itself holds Exclusive: no other
+-- holder in any mode (T is sole, cf. sole_x_holders).
+pub pinned_x_no_other_holder : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (t u : ℕ) (m : M) (p : Prov)
+    → ProvHoldersOk x holders p
+    → Elem (t, x) holders → u ≢ t
+    → ¬ Elem (u, m) holders
+pinned_x_no_other_holder x holders t u m p ok held-x u-ne held =
+    u-ne (ok.0.1 t u m held-x held)
+
+-- (b) Hence a provenance-transition guard for U ≠ T is
+-- unsatisfiable while T pins the key: the only actor whose
+-- mark_* guard can hold is T itself. The guard is exactly
+-- holder_mode answering Some Exclusive for the actor
+-- (holder_mode's ensures), so mark_uncommitted /
+-- mark_committed / mark_committed_keep by U take their
+-- false branch on this entry.
+pub mark_guard_actor_eq : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (t u : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → PinnedBy holders t → MarkGuard x holders u
+    → u ≡ t
+mark_guard_actor_eq x holders t u p ok pinned guard =
+    sym (ok.0.1 u t pinned.0 guard pinned.1)
+
+pub pinned_no_mark_guard : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (t u : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → PinnedBy holders t → u ≢ t
+    → ¬ MarkGuard x holders u
+pinned_no_mark_guard x holders t u p ok pinned u-ne =
+    pinned_no_other_x x holders t u p ok pinned u-ne
+
+-- The guard plus the invariant makes the actor the sole
+-- holder, as a list equality (the holder fact the
+-- transition requires discharge against).
+pub mark_guard_sole : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (u : ℕ)
+    → HoldersOk x holders → MarkGuard x holders u
+    → holders ≡ [ (u, x) ]
+mark_guard_sole x holders u ok guard =
+    sole_x_holders x holders u ok guard
+
+-- (c) No-Wait denial against a pinned key. An Exclusive
+-- request by U ≠ T conflicts with T's holding in either
+-- mode; a Shared request conflicts when T holds Exclusive
+-- (s ≢ x is the only mode fact used). By grantable's
+-- ensures, ¬ NoConflict is exactly its false answer, so
+-- try_acquire denies and the caller aborts U.
+pub pinned_x_request_denied : {M : Type 0} → (s x : M)
+    → s ≢ x → (holders : List (ℕ × M)) (t u : ℕ)
+    → PinnedBy holders t → u ≢ t
+    → ¬ NoConflict s holders u x
+pinned_x_request_denied s x sx holders t u pinned u-ne grant =
+    sx (sym (grant t pinned.0 pinned.1
+        (λ eq. u-ne (sym eq))).0)
+
+pub pinned_s_request_denied_if_x : {M : Type 0} → (s x : M)
+    → s ≢ x → (holders : List (ℕ × M)) (t u : ℕ)
+    → Elem (t, x) holders → u ≢ t
+    → ¬ NoConflict s holders u s
+pinned_s_request_denied_if_x s x sx holders t u held-x u-ne grant =
+    sx (sym (grant t x held-x (λ eq. u-ne (sym eq))).1)
+
+-- The denial witness is T itself: the conflicting holder
+-- grantable's false ensures names can be taken to be the
+-- pinner, in its held mode.
+pub pinned_x_conflict_witness : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (t u : ℕ)
+    → PinnedBy holders t → u ≢ t
+    → ConflictingHolder x holders u x
+pinned_x_conflict_witness x holders t u pinned u-ne =
+    (t, pinned.0, pinned.1, (λ eq. u-ne (sym eq)), inl refl)
+
+pub pinned_s_conflict_witness_if_x : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (t u : ℕ)
+    → Elem (t, x) holders → u ≢ t
+    → ConflictingHolder x holders u s
+pinned_s_conflict_witness_if_x s x holders t u held-x u-ne =
+    (t, x, held-x, (λ eq. u-ne (sym eq)), inr refl)
+
+-- (d) Provenance class while pinned. A Shared holder
+-- forces committed (Uncommitted would make the sole
+-- holder Exclusive, and s ≢ x); an Exclusive holder's
+-- provenance is committed or its own uncommitted write.
+pub pinned_s_committed : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (t : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → Elem (t, s) holders
+    → p.status ≡ 0
+pinned_s_committed s x sx holders t p ok held =
+    grind only (ok.1, ok.3, held, sx)
+
+pub pinned_x_committed_or_own : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (t : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → Elem (t, x) holders
+    → CommittedOrOwn t p
+pinned_x_committed_or_own x holders t p ok held =
+    let cases : p.status ≡ 0 ⊎ p.status ≡ 1 =
+        grind only (ok.1) in
+    elim cases
+      [ inl st ↦ inl st
+      | inr st ↦ inr (st,
+          grind only ((ok.3 st).1, held)) ]
+
+pub pinned_committed_or_own : {M : Type 0} → (s x : M)
+    → s ≢ x → (holders : List (ℕ × M)) (t : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → PinnedBy holders t
+    → (pinned-mode : M) → Elem (t, pinned-mode) holders
+    → (pinned-mode ≡ s ⊎ pinned-mode ≡ x)
+    → CommittedOrOwn t p
+pinned_committed_or_own s x sx holders t p ok _ mode held
+    mode-cases =
+    elim mode-cases
+      [ inl mode-s ↦ inl (pinned_s_committed s x sx holders t p
+            ok (let held-s : Elem (t, s) holders =
+                    grind only (held, mode-s) in held-s))
+      | inr mode-x ↦ pinned_x_committed_or_own x holders t p ok
+            (let held-x : Elem (t, x) holders =
+                 grind only (held, mode-x) in held-x) ]
+
+-- An uncommitted provenance's owner pins the key as sole
+-- Exclusive holder: the state step 2 of design/09
+-- section 2.3 starts from, and (a)-(c) keep every other
+-- transaction out of until the owner transitions it.
+pub uncommitted_owner_pinned : {M : Type 0} → (x : M)
+    → (holders : List (ℕ × M)) (p : Prov)
+    → ProvHoldersOk x holders p → p.status ≡ 1
+    → PinnedBy holders p.tx
+      × holders ≡ [ (p.tx, x) ] × p.tx ≥ 1
+uncommitted_owner_pinned x holders p ok st =
+    ((x, grind only ((ok.3 st).1)), (ok.3 st).1, (ok.3 st).0)
+
+-- (e) Holder preservation across another transaction's
+-- transition. The hypothesis is verbatim the `others`
+-- ensures of merged_holders (grant to the actor) and of
+-- without_holder (release by the actor): every holder
+-- other than the actor is preserved exactly, in both
+-- directions, so T ≠ actor keeps its entry and no new
+-- entry for T appears.
+pub pinned_preserved_others : {M : Type 0}
+    → (holders new : List (ℕ × M)) (actor t : ℕ)
+    → ((h : ℕ) (m : M) → h ≢ actor
+       → (Elem (h, m) new → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) new))
+    → t ≢ actor
+    → (PinnedBy holders t → PinnedBy new t)
+      × (PinnedBy new t → PinnedBy holders t)
+pinned_preserved_others holders new actor t others t-ne =
+    ((λ pinned. (pinned.0, (others t pinned.0 t-ne).1 pinned.1))
+    , (λ pinned. (pinned.0, (others t pinned.0 t-ne).0 pinned.1)))
+
+-- Grant to U ≠ T, composed: the entry invariant and T's
+-- pin both survive (prov_grant for the invariant,
+-- pinned_preserved_others for the pin). Hypotheses about
+-- `new` are exactly merged_holders' ensures, as in
+-- prov_grant.
+pub pinned_stable_grant : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders new : List (ℕ × M)) (u t : ℕ) (mode : M)
+    (p : Prov)
+    → ProvHoldersOk x holders p
+    → NoConflict s holders u mode
+    → HoldersOk x new
+    → ((h : ℕ) (m : M) → h ≢ u
+       → (Elem (h, m) new → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) new))
+    → (mode ≡ x ⊎ Elem (u, x) holders → Elem (u, x) new)
+    → ((m : M) → Elem (u, m) new
+       → (m ≡ x × (mode ≡ x ⊎ Elem (u, x) holders))
+         ⊎ (m ≡ s × mode ≡ s × ¬ Elem (u, x) holders))
+    → (mode ≡ s ⊎ mode ≡ x)
+    → PinnedBy holders t → t ≢ u
+    → ProvHoldersOk x new p × PinnedBy new t
+pinned_stable_grant s x sx holders new u t mode p ok grant
+    new-ok others u-x u-only mode-cases pinned t-ne =
+    (prov_grant s x sx holders new u mode p ok grant new-ok
+        others u-x u-only mode-cases
+    , (pinned_preserved_others holders new u t others t-ne).0
+        pinned)
+
+-- Release by U ≠ T, composed: the entry invariant and
+-- T's pin both survive in the non-empty remainder
+-- (prov_without for the invariant; the empty remainder
+-- removes the entry and cannot contain T's pin, so it is
+-- unreachable while T pins). Hypotheses about `remaining`
+-- are exactly without_holder's ensures, as in prov_without.
+pub pinned_stable_without : {M : Type 0} → (x : M)
+    → (holders remaining : List (ℕ × M)) (u t : ℕ) (p : Prov)
+    → ProvHoldersOk x holders p
+    → HoldersOk x remaining
+    → ((m : M) → ¬ Elem (u, m) remaining)
+    → ((h : ℕ) (m : M) → h ≢ u
+       → (Elem (h, m) remaining → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) remaining))
+    → length remaining ≥ 1
+    → PinnedBy holders t → t ≢ u
+    → ProvHoldersOk x remaining p × PinnedBy remaining t
+pinned_stable_without x holders remaining u t p ok rem-ok
+    absent others nonempty pinned t-ne =
+    (prov_without x holders remaining u p ok rem-ok absent
+        others nonempty
+    , (pinned_preserved_others holders remaining u t others
+        t-ne).0 pinned)

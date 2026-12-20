@@ -443,6 +443,27 @@ ProvHoldersOk {M = M} x holders p =
     × (p.status ≡ 0 → p.tx ≡ 0)
     × (p.status ≡ 1 → p.tx ≥ 1 × holders ≡ [ (p.tx, x) ])
 
+-- Pinned-key stability vocabulary (design/08 sections 1.2,
+-- 2; design/09 section 2.3 step 2). A transaction pins a key
+-- by holding it in either mode; the provenance transitions
+-- (mark_uncommitted / mark_committed / mark_committed_keep)
+-- fire only under the guard that the actor is the Exclusive
+-- holder, which with HoldersOk makes it the sole holder
+-- (proofs/Pinned.antt). A conflicting holder is the denial
+-- witness grantable's ensures names.
+abbrev pub PinnedBy : {M : Type 0} → List (ℕ × M) → ℕ → Type 0
+PinnedBy {M = M} holders tx = (m : M) × Elem (tx, m) holders
+
+abbrev pub MarkGuard : {M : Type 0} → M → List (ℕ × M) → ℕ
+    → Type 0
+MarkGuard {M = M} x holders tx = Elem (tx, x) holders
+
+abbrev pub ConflictingHolder : {M : Type 0} → M
+    → List (ℕ × M) → ℕ → M → Type 0
+ConflictingHolder {M = M} x holders tx mode =
+    (h : ℕ) × (m : M) × Elem (h, m) holders × h ≢ tx
+    × (mode ≡ x ⊎ m ≡ x)
+
 -- Transition change functions on counts (version increments
 -- on every transition; present preserved where stated).
 abbrev pub to_uncommitted : ℕ → Bool → ℕ → ℕ

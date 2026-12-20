@@ -258,6 +258,89 @@ are the load-bearing steps of the informal argument for
 section 1. They are not, by themselves, a machine-checked
 proof of section 1; see the boundary.
 
+### 2.1 Pinned-key stability (per-step invariant, proved)
+
+The claim this round adds is the per-step invariant behind
+section 1.2 points 1-3, stated over a key's holder list and
+provenance ghost -- the state the grant decision and the
+provenance transitions actually see. In plain English:
+
+> While transaction `T` holds a Shared or Exclusive lock on
+> key `k` (i.e. `k` is pinned for `T`), no other transaction
+> `U != T` holds Exclusive on `k`; `U`'s Exclusive request on
+> `k` is denied (and, if `T` holds Exclusive, `U`'s Shared
+> request is denied too), with a conflicting holder named;
+> the provenance transition guard for `k` cannot be satisfied
+> by any actor other than the sole Exclusive holder, so no
+> `mark_*` transition by `U != T` can fire on `k`; the key's
+> provenance class while pinned is committed (Shared pin) or
+> committed-or-`T`'s-own (Exclusive pin); and `T`'s holder
+> entry and that provenance class are preserved across any
+> other transaction's grant on, or release from, `k`.
+
+This is proved as 16 lemmas in `proofs/Pinned.antt`
+(`pinned_no_other_x`, `pinned_x_no_other_holder`,
+`mark_guard_actor_eq`, `pinned_no_mark_guard`,
+`mark_guard_sole`, `pinned_x_request_denied`,
+`pinned_s_request_denied_if_x`, `pinned_x_conflict_witness`,
+`pinned_s_conflict_witness_if_x`, `pinned_s_committed`,
+`pinned_x_committed_or_own`, `pinned_committed_or_own`,
+`pinned_preserved_others`, `pinned_stable_grant`,
+`pinned_stable_without`, `uncommitted_owner_pinned`), over the spec predicates and the `LockEntry`
+invariant. Two contract strengthenings connect the lemmas to
+the code: `try_acquire`'s denial ensures now names a
+conflicting holder `h != tx` with the request or the held
+mode Exclusive (the witness is `grantable`'s, over the
+entry's actual holder list; the list itself sits behind the
+stripe mutex, whose model is `Unit`, so the element tie is
+the holder-list lemma, with the pinner as witness), and each
+`mark_*` ensures states the resulting provenance version is
+at least 1, witnessed by the entry's actual decoded count
+after the transition (mutation-checked: weakening the
+witness breaks the build). `mark_uncommitted` additionally
+ensures its actor id is at least 1.
+
+Path coverage (audit of every mutation path; no in-scope
+counterexample found): every path that can change a pinned
+key's cell or provenance is either the pinning transaction's
+own operation, a request denied at grant before any tree
+access (No-Wait aborts the requester), cell movement that
+does not change the value (page split, eviction, load --
+value preservation here is by inspection and tests, not
+proof), or a finishing path (commit / abort-undo /
+shutdown force-abort) that ends the pin. The `mark_*`
+callers ignore a `false` return; that branch is unreachable
+by inspection (the guard was just established under the
+same stripe lock discipline), not by a contract.
+
+Boundary. Phantoms are unchanged: keys a scan does not
+return are not pinned and carry no stability claim
+(section 1.3). The invariant is about holders and
+provenance class, not cell bytes: that the bytes in the
+cell equal the provenance's value remains the abstract-map
+tie of section 3 / `09` section 2.3 step 3, unproved.
+Temporal composition -- "therefore every reread returns
+the same value" -- is the induction over interleavings
+that strict 2PL licenses informally: the per-step
+invariant above is exactly the step such an induction
+consumes, but no contract quantifies over other threads'
+steps (section 3), so the composed temporal statement is
+still not itself a proved contract. Substantively this is
+repeatable read for point keys modulo the cell-byte tie:
+while pinned, no other transaction can be granted the
+lock writing requires, no provenance transition by another
+transaction can fire, and the class of what `T` observes
+cannot change under it. Scope exclusions of section 1.1
+apply unchanged (internal `pub` bypass, a second `Db::open`
+of the same files in another process, tx-id wrap), as does
+one corner found in the audit: a poisoned commit whose WAL
+append/flush fails on LSN overflow does not latch the
+sticky poison, so that path's lock release without undo is
+not covered by the "poisoned Db answers `Io`" argument of
+section 1.4; it needs the WAL to reach the u64 LSN limit
+and is practically unreachable, but it is a stated
+residual, not a proved exclusion.
+
 ## 3. Boundary: what is not proved, and why
 
 - **The temporal, cross-thread statement is inexpressible
@@ -334,6 +417,11 @@ proof of section 1; see the boundary.
 
 The claim of section 1 therefore stands as: protocol
 design (`03` section 1) + the proved compositional core of
-section 2 + tests (lock conflict, upgrade, scan phantom,
-concurrency stress in `tests/run-all.sh`). It should not be
-described as formally verified repeatable read.
+section 2, including the pinned-key stability per-step
+invariant of section 2.1, + tests (lock conflict, upgrade,
+scan phantom, concurrency stress in `tests/run-all.sh`).
+For point keys that is substantively repeatable read
+modulo the cell-byte tie; it should still not be described
+as a formally verified temporal repeatable-read theorem,
+because the composition over interleavings and the
+cell-byte tie are not contracts.

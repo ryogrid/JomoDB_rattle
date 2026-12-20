@@ -180,6 +180,23 @@ the algorithms rely on:
   provenance's value — is not proved; it is the
   abstract-map gap below (`design/09` section 2.3
   step 3).
+- **Pinned-key stability.** While a transaction `T` holds
+  Shared or Exclusive on a key, no other transaction holds
+  or can be granted Exclusive on it (nor Shared, if `T`
+  holds Exclusive), denial names a conflicting holder, no
+  provenance `mark_*` transition by another actor can fire
+  on it, its provenance class is committed (Shared pin) or
+  committed-or-own (Exclusive pin), and `T`'s holder entry
+  and that class survive other transactions' grants and
+  releases on the key (`proofs/Pinned.antt`, 16 lemmas;
+  `design/08-repeatable-read.md` section 2.1).
+  `try_acquire` denial ensures names the conflicting
+  holder; each `mark_*` ensures states provenance version
+  at least 1 with the entry's actual count as witness.
+  This is the per-step invariant strict 2PL composes into
+  reread stability; the temporal composition itself and
+  the cell-byte tie remain unproved (below), and phantoms
+  (unreturned scan keys) carry no claim.
 - **CRC-32C.** Empty input leaves the state unchanged and
   checksums to 0; finalisation is the bitwise complement of
   the state. (That this equals the standard CRC-32C of the
@@ -308,11 +325,11 @@ parity with the C++ REPL is otherwise tested, not proved.
   (`design/08-repeatable-read.md` section 3).
 - **Concurrency correctness.** The lock-grant rule, the
   holder-list transitions, the lock-entry invariant, the
-  exclusion lemmas, the transaction lock bookkeeping
-  and the no-dirty-reads provenance-class claim are
-  proved (section 3; `design/08-repeatable-read.md`
-  section 2, `design/09-no-dirty-reads.md` section
-  2.2). What is not proved is the temporal
+  exclusion lemmas, the transaction lock bookkeeping,
+  the no-dirty-reads provenance-class claim and the
+  pinned-key stability per-step invariant are proved
+  (section 3; `design/08-repeatable-read.md` sections
+  2-2.1, `design/09-no-dirty-reads.md` section 2.2). What is not proved is the temporal
   repeatable-read statement itself — successive reads on
   one transaction returning the same value despite
   concurrent commits — together with the lock-table
@@ -324,10 +341,12 @@ parity with the C++ REPL is otherwise tested, not proved.
   interleavings), and neither is the exact value tie
   behind the provenance-class claim (cell bytes equal
   to the provenance value; `design/09` section 2.3
-  step 3), so repeatable read as a whole remains a
-  design property, tested under stress; `design/08`
-  section 3 states the boundary and the redesign that
-  could close it. Unlevelled `Mutex`/`RwLock` contracts
+  step 3), so repeatable read as a whole -- substantively
+  established for point keys by the pinned-key invariant
+  modulo that cell-byte tie -- remains short of a proved
+  temporal theorem, and is tested under stress;
+  `design/08` section 3 states the boundary and the
+  redesign that could close it. Unlevelled `Mutex`/`RwLock` contracts
   do not even state deadlock freedom.
 - **The 1978-byte value guarantee** does not hold
   unconditionally in mixed workloads (a large value followed

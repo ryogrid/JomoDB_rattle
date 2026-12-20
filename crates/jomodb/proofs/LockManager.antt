@@ -25,6 +25,9 @@ from Rattle.jomodb.crate.needs use
     lock_manager-impl-LockManager-validate-prove-goal,
     lock_manager-impl-LockManager-validate-prove-in-Shared-goal,
     lock_manager-impl-LockManager-release_all-invariant_of-entry-goal,
+    lock_manager-impl-LockManager-mark_uncommitted-returns-goal,
+    lock_manager-impl-LockManager-mark_committed-returns-goal,
+    lock_manager-impl-LockManager-mark_committed_keep-returns-goal
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -40,7 +43,9 @@ from Rattle.jomodb.crate.proofs.RepeatableRead use
     without_step_tx
 from Rattle.jomodb.specs use Elem, Xsole, count, decode
 from Rattle.jomodb.crate.proofs.Prov use
-    observed_s, observed_x, prov_grant, prov_without
+    decode_to_committed, decode_to_committed_keep,
+    decode_to_uncommitted, observed_s, observed_x, prov_grant,
+    prov_without
 from Rattle.jomodb.crate.proofs.RepeatableRead use elem_take_succ
 from Rattle.core.specs.Lemmas.Traits.Clone use
     equal_clones, exact_clones, exact_copies
@@ -520,3 +525,85 @@ lock_manager-impl-LockManager-release_all-invariant_of-entry known =
   , known.ranges-value-field-0.entry-invariant.ok.1
   , known.ranges-value-field-0.entry-invariant.ok.2
   , grind (known.if-len-gt0.is, known.len-in-Some.ensures.value)) }
+
+-- The mark_* ensures' provenance witness is the entry's
+-- actual decoded count after the transition (whose version
+-- the transition incremented, hence version >= 1), not a
+-- fabricated record: each component is proved from
+-- transition's ensures (count new = change (count old),
+-- with change instantiated in Invariants.antt) and the
+-- decode_to_* lemma for that change function. The false
+-- branches contradict result = true. Pinned-key stability
+-- (proofs/Pinned.antt) is why no other transaction's
+-- mark_* can be the one that fires while a holder pins.
+pub lock_manager-impl-LockManager-mark_uncommitted-returns {𝓁} :
+    lock_manager-impl-LockManager-mark_uncommitted-returns-goal {𝓁}
+lock_manager-impl-LockManager-mark_uncommitted-returns known =
+  λ result-true.
+    elim known.match-get_mut.branch
+      [ inl way ↦ elim way.after-match-holder_mode.branch
+          [ inl fired ↦
+              (decode (count way.in-Some.field-0.new.half)
+              , grind (fired.transition.ensures.value,
+                  decode_to_uncommitted known.args.tx
+                    known.args.present
+                    (count way.in-Some.field-0.old.half)
+                    known.ranges.tx)
+              , grind (fired.transition.ensures.value,
+                  decode_to_uncommitted known.args.tx
+                    known.args.present
+                    (count way.in-Some.field-0.old.half)
+                    known.ranges.tx)
+              , grind (fired.transition.ensures.value,
+                  decode_to_uncommitted known.args.tx
+                    known.args.present
+                    (count way.in-Some.field-0.old.half)
+                    known.ranges.tx)
+              , grind (fired.transition.ensures.value,
+                  decode_to_uncommitted known.args.tx
+                    known.args.present
+                    (count way.in-Some.field-0.old.half)
+                    known.ranges.tx))
+          | inr denied ↦ grind (result-true, way.value-is,
+              denied.value-is) ]
+      | inr absent ↦ grind (result-true, absent.value-is) ]
+
+pub lock_manager-impl-LockManager-mark_committed-returns {𝓁} :
+    lock_manager-impl-LockManager-mark_committed-returns-goal {𝓁}
+lock_manager-impl-LockManager-mark_committed-returns known =
+  λ result-true.
+    elim known.match-get_mut.branch
+      [ inl way ↦ elim way.after-match-holder_mode.branch
+          [ inl fired ↦
+              (decode (count way.in-Some.field-0.new.half)
+              , grind (fired.transition.ensures.value,
+                  decode_to_committed known.args.present
+                    (count way.in-Some.field-0.old.half))
+              , grind (fired.transition.ensures.value,
+                  decode_to_committed known.args.present
+                    (count way.in-Some.field-0.old.half))
+              , grind (fired.transition.ensures.value,
+                  decode_to_committed known.args.present
+                    (count way.in-Some.field-0.old.half)))
+          | inr denied ↦ grind (result-true, way.value-is,
+              denied.value-is) ]
+      | inr absent ↦ grind (result-true, absent.value-is) ]
+
+pub lock_manager-impl-LockManager-mark_committed_keep-returns {𝓁} :
+    lock_manager-impl-LockManager-mark_committed_keep-returns-goal
+      {𝓁}
+lock_manager-impl-LockManager-mark_committed_keep-returns known =
+  λ result-true.
+    elim known.match-get_mut.branch
+      [ inl way ↦ elim way.after-match-holder_mode.branch
+          [ inl fired ↦
+              (decode (count way.in-Some.field-0.new.half)
+              , grind (fired.transition.ensures.value,
+                  decode_to_committed_keep
+                    (count way.in-Some.field-0.old.half))
+              , grind (fired.transition.ensures.value,
+                  decode_to_committed_keep
+                    (count way.in-Some.field-0.old.half)))
+          | inr denied ↦ grind (result-true, way.value-is,
+              denied.value-is) ]
+      | inr absent ↦ grind (result-true, absent.value-is) ]
