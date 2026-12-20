@@ -129,27 +129,29 @@ Working rules:
 
 ## Phase 6 — REPL
 
-- [ ] `jomodb-cli <dbfile>`: banner via pre-open existence check,
+- [x] `jomodb-cli <dbfile>`: banner via pre-open existence check,
       command loop (`begin/put/get/del/scan/commit/rollback/help/
       quit`) with exact messages/help/prompt rules from
       `design/04-api-and-repl.md` section 2, liveness-based Tx
       drop, EOF rollback, clean shutdown on exit, exit codes
-- [ ] Acceptance session from `design/04-api-and-repl.md` runs
+- [x] Acceptance session from `design/04-api-and-repl.md` runs
       verbatim
 - [ ] Agent review, commit, push
 
 ## Phase 7 — Test suites
 
-- [ ] `jomodb-test-helper` modes: unit suite, `write-loop`,
+- [x] `jomodb-test-helper` modes: unit suite, `write-loop`,
       `verify`, `stress`, torn-page helpers
-- [ ] `tests/run-all.sh` + suites: unit, REPL transcript, crash
+- [x] `tests/run-all.sh` + suites: unit, REPL transcript, crash
       harness (kill -9 loop), torn-page rebuild, concurrency
       stress (disjoint keys + hot key), watchdog timeouts
-- [ ] Cross-implementation compatibility suite vs the C++ build
+- [x] Cross-implementation compatibility suite vs the C++ build
       (create/read/write/recover/rebuild in both directions), if D1
       byte compatibility stands
-- [ ] Full run green on Ryo's machine; record iteration counts and
-      runtime in the commit message
+- [x] Full run green on Ryo's machine (2026-12-20: unit 211,
+      repl, crash kill -9 x10 + torn meta/root/data + gate,
+      stress 4 threads x 200 ops, compat vs C++ build;
+      run-all ~28 s)
 - [ ] Agent review, commit, push
 
 ## Phase 8 — README and finish

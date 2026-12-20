@@ -1,6 +1,7 @@
 // jomodb-test-helper — unit/integration harness driver
 // (design/05-build-and-test.md section 3.1, decision D9).
 // Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|recovery|all]
+//        jomodb-test-helper write-loop|verify|seed|expect-open-fail|stress ... (Phase 7)
 // Exit code 0 iff every check passes.
 
 #![targets("x86_64-linux")]
@@ -571,7 +572,7 @@ fn tree_cleanup(f: &TreeFixture) {
 }
 
 // Deterministic LCG for the model test (no rand in std).
-fn lcg(state: &mut u64) -> u64 {
+fn stress_lcg(state: &mut u64) -> u64 {
     *state = state
         .wrapping_mul(6364136223846793005)
         .wrapping_add(1442695040888963407);
@@ -833,7 +834,7 @@ fn test_tree(c: &mut Checks) {
         let mut ok = true;
         let mut step = 0usize;
         while step < 6000 {
-            let r = lcg(&mut state);
+            let r = stress_lcg(&mut state);
             let key = format!("k{:04}", r % 500);
             match r % 10 {
                 0..=5 => {
@@ -1861,9 +1862,545 @@ fn test_recovery(c: &mut Checks) {
     rec_cleanup(&db_path[..]);
 }
 
+
+// ---- Phase 7 harness modes (design/05 section 3.2-3.3) ----
+
+fn harness_key(i: u64) -> String {
+    format!("k{i:06}")
+}
+
+fn harness_value(i: u64) -> String {
+    format!("v{i:06}")
+}
+
+/// write-loop <dbfile> <n>: commit k<i>=v<i> one tx at a time,
+/// printing each committed index (flushed) for the crash harness.
+fn mode_write_loop(db_path: &str, n: u64) -> i32 {
+    use std::io::Write;
+    let db = match jomodb::Db::open(db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("write-loop: open failed: {}", e.error.name());
+            return 1;
+        }
+    };
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let mut i = 0u64;
+    while i < n {
+        let key = harness_key(i);
+        let value = harness_value(i);
+        let mut tx = match db.begin() {
+            Ok(tx) => tx,
+            Err(e) => {
+                eprintln!("write-loop: begin failed: {}", e.error.name());
+                return 1;
+            }
+        };
+        if let Err(e) = tx.put(&key[..], value.as_bytes()) {
+            eprintln!("write-loop: put failed: {}", e.error.name());
+            return 1;
+        }
+        if let Err(e) = tx.commit() {
+            eprintln!("write-loop: commit failed: {}", e.error.name());
+            return 1;
+        }
+        let _ = writeln!(out, "{}", i);
+        let _ = out.flush();
+        i += 1;
+    }
+    let _ = db.shutdown();
+    0
+}
+
+/// verify <dbfile> <min_committed>: indices < min_committed must
+/// be present with correct values; present indices must form a
+/// contiguous prefix (at most the in-flight tx beyond the
+/// reported ones may appear); no other keys.
+fn mode_verify(db_path: &str, min_committed: u64) -> i32 {
+    let db = match jomodb::Db::open(db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("verify: open failed: {}", e.error.name());
+            return 1;
+        }
+    };
+    let mut tx = match db.begin() {
+        Ok(tx) => tx,
+        Err(e) => {
+            eprintln!("verify: begin failed: {}", e.error.name());
+            return 1;
+        }
+    };
+    let entries = match tx.scan_range("", "") {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("verify: scan failed: {}", e.error.name());
+            return 1;
+        }
+    };
+    let _ = tx.rollback();
+    let mut ok = true;
+    let mut idx = 0usize;
+    while idx < entries.len() {
+        let expect_key = harness_key(idx as u64);
+        let expect_value = harness_value(idx as u64);
+        if entries[idx].key != expect_key
+            || entries[idx].value != expect_value.as_bytes().to_vec()
+        {
+            eprintln!(
+                "verify: entry {} is {}={:?}, expected {}={}",
+                idx,
+                entries[idx].key,
+                entries[idx].value,
+                expect_key,
+                expect_value
+            );
+            ok = false;
+            break;
+        }
+        idx += 1;
+    }
+    if (entries.len() as u64) < min_committed {
+        eprintln!(
+            "verify: only {} entries, writer reported {} committed",
+            entries.len(),
+            min_committed
+        );
+        ok = false;
+    }
+    println!("verify: {} entries (min {})", entries.len(), min_committed);
+    let _ = db.shutdown();
+    if ok {
+        0
+    } else {
+        1
+    }
+}
+
+/// seed <dbfile> <n>: commit n harness keys (batched), clean
+/// shutdown. Used to prepare torn-page / compat fixtures.
+fn mode_seed(db_path: &str, n: u64) -> i32 {
+    mode_seed_inner(db_path, n, true)
+}
+
+fn mode_seed_inner(db_path: &str, n: u64, clean_shutdown: bool) -> i32 {
+    let db = match jomodb::Db::open(db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("seed: open failed: {}", e.error.name());
+            return 1;
+        }
+    };
+    let mut i = 0u64;
+    while i < n {
+        let mut tx = match db.begin() {
+            Ok(tx) => tx,
+            Err(e) => {
+                eprintln!("seed: begin failed: {}", e.error.name());
+                return 1;
+            }
+        };
+        let mut j = 0u64;
+        while j < 100 && i < n {
+            let key = harness_key(i);
+            let value = harness_value(i);
+            if let Err(e) = tx.put(&key[..], value.as_bytes()) {
+                eprintln!("seed: put failed: {}", e.error.name());
+                return 1;
+            }
+            i += 1;
+            j += 1;
+        }
+        if let Err(e) = tx.commit() {
+            eprintln!("seed: commit failed: {}", e.error.name());
+            return 1;
+        }
+    }
+    if clean_shutdown {
+        match db.shutdown() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("seed: shutdown failed: {}", e.error.name());
+                1
+            }
+        }
+    } else {
+        drop(db);
+        0
+    }
+}
+
+/// expect-open-fail <dbfile>: open must fail with Corrupt
+/// (rebuild gate / exactly-one-file checks).
+fn mode_expect_open_fail(db_path: &str) -> i32 {
+    match jomodb::Db::open(db_path) {
+        Ok(db) => {
+            eprintln!("expect-open-fail: open unexpectedly succeeded");
+            let _ = db.shutdown();
+            1
+        }
+        Err(e) => {
+            if e.error == Error::Corrupt {
+                println!("expect-open-fail: Corrupt as expected");
+                0
+            } else {
+                eprintln!(
+                    "expect-open-fail: wrong error {}",
+                    e.error.name()
+                );
+                1
+            }
+        }
+    }
+}
+
+fn harness_lcg(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    *state >> 33
+}
+
+/// stress <dbfile> <threads> <ops>: disjoint-key writers (no lost
+/// updates), contended shared-key mix with sorted-scan assertion,
+/// and a hot-key counter whose final value must equal the number
+/// of successful increment transactions (serializability check).
+fn mode_stress(db_path: &str, threads: u64, ops: u64) -> i32 {
+    let db = match jomodb::Db::open(db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("stress: open failed: {}", e.error.name());
+            return 1;
+        }
+    };
+    let failures = Arc::new(Mutex::new(0u64));
+
+    // Phase A: disjoint keys.
+    {
+        let mut handles = Vec::new();
+        let mut t = 0u64;
+        while t < threads {
+            let dbc = db.clone();
+            let failures = failures.clone();
+            handles.push(thread::spawn(move || {
+                let mut i = 0u64;
+                while i < ops {
+                    let key = format!("d{t}-{i:05}");
+                    let value = format!("val-{t}-{i}");
+                    let mut done = false;
+                    let mut tries = 0u64;
+                    while !done && tries < 1000 {
+                        tries += 1;
+                        let mut tx = match dbc.begin() {
+                            Ok(tx) => tx,
+                            Err(_) => break,
+                        };
+                        match tx.put(&key[..], value.as_bytes()) {
+                            Ok(()) => match tx.commit() {
+                                Ok(()) => done = true,
+                                Err(e) => {
+                                    if e.error != Error::TxAborted
+                                        && e.error != Error::BufferFull
+                                    {
+                                        *failures.lock() += 1;
+                                        done = true;
+                                    }
+                                }
+                            },
+                            Err(e) => {
+                                if e.error != Error::TxAborted
+                                    && e.error != Error::BufferFull
+                                {
+                                    *failures.lock() += 1;
+                                    done = true;
+                                }
+                            }
+                        }
+                    }
+                    if !done {
+                        *failures.lock() += 1;
+                    }
+                    i += 1;
+                }
+            }));
+            t += 1;
+        }
+        for h in handles {
+            h.join();
+        }
+    }
+
+    // Phase B: contended shared key space + scans.
+    {
+        let mut handles = Vec::new();
+        let mut t = 0u64;
+        while t < threads {
+            let dbc = db.clone();
+            let failures = failures.clone();
+            handles.push(thread::spawn(move || {
+                let mut state = 0x9E3779B97F4A7C15u64 ^ (t + 1);
+                let mut i = 0u64;
+                while i < ops {
+                    let r = harness_lcg(&mut state);
+                    let key = format!("s{:03}", r % 64);
+                    let mut tx = match dbc.begin() {
+                        Ok(tx) => tx,
+                        Err(_) => {
+                            *failures.lock() += 1;
+                            i += 1;
+                            continue;
+                        }
+                    };
+                    let action = r % 4;
+                    let result = if action == 0 {
+                        tx.put(&key[..], b"x")
+                    } else if action == 1 {
+                        match tx.get(&key[..]) {
+                            Ok(_) => Ok(()),
+                            Err(e) => {
+                                if e.error == Error::NotFound {
+                                    Ok(())
+                                } else {
+                                    Err(e)
+                                }
+                            }
+                        }
+                    } else if action == 2 {
+                        match tx.delete_(&key[..]) {
+                            Ok(()) => Ok(()),
+                            Err(e) => {
+                                if e.error == Error::NotFound {
+                                    Ok(())
+                                } else {
+                                    Err(e)
+                                }
+                            }
+                        }
+                    } else {
+                        match tx.scan_range("s000", "s064") {
+                            Ok(entries) => {
+                                let mut sorted = true;
+                                let mut j = 1usize;
+                                while j < entries.len() {
+                                    if entries[j - 1].key >= entries[j].key {
+                                        sorted = false;
+                                    }
+                                    j += 1;
+                                }
+                                if sorted {
+                                    Ok(())
+                                } else {
+                                    *failures.lock() += 1;
+                                    Ok(())
+                                }
+                            }
+                            Err(e) => Err(e),
+                        }
+                    };
+                    match result {
+                        Ok(()) => match tx.commit() {
+                            Ok(()) => {}
+                            Err(e) => {
+                                if e.error != Error::TxAborted
+                                    && e.error != Error::BufferFull
+                                {
+                                    *failures.lock() += 1;
+                                }
+                            }
+                        },
+                        Err(e) => {
+                            if e.error != Error::TxAborted
+                                && e.error != Error::BufferFull
+                            {
+                                *failures.lock() += 1;
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+            }));
+            t += 1;
+        }
+        for h in handles {
+            h.join();
+        }
+    }
+
+    // Phase C: hot-key counter increments.
+    let increments = Arc::new(Mutex::new(0u64));
+    {
+        let mut handles = Vec::new();
+        let mut t = 0u64;
+        while t < threads {
+            let dbc = db.clone();
+            let failures = failures.clone();
+            let increments = increments.clone();
+            handles.push(thread::spawn(move || {
+                let mut i = 0u64;
+                while i < ops {
+                    let mut done = false;
+                    let mut tries = 0u64;
+                    while !done && tries < 100000 {
+                        tries += 1;
+                        if tries > 1 {
+                            // No-Wait aborts can livelock in lockstep;
+                            // jittered backoff breaks symmetry.
+                            let backoff = (tries * 37 + t * 101) % 500;
+                            thread::sleep(core::time::Duration::from_micros(backoff));
+                        }
+                        let mut tx = match dbc.begin() {
+                            Ok(tx) => tx,
+                            Err(e) => { eprintln!("stressC begin {}", e.error.name()); break; }
+                        };
+                        let current = match tx.get("hot") {
+                            Ok(v) => {
+                                let text =
+                                    String::from_utf8_lossy(&v[..])
+                                        .to_string();
+                                text.parse::<u64>().unwrap_or(0)
+                            }
+                            Err(e) => {
+                                if e.error == Error::NotFound {
+                                    0
+                                } else if e.error == Error::TxAborted
+                                    || e.error == Error::BufferFull
+                                {
+                                    continue;
+                                } else {
+                                    eprintln!("stressC get {}", e.error.name());
+                                    *failures.lock() += 1;
+                                    break;
+                                }
+                            }
+                        };
+                        let next = format!("{}", current + 1);
+                        match tx.put("hot", next.as_bytes()) {
+                            Ok(()) => match tx.commit() {
+                                Ok(()) => {
+                                    *increments.lock() += 1;
+                                    done = true;
+                                }
+                                Err(e) => {
+                                    if e.error != Error::TxAborted
+                                        && e.error != Error::BufferFull
+                                    {
+                                        *failures.lock() += 1;
+                                        done = true;
+                                    }
+                                }
+                            },
+                            Err(e) => {
+                                if e.error != Error::TxAborted
+                                    && e.error != Error::BufferFull
+                                {
+                                    *failures.lock() += 1;
+                                    done = true;
+                                }
+                            }
+                        }
+                    }
+                    if !done {
+                        *failures.lock() += 1;
+                    }
+                    i += 1;
+                }
+            }));
+            t += 1;
+        }
+        for h in handles {
+            h.join();
+        }
+    }
+
+    // Verify disjoint phase + counter.
+    let mut ok = *failures.lock() == 0;
+    {
+        let mut tx = db.begin().unwrap();
+        let mut t = 0u64;
+        while t < threads {
+            let mut i = 0u64;
+            while i < ops {
+                let key = format!("d{t}-{i:05}");
+                let expect = format!("val-{t}-{i}");
+                match tx.get(&key[..]) {
+                    Ok(v) => {
+                        if v != expect.as_bytes().to_vec() {
+                            eprintln!("stress: disjoint {} wrong value", key);
+                            ok = false;
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "stress: disjoint {} missing ({})",
+                            key,
+                            e.error.name()
+                        );
+                        ok = false;
+                    }
+                }
+                i += 1;
+            }
+            t += 1;
+        }
+        let _ = tx.rollback();
+    }
+    {
+        let mut tx = db.begin().unwrap();
+        let final_value = match tx.get("hot") {
+            Ok(v) => String::from_utf8_lossy(&v[..])
+                .to_string()
+                .parse::<u64>()
+                .unwrap_or(0),
+            Err(_) => 0,
+        };
+        let _ = tx.rollback();
+        let total = *increments.lock();
+        println!(
+            "stress: threads={} ops={} increments={} final={}",
+            threads, ops, total, final_value
+        );
+        if final_value != total || total != threads * ops {
+            eprintln!("stress: counter mismatch");
+            ok = false;
+        }
+    }
+    let _ = db.shutdown();
+    if ok {
+        println!("stress: ok");
+        0
+    } else {
+        eprintln!("stress: FAILED ({} failures)", *failures.lock());
+        1
+    }
+}
+
 #[unconfined]
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.len() >= 2 && args[1] != "unit" {
+        let code = if args[1] == "write-loop" && args.len() == 4 {
+            mode_write_loop(&args[2][..], args[3].parse::<u64>().unwrap_or(0))
+        } else if args[1] == "verify" && args.len() == 4 {
+            mode_verify(&args[2][..], args[3].parse::<u64>().unwrap_or(0))
+        } else if args[1] == "seed" && args.len() == 4 {
+            mode_seed(&args[2][..], args[3].parse::<u64>().unwrap_or(0))
+        } else if args[1] == "seed-drop" && args.len() == 4 {
+            mode_seed_inner(&args[2][..], args[3].parse::<u64>().unwrap_or(0), false)
+        } else if args[1] == "expect-open-fail" && args.len() == 3 {
+            mode_expect_open_fail(&args[2][..])
+        } else if args[1] == "stress" && args.len() == 5 {
+            mode_stress(
+                &args[2][..],
+                args[3].parse::<u64>().unwrap_or(4),
+                args[4].parse::<u64>().unwrap_or(200),
+            )
+        } else {
+            eprintln!("usage: jomodb-test-helper unit [area] | write-loop <db> <n> | verify <db> <min> | seed <db> <n> | expect-open-fail <db> | stress <db> <threads> <ops>");
+            2
+        };
+        process::exit(code);
+    }
     let area = if args.len() >= 3 && args[1] == "unit" {
         args[2].clone()
     } else if args.len() == 1 {

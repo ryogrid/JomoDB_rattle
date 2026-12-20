@@ -1,14 +1,405 @@
-// jomodb-cli — REPL binary crate. Phase 0 stub: prints the
-// version. The REPL itself lands in Phase 6
-// (design/04-api-and-repl.md section 2).
+// jomodb-cli — the JomoDB REPL client (design/04-api-and-repl.md
+// section 2; wording normative from the original src/cli/main.cpp).
+//
+// Single-threaded, at most one Db and one Tx. Prompt only when
+// stdin is a terminal; stdout flushed before each read either way.
+// Input is read as raw bytes (values may be non-UTF-8 and are
+// printed raw); keys must be UTF-8 for the library API, a
+// non-UTF-8 key is reported as InvalidArgument, matching the
+// original's validation outcome.
 
 #![targets("x86_64-linux")]
 
+use std::env;
+use std::fs;
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::process;
+
+use jomodb::{Db, Error, Tx};
+
+fn error_message(e: Error) -> &'static str {
+    match e {
+        Error::NotFound => "not found",
+        Error::TxAborted => "transaction aborted and rolled back",
+        Error::TxNotActive => "transaction is not active",
+        Error::DbClosed => "database is closed",
+        Error::InvalidArgument => "invalid argument",
+        Error::KeyTooLarge => "key too large",
+        Error::ValueTooLarge => "value too large",
+        Error::BufferFull => {
+            "buffer pool full; transaction aborted and rolled back"
+        }
+        Error::Io => "I/O error",
+        Error::Corrupt => "database is corrupt",
+    }
+}
+
+/// Whether an error ends the transaction (design 04 section 1.1,
+/// as the original CLI implements it: validation errors including
+/// ValueTooLarge keep it alive).
+fn finishes_transaction(e: Error) -> bool {
+    match e {
+        Error::NotFound => false,
+        Error::InvalidArgument => false,
+        Error::KeyTooLarge => false,
+        Error::ValueTooLarge => false,
+        _ => true,
+    }
+}
+
+#[derive(Drop)]
+struct Repl {
+    db: Db,
+    tx: Option<Tx>,
+    out: io::Stdout,
+}
+
+impl Repl {
+    fn print_bytes(&mut self, bytes: &[u8]) {
+        let _ = self.out.write_all(bytes);
+    }
+
+    fn print_line(&mut self, text: &str) {
+        self.print_bytes(text.as_bytes());
+        self.print_bytes(b"\n");
+    }
+
+    fn print_error(&mut self, e: Error) {
+        let line = format!("[{}] {}", e.name(), error_message(e));
+        self.print_line(&line[..]);
+    }
+
+    fn report_tx_error(&mut self, e: Error) {
+        self.print_error(e);
+        if finishes_transaction(e) {
+            self.tx = None;
+        }
+    }
+
+    fn do_begin(&mut self) {
+        if self.tx.is_some() {
+            self.print_line("error: transaction already active");
+            return;
+        }
+        match self.db.begin() {
+            Ok(tx) => {
+                self.tx = Some(tx);
+                self.print_line("ok");
+            }
+            Err(e) => self.print_error(e.error),
+        }
+    }
+
+    fn do_put(&mut self, rest: &[u8]) {
+        let (key, value) = take_token(rest);
+        if key.len() == 0 {
+            self.print_line("error: usage: put <key> <value...>");
+            return;
+        }
+        let key_owned = match core::str::from_utf8(key) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                self.report_tx_error(Error::InvalidArgument);
+                return;
+            }
+        };
+        let value_owned = value.to_vec();
+        let result = match self.tx.as_mut() {
+            Some(tx) => tx.put(&key_owned[..], &value_owned[..]),
+            None => return,
+        };
+        match result {
+            Ok(()) => self.print_line("ok"),
+            Err(e) => self.report_tx_error(e.error),
+        }
+    }
+
+    fn do_get(&mut self, rest: &[u8]) {
+        let (key, _) = take_token(rest);
+        if key.len() == 0 {
+            self.print_line("error: usage: get <key>");
+            return;
+        }
+        let key_owned = match core::str::from_utf8(key) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                self.report_tx_error(Error::InvalidArgument);
+                return;
+            }
+        };
+        let result = match self.tx.as_mut() {
+            Some(tx) => tx.get(&key_owned[..]),
+            None => return,
+        };
+        match result {
+            Ok(value) => {
+                self.print_bytes(&value[..]);
+                self.print_bytes(b"\n");
+            }
+            Err(e) => {
+                if e.error == Error::NotFound {
+                    self.print_line("(not found)");
+                } else {
+                    self.report_tx_error(e.error);
+                }
+            }
+        }
+    }
+
+    fn do_del(&mut self, rest: &[u8]) {
+        let (key, _) = take_token(rest);
+        if key.len() == 0 {
+            self.print_line("error: usage: del <key>");
+            return;
+        }
+        let key_owned = match core::str::from_utf8(key) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                self.report_tx_error(Error::InvalidArgument);
+                return;
+            }
+        };
+        let result = match self.tx.as_mut() {
+            Some(tx) => tx.delete_(&key_owned[..]),
+            None => return,
+        };
+        match result {
+            Ok(()) => self.print_line("ok"),
+            Err(e) => {
+                if e.error == Error::NotFound {
+                    self.print_line("(not found)");
+                } else {
+                    self.report_tx_error(e.error);
+                }
+            }
+        }
+    }
+
+    fn do_scan(&mut self, rest: &[u8]) {
+        let (start, rest2) = take_token(rest);
+        let (end, _) = take_token(rest2);
+        let start_owned = match core::str::from_utf8(start) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                self.report_tx_error(Error::InvalidArgument);
+                return;
+            }
+        };
+        let end_owned = match core::str::from_utf8(end) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                self.report_tx_error(Error::InvalidArgument);
+                return;
+            }
+        };
+        let result = match self.tx.as_mut() {
+            Some(tx) => tx.scan_range(&start_owned[..], &end_owned[..]),
+            None => return,
+        };
+        match result {
+            Ok(entries) => {
+                let count = entries.len();
+                let mut i = 0usize;
+                while i < count {
+                    self.print_bytes(entries[i].key.as_bytes());
+                    self.print_bytes(b" = ");
+                    self.print_bytes(&entries[i].value[..]);
+                    self.print_bytes(b"\n");
+                    i += 1;
+                }
+                let line = format!("({} entries)", count);
+                self.print_line(&line[..]);
+            }
+            Err(e) => self.report_tx_error(e.error),
+        }
+    }
+
+    fn do_commit(&mut self) {
+        if self.tx.is_none() {
+            self.print_line("error: no active transaction (use 'begin')");
+            return;
+        }
+        let result = match self.tx.as_mut() {
+            Some(tx) => tx.commit(),
+            None => return,
+        };
+        self.tx = None;
+        match result {
+            Ok(()) => self.print_line("ok"),
+            Err(e) => self.print_error(e.error),
+        }
+    }
+
+    fn do_rollback(&mut self) {
+        if self.tx.is_none() {
+            self.print_line("error: no active transaction (use 'begin')");
+            return;
+        }
+        let result = match self.tx.as_mut() {
+            Some(tx) => tx.rollback(),
+            None => return,
+        };
+        self.tx = None;
+        match result {
+            Ok(()) => self.print_line("ok"),
+            Err(e) => self.print_error(e.error),
+        }
+    }
+
+    fn print_help(&mut self) {
+        self.print_line("commands:");
+        self.print_line("  begin              start a transaction");
+        self.print_line(
+            "  put <key> <value>  insert or overwrite an entry (the value may contain spaces)",
+        );
+        self.print_line("  get <key>          print an entry's value");
+        self.print_line("  del <key>          delete an entry");
+        self.print_line(
+            "  scan [start] [end] list entries with start <= key < end",
+        );
+        self.print_line("  commit             commit the active transaction");
+        self.print_line(
+            "  rollback           roll back the active transaction",
+        );
+        self.print_line("  help               print this list");
+        self.print_line(
+            "  quit               roll back any active transaction and exit",
+        );
+    }
+
+    /// Returns false when the session should end (quit / exit).
+    fn dispatch(&mut self, line: &[u8]) -> bool {
+        let (cmd, rest) = take_token(line);
+        if cmd.len() == 0 {
+            return true;
+        }
+        if cmd == b"quit" || cmd == b"exit" {
+            return false;
+        }
+        if cmd == b"help" {
+            self.print_help();
+        } else if cmd == b"begin" {
+            self.do_begin();
+        } else if cmd == b"commit" {
+            self.do_commit();
+        } else if cmd == b"rollback" {
+            self.do_rollback();
+        } else if cmd == b"put" || cmd == b"get" || cmd == b"del"
+            || cmd == b"scan"
+        {
+            if self.tx.is_none() {
+                self.print_line(
+                    "error: no active transaction (use 'begin')",
+                );
+            } else if cmd == b"put" {
+                self.do_put(rest);
+            } else if cmd == b"get" {
+                self.do_get(rest);
+            } else if cmd == b"del" {
+                self.do_del(rest);
+            } else {
+                self.do_scan(rest);
+            }
+        } else {
+            self.print_bytes(b"error: unknown command '");
+            self.print_bytes(cmd);
+            self.print_bytes(b"'\n");
+        }
+        true
+    }
+
+    fn shutdown(&mut self) {
+        if self.tx.is_some() {
+            if let Some(tx) = self.tx.as_mut() {
+                let _ = tx.rollback();
+            }
+            self.tx = None;
+        }
+        let _ = self.db.shutdown();
+    }
+
+    fn run(&mut self) -> i32 {
+        let stdin = io::stdin();
+        let interactive = stdin.is_terminal();
+        let mut input = stdin.lock();
+        loop {
+            if interactive {
+                self.print_bytes(b"jomodb> ");
+            }
+            let _ = self.out.flush();
+            let mut line: Vec<u8> = Vec::new();
+            match input.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+            if line.len() > 0 && line[line.len() - 1] == b'\n' {
+                line.pop();
+            }
+            if line.len() > 0 && line[line.len() - 1] == b'\r' {
+                line.pop();
+            }
+            if !self.dispatch(&line[..]) {
+                break;
+            }
+        }
+        self.shutdown();
+        self.print_line("bye");
+        let _ = self.out.flush();
+        0
+    }
+}
+
+/// Splits off the first space/tab-delimited token; the remainder
+/// is the rest verbatim after following separators (put value).
+fn take_token(text: &[u8]) -> (&[u8], &[u8]) {
+    let mut begin = 0usize;
+    while begin < text.len() && (text[begin] == b' ' || text[begin] == b'\t')
+    {
+        begin += 1;
+    }
+    if begin >= text.len() {
+        return (&[], &[]);
+    }
+    let mut end = begin;
+    while end < text.len() && text[end] != b' ' && text[end] != b'\t' {
+        end += 1;
+    }
+    let mut rest = end;
+    while rest < text.len() && (text[rest] == b' ' || text[rest] == b'\t') {
+        rest += 1;
+    }
+    (&text[begin..end], &text[rest..])
+}
+
 #[unconfined]
 fn main() {
-    println!(
-        "jomodb-cli {}.{} (rattle port, REPL not yet implemented)",
-        jomodb::VERSION_MAJOR,
-        jomodb::VERSION_MINOR
-    );
+    let args: Vec<String> = env::args().collect();
+    if args.len() != 2 {
+        eprintln!("usage: jomodb-cli <dbfile>");
+        process::exit(1);
+    }
+    let path = args[1].clone();
+    let existed = fs::metadata(&path[..]).is_ok();
+    let db = match Db::open(&path[..]) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!(
+                "jomodb-cli: cannot open '{}': [{}] {}",
+                path,
+                e.error.name(),
+                error_message(e.error)
+            );
+            process::exit(1);
+        }
+    };
+    let mut repl = Repl { db: db, tx: None, out: io::stdout() };
+    let banner = if existed {
+        format!("JomoDB REPL — opened {} (recovered)", path)
+    } else {
+        format!("JomoDB REPL — opened {} (created)", path)
+    };
+    repl.print_line(&banner[..]);
+    let code = repl.run();
+    process::exit(code);
 }
