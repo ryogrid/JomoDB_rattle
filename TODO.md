@@ -305,6 +305,19 @@ cover.
       no user `Owns`, no `#[unconfined]` added; run-all
       green (239 unit checks). Exact value tie remains the
       design/09 section 2.3 step-3 boundary
-- [ ] Phase 3 — scan visitor validation + shadow ensures
-- [ ] Phase 4 — claim wording in `design/08`,
-      `docs/VERIFICATION.md`, README
+- [x] Phase 3 — scan: visitor validates each returned
+      key under the leaf read latch right after its S
+      grant; `ScanAcc` accumulator ghost invariant
+      (`ScanObservedOk` over collected entries) carries
+      the per-key facts out of the closure, scan ensures
+      states per-entry `ObservedOk` over the `scan_own`
+      shadow; phantom/unreturned keys excluded.
+      Verified build exit 0, run-all green
+- [x] Phase 4 — claim wording in `design/08` section 2,
+      `design/09` status, `docs/VERIFICATION.md`
+      section 3, README, this file; evidence re-captured
+      in `docs/verification-build-output.txt` on final
+      master (redacted, with scan negative control).
+      Remaining boundary: exact value tie (design/09
+      section 2.3 step 3) and temporal reread equality
+      (design/08 section 3), both unproved

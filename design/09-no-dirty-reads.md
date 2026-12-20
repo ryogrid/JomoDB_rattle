@@ -1,10 +1,28 @@
 # 09. No dirty reads: per-key provenance ghost
 
-Status: phases 1-2 of section 8 implemented (specs/entry
-ghost, get/put/delete_ observation + transitions; verified
-build exit 0, run-all green). Scan (phase 3) and docs
-(phase 4) pending; scan ensures carry a TODO(proof) in
-tx.rt. The design text below is as approved. The approved
+Status: phases 1-4 of section 8 implemented and proved:
+the provenance-class claim (section 2.2) holds for every
+pinning access — `get`, `put`/`delete_` before-image and
+read-your-writes, and each key `scan_range` returns
+(per-entry `ObservedOk` ensures over the `scan_own`
+shadow; phantom/unreturned keys excluded). Verified
+build exit 0, no axioms, run-all green; claim wording in
+`08` section 2, `docs/VERIFICATION.md` section 3 and the
+README. The exact value tie remains the section 2.3
+step-3 boundary, and reread equality (`08` section 3)
+remains unproved. One mechanism differs from section
+6.3's sketch: the scan visitor validates each key under
+the leaf read latch as designed, but the per-key facts
+are carried out of the closure by a `ScanAcc`
+accumulator whose ghost invariant is `ScanObservedOk`
+over the collected entries, not by a closure contract
+transported through the generic tree scan (a ghost
+visitor-invariant parameter on `scan_range_visit` would
+need a level-polymorphic contract whose invariants the
+current toolchain cannot state; the accumulator
+invariant holds for every value of the type, so neither
+the closure nor the tree contract names it). The design
+text below is as approved. The approved
 scope is contracts/ghost/proof only, implementation
 semantics unchanged. The conclusion is
 split:

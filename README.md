@@ -139,9 +139,16 @@ crash tests. The repeatable-read compositional core is
 proved — the No-Wait lock grant rule and holder-list
 transitions exactly over holder lists, the lock-entry
 invariant, the exclusion lemmas (no other transaction
-grantable Exclusive on a held key; no dirty reads at the
-grant level), and the transaction lock bookkeeping
-(`design/08-repeatable-read.md` section 2) — but the
+grantable Exclusive on a held key), the transaction lock
+bookkeeping (`design/08-repeatable-read.md` section 2),
+and the no-dirty-reads provenance-class claim: every
+pinning access (`get`, `put`/`delete_` before-image and
+read-your-writes, each key `scan_range` returns) states
+`ObservedOk` — classified committed-or-own by the key's
+provenance ghost, Shared-only forcing committed
+(`design/09-no-dirty-reads.md` section 2.2; the exact
+value tie, cell bytes equal to the provenance value,
+remains the section 2.3 step-3 boundary) — but the
 temporal repeatable-read statement itself (successive
 reads returning the same value despite concurrent
 commits) is inexpressible as a contract on the current
@@ -321,6 +328,11 @@ a minute.
   keys, phantoms explicit), the compositional core that is
   proved, and the boundary: the temporal statement is
   inexpressible on the current API
+- [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
+  — no dirty reads via a per-key provenance ghost: the
+  provenance-class claim proved for every pinning access
+  (scan-returned keys included), the exact value tie as
+  the stated boundary
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
   formal verification proves, and what it does not
 - [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
@@ -342,8 +354,9 @@ Inherited from the original design, plus port-specific notes:
 - Isolation is REPEATABLE READ level: scans lock only returned
   keys, so phantoms are possible; there is no snapshot
   (`design/08-repeatable-read.md` states the claim exactly;
-  its compositional core is proved, the temporal statement
-  is not — see "Verified build").
+  its compositional core and the no-dirty-reads
+  provenance-class claim are proved, the temporal
+  statement is not — see "Verified build").
 - One `Db` per process; files are not locked against other
   processes.
 - Contracts are proved (verified build above) but insert no

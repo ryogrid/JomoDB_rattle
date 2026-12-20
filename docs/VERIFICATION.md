@@ -162,6 +162,24 @@ the algorithms rely on:
   in `lock_keys`; a successful abort leaves the phase
   `Aborted` with `lock_keys` empty (`design/08` section
   2).
+- **No dirty reads (provenance-class claim).** Each lock
+  entry carries a per-key provenance ghost (committed /
+  uncommitted-by-T) with the invariant that
+  uncommitted-by-U implies U is the sole Exclusive
+  holder; every write/commit/undo path carries the
+  provenance transition, and every pinning access
+  states `ObservedOk` — the observed value is
+  classified committed-or-own, and holding only Shared
+  forces committed. This covers `get`, `put`/`delete_`
+  before-images and read-your-writes, and each key
+  `scan_range` returns (validated under the leaf read
+  latch; per-entry ensures over the recorded own
+  flags; phantom/unreturned keys excluded)
+  (`design/09-no-dirty-reads.md` section 2.2). The
+  exact value tie — that the bytes read equal the
+  provenance's value — is not proved; it is the
+  abstract-map gap below (`design/09` section 2.3
+  step 3).
 - **CRC-32C.** Empty input leaves the state unchanged and
   checksums to 0; finalisation is the bitwise complement of
   the state. (That this equals the standard CRC-32C of the
@@ -290,9 +308,11 @@ parity with the C++ REPL is otherwise tested, not proved.
   (`design/08-repeatable-read.md` section 3).
 - **Concurrency correctness.** The lock-grant rule, the
   holder-list transitions, the lock-entry invariant, the
-  exclusion lemmas and the transaction lock bookkeeping
-  are proved (section 3; `design/08-repeatable-read.md`
-  section 2). What is not proved is the temporal
+  exclusion lemmas, the transaction lock bookkeeping
+  and the no-dirty-reads provenance-class claim are
+  proved (section 3; `design/08-repeatable-read.md`
+  section 2, `design/09-no-dirty-reads.md` section
+  2.2). What is not proved is the temporal
   repeatable-read statement itself — successive reads on
   one transaction returning the same value despite
   concurrent commits — together with the lock-table
@@ -301,7 +321,10 @@ parity with the C++ REPL is otherwise tested, not proved.
   inexpressible as a contract on the current API
   (transaction state behind `Arc<Mutex<..>>`, whose model
   is `Unit`; no vocabulary over other threads'
-  interleavings), so repeatable read as a whole remains a
+  interleavings), and neither is the exact value tie
+  behind the provenance-class claim (cell bytes equal
+  to the provenance value; `design/09` section 2.3
+  step 3), so repeatable read as a whole remains a
   design property, tested under stress; `design/08`
   section 3 states the boundary and the redesign that
   could close it. Unlevelled `Mutex`/`RwLock` contracts

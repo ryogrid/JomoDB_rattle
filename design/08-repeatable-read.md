@@ -220,6 +220,36 @@ at the levels where contracts can name the state:
   Active, and `append_record` ensures it preserves
   `lock_keys`, the write set, the phase and the id.
 
+- **No dirty reads, provenance-class form**
+  (`09-no-dirty-reads.md` section 2.2, proved in full).
+  Each lock entry carries a per-key provenance ghost
+  (committed / uncommitted-by-T, a std `Half` pair) with
+  the entry invariant `Uncommitted(U)` ⇒ holders =
+  `[(U, Exclusive)]`; every mutating path (put/delete
+  apply, commit, poisoned commit, abort undo) carries
+  the provenance transition, and every pinning access
+  validates under its lock and states `ObservedOk`: the
+  observed value is classified by a provenance that is
+  committed or the observer's own, and `own = false`
+  (only Shared held) forces committed. That covers
+  `get` (present and NotFound), `put`/`delete_`
+  before-images and read-your-writes, and each key
+  `scan_range` returns — validated under the leaf read
+  latch right after its Shared grant, per-entry
+  `ObservedOk` in the scan ensures over the `scan_own`
+  shadow; keys a scan does not return (phantoms
+  included) carry no claim. What this does **not**
+  state is the exact value tie: that the cell bytes
+  read equal the provenance's value. `ObservedOk`'s
+  witness value is existential by construction; the
+  status/transaction part is checked against the actual
+  ghost provenance, the byte equality is the
+  abstract-map statement below (`09` section 2.3
+  step 3). So: no dirty reads modulo the page-content
+  tie no current contract states — and reread equality
+  (section 1.2 point 1) remains unproved for the
+  reasons in section 3.
+
 Together with code inspection of the operation protocol
 (lock before tree access in `get`/`put`/`delete_`, per-key
 lock under the leaf latch in `scan_range`, locks released
@@ -233,8 +263,10 @@ proof of section 1; see the boundary.
 - **The temporal, cross-thread statement is inexpressible
   as a contract on the current API.** A `Tx::get` contract
   can mention the key, the result, and `self.old`/`self.new`
-  — but `Tx`'s contract-visible model is only its
-  `durable_end` shadow: the transaction state sits behind
+  — but `Tx`'s contract-visible model is only its shadow
+  fields (`durable_end`, and the no-dirty-reads
+  id/observed/before/scan-own shadows of `09`): the
+  transaction state sits behind
   `Arc<Mutex<TxState>>`, and a plain `Mutex`'s model is
   `Unit` (its contents are not nameable in a contract; this
   is the same fact that bounds the Tier 2 IO ensures in
@@ -270,8 +302,13 @@ proof of section 1; see the boundary.
   tree still maps `k` to what it mapped it to" — are not
   proved either; what is proved is that no other
   transaction can be *granted* the lock that writing `k`
-  requires, and that `T`'s bookkeeping records `k` as
-  locked until release.
+  requires, that `T`'s bookkeeping records `k` as
+  locked until release, and (section 2, `09`) that every
+  pinning observation is classified committed-or-own by
+  the key's actual provenance ghost. The exact value
+  tie — cell bytes equal to the provenance value — is
+  this same abstract-map gap, stated as `09` section
+  2.3 step 3.
 - **No interleaving / trace theorem.** Nothing in the
   contract vocabulary quantifies over other threads'
   steps, so "for every interleaving …" has no statement
