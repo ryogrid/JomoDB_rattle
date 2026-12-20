@@ -217,9 +217,7 @@ impl LogManager {
     // [lsn, lsn + record.len()) and next_lsn advanced past it
     // (ghost buffer contents under the mutex).
     #[unconfined]
-    pub fn append(&self, record: &[u8]) -> Result<Lsn>
-        ensures { result ≡ Ok _ → true }
-    {
+    pub fn append(&self, record: &[u8]) -> Result<Lsn> {
         let mut state = self.state.lock();
         loop {
             if let Some(e) = state.sticky {
@@ -343,9 +341,7 @@ impl LogManager {
     // next_lsn at entry) and flushed <= written <= next still
     // holds (ghost watermarks under the mutex).
     #[unconfined]
-    pub fn flush_up_to(&self, target: Lsn) -> Result<()>
-        ensures { result ≡ Ok _ → true }
-    {
+    pub fn flush_up_to(&self, target: Lsn) -> Result<()> {
         // Held for the whole call, including the condvar wait
         // (which releases only the append mutex), as in the
         // original: flushers are fully serialized, appends are

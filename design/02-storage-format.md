@@ -196,10 +196,25 @@ V <= 4026 - K - HK
   for its target leaf; otherwise `Error::ValueTooLarge`. Values are
   never split across pages.
 - Guaranteed capacity: **`MAX_VALUE_SIZE = 1978`**
-  (worst case K = HK = 1024). Any value <= 1978 bytes is accepted
-  for any legal key in any leaf; larger values may succeed
-  depending on key and leaf. The published API constant is 1978,
-  as in the original.
+  (worst case K = HK = 1024). A value <= 1978 bytes always passes
+  the per-operation limit for any legal key in any leaf, and is
+  accepted whenever every value ever written also stayed within
+  1978 bytes (each such cell fits alone under any successor high
+  key, so a split partition always exists). The guarantee is
+  **weakened in mixed workloads** (H4): once a larger value has
+  been admitted under the per-operation limit, a later
+  <= 1978-byte put can still fail with the residual
+  split-placement `ValueTooLarge` (transaction aborted), because
+  no partition of the merged leaf sequence may exist.
+  Counterexample: a rightmost leaf (HK = 0) holding key `"a"`
+  with a 4,020-byte value (legal per-operation), then putting a
+  1,024-byte key with a 1,978-byte value — the first cell cannot
+  move under the second key as its high key, and the two cannot
+  share a page, so no partition exists. The published API
+  constant is 1978, as in the original; it is an admission bound,
+  not an unconditional success guarantee once larger values
+  exist. Recovery replay that hits this placement failure is
+  treated as a torn page (rebuild trigger, design/03 section 5).
 
 ## 7. Page allocation
 
@@ -214,8 +229,16 @@ V <= 4026 - K - HK
   fail checksum on the normal fetch path) — and becomes durable
   via normal write-back. Allocation is off the hot path (splits
   only).
-- A crash between meta write and first write of the new page leaves
-  a zero page; it is unreachable and recovery ignores it.
+- A crash between meta write and first write of the new page can
+  leave the page missing (short file), zero, or torn — and it may
+  already be reachable (meta root after root installation, a
+  right link, a separator). Root installation therefore writes
+  back and syncs the new root page **before** persisting the meta
+  page that names it. For other split pages, a short read,
+  checksum failure or structural validation failure at open is
+  classified `Error::Corrupt` and triggers the WAL rebuild
+  (design/03 section 5), so committed state stays recoverable
+  instead of the open failing permanently.
 
 ## 8. WAL record format
 

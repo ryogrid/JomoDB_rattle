@@ -162,10 +162,25 @@ impl DiskManager {
         let guard = self.db_file.lock();
         match &*guard {
             Some(file) => {
-                // Short read (EOF) is Error::Io, as in the original:
-                // callers have established the file is large enough.
-                file.read_exact_at(&mut image[..], offset)?;
-                Ok(image)
+                // A short read (the page is wholly or partly
+                // past EOF) is Error::Corrupt, not Io: a split
+                // crash can leave a reachable PageId (meta
+                // root, right link, separator) whose page was
+                // allocated in the meta page but never written,
+                // and at open that must classify as a torn page
+                // so the WAL rebuild triggers instead of the
+                // open failing forever on Io (C1). Genuine I/O
+                // errors stay Error::Io.
+                match file.read_exact_at(&mut image[..], offset) {
+                    Ok(()) => Ok(image),
+                    Err(e) => {
+                        if e.kind() == io::ErrorKind::UnexpectedEof {
+                            Err(ErrorState::corrupt())
+                        } else {
+                            Err(ErrorState::io(&e))
+                        }
+                    }
+                }
             }
             None => Err(ErrorState::new(Error::DbClosed)),
         }
@@ -212,9 +227,9 @@ impl DiskManager {
     /// the bytes occupy (LSN = byte offset). Callers are serialized
     /// by the log manager (Phase 4).
     #[unconfined]
-    pub fn wal_append(&self, data: &[u8]) -> Result<u64>
-        ensures { result ≡ Ok _ → true }
-    {
+    // TODO(proof): Ok(offset) implies the bytes occupy
+    // [offset, offset + length data) and wal_end >= that end.
+    pub fn wal_append(&self, data: &[u8]) -> Result<u64> {
         let offset = self.wal_end.load(Ordering::SeqCst);
         self.wal_write_at(offset, data)?;
         Ok(offset)
@@ -275,8 +290,9 @@ impl DiskManager {
         Ok(())
     }
 
-    /// Positioned WAL read (the recovery scanner). A read past the
-    /// end of the file is Error::Io, like a short page read.
+    /// Positioned WAL read (the recovery scanner). A read past
+    /// the end of the file is Error::Io (the scanner bounds its
+    /// reads by the file size, so this is a genuine failure).
     #[unconfined]
     pub fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
         let guard = self.wal_file.lock();
@@ -497,9 +513,10 @@ impl MetaAllocator {
     /// rewrite the meta page, release. The new page itself is
     /// installed via the buffer pool's fetch_new (Phase 2).
     #[unconfined]
-    pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId>
-        ensures { result ≡ Ok _ → true }
-    {
+    // TODO(proof): Ok(id) implies id was the previous
+    // page_count, page_count advanced by one, and the meta page
+    // on disk carries the new count (ids are never reused).
+    pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId> {
         let mut guard = self.meta.lock();
         let id = guard.page_count;
         guard.page_count += 1;

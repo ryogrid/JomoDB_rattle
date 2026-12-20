@@ -15,7 +15,7 @@ the implementation performs every check the contracts name.
 pub const VERSION_MAJOR: u32 = 0;
 pub const VERSION_MINOR: u32 = 1;
 pub const MAX_KEY_SIZE: usize = 1024;
-pub const MAX_VALUE_SIZE: usize = 1978;      // guaranteed capacity
+pub const MAX_VALUE_SIZE: usize = 1978;      // admission bound (see below)
 pub const DEFAULT_FRAME_COUNT: usize = 1024;
 
 pub enum Error {
@@ -137,6 +137,13 @@ a transaction is still active:
 | `InvalidArgument`, `KeyTooLarge` (validation, before any change) | stays active, untouched |
 | Per-operation `ValueTooLarge` (`V > 4026 - K - HK`, detected after key lock, before WAL append) | stays active, untouched |
 | Residual split-placement `ValueTooLarge` | **finished** (aborted, rolled back) |
+
+The 1978-byte bound is not an unconditional success guarantee in
+mixed workloads: a value <= 1978 always passes the per-operation
+limit, but if a larger value was previously admitted under that
+limit, split placement can still fail (counterexample in
+design/02 section 6). With only <= 1978-byte values ever written,
+placement always succeeds.
 | `TxAborted`, `BufferFull`, `Io`, `Corrupt`, `DbClosed` | **finished** |
 
 Validation order for key arguments: empty key ⇒

@@ -187,7 +187,7 @@ impl BufferPool {
         frame_count: usize,
         wal: Arc<dyn WalFlusher + Send + Sync + Drop>,
     ) -> Result<BufferPool>
-        requires { frame_count ≥ 1 }
+        ensures { frame_count ≡ 0 → result ≢ Ok _ }
     {
         if frame_count == 0 {
             return Err(ErrorState::new(Error::InvalidArgument));
@@ -225,7 +225,11 @@ impl BufferPool {
     /// The single entry point used by the tree: pin + latch the
     /// page, loading it (evicting a Clock victim) on a miss.
     /// `Error::BufferFull` when every frame is pinned;
-    /// `Error::Corrupt` when the loaded page fails its checksum.
+    /// `Error::Corrupt` when the loaded page fails its checksum
+    /// or structural validation, or the page is missing/short
+    /// in the file (a split crash can leave a reachable PageId
+    /// whose page was never written; at open that is the
+    /// torn-page rebuild trigger, design/03 section 5).
     // TODO(proof): ensures Ok guard names page_id and the frame is
     // pinned for the guard's whole lifetime (ghost pin count).
     #[unconfined]
@@ -244,7 +248,7 @@ impl BufferPool {
     pub fn fetch_new(&self, page_id: PageId, mode: LatchMode)
         -> Result<PageGuard<'_>>
         requires { page_id ≥ 1 }
-        requires { mode ≡ types.LatchMode.Write }
+        ensures { mode ≡ types.LatchMode.Read → result ≢ Ok _ }
     {
         if mode != LatchMode::Write {
             return Err(ErrorState::new(Error::InvalidArgument));
@@ -293,15 +297,52 @@ impl BufferPool {
         }
     }
 
+    /// Writes back one named page if it is resident and dirty
+    /// (a clean or non-resident page is Ok: non-resident means
+    /// it was already written back and evicted, or never
+    /// dirtied). Used by root installation to make the new root
+    /// page durable before the meta page is persisted pointing
+    /// at it (C1 ordering). The WAL rule applies inside
+    /// write_back_frame as usual.
+    #[unconfined]
+    pub fn flush_page(&self, page_id: PageId) -> Result<()> {
+        let frame = {
+            let mut state = self.state.lock();
+            match state.table.get(&page_id) {
+                Some(&frame) => {
+                    if state.meta[frame].dirty
+                        && !state.meta[frame].loading
+                        && !state.meta[frame].evicting
+                    {
+                        state.meta[frame].pin_count += 1;
+                        Some(frame)
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        };
+        match frame {
+            None => Ok(()),
+            Some(frame) => {
+                let written = self.write_back_frame(frame);
+                let mut state = self.state.lock();
+                state.meta[frame].pin_count -= 1;
+                written
+            }
+        }
+    }
+
     // Clock sweep. Precondition: state mutex held. Two revolutions
     // always suffice: the first clears every reference bit it
     // passes, so the second finds any unpinned frame. Loading /
     // evicting frames are pinned by their fetch, so the pin check
     // also excludes them. Ending the loop means every frame is
     // pinned.
-    fn pick_victim_locked(state: &mut PoolState) -> Option<usize>
-        ensures { result ≡ Some _ → true }
-    {
+    // TODO(proof): Some(frame) implies that frame was unpinned
+    // and not loading/evicting; None implies every frame pinned.
+    fn pick_victim_locked(state: &mut PoolState) -> Option<usize> {
         let frame_count = state.meta.len();
         let mut steps = 0usize;
         while steps < 2 * frame_count {
@@ -393,21 +434,24 @@ impl BufferPool {
                             let _state = self.load_cv.wait(state);
                             None
                         } else {
+                            if create {
+                                // fetch_new names a freshly
+                                // allocated PageId, which cannot
+                                // already be cached: a hit means
+                                // the allocator handed out a live
+                                // ID (or the page table is wrong).
+                                // Zeroing the cached page would
+                                // silently destroy live data, so
+                                // this is Corrupt, never a
+                                // defensive overwrite.
+                                return Err(ErrorState::corrupt());
+                            }
                             state.meta[frame].pin_count += 1;
                             state.meta[frame].ref_bit = true;
                             // Pin precedes latch; the state mutex is
                             // released before latching.
                             drop(state);
-                            let mut guard = self.latch_guard(frame, page_id, mode);
-                            if create {
-                                // Defensive: fetch_new on an
-                                // already-cached page (callers pass
-                                // a fresh PageId). Zero it under the
-                                // write latch; dirty goes through
-                                // the guard like any other write.
-                                guard.page_mut().image = [0u8; PAGE_SIZE];
-                                guard.mark_dirty();
-                            }
+                            let guard = self.latch_guard(frame, page_id, mode);
                             return Ok(guard);
                         }
                     }
@@ -492,7 +536,14 @@ impl BufferPool {
                 match self.disk.read_page(page_id) {
                     Ok(image) => {
                         let page = TreePage::from_image(image);
-                        if page.verify_checksum() {
+                        // Checksum AND structure: a checksum-valid
+                        // but structurally impossible page (key
+                        // order, overlap, level/type, slot-0
+                        // shape) is Corrupt at load, so no caller
+                        // ever routes on garbage (H2).
+                        if page.verify_checksum()
+                            && page.validate().is_ok()
+                        {
                             let mut write_guard =
                                 self.frames[frame].latch.write();
                             *write_guard = page;

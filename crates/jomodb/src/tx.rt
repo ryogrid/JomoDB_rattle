@@ -40,6 +40,13 @@ pub enum TxPhase {
     Active,
     Committed,
     Aborted,
+    /// Abort started but undo did not finish (H1): the write
+    /// set still holds the not-yet-undone entries, the key
+    /// locks are still held, and a later abort attempt
+    /// (rollback retry, Tx drop, shutdown force-abort) resumes
+    /// the undo. User operations answer TxNotActive (DbClosed
+    /// after shutdown begins), exactly as for Aborted.
+    Aborting,
 }
 
 /// One write-set entry: a key this transaction wrote, with the
@@ -65,6 +72,16 @@ pub struct TxState {
     pub last_lsn: Lsn,
     /// End offset of the most recent record (abort-stamp fallback).
     pub last_record_end: Lsn,
+    /// Stamp for undo-dirtied pages once abort has begun (the
+    /// Abort record's end offset, or the fallback above).
+    pub abort_stamp: Lsn,
+    /// The Abort record has been appended (do not append a
+    /// second one on an undo retry).
+    pub abort_record_done: bool,
+    /// The transaction ever wrote (write set was non-empty at
+    /// abort start): an Abort record is owed even if undo has
+    /// since drained the write set.
+    pub abort_record_owed: bool,
 }
 
 impl TxState {
@@ -80,6 +97,9 @@ impl TxState {
             lock_keys: Vec::new(),
             last_lsn: 0,
             last_record_end: 0,
+            abort_stamp: 0,
+            abort_record_done: false,
+            abort_record_owed: false,
         }
     }
 
@@ -153,27 +173,52 @@ pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()> {
 }
 
 /// The abort procedure (design/03 section 3): append the Abort
-/// record first (only if the write set is non-empty; a read-only
+/// record first (only if the transaction ever wrote; a read-only
 /// tx wrote no records and needs none), undo the write set in
 /// reverse order stamping undo-dirtied pages with the Abort
 /// record's end offset (fallback: the tx's last record end, if
 /// the Abort append itself failed), retry BufferFull undo steps,
-/// release locks last, mark aborted. Best-effort: returns the
-/// first error encountered; the tx is finished regardless.
+/// release locks last, mark aborted.
+///
+/// Pending undo (H1): if an undo step fails finally, the
+/// transaction is NOT finished — it enters TxPhase::Aborting
+/// with the not-yet-undone write-set entries retained and its
+/// key locks still held (releasing them would let another tx
+/// write a key whose before-image a retry would then clobber).
+/// A later abort attempt resumes: the Abort record is appended
+/// at most once, undo continues from the retained entries, and
+/// only a fully-undone write set releases locks and reaches
+/// TxPhase::Aborted. Shutdown gates its Checkpoint on this
+/// procedure returning Ok for every transaction, so a pending
+/// undo can never be certified over. An Abort-append failure
+/// with undo completing is reported (first error) but does not
+/// block completion: the WAL then holds Updates with no Commit,
+/// i.e. a loser, and recovery undoes it — the same end state.
 #[unconfined]
 pub fn abort_transaction(
     inner: &DbInner,
     state: &mut TxState,
 ) -> Result<()>
-    ensures { state.new.phase ≡ types.TxPhase.Aborted }
+    ensures { result ≡ Ok () → state.new.phase ≡ types.TxPhase.Aborted }
 {
+    if state.phase == TxPhase::Aborted
+        || state.phase == TxPhase::Committed
+    {
+        return Ok(());
+    }
     let mut first_error: Option<ErrorState> = None;
-    let mut abort_stamp = state.last_record_end;
-    if state.write_set.len() > 0 {
+    if state.phase == TxPhase::Active {
+        state.abort_stamp = state.last_record_end;
+        state.abort_record_owed = state.write_set.len() > 0;
+    }
+    state.phase = TxPhase::Aborting;
+    if state.abort_record_owed && !state.abort_record_done {
         let mut record = LogRecord::abort(state.id, state.last_lsn);
         match append_record(inner, state, &mut record) {
             Ok((lsn, _size)) => {
-                abort_stamp = lsn + (LOG_RECORD_MIN_SIZE as u64);
+                state.abort_stamp =
+                    lsn + (LOG_RECORD_MIN_SIZE as u64);
+                state.abort_record_done = true;
             }
             Err(e) => {
                 if first_error.is_none() {
@@ -182,12 +227,14 @@ pub fn abort_transaction(
             }
         }
     }
+    let abort_stamp = state.abort_stamp;
     // Undo in reverse order through raw tree operations (no lock
     // acquisition: this tx still holds all its locks). No new
-    // Update records; the Abort record covers recovery.
-    let mut idx = state.write_set.len();
-    while idx > 0 {
-        idx -= 1;
+    // Update records; the Abort record covers recovery. Each
+    // completed entry is popped, so the write set always holds
+    // exactly the pending undo (H1).
+    while state.write_set.len() > 0 {
+        let idx = state.write_set.len() - 1;
         let key = state.write_set[idx].key.clone();
         let before = state.write_set[idx].before.clone();
         // BufferFull is transient (other txs hold the frames) and
@@ -216,15 +263,24 @@ pub fn abort_transaction(
                 },
             };
             match applied {
-                Ok(()) => break,
+                Ok(()) => {
+                    state.write_set.pop();
+                    break;
+                }
                 Err(e) => {
                     if e.error != Error::BufferFull
                         || Instant::now() >= deadline
                     {
+                        // Pending undo: retain this and all
+                        // earlier entries, keep the locks, stay
+                        // in Aborting for a later retry (H1).
                         if first_error.is_none() {
                             first_error = Some(e);
                         }
-                        break;
+                        return match first_error {
+                            Some(e) => Err(e),
+                            None => Err(ErrorState::corrupt()),
+                        };
                     }
                     thread::sleep(Duration::from_micros(backoff_us));
                     backoff_us = if backoff_us * 2 > 2000 {
@@ -274,12 +330,16 @@ impl Tx {
     /// conflict and any post-append failure abort it
     /// (design/04 section 1.1).
     // TODO(proof): ensures Ok implies the abstract map maps key
-    // to value for this tx and no other tx observes it pre-commit.
+    // to value for this tx and no other tx observes it pre-commit;
+    // validation errors (InvalidArgument/KeyTooLarge/per-operation
+    // ValueTooLarge) leave the phase Active and the write set
+    // unchanged, every other Err leaves it Aborted or Aborting
+    // (pending undo, design/04 section 1.1).
     #[unconfined]
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
-        requires { length value.now ≤ 4025 }
+        ensures { length key.now ≡ 0 → result ≢ Ok () }
+        ensures { length key.now > 1024 → result ≢ Ok () }
+        ensures { length value.now > 4025 → result ≢ Ok () }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -341,8 +401,8 @@ impl Tx {
     /// continues). An empty value is success with length 0.
     #[unconfined]
     pub fn get(&mut self, key: &str) -> Result<Vec<u8>>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
+        ensures { length key.now ≡ 0 → result ≢ Ok _ }
+        ensures { length key.now > 1024 → result ≢ Ok _ }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -368,8 +428,8 @@ impl Tx {
     /// continues; nothing is logged in that case.
     #[unconfined]
     pub fn delete_(&mut self, key: &str) -> Result<()>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
+        ensures { length key.now ≡ 0 → result ≢ Ok () }
+        ensures { length key.now > 1024 → result ≢ Ok () }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -429,8 +489,8 @@ impl Tx {
         start: &str,
         end: &str,
     ) -> Result<Vec<Entry>>
-        requires { length start.now ≤ 1024 }
-        requires { length end.now ≤ 1024 }
+        ensures { length start.now > 1024 → result ≢ Ok _ }
+        ensures { length end.now > 1024 → result ≢ Ok _ }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -478,7 +538,9 @@ impl Tx {
     /// tx aborted, no runtime rollback, Db poisoned; the WAL at
     /// next recovery decides the outcome.
     // TODO(proof): ensures Ok implies the Commit record is
-    // durable (flushed_lsn >= commit record end).
+    // durable (flushed_lsn >= commit record end) and the phase
+    // is Committed; Err leaves the phase Aborted with locks
+    // released and no runtime undo.
     #[unconfined]
     pub fn commit(&mut self) -> Result<()> {
         let inner = self.inner.clone();
@@ -512,11 +574,21 @@ impl Tx {
 
     /// Roll back via the abort procedure. On a finished tx:
     /// TxNotActive (DbClosed takes precedence after shutdown).
+    /// A transaction in pending undo (TxPhase::Aborting, H1)
+    /// may retry rollback to resume the undo.
+    // TODO(proof): ensures Ok implies phase Aborted, locks
+    // released, and no write of this tx is visible afterwards.
     #[unconfined]
     pub fn rollback(&mut self) -> Result<()> {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
         let state = &mut *guard;
+        if state.phase == TxPhase::Aborting
+            && !inner.is_closing()
+            && !inner.is_closed()
+        {
+            return abort_transaction(&inner, state);
+        }
         check_usable(&inner, state)?;
         abort_transaction(&inner, state)
     }
@@ -530,7 +602,9 @@ impl Drop for Tx {
         // whichever runs second observes the finished phase.
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
-        if guard.phase == TxPhase::Active {
+        if guard.phase == TxPhase::Active
+            || guard.phase == TxPhase::Aborting
+        {
             let _ = abort_transaction(&inner, &mut *guard);
         }
     }

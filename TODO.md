@@ -35,7 +35,7 @@ Working rules:
 - [x] Verify: `./build.sh` succeeds from a clean checkout on Ryo's
       machine; binaries run and print a banner/version; a contract
       on a stub function compiles unproved
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 1 — Page format, disk manager, CRC-32C
 
@@ -52,7 +52,7 @@ Working rules:
 - [x] Meta page encode/decode, creation (meta + empty root leaf),
       page allocator under meta mutex
 - [x] Unit tests: page surgery, CRC vectors, meta round-trip
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 2 — Buffer pool
 
@@ -66,7 +66,7 @@ Working rules:
       (`WalFlusher` trait; `NoopWalFlusher` stub until Phase 4)
 - [x] Unit tests: eviction order, pin protection, BufferFull
       (pool suite, 21 checks; 76 total)
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 3 — B-link tree
 
@@ -79,7 +79,7 @@ Working rules:
 - [x] Size-limit enforcement (`KeyTooLarge`, per-operation
       `ValueTooLarge`, guaranteed 1978)
 - [x] Model-based randomized tests vs sorted map (tree suite, 37 checks; 113 total)
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 4 — WAL, locking, transaction API
 
@@ -105,7 +105,7 @@ Working rules:
 - [x] Unit/integration tests: lock, log, tx, db suites
       (76 new checks; 189 total) incl. conflict abort, upgrade,
       scan phantom, shutdown abort of idle tx, poison via fault hook
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 5 — Recovery, rebuild, shutdown
 
@@ -125,7 +125,7 @@ Working rules:
 - [x] Tests: torn WAL tail at every truncation offset, checkpoint
       vs full replay equivalence, per-key undo interleavings,
       rebuild triggers and gate (recovery suite, 22 checks; 211 total)
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 6 — REPL
 
@@ -136,7 +136,7 @@ Working rules:
       drop, EOF rollback, clean shutdown on exit, exit codes
 - [x] Acceptance session from `design/04-api-and-repl.md` runs
       verbatim
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 7 — Test suites
 
@@ -152,14 +152,14 @@ Working rules:
       repl, crash kill -9 x10 + torn meta/root/data + gate,
       stress 4 threads x 200 ops, compat vs C++ build;
       run-all ~28 s)
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push
 
 ## Phase 8 — README and finish
 
-- [ ] README: what it is, build/run instructions, API example
+- [x] README: what it is, build/run instructions, API example
       (compiles as written), design-doc links, parity/compatibility
       claims matched to demonstrated tests, license note
-- [ ] Final pass over `design/` for drift vs implementation;
+- [x] Final pass over `design/` for drift vs implementation;
       record D1–D9 outcomes in `06-open-decisions.md`; contract
       inventory checked against `01-architecture.md` section 8
-- [ ] Agent review, commit, push
+- [x] Agent review, commit, push

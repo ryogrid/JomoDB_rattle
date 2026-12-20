@@ -167,6 +167,63 @@ fn test_page(c: &mut Checks) {
     c.check("1979 over limit rejected by fit",
         !leaf3.insert_leaf_cell(0, &big_key[..], &over_value[..]).unwrap());
 
+    // Structural validation (H2/H3): checksum-valid but
+    // impossible pages are Corrupt at validate() (the pool's
+    // load gate), not garbage reads later.
+    {
+        // Out-of-order keys.
+        let mut p = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        p.insert_leaf_cell(0, b"b", b"1").unwrap();
+        p.insert_leaf_cell(1, b"a", b"2").unwrap();
+        c.check("validate out-of-order corrupt", p.validate().is_err());
+        // Duplicate key.
+        let mut p = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        p.insert_leaf_cell(0, b"a", b"1").unwrap();
+        p.insert_leaf_cell(1, b"a", b"2").unwrap();
+        c.check("validate duplicate key corrupt", p.validate().is_err());
+        // Key at/above the high key.
+        let mut p = TreePage::init(PageType::Leaf, 0, b"m").unwrap();
+        p.insert_leaf_cell(0, b"m", b"1").unwrap();
+        c.check("validate key >= high key corrupt",
+            p.validate().is_err());
+        // Level/type mismatch.
+        let mut p = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        p.image[2] = 1; // level 1 on a leaf
+        c.check("validate leaf level corrupt", p.validate().is_err());
+        let mut p = TreePage::init(PageType::Internal, 0, &[]).unwrap();
+        p.set_leftmost_child(3).unwrap();
+        c.check("validate internal level 0 corrupt",
+            p.validate().is_err());
+        // Internal slot 0 not the pseudo-cell.
+        let mut p = TreePage::init(PageType::Internal, 1, &[]).unwrap();
+        p.set_leftmost_child(3).unwrap();
+        let off = (p.image[64] as usize) | ((p.image[65] as usize) << 8);
+        p.image[off] = 1; // slot 0 key length 1, not pseudo-cell
+        c.check("validate internal slot0 corrupt", p.validate().is_err());
+        // Overlapping cells: point slot 1 at slot 0's content.
+        let mut p = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        p.insert_leaf_cell(0, b"a", b"1").unwrap();
+        p.insert_leaf_cell(1, b"b", b"2").unwrap();
+        let off0 = (p.image[64] as usize) | ((p.image[65] as usize) << 8);
+        p.image[66] = (off0 & 0xFF) as u8;
+        p.image[67] = ((off0 >> 8) & 0xFF) as u8;
+        c.check("validate overlapping cells corrupt",
+            p.validate().is_err());
+        // Empty leaf key (crafted: zero the key length).
+        let mut p = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        p.insert_leaf_cell(0, b"a", b"1").unwrap();
+        let off = (p.image[64] as usize) | ((p.image[65] as usize) << 8);
+        p.image[off] = 0;
+        p.image[off + 1] = 0;
+        c.check("validate empty leaf key corrupt", p.validate().is_err());
+        // Defensive free_space on a corrupt header saturates.
+        let mut p = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        p.image[6] = 0xFF;
+        p.image[7] = 0xFF; // content_start = 65535
+        c.check("free_space corrupt header saturates",
+            p.free_space() == 0);
+    }
+
     // Corrupt header is Corrupt, not garbage.
     let mut corrupt = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
     corrupt.image[0] = 99;
@@ -452,6 +509,44 @@ fn test_pool(c: &mut Checks) {
         c.check("other page fetchable after corrupt",
             g.page().leaf_cell(0).unwrap().key == b"p".to_vec());
         drop(g);
+        pool_cleanup(&disk, &db_path[..]);
+    }
+
+    // fetch_new on a resident page is Corrupt (never a silent
+    // zeroing of live data); a checksum-valid but structurally
+    // invalid page is Corrupt at load (H2).
+    {
+        let (disk, _fake, pool, db_path) = pool_fixture("gate", 4);
+        let mut g = pool.fetch_new(10, LatchMode::Write).unwrap();
+        *g.page_mut() = marker_page(b"a", b"1", 0);
+        g.mark_dirty();
+        drop(g);
+        match pool.fetch_new(10, LatchMode::Write) {
+            Err(e) => c.check("fetch_new resident Corrupt",
+                e.error == Error::Corrupt),
+            Ok(_) => c.check("fetch_new resident Corrupt", false),
+        }
+        let g = pool.fetch(10, LatchMode::Read).unwrap();
+        c.check("fetch_new resident data intact",
+            g.page().leaf_cell(0).unwrap().key == b"a".to_vec());
+        drop(g);
+        // Out-of-order keys, checksum sealed: load gate rejects.
+        let mut bad = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
+        bad.insert_leaf_cell(0, b"b", b"1").unwrap();
+        bad.insert_leaf_cell(1, b"a", b"2").unwrap();
+        bad.seal_checksum();
+        disk.write_page(22, &bad.image).unwrap();
+        match pool.fetch(22, LatchMode::Read) {
+            Err(e) => c.check("structural load gate Corrupt",
+                e.error == Error::Corrupt),
+            Ok(_) => c.check("structural load gate Corrupt", false),
+        }
+        // Short read: page past EOF is Corrupt, not Io (C1).
+        match pool.fetch(999, LatchMode::Read) {
+            Err(e) => c.check("short page read Corrupt",
+                e.error == Error::Corrupt),
+            Ok(_) => c.check("short page read Corrupt", false),
+        }
         pool_cleanup(&disk, &db_path[..]);
     }
 
@@ -1485,6 +1580,102 @@ fn test_db(c: &mut Checks) {
     drop(tx);
     drop(db);
     phase4_cleanup(&db_path[..]);
+
+    // H1 pending undo: a failed rollback retains the write set
+    // and key locks; a retry completes the undo.
+    let db_path = phase4_db_path("pending-undo");
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("k", b"v1").unwrap();
+    tx.commit().unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("k", b"v2").unwrap();
+    db.inject_tree_put_failure_for_test();
+    match tx.rollback() {
+        Err(e) => c.check("pending undo rollback fails Io",
+            e.error == Error::Io),
+        Ok(()) => c.check("pending undo rollback fails Io", false),
+    }
+    // Lock still held while undo is pending.
+    let mut other = db.begin().unwrap();
+    match other.put("k", b"v3") {
+        Err(e) => c.check("pending undo keeps lock",
+            e.error == Error::TxAborted),
+        Ok(()) => c.check("pending undo keeps lock", false),
+    }
+    drop(other);
+    c.check("pending undo retry succeeds", tx.rollback().is_ok());
+    let mut tx = db.begin().unwrap();
+    c.check("pending undo restored before-image",
+        tx.get("k").unwrap() == b"v1".to_vec());
+    tx.put("k", b"v3").unwrap();
+    tx.commit().unwrap();
+    db.shutdown().unwrap();
+    drop(db);
+    phase4_cleanup(&db_path[..]);
+
+    // H1 shutdown gate: failed force-abort writes no Checkpoint
+    // and shutdown retry re-attempts undo, then certifies.
+    let db_path = phase4_db_path("shutdown-retry");
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("a", b"1").unwrap();
+    tx.commit().unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("a", b"2").unwrap(); // uncommitted, force-aborted
+    let wal_len_before = wal_file_len(&db_path[..]);
+    db.inject_tree_put_failure_for_test();
+    c.check("shutdown abort failure errors", db.shutdown().is_err());
+    // No Checkpoint was appended/flushed: the WAL file is
+    // unchanged (the Abort record is still only buffered).
+    c.check("no checkpoint after failed abort",
+        wal_file_len(&db_path[..]) == wal_len_before);
+    c.check("shutdown retry succeeds", db.shutdown().is_ok());
+    let wal = fs::read(&wal_path_for(&db_path[..])[..]).unwrap();
+    // Tail record is the 33-byte Checkpoint (type 4).
+    c.check("checkpoint after successful retry",
+        wal.len() >= 33 && wal[wal.len() - 33 + 4] == 4);
+    drop(tx);
+    drop(db);
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    c.check("shutdown retry undo visible",
+        tx.get("a").unwrap() == b"1".to_vec());
+    tx.rollback().unwrap();
+    db.shutdown().unwrap();
+    drop(db);
+    phase4_cleanup(&db_path[..]);
+
+    // H4 counterexample: the 1978 bound is not unconditional in
+    // mixed workloads. "a" holds a legal 4020-byte value in the
+    // rightmost leaf; a 1024-byte key with a 1978-byte value
+    // passes the per-operation limit but no split partition
+    // exists, so residual ValueTooLarge aborts the transaction.
+    let db_path = phase4_db_path("guarantee");
+    let db = Db::open(&db_path[..]).unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.put("a", &vec![7u8; 4020][..]).unwrap();
+    tx.commit().unwrap();
+    let big_key = "z".repeat(1024);
+    let mut tx = db.begin().unwrap();
+    match tx.put(&big_key[..], &vec![8u8; 1978][..]) {
+        Err(e) => c.check("mixed workload 1978 placement fails",
+            e.error == Error::ValueTooLarge),
+        Ok(()) => c.check("mixed workload 1978 placement fails", false),
+    }
+    match tx.get("a") {
+        Err(e) => c.check("placement failure aborted tx",
+            e.error == Error::TxNotActive),
+        Ok(_) => c.check("placement failure aborted tx", false),
+    }
+    drop(tx);
+    let mut tx = db.begin().unwrap();
+    c.check("counterexample original intact",
+        tx.get("a").unwrap().len() == 4020);
+    tx.rollback().unwrap();
+    db.shutdown().unwrap();
+    drop(db);
+    phase4_cleanup(&db_path[..]);
 }
 
 
@@ -1858,6 +2049,51 @@ fn test_recovery(c: &mut Checks) {
         Err(e) => c.check("recovery geometry Corrupt no rebuild",
             e.error == Error::Corrupt),
         Ok(_) => c.check("recovery geometry Corrupt no rebuild", false),
+    }
+    rec_cleanup(&db_path[..]);
+
+    // C1 split crash: meta names a root page that was never
+    // written (DB file ends after the meta page). The short
+    // root read is Corrupt + rebuild trigger, not a permanent
+    // Io open failure; committed state is recovered from WAL.
+    let db_path = rec_db_path("short-root");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.put("b", b"2").unwrap();
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        let bytes = fs::read(&db_path[..]).unwrap();
+        fs::write(&db_path[..], &bytes[..4096]).unwrap();
+    }
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("short root rebuild recovers",
+            rec_get(&db, "a") == Some(b"1".to_vec())
+                && rec_get(&db, "b") == Some(b"2".to_vec()));
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // C1 variant: meta page zeroed (never written) with a
+    // committed WAL also rebuilds.
+    let db_path = rec_db_path("short-meta");
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+    }
+    fs::write(&db_path[..], &vec![0u8; 4096][..]).unwrap();
+    {
+        let db = Db::open(&db_path[..]).unwrap();
+        c.check("short meta rebuild recovers",
+            rec_get(&db, "a") == Some(b"1".to_vec()));
+        db.shutdown().unwrap();
     }
     rec_cleanup(&db_path[..]);
 }

@@ -226,8 +226,12 @@ rule still orders the undo pages after everything the transaction
 logged. Undo operations that fail with `BufferFull` are
 **retried** (original defect F2): an aborted transaction's writes
 must not remain visible in-process because undo could not get a
-frame; other undo errors are reported after the write set is
-fully attempted. Release locks last.
+frame. Any other undo failure leaves the transaction in a
+**pending-undo** state (`TxPhase::Aborting`): the not-yet-undone
+write-set entries are retained, key locks stay held, and a later
+abort attempt (rollback retry, drop, shutdown force-abort)
+resumes the undo; the Abort record is appended at most once.
+Release locks only once undo completes.
 
 **Shutdown:** enter closing (`DbClosed` from here on, taking
 precedence over `TxNotActive`), force-abort active transactions
@@ -236,9 +240,13 @@ verify zero active, write back all dirty pages, sync DB file,
 append one Checkpoint record, flush WAL past it, close files. The
 Checkpoint record certifies the flush that precedes it; it is
 never written before that flush, and **not written at all unless
-the write-back + sync step succeeded**. Failure leaves files open
-and shutdown retryable, first error reported; on a poisoned Db
-the steps that can run still run and the error is returned.
+the force-abort pass, write-back and sync all succeeded** (H1).
+A failed force-abort — including pending undo — returns before
+any later step, files left open and the tree not closed, so a
+shutdown retry re-attempts the undo; only a fully successful
+abort pass proceeds to certification. The registry holds strong
+references to not-yet-finished transaction states (finished ones
+pruned), so pending undo survives the Tx handle being dropped.
 
 ## 4. Recovery
 
@@ -282,10 +290,15 @@ the only authority on what committed.
 
 ## 5. Torn-page rebuild
 
-If open detects a corrupt DB page — meta page fails decode, root
-page fails checksum pre-check, or recovery returns
-`Error::Corrupt` — and analysis produced a non-empty valid WAL
-prefix (`valid_log_end > 0`), `Db::open` rebuilds automatically:
+If open detects a corrupt DB page — meta page fails decode or
+short-reads, root page fails checksum/structural pre-check or
+short-reads (split crash: a reachable PageId whose page was never
+written), or recovery returns `Error::Corrupt` (including a
+split-placement `ValueTooLarge` during replay, mapped to
+`Corrupt`) — and analysis produced a non-empty valid WAL
+prefix (`valid_log_end > 0`), `Db::open` rebuilds automatically.
+The WAL is flushed before replay/rename, so the prefix the
+rebuilt file is certified against is durable first.
 
 1. Build a fresh DB file at `<path>.rebuild` (discarding any
    leftover), initialized as at creation, `next_tx_id` seeded past

@@ -24,6 +24,7 @@ use crate::disk::DiskManager;
 use crate::error::{Error, ErrorState, Result};
 use crate::log_record::{
     decode_log_record, DecodedRecord, LogRecordType, LOG_RECORD_MIN_SIZE,
+    MAX_LOG_RECORD_SIZE,
 };
 use crate::page::{load_u32, Lsn, TxId};
 use crate::tree::Tree;
@@ -77,7 +78,12 @@ fn read_record_at(
     let mut length_bytes = [0u8; 4];
     disk.wal_read_at(offset, &mut length_bytes[..])?;
     let total = load_u32(&length_bytes[..], 0) as u64;
-    if total < LOG_RECORD_MIN_SIZE as u64 {
+    // Length cap (M8): no legal record exceeds 9,107 bytes, so
+    // a larger claim is the torn tail — decided before any
+    // allocation sized by the claim.
+    if total < LOG_RECORD_MIN_SIZE as u64
+        || total > MAX_LOG_RECORD_SIZE as u64
+    {
         return Ok(None);
     }
     match offset.checked_add(total) {
@@ -111,9 +117,7 @@ fn read_record_at(
 // prefix; last_checkpoint_lsn is the offset of its last
 // Checkpoint record (or 0).
 #[unconfined]
-pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
-    ensures { result ≡ Ok _ → true }
-{
+pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis> {
     let mut analysis = WalAnalysis {
         valid_log_end: 0,
         last_checkpoint_lsn: 0,
@@ -167,9 +171,15 @@ pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
 /// key is a no-op in effect — the desired end state already
 /// holds — so Error::NotFound is tolerated; every other error
 /// propagates (a page checksum failure surfaces as
-/// Error::Corrupt, the rebuild trigger at open). A key that is
-/// not valid UTF-8 cannot have been written by a legal
-/// transaction: Corrupt.
+/// Error::Corrupt, the rebuild trigger at open). A
+/// split-placement Error::ValueTooLarge during replay is also
+/// mapped to Corrupt: it means the page state redo is applying
+/// onto (which may hold stolen, uncommitted large cells) cannot
+/// place a committed image, and the rebuild — replaying the
+/// committed prefix onto a fresh file — is the recovery path
+/// that can (H4; see design/02 section 6 on the weakened 1978
+/// guarantee). A key that is not valid UTF-8 cannot have been
+/// written by a legal transaction: Corrupt.
 #[unconfined]
 fn apply_image(
     tree: &Tree,
@@ -182,7 +192,16 @@ fn apply_image(
         Err(_) => return Err(ErrorState::corrupt()),
     };
     match image {
-        Some(value) => tree.put(key_str, &value[..], stamp),
+        Some(value) => match tree.put(key_str, &value[..], stamp) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if e.error == Error::ValueTooLarge {
+                    Err(ErrorState::corrupt())
+                } else {
+                    Err(e)
+                }
+            }
+        },
         None => match tree.erase(key_str, stamp) {
             Ok(()) => Ok(()),
             Err(e) => {

@@ -43,6 +43,12 @@ pub const LOG_RECORD_HEADER_SIZE: usize = 21;
 pub const LOG_RECORD_MIN_SIZE: usize = 25;
 /// Checkpoint record size: header + u64 body + CRC.
 pub const CHECKPOINT_RECORD_SIZE: usize = 33;
+/// Largest legal record: header (21) + key length (2) + max key
+/// (1,024) + two images (1 + 2 + 4,025 each) + CRC (4) = 9,107.
+/// A length field claiming more is not a record this
+/// implementation could have written: the recovery scanner
+/// treats it as the torn tail without allocating for it (M8).
+pub const MAX_LOG_RECORD_SIZE: usize = 9107;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogRecordType {
@@ -319,14 +325,13 @@ fn read_image_body(
 // TODO(proof): round-trip (see encode_log_record); and Ok
 // implies 25 <= total_length <= length bytes, with the CRC over
 // bytes[0..total_length-4] matching the stored CRC.
-pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord>
-    ensures { result ≡ Ok _ → true }
-{
+pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord> {
     if bytes.len() < LOG_RECORD_MIN_SIZE {
         return Err(ErrorState::corrupt());
     }
     let total = load_u32(bytes, 0);
     if (total as usize) < LOG_RECORD_MIN_SIZE
+        || (total as usize) > MAX_LOG_RECORD_SIZE
         || (total as usize) > bytes.len()
     {
         return Err(ErrorState::corrupt());

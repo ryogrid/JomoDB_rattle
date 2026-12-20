@@ -7,7 +7,7 @@
 // Plain rattle with contracts (D8); proofs deferred.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use crate::buffer_pool::{BufferPool, WalFlusher};
 use crate::disk::{
@@ -52,16 +52,21 @@ fn check_options(options: &Options) -> Result<()> {
 }
 
 // Lifecycle + transaction registry (design/01 section 2). The
-// registry holds weak refs to every live TxState; shutdown
-// snapshots it and force-aborts still-active transactions, even
-// ones idle in another thread's hands.
+// registry holds strong refs to every not-yet-finished
+// TxState; shutdown snapshots it and force-aborts still-active
+// transactions, even ones idle in another thread's hands, and
+// retries pending undo (TxPhase::Aborting, H1) even if the Tx
+// handle was dropped meanwhile — a weak ref would lose exactly
+// the state a shutdown retry must resume. Finished states are
+// pruned on registration and on snapshot, so strong refs do
+// not accumulate beyond the next begin/shutdown.
 #[derive(Drop)]
 struct Lifecycle {
     closing: bool,
     closed: bool,
     close_attempted: bool,
     shutdown_done: bool,
-    registry: Vec<Weak<Mutex<TxState>>>,
+    registry: Vec<Arc<Mutex<TxState>>>,
 }
 
 /// Shared internal state behind every Db/Tx handle.
@@ -113,30 +118,35 @@ impl DbInner {
         if life.closing || life.closed {
             return false;
         }
-        // Prune dead weak refs opportunistically.
-        let mut kept: Vec<Weak<Mutex<TxState>>> = Vec::new();
+        // Prune finished states opportunistically.
+        let mut kept: Vec<Arc<Mutex<TxState>>> = Vec::new();
         let mut i = 0usize;
         while i < life.registry.len() {
-            if life.registry[i].upgrade().is_some() {
+            let phase = life.registry[i].lock().phase;
+            if phase == TxPhase::Active || phase == TxPhase::Aborting {
                 kept.push(life.registry[i].clone());
             }
             i += 1;
         }
-        kept.push(Arc::downgrade(state));
+        kept.push(state.clone());
         life.registry = kept;
         true
     }
 
     fn registry_snapshot(&self) -> Vec<Arc<Mutex<TxState>>> {
-        let life = self.lifecycle.lock();
+        let mut life = self.lifecycle.lock();
         let mut out: Vec<Arc<Mutex<TxState>>> = Vec::new();
+        let mut kept: Vec<Arc<Mutex<TxState>>> = Vec::new();
         let mut i = 0usize;
         while i < life.registry.len() {
-            if let Some(state) = life.registry[i].upgrade() {
-                out.push(state);
+            let phase = life.registry[i].lock().phase;
+            if phase == TxPhase::Active || phase == TxPhase::Aborting {
+                out.push(life.registry[i].clone());
+                kept.push(life.registry[i].clone());
             }
             i += 1;
         }
+        life.registry = kept;
         out
     }
 
@@ -145,7 +155,8 @@ impl DbInner {
         let mut count = 0usize;
         let mut i = 0usize;
         while i < snapshot.len() {
-            if snapshot[i].lock().phase == TxPhase::Active {
+            let phase = snapshot[i].lock().phase;
+            if phase == TxPhase::Active || phase == TxPhase::Aborting {
                 count += 1;
             }
             i += 1;
@@ -162,7 +173,9 @@ impl DbInner {
         let mut i = 0usize;
         while i < snapshot.len() {
             let mut guard = snapshot[i].lock();
-            if guard.phase == TxPhase::Active {
+            if guard.phase == TxPhase::Active
+                || guard.phase == TxPhase::Aborting
+            {
                 match abort_transaction(self, &mut *guard) {
                     Ok(()) => {}
                     Err(e) => {
@@ -181,9 +194,12 @@ impl DbInner {
     /// section 3): closing first, force-abort, verify zero
     /// active, write back + sync DB, only then append Checkpoint
     /// and flush WAL, close files. Idempotent on success;
-    /// retryable on failure (files left open, no Checkpoint
-    /// unless write-back + sync succeeded). On a poisoned Db the
-    /// steps that can run still run and the error is returned.
+    /// retryable on failure (files left open; no Checkpoint
+    /// unless the abort pass, write-back and sync all
+    /// succeeded — H1). A failed abort pass returns before any
+    /// later step, so a retry resumes pending undo. On a
+    /// poisoned Db the abort pass still runs; its failure is
+    /// returned the same way.
     #[unconfined]
     pub fn shutdown(&self) -> Result<()> {
         let _close_guard = self.close_mutex.lock();
@@ -201,10 +217,19 @@ impl DbInner {
         }
         self.set_closing();
         let mut first_error = self.force_abort_all();
-        if self.active_tx_count() != 0 {
-            // Unreachable by construction (registrations refused
-            // once closing; abort marks every touched state).
-            return Err(ErrorState::corrupt());
+        if first_error.is_some() || self.active_tx_count() != 0 {
+            // H1 gate: a failed force-abort (including pending
+            // undo, TxPhase::Aborting) stops shutdown here —
+            // no write-back certification, no Checkpoint, files
+            // left open, tree not closed — so a shutdown retry
+            // re-attempts the undo and only a fully successful
+            // abort pass proceeds. (active_tx_count != 0 with
+            // no error would be a construction bug; it is gated
+            // the same way rather than certified over.)
+            return match first_error {
+                Some(e) => Err(e),
+                None => Err(ErrorState::corrupt()),
+            };
         }
         self.set_closed();
         let flushed = self.pool.flush_all_dirty();
@@ -219,7 +244,7 @@ impl DbInner {
                 first_error = Some(e);
             }
         }
-        if flushed.is_ok() && synced.is_ok() {
+        if first_error.is_none() && flushed.is_ok() && synced.is_ok() {
             // The Checkpoint certifies the flush that precedes
             // it; its payload is its own LSN (nothing can append
             // after closing + abort pass).
@@ -428,6 +453,11 @@ fn open_existing_once(
     let meta_image = match disk.read_page(0) {
         Ok(image) => image,
         Err(e) => {
+            // A short meta read is Corrupt (disk layer) and a
+            // torn-page trigger, like a checksum failure (C1).
+            if e.error == Error::Corrupt {
+                diag.torn_page = true;
+            }
             diag.analysis = Some(analysis);
             disk.close_files();
             return Err(e);
@@ -457,17 +487,26 @@ fn open_existing_once(
         disk.close_files();
         return Err(ErrorState::corrupt());
     }
-    // Verify the root page's checksum before trusting it; a
-    // failure here is a torn data page — a rebuild trigger.
+    // Verify the root page's checksum and structure before
+    // trusting it; a failure here is a torn data page — a
+    // rebuild trigger.
     let root_image = match disk.read_page(meta.root_page_id) {
         Ok(image) => image,
         Err(e) => {
+            // Short root read (split crash: meta persisted a
+            // root whose page was never written) is Corrupt
+            // and a rebuild trigger (C1), not a permanent Io
+            // open failure.
+            if e.error == Error::Corrupt {
+                diag.torn_page = true;
+            }
             diag.analysis = Some(analysis);
             disk.close_files();
             return Err(e);
         }
     };
-    if !TreePage::from_image(root_image).verify_checksum() {
+    let root_page = TreePage::from_image(root_image);
+    if !root_page.verify_checksum() || root_page.validate().is_err() {
         diag.torn_page = true;
         diag.analysis = Some(analysis);
         disk.close_files();
@@ -484,9 +523,19 @@ fn open_existing_once(
     // Transaction IDs must never repeat while their records are
     // in the never-truncated WAL: seed past both the meta
     // counter and the largest ID the log mentions.
+    let wal_seed = match analysis.max_tx_id.checked_add(1) {
+        Some(seed) => seed,
+        None => {
+            // Tx IDs exhausted in the WAL: no fresh ID exists
+            // that cannot repeat. Corrupt, not a wrap to 0.
+            diag.analysis = Some(analysis);
+            disk.close_files();
+            return Err(ErrorState::corrupt());
+        }
+    };
     let mut tx_seed = meta.next_tx_id;
-    if analysis.max_tx_id + 1 > tx_seed {
-        tx_seed = analysis.max_tx_id + 1;
+    if wal_seed > tx_seed {
+        tx_seed = wal_seed;
     }
     if tx_seed < 1 {
         tx_seed = 1;
@@ -546,13 +595,26 @@ fn rebuild_from_log(
     // does. The meta's next_tx_id is seeded past the WAL's
     // maximum: the rebuilt database's history is the WAL's, so
     // its IDs continue from there.
+    let tx_seed = match analysis.max_tx_id.checked_add(1) {
+        Some(seed) => seed,
+        None => return Err(ErrorState::corrupt()),
+    };
     let meta = MetaPage {
         root_page_id: 1,
         page_count: 2,
-        next_tx_id: analysis.max_tx_id + 1,
+        next_tx_id: tx_seed,
         created_with_version: crate::CREATED_WITH_VERSION,
     };
     let disk = create_rebuild_disk(filepath, &meta, analysis.valid_log_end)?;
+    // M7: flush the WAL before replay/rename. The rebuilt file
+    // will be certified by pages stamped up to valid_log_end;
+    // that prefix must be durable before the rename can make
+    // the rebuilt file the database, or a crash could leave a
+    // rebuilt DB whose WAL prefix was lost.
+    if let Err(e) = disk.wal_flush() {
+        disk.close_files();
+        return Err(e);
+    }
     // Replay over a temporary inner whose DB file is the fresh
     // file and whose log manager starts at valid_log_end
     // against the SAME WAL. Replay stamps pages with the
@@ -566,7 +628,7 @@ fn rebuild_from_log(
         meta,
         options,
         analysis.valid_log_end,
-        analysis.max_tx_id + 1,
+        tx_seed,
         filepath,
     )?;
     let replayed = replay_committed(&inner.tree, &inner.disk, analysis);
@@ -660,7 +722,7 @@ impl Db {
         filepath: &str,
         options: Options,
     ) -> Result<Db>
-        requires { options.frame_count ≥ 1 }
+        ensures { options.frame_count ≡ 0 → result ≢ Ok _ }
     {
         check_options(&options)?;
         let db_exists = file_exists(filepath);
@@ -721,5 +783,11 @@ impl Db {
     /// Test-only fault injection: make WAL syncs fail.
     pub fn inject_wal_flush_failure_for_test(&self, fail: bool) {
         self.inner.disk.inject_wal_flush_failure(fail);
+    }
+
+    /// Test-only fault injection: make the next tree put fail
+    /// once (pending-undo / shutdown-retry tests, H1).
+    pub fn inject_tree_put_failure_for_test(&self) {
+        self.inner.tree.inject_put_failure_for_test();
     }
 }

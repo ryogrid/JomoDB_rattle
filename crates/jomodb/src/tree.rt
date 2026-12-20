@@ -45,8 +45,8 @@ use crate::page::{
 /// reject the same arguments before taking any lock.
 #[total]
 pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
-    requires { length key.now ≤ 1024 ∨ true }
     ensures { result ≡ Ok () → length key.now ≤ 1024 }
+    ensures { length key.now > 1024 → result ≢ Ok () }
 {
     if key.len() == 0 {
         if allow_empty {
@@ -209,7 +209,7 @@ fn read_separators(page: &TreePage) -> Result<Vec<SepData>> {
 
 #[total]
 fn leaf_cell_total(cell: &LeafData) -> usize
-    ensures { result ≤ 4096 ∨ true }
+    ensures { result ≥ 6 }
 {
     SLOT_SIZE + LEAF_CELL_OVERHEAD + cell.key.len() + cell.value.len()
 }
@@ -260,7 +260,7 @@ fn choose_leaf_split(
 
 #[total]
 fn sep_cell_total(sep: &SepData) -> usize
-    ensures { result ≤ 4096 ∨ true }
+    ensures { result ≥ 12 }
 {
     SLOT_SIZE + INTERNAL_CELL_OVERHEAD + sep.key.len()
 }
@@ -510,6 +510,9 @@ pub struct Tree {
     meta: Arc<MetaAllocator>,
     root_latch: RwLock<PageId>,
     closed: AtomicBool,
+    // Test-only fault injection: the next put fails with
+    // Error::Io (pending-undo tests, H1). Default off.
+    fail_next_put: AtomicBool,
 }
 
 impl Tree {
@@ -530,6 +533,7 @@ impl Tree {
             meta: meta,
             root_latch: RwLock::new(root_page_id),
             closed: AtomicBool::new(false),
+            fail_next_put: AtomicBool::new(false),
         }
     }
 
@@ -539,7 +543,7 @@ impl Tree {
     /// searches move right.
     #[total]
     pub fn root_page_id(&self) -> PageId
-        ensures { result ≥ 1 ∨ true }
+        ensures { result ≥ 1 }
     {
         *self.root_latch.read()
     }
@@ -555,6 +559,12 @@ impl Tree {
     /// once the abort pass is done.
     pub fn set_closed(&self) {
         self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Test-only fault injection: make the next `put` fail
+    /// with Error::Io, once.
+    pub fn inject_put_failure_for_test(&self) {
+        self.fail_next_put.store(true, Ordering::SeqCst);
     }
 
     fn check_open(&self) -> Result<()> {
@@ -671,8 +681,8 @@ impl Tree {
     // for key; NotFound iff key is absent from the map.
     #[unconfined]
     pub fn get(&self, key: &str) -> Result<Vec<u8>>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
+        ensures { length key.now ≡ 0 → result ≢ Ok _ }
+        ensures { length key.now > 1024 → result ≢ Ok _ }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -691,8 +701,8 @@ impl Tree {
     /// (or `None`) plus the target leaf's high-key length.
     #[unconfined]
     pub fn lookup(&self, key: &str) -> Result<Lookup>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
+        ensures { length key.now ≡ 0 → result ≢ Ok _ }
+        ensures { length key.now > 1024 → result ≢ Ok _ }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -728,10 +738,13 @@ impl Tree {
     // maps key to value and is otherwise unchanged.
     #[unconfined]
     pub fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
-        requires { length value.now ≤ 4025 }
+        ensures { length key.now ≡ 0 → result ≢ Ok () }
+        ensures { length key.now > 1024 → result ≢ Ok () }
+        ensures { length value.now > 4025 → result ≢ Ok () }
     {
+        if self.fail_next_put.swap(false, Ordering::SeqCst) {
+            return Err(ErrorState::new(Error::Io));
+        }
         validate_key_arg(key, false)?;
         if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
             return Err(ErrorState::new(Error::ValueTooLarge));
@@ -1027,9 +1040,20 @@ impl Tree {
         let leftmost = guard.page().internal_cell(0)?.child;
         let mut idx = 0usize;
         while idx < seps.len()
-            && compare_bytes(&seps[idx].key[..], &split_key[..]) <= 0
+            && compare_bytes(&seps[idx].key[..], &split_key[..]) < 0
         {
             idx += 1;
+        }
+        if idx < seps.len()
+            && compare_bytes(&seps[idx].key[..], &split_key[..]) == 0
+        {
+            // A separator for this split key already exists:
+            // posting it again would create a duplicate
+            // separator (strict key order is a page invariant,
+            // validate() rejects it at load). The split that
+            // produced this key was already posted, or the tree
+            // is corrupt — either way, do not insert a second.
+            return Err(ErrorState::corrupt());
         }
         // Separator slots start at 1 (slot 0 is the pseudo-cell).
         if guard.page_mut().insert_internal_cell(
@@ -1269,6 +1293,18 @@ impl Tree {
         }
         stamp_dirty(&mut guard, stamp);
         drop(guard); // the root latch is held only for the swap
+        // Ordering (C1): the new root page is written back and
+        // the DB file synced BEFORE the meta page is persisted
+        // pointing at it, so a crash cannot leave meta naming a
+        // root page that was never written. (The split pages
+        // below it are reachable through the old root's right
+        // links meanwhile; if their write-back is lost, the
+        // short-read/checksum path at open triggers the WAL
+        // rebuild.) If the flush/sync fails, the root is not
+        // installed and the error propagates; the prepared page
+        // is unreachable, as when the swap loses the race.
+        self.pool.flush_page(root_id)?;
+        self.disk.sync_db()?;
         self.swap_root_page_id(split_page, root_id)
     }
 
@@ -1284,8 +1320,8 @@ impl Tree {
     // map afterwards and the map otherwise unchanged.
     #[unconfined]
     pub fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
+        ensures { length key.now ≡ 0 → result ≢ Ok () }
+        ensures { length key.now > 1024 → result ≢ Ok () }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
@@ -1309,8 +1345,8 @@ impl Tree {
     /// exposes `Tx::delete_`).
     #[unconfined]
     pub fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
-        requires { length key.now ≥ 1 }
-        requires { length key.now ≤ 1024 }
+        ensures { length key.now ≡ 0 → result ≢ Ok () }
+        ensures { length key.now > 1024 → result ≢ Ok () }
     {
         self.erase(key, stamp)
     }
