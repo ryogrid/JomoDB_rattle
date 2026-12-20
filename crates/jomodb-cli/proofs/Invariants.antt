@@ -1,7 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.jomodb_cli.crate.given use take_token-given
+from Rattle.jomodb_cli.crate.given use
+    impl-Repl-do_scan-given, impl-Repl-run-given, main-given,
+    print_stderr-given, take_token-given
+from Rattle.jomodb.specs use AllExpected
+from Rattle.std.specs.Lemmas.Fs use ghost_for
+from Rattle.std.contracts use string-String-read-Hidden,
+    io-buf_reader-BufReader-read-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden,
+    fs-logged-stream-Stream-read-Hidden,
+    sync-arc-object-ArcDyn-read-Hidden
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -18,3 +27,43 @@ take_token = record {
     now.rest ≤ length now.text.now;
 }
 -- ===== end cli section =====
+
+-- Phase 3: main instantiates every ghost the program uses with
+-- the one claim; the Repl methods thread it as requires claim.
+abbrev pub main {𝓁} : main-given {𝓁}
+main = record {
+  File-ghosts = record { allows = ghost_for AllExpected };
+  StdinSession-ghosts = record { allows = ghost_for AllExpected };
+  StdoutSession-ghosts = record { allows = ghost_for AllExpected };
+  AnyScan-ghosts = record { allows = ghost_for AllExpected };
+  AnyPrint-ghosts = record { allows = ghost_for AllExpected };
+}
+
+abbrev pub impl-Repl-run {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-io-buf_reader-BufReader-read : io-buf_reader-BufReader-read-Hidden {𝓁}⦄
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    ⦃the-fs-logged-stream-Stream-read :
+      fs-logged-stream-Stream-read-Hidden {𝓁}⦄
+    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → impl-Repl-run-given {𝓁, _} generics
+impl-Repl-run generics = record {
+  repl = λ now. ⊤;
+}
+
+abbrev pub impl-Repl-do_scan {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    ⦃the-io-buf_reader-BufReader-read : io-buf_reader-BufReader-read-Hidden {𝓁}⦄
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    ⦃the-fs-logged-stream-Stream-read :
+      fs-logged-stream-Stream-read-Hidden {𝓁}⦄
+    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
+    (generics : _) → impl-Repl-do_scan-given {𝓁, _} generics
+impl-Repl-do_scan generics = record {
+  loop-i = λ now. now.i ≤ now.count;
+}
+
+abbrev pub print_stderr {𝓁} : print_stderr-given {𝓁, _}
+print_stderr = record {
+  loop-offset = λ now. now.offset ≤ length now.bytes.now;
+}

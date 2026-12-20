@@ -3,3 +3,9 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- The CLI runs under the library's Tier 1 IO claim, extended with
+-- the terminal shapes (design/07-io-claims.md Phase 3): one claim
+-- covers the whole program, so the CLI's clauses name the same
+-- AllExpected the library's do.
+pub from Rattle.jomodb.specs use AllExpected, IsClaim, Kept

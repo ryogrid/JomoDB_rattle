@@ -17,19 +17,20 @@ file and its append-only WAL file (`<dbfile>.wal`, never truncated).
 The port is complete: all phases in [`TODO.md`](TODO.md) are
 implemented and the full test suite passes (see Tests below).
 
-- **Plain rattle with contracts; library verification
-  complete, including the Tier 1 IO claim.** The code is
-  written in plain (non-dialect) rattle with
+- **Plain rattle with contracts; verification complete for
+  the library and the CLI, including the Tier 1 IO claim.**
+  The code is written in plain (non-dialect) rattle with
   `requires`/`ensures` contracts on the public API and internal
-  components, and every contract in the library is discharged:
-  the verified Bazel build below succeeds with no open goals
-  and no axioms, and no library function is `#[unconfined]` —
-  every system call the library makes is proved to have one of
-  the shapes in the IO claim (`design/07-io-claims.md`). The
-  CLI's proved build is pending Phase 3 of that design (its
-  terminal I/O has no claimed form yet, and a caller with IO
-  clauses may not call unconfined code); the REPL itself runs
-  unchanged via `build.sh`. The `no-verification` branch
+  components, and every contract is discharged: the verified
+  Bazel build below succeeds with no open goals and no axioms,
+  and no function in the library or the CLI is
+  `#[unconfined]` — every system call either makes is proved
+  to have one of the shapes in the IO claim
+  (`design/07-io-claims.md`), terminal I/O included. The one
+  deliberate REPL behaviour change: the prompt is printed by
+  default and suppressed with `--no-prompt` (`is_terminal` has
+  no claimed form), where the original printed it only on a
+  terminal. The `no-verification` branch
   preserves the pre-verification state. `build.sh` remains an
   `--unproved` build (same sources, no proof checking).
   Contracts insert no runtime checks, so the implementation
@@ -88,31 +89,32 @@ points at the tree with an **absolute** `local_path_override`
 elsewhere.
 
 ```sh
-bazelisk build //crates/jomodb
+bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
 bazelisk run //crates/jomodb:jomodb.dev -- --only page-   # open goals
 ```
 
 (`bazel` works too if Bazel 9.3.1 is installed directly;
 bazelisk fetches the version pinned in `.bazelversion`.)
 
-`crates/jomodb` (library) is the verification target, with
-`specs/` and `proofs/` (AnTT) beside the crate; it builds with
-every goal discharged and no axioms. `crates/jomodb-cli` was
-in the verified build before the IO claim; it returns in
-Phase 3 (`design/07-io-claims.md`), when its terminal I/O gets
-claimed forms — until then its proved build fails at the
-library call sites, by design, while `build.sh` builds and
-runs it as before. `crates/jomodb-test-helper` is deliberately
+`crates/jomodb` (library) and `crates/jomodb-cli` (REPL) are
+the verification targets, with `specs/` and `proofs/` (AnTT)
+beside each crate; both build with every goal discharged and
+no axioms. `crates/jomodb-test-helper` is deliberately
 `proved = False`: it is a test driver, not part of the verified
 surface.
 
 What the IO claim proves, and what it does not: every system
-call the library makes is one of the listed shapes — opens of
-`<dbfile>`, `<dbfile>.wal`, `<dbfile>.rebuild` with the stated
-flags, rename only `.rebuild` over the database file, removal
-only of `.rebuild`, positioned reads/writes, fsync, ftruncate,
-fstat, close, and clock reads in the abort backoff — on
-descriptors obtained from those opens. It is a call-shape
+call the library or the CLI makes is one of the listed shapes
+— opens of `<dbfile>`, `<dbfile>.wal`, `<dbfile>.rebuild` with
+the stated flags, rename only `.rebuild` over the database
+file, removal only of `.rebuild`, positioned reads/writes,
+fsync, ftruncate, fstat, close, clock reads in the abort
+backoff, and the CLI's terminal shapes (session start,
+sequential read on fd 0, write on fd 1, raw write on fd 2 for
+stderr) — on descriptors obtained from those opens or the
+standard streams. One claim covers the whole program, so the
+terminal shapes are admitted in the claim the library threads
+even though the library itself makes none of those calls. It is a call-shape
 claim only: no ordering (WAL-before-data), offsets, contents,
 or durability is proved. That a write reached the disk, that
 `sync_all` made it durable, or that another process is not
@@ -126,11 +128,17 @@ commit durability is Tier 2 of `design/07-io-claims.md`.
 ## REPL
 
 ```sh
-./target/jomodb-cli <dbfile>
+./target/jomodb-cli [--no-prompt] <dbfile>
 ```
 
 Opens (creating if needed) the database and starts an interactive
-session. Commands: `begin`, `put <key> <value...>`, `get <key>`,
+session. The `jomodb> ` prompt is printed before each read;
+`--no-prompt` suppresses it for scripted use (the original
+printed it only when stdin was a terminal, which has no
+claimed form — `design/07-io-claims.md` Phase 3). A database
+path that cannot satisfy the open precondition (NUL byte, or
+too long with the `.rebuild` suffix) is refused up front with
+`[InvalidArgument] invalid argument` and exit status 1. Commands: `begin`, `put <key> <value...>`, `get <key>`,
 `del <key>`, `scan [start [end]]`, `commit`, `rollback`, `help`,
 `quit`/`exit`. There is no implicit transaction; data commands
 require an explicit `begin`.
@@ -273,10 +281,13 @@ a minute.
 - [`design/06-open-decisions.md`](design/06-open-decisions.md) —
   decisions D1–D9 and their outcomes
 - [`design/07-io-claims.md`](design/07-io-claims.md) — the IO
-  claim: Tier 1 call shapes (proved for the library), Tier 2
-  occupancy/durability (planned), CLI Phase 3
+  claim: Tier 1 call shapes (proved for the library and the
+  CLI), Tier 2 occupancy/durability (planned)
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
   formal verification proves, and what it does not
+- [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
+  — captured verified-build output (clean build, proof artifacts,
+  negative control), machine names redacted
 
 The original design documents (`jomodb-design/` in the JomoDB
 repository) remain normative for behaviour.
@@ -297,11 +308,11 @@ Inherited from the original design, plus port-specific notes:
 - Contracts are proved (verified build above) but insert no
   runtime checks; plain rattle arithmetic/indexing is unchecked,
   so safety rests on the proofs plus the explicit bounds-checking
-  discipline. The library's I/O is confined under the Tier 1
-  call-shape claim (see "Verified build"); ordering and
+  discipline. The library's and CLI's I/O is confined under
+  the Tier 1 call-shape claim (see "Verified build"); ordering and
   durability are not proved, and the stronger functional
   properties marked `TODO(proof)` are not yet stated, let
-  alone proved. The CLI's proved build awaits Phase 3.
+  alone proved.
 - Paths are `&str`; a non-UTF-8 filesystem path cannot be named
   through the API.
 - x86_64 Linux only (`#![targets("x86_64-linux")]`).

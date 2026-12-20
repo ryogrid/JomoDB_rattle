@@ -1,8 +1,13 @@
 // jomodb-cli — the JomoDB REPL client (design/04-api-and-repl.md
 // section 2; wording normative from the original src/cli/main.cpp).
 //
-// Single-threaded, at most one Db and one Tx. Prompt only when
-// stdin is a terminal; stdout flushed before each read either way.
+// Single-threaded, at most one Db and one Tx. The prompt is
+// printed before each read unless --no-prompt is given
+// (is_terminal has no claimed form; design/07-io-claims.md
+// Phase 3), and stdout is flushed before each read either way.
+// All terminal IO is claimed: stdin/stdout sessions under the
+// library's Tier 1 claim (extended with the fd 0/1/2 shapes),
+// stderr by raw fd-2 writes, exit status returned from main.
 // Input is read as raw bytes (values may be non-UTF-8 and are
 // printed raw); keys must be UTF-8 for the library API, a
 // non-UTF-8 key is reported as InvalidArgument, matching the
@@ -11,10 +16,11 @@
 #![targets("x86_64-linux")]
 
 use std::env;
-use std::fs;
-use std::io::{self, BufRead, IsTerminal, Write};
-use std::process;
+use std::fs::File;
+use std::fs::logged::{AnyPrint, AnyScan, Printer, Scanner};
+use std::io::{self, BufRead, BufReader, Write};
 
+use jomodb::disk::is_db_path;
 use jomodb::{Db, Error, Tx};
 
 fn error_message(e: Error) -> &'static str {
@@ -51,37 +57,69 @@ fn finishes_transaction(e: Error) -> bool {
 struct Repl {
     db: Db,
     tx: Option<Tx>,
-    out: io::Stdout,
+    out: Printer,
+    input: BufReader<Scanner>,
+    prompt: bool,
 }
 
 impl Repl {
-    #[unconfined]
-    fn print_bytes(&mut self, bytes: &[u8]) {
+    fn print_bytes(&mut self, bytes: &[u8])
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let _ = self.out.write_all(bytes);
     }
 
-    #[unconfined]
-    fn print_line(&mut self, text: &str) {
+    fn print_line(&mut self, text: &str)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         self.print_bytes(text.as_bytes());
         self.print_bytes(b"\n");
     }
 
-    #[unconfined]
-    fn print_error(&mut self, e: Error) {
+    fn print_error(&mut self, e: Error)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let line = format!("[{}] {}", e.name(), error_message(e));
         self.print_line(&line[..]);
     }
 
-    #[unconfined]
-    fn report_tx_error(&mut self, e: Error) {
+    fn report_tx_error(&mut self, e: Error)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         self.print_error(e);
         if finishes_transaction(e) {
             self.tx = None;
         }
     }
 
-    #[unconfined]
-    fn do_begin(&mut self) {
+    fn do_begin(&mut self)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         if self.tx.is_some() {
             self.print_line("error: transaction already active");
             return;
@@ -95,8 +133,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn do_put(&mut self, rest: &[u8]) {
+    fn do_put(&mut self, rest: &[u8])
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let (key, value) = take_token(rest);
         if key.len() == 0 {
             self.print_line("error: usage: put <key> <value...>");
@@ -120,8 +164,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn do_get(&mut self, rest: &[u8]) {
+    fn do_get(&mut self, rest: &[u8])
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let (key, _) = take_token(rest);
         if key.len() == 0 {
             self.print_line("error: usage: get <key>");
@@ -153,8 +203,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn do_del(&mut self, rest: &[u8]) {
+    fn do_del(&mut self, rest: &[u8])
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let (key, _) = take_token(rest);
         if key.len() == 0 {
             self.print_line("error: usage: del <key>");
@@ -183,8 +239,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn do_scan(&mut self, rest: &[u8]) {
+    fn do_scan(&mut self, rest: &[u8])
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let (start, rest2) = take_token(rest);
         let (end, _) = take_token(rest2);
         let start_owned = match core::str::from_utf8(start) {
@@ -223,8 +285,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn do_commit(&mut self) {
+    fn do_commit(&mut self)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         if self.tx.is_none() {
             self.print_line("error: no active transaction (use 'begin')");
             return;
@@ -240,8 +308,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn do_rollback(&mut self) {
+    fn do_rollback(&mut self)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         if self.tx.is_none() {
             self.print_line("error: no active transaction (use 'begin')");
             return;
@@ -257,8 +331,14 @@ impl Repl {
         }
     }
 
-    #[unconfined]
-    fn print_help(&mut self) {
+    fn print_help(&mut self)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         self.print_line("commands:");
         self.print_line("  begin              start a transaction");
         self.print_line(
@@ -280,8 +360,14 @@ impl Repl {
     }
 
     /// Returns false when the session should end (quit / exit).
-    #[unconfined]
-    fn dispatch(&mut self, line: &[u8]) -> bool {
+    fn dispatch(&mut self, line: &[u8]) -> bool
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         let (cmd, rest) = take_token(line);
         if cmd.len() == 0 {
             return true;
@@ -321,8 +407,14 @@ impl Repl {
         true
     }
 
-    #[unconfined]
-    fn shutdown(&mut self) {
+    fn shutdown(&mut self)
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
         if self.tx.is_some() {
             if let Some(tx) = self.tx.as_mut() {
                 let _ = tx.rollback();
@@ -332,18 +424,21 @@ impl Repl {
         let _ = self.db.shutdown();
     }
 
-    #[unconfined]
-    fn run(&mut self) -> i32 {
-        let stdin = io::stdin();
-        let interactive = stdin.is_terminal();
-        let mut input = stdin.lock();
-        loop {
-            if interactive {
+    fn run(&mut self) -> u8
+        requires claim {
+            specs.IsClaim File-ghosts.allows
+                × specs.IsClaim AnyPrint-ghosts.allows
+                × specs.IsClaim AnyScan-ghosts.allows
+        }
+        always io { specs.Kept specs.AllExpected io.log }
+    {
+        'repl: loop {
+            if self.prompt {
                 self.print_bytes(b"jomodb> ");
             }
             let _ = self.out.flush();
             let mut line: Vec<u8> = Vec::new();
-            match input.read_until(b'\n', &mut line) {
+            match self.input.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Ok(_) => {}
                 Err(_) => break,
@@ -387,34 +482,74 @@ fn take_token(text: &[u8]) -> (&[u8], &[u8]) {
     (&text[begin..end], &text[rest..])
 }
 
-#[unconfined]
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() != 2 {
-        eprintln!("usage: jomodb-cli <dbfile>");
-        process::exit(1);
+/// Writes all of `bytes` to stderr (fd 2) by raw own calls,
+/// ignoring errors, as eprintln! did. std has no stderr session,
+/// so this is the claimed form: the claim's writes_stderr
+/// constructor admits exactly this call shape in session 0.
+fn print_stderr(bytes: &[u8])
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        match io::write(2, &bytes[offset..]) {
+            Ok(0) => break,
+            Ok(count) => offset += count,
+            Err(_) => break,
+        }
     }
-    let path = args[1].clone();
-    let existed = fs::metadata(&path[..]).is_ok();
+}
+
+fn main() -> u8
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let args: Vec<String> = env::args().collect();
+    let mut prompt = true;
+    let mut path = String::new();
+    if args.len() == 2 {
+        path = args[1].clone();
+    } else if args.len() == 3 && args[1].as_bytes() == b"--no-prompt" {
+        prompt = false;
+        path = args[2].clone();
+    } else {
+        print_stderr(b"usage: jomodb-cli [--no-prompt] <dbfile>\n");
+        return 1;
+    }
+    if !is_db_path(&path[..]) {
+        let line = format!(
+            "jomodb-cli: cannot open '{}': [{}] {}\n",
+            path,
+            Error::InvalidArgument.name(),
+            error_message(Error::InvalidArgument)
+        );
+        print_stderr(line.as_bytes());
+        return 1;
+    }
+    let existed = File::metadata_of(&path[..]).is_ok();
     let db = match Db::open(&path[..]) {
         Ok(db) => db,
         Err(e) => {
-            eprintln!(
-                "jomodb-cli: cannot open '{}': [{}] {}",
+            let line = format!(
+                "jomodb-cli: cannot open '{}': [{}] {}\n",
                 path,
                 e.error.name(),
                 error_message(e.error)
             );
-            process::exit(1);
+            print_stderr(line.as_bytes());
+            return 1;
         }
     };
-    let mut repl = Repl { db: db, tx: None, out: io::stdout() };
+    let mut repl = Repl {
+        db: db,
+        tx: None,
+        out: Printer::new(io::stdout_session()),
+        input: BufReader::new(Scanner::new(io::stdin_session())),
+        prompt: prompt,
+    };
     let banner = if existed {
         format!("JomoDB REPL — opened {} (recovered)", path)
     } else {
         format!("JomoDB REPL — opened {} (created)", path)
     };
     repl.print_line(&banner[..]);
-    let code = repl.run();
-    process::exit(code);
+    repl.run()
 }

@@ -25,19 +25,19 @@ CPP_CLI="$TMP/cpp-build/jomodb-cli"
 [ -x "$CPP_CLI" ] || fail "C++ cli not produced"
 echo "compat: C++ jomodb-cli built"
 
-scan_all() { # $1=cli $2=db
-  printf 'begin\nscan\ncommit\nquit\n' | "$1" "$2"
+scan_all() { # $1=cli $2=db $3=optional flag (rattle CLI: --no-prompt)
+  printf 'begin\nscan\ncommit\nquit\n' | "$1" ${3:-} "$2"
 }
 
 # 1. C++ creates, rattle reads + writes, C++ reads all.
 DB="$TMP/cross1.db"
 printf 'begin\nput apple red\nput banana yellow\ncommit\nquit\n' \
   | "$CPP_CLI" "$DB" > /dev/null
-scan_all "$CLI" "$DB" > "$TMP/s1.txt"
+scan_all "$CLI" "$DB" --no-prompt > "$TMP/s1.txt"
 grep -q "^apple = red$" "$TMP/s1.txt" || fail "rattle reads C++ data"
 grep -q "^banana = yellow$" "$TMP/s1.txt" || fail "rattle reads C++ data (2)"
 printf 'begin\nput cherry dark red\ndel banana\ncommit\nquit\n' \
-  | "$CLI" "$DB" > /dev/null
+  | "$CLI" --no-prompt "$DB" > /dev/null
 scan_all "$CPP_CLI" "$DB" > "$TMP/s2.txt"
 grep -q "^apple = red$" "$TMP/s2.txt" || fail "C++ reads rattle data"
 grep -q "^cherry = dark red$" "$TMP/s2.txt" || fail "C++ reads rattle data (2)"

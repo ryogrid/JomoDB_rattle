@@ -170,7 +170,9 @@ command without `begin`, double `begin`, unknown command, usage
 errors, `help` verbatim, banner created vs recovered, validation
 error keeping the transaction active) into `jomodb-cli` on a
 fresh database and diffs stdout against the expected transcript
-verbatim (prompts absent over a pipe).
+verbatim (prompts suppressed with `--no-prompt`; the prompt
+is printed by default since `design/07-io-claims.md` Phase 3
+removed the `is_terminal` check).
 
 ### 3.5 Cross-implementation byte compatibility (D1 evidence)
 

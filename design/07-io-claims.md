@@ -1,15 +1,15 @@
 # 07 — IO claim threading design
 
-Status: Phases 1–2 implemented. The library is proved under the
-Tier 1 claim with zero `#[unconfined]` (`bazelisk build
-//crates/jomodb` exit 0, no axioms; run-all green): every system
-call the library makes is checked to have one of the shapes in
-section 3. Drop took option (b) of section 4 (the experiment
-confirmed a `Drop` impl cannot discharge `requires claim` over
-the generic File ghost), sleep is `thread::park_timeout`
-(section 7), and the CLI proved build awaits Phase 3 — a
-function with IO clauses may not call unconfined terminal IO,
-so minimal CLI threading is not separable from Phase 3. This
+Status: Phases 1–3 implemented. The library and the CLI are
+proved under the Tier 1 claim with zero `#[unconfined]` in
+either (`bazelisk build //crates/jomodb
+//crates/jomodb-cli:jomodb_cli` exit 0, no axioms; run-all
+green): every system call either makes is checked to have one
+of the shapes in section 3, extended with the CLI's terminal
+shapes (Phase 3, section 10). Drop took option (b) of section
+4 (the experiment confirmed a `Drop` impl cannot discharge
+`requires claim` over the generic File ghost), and sleep is
+`thread::park_timeout` (section 7). This
 document designs the move to a rattle IO claim, so the proved
 build also states — and checks — the shape of every system call
 JomoDB makes, and, in a second tier, occupancy facts about the
@@ -158,8 +158,12 @@ the listed shapes — opens only of `X`, `X.wal`, `X.rebuild` with
 the stated flags, rename only `X.rebuild → X`, removal only of
 `X.rebuild`, positioned reads/writes, fsync, ftruncate, fstat,
 close, clock reads — on descriptors obtained from those opens.
-Sequential `read`/`write`, unlisted opens, sockets, exec, etc. are
-refused by the proof (negative variant verified, §9).
+Sequential `read`/`write` on other descriptors, unlisted opens,
+sockets, exec, etc. are refused by the proof (negative variant
+verified, §9). Phase 3 added the terminal shapes to `IsNext`
+(session start, sequential read on fd 0, write on fd 1, raw
+write on fd 2 in session 0), so those three are admitted; the
+library itself makes none of them.
 
 What Tier 1 does not prove: any ordering (data sync before WAL
 sync is admitted), offsets, contents, durability, the WAL rule.
@@ -414,7 +418,29 @@ Phase 3 — CLI (est. 50–100 goals): stdin/stdout sessions, status
 return, `is_terminal` removal, claim extension for fds 0/1/2,
 `main` confined with `always io`. Gate: `bazelisk build
 //crates/jomodb //crates/jomodb-cli:jomodb_cli` exit 0, no axioms;
-run-all green; README claim statement updated.
+run-all green; README claim statement updated. **Done**: gate
+met as stated. Notes: the claim extension lives in the
+library's `IsNext` (session start, `IsRead 0`, `IsWrite 1`,
+and `IsWrite 2` in session 0 for the raw stderr write), since
+one ghost — hence one claim — covers the whole program; the
+library itself makes none of those calls. Stdin/stdout go
+through `logged::Scanner`/`Printer` over the sessions, so
+`read_until`/`write_all` and the REPL wording are unchanged;
+stderr is a raw `io::write(2, …)` loop (std has no stderr
+session, and std's `may_print` covers fd 1 only, so the
+`by_own_call` argument is specialised to fd 2 in the CLI
+proofs). `is_terminal` is gone: the prompt is printed by
+default and suppressed with `--no-prompt` (usage
+`jomodb-cli [--no-prompt] <dbfile>`; the transcript/crash/
+compat suites pass the flag). `main` checks `disk::is_db_path`
+first and refuses a path that cannot satisfy `IsDbPath` with
+`[InvalidArgument] invalid argument`, exit 1, where opening
+previously failed in the OS; `fs::metadata` became
+`File::metadata_of`, `process::exit` became returning the
+status. The Repl methods thread `requires claim` (File,
+AnyPrint and AnyScan ghosts) and `always io`; apart from
+`main` and the stderr loop, the default tactic discharges
+them.
 
 Phase 4 — Tier 2 occupancy (est. 100–300 goals, the genuinely
 hard part): session-history predicates, `LogState` ghost
@@ -422,7 +448,8 @@ invariant, flush watermark, commit durability ensures, WAL-rule
 ensures. Each item independently landable; commit durability is
 the headline.
 
-Open decisions for the owner: sleep replacement (§7 a/b/c);
-`is_terminal` prompt behaviour (§5.4); whether Tier 4 is in scope
-now or recorded as follow-on; `IsPath` precondition in public API
-(§8) acceptable as stated.
+Open decisions for the owner: whether Tier 2 (Phase 4) is in
+scope now or recorded as follow-on. (Sleep replacement was
+resolved in Phase 2, §7; `is_terminal` prompt behaviour in
+Phase 3, §10; the `IsPath` precondition in the public API,
+§8, stands as stated.)

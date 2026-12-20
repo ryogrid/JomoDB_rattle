@@ -229,9 +229,17 @@ JomoDB REPL — opened <path> (created|recovered)
 At most one `Db` and one `Tx` active at a time; single-threaded.
 Plain line-buffered stdin (no line editing), so scripted input
 over a pipe works identically. The prompt `jomodb> ` is printed
-**only when stdin is a terminal**, and stdout is flushed before
-each read either way, so scripted drivers see each response
-before the loop blocks. A trailing `\r` is stripped (CRLF
+before each read **unless `--no-prompt` is given** (the
+original printed it only when stdin was a terminal;
+`is_terminal` has no claimed form, so prompt suppression moved
+to an argv flag in `design/07-io-claims.md` Phase 3 — usage
+`jomodb-cli [--no-prompt] <dbfile>`), and stdout is flushed
+before each read either way, so scripted drivers see each
+response before the loop blocks. A database path that cannot
+satisfy the open precondition (NUL byte, or too long with the
+`.rebuild` suffix) is refused before opening with
+`jomodb-cli: cannot open '<path>': [InvalidArgument] invalid
+argument` on stderr and exit 1. A trailing `\r` is stripped (CRLF
 scripts). Blank lines are ignored. On `quit`/`exit` or EOF: roll
 back any active transaction, shut the Db down, print `bye`, exit
 0. Values are printed as raw bytes (a non-UTF-8 value written via
@@ -290,8 +298,9 @@ commands:
 ```
 
 Acceptance session (must run verbatim against a fresh database;
-prompt shown as in an interactive session — over a pipe the
-prompts are absent and the transcript test expects exactly that):
+prompt shown as in an interactive session — the transcript
+test passes `--no-prompt` and expects the same session with
+the prompts absent):
 
 ```
 $ jomodb-cli /tmp/fruit.db

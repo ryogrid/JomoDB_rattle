@@ -151,13 +151,14 @@ the algorithms rely on:
 
 ## 4. Durability-adjacent clauses that are proved
 
-The library's I/O is confined under the Tier 1 IO claim
-(`design/07-io-claims.md`): every system call it makes is
-proved to have one of the listed shapes (opens of the
-database/WAL/rebuild paths with the stated flags, rename
+The library's and the CLI's I/O is confined under the Tier 1
+IO claim (`design/07-io-claims.md`): every system call either
+makes is proved to have one of the listed shapes (opens of
+the database/WAL/rebuild paths with the stated flags, rename
 `.rebuild` over the database file, removal of `.rebuild`,
 positioned reads/writes, fsync, ftruncate, fstat, close,
-clock reads). That is a call-shape claim only — ordering,
+clock reads, and the CLI's terminal shapes: session start,
+sequential read on fd 0, write on fd 1, raw write on fd 2). That is a call-shape claim only — ordering,
 offsets, contents and durability are not proved. A few
 arithmetic facts
 that the durability argument depends on are:
@@ -181,16 +182,20 @@ itself a proved statement.
 
 ## 5. REPL / CLI
 
-The CLI crate was in the verified build before the IO
-claim (section 1's safety result covered it, including the
-tokeniser loop invariants). Its terminal I/O (printing,
-reading lines) is `#[unconfined]`, and a function with IO
-clauses may not call unconfined code, so the CLI's proved
-build currently fails at the library call sites and returns
-in Phase 3 of `design/07-io-claims.md` (claimed stdin/stdout
-sessions, status return). The REPL runs unchanged via
-`build.sh`; exact output wording parity with the C++ REPL
-is tested, not proved.
+The CLI crate is in the verified build under the same claim
+(section 1's safety result covers it, including the
+tokeniser loop invariants). Its terminal I/O is claimed:
+stdin/stdout sessions (`Scanner`/`Printer` over
+`StdinSession`/`StdoutSession`), stderr by raw fd-2 writes
+(std has no stderr session), the exit status returned from a
+confined `main` with `always io`, and the database path
+checked by `disk::is_db_path` before `Db::open` so its
+`IsDbPath` precondition is discharged. No CLI function is
+`#[unconfined]`. One behaviour change was forced:
+`is_terminal` has no claimed form, so the prompt is printed
+by default and suppressed with `--no-prompt`, where the
+original printed it only on a terminal; exact output wording
+parity with the C++ REPL is otherwise tested, not proved.
 
 ## Not proved
 
@@ -201,9 +206,8 @@ is tested, not proved.
   succeeded ⇒ data survives a crash" is tested (crash
   harness), not proved; stating it is Tier 2 of
   `design/07-io-claims.md` (session-history occupancy and
-  the flush watermark). No library function is
-  `#[unconfined]`; the CLI's terminal I/O still is, and its
-  proved build awaits Phase 3.
+  the flush watermark). No library or CLI function is
+  `#[unconfined]`.
 - **Abstract-map equivalence.** That `get` returns the
   value `put` stored, that scans return keys in ascending
   order within range without repeats, that locate returns

@@ -6,14 +6,21 @@ from RattleGenerated.Prelude use
 
 -- Tier 1 IO claim (design/07-io-claims.md section 3): every session
 -- may do the same things, in any order. No constructor mentions a
--- session number, so a File taken out of a Mutex needs no identity
--- to discharge MayDo; paths are suffix-shaped with a per-call
--- existential base (the database path is a runtime value). This
--- restricts call shapes only: no ordering, offsets, contents or
--- durability is claimed (that is Tier 2).
+-- session number (the raw stderr write is the one exception: an
+-- own call, so session 0), so a File taken out of a Mutex needs no
+-- identity to discharge MayDo; paths are suffix-shaped with a
+-- per-call existential base (the database path is a runtime
+-- value). Phase 3 extends the claim with the CLI's terminal
+-- shapes (session start, sequential read on fd 0, write on fd 1,
+-- raw write on fd 2); the library itself makes none of those
+-- calls, but one claim must cover the whole program, since the
+-- File ghost the library threads is the ghost the CLI instantiates.
+-- This restricts call shapes only: no ordering, offsets, contents
+-- or durability is claimed (that is Tier 2).
 
 pub from Rattle.std.specs.System.Files use Kept
-from Rattle.std.specs.System.Fs.Clauses use Ghost, IsClose, IsOpen
+from Rattle.std.specs.System.Fs.Clauses use
+    Ghost, IsClose, IsOpen, IsRead, IsStart, IsWrite
 pub from Rattle.std.specs.System.Fs.Clauses use IsPath
 from Rattle.std.specs.System.Fs.Control use
     IsOpenBy, IsReadAt, IsResize, IsSync, IsWriteAt, Options, clock
@@ -112,6 +119,15 @@ pub data IsNext (call : Exchange) : (session : ℕ) → Type 0 where
   closes : (session descriptor : ℕ) → IsClose descriptor call → IsNext call session
   -- Instant::now in the abort retry (Phase 2 threads it).
   clocks : (session : ℕ) → IsCall (clock true) call → IsNext call session
+  -- The CLI's terminal IO (Phase 3): a StdinSession/StdoutSession
+  -- start, sequential reads on fd 0 and writes on fd 1 in such a
+  -- session, and the raw own-call write on fd 2 (session 0) that
+  -- replaces eprintln!, there being no stderr session in std.
+  starts_session : (session : ℕ) → IsStart call → IsNext call session
+  reads_stdin : (session size : ℕ) → IsRead 0 size call → IsNext call session
+  writes_stdout : (session : ℕ) (bytes : List ℕ)
+      → IsWrite 1 bytes call → IsNext call session
+  writes_stderr : (bytes : List ℕ) → IsWrite 2 bytes call → IsNext call 0
 
 abbrev pub AllExpected : Log → Type 0
 AllExpected no_calls = Unit {0}

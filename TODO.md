@@ -224,6 +224,28 @@ Verification is complete for the library and CLI.
 `jomodb-test-helper` remains `proved = False`. Remaining
 `TODO(proof)` items in the sources are stronger functional
 claims not yet stated (abstract-map semantics, lock grant rule,
-WAL round-trip, pin lifetime, …), not open goals. I/O functions
-are `#[unconfined]`; see README "Verified build" for exactly
-what the proofs do and do not cover.
+WAL round-trip, pin lifetime, …), not open goals. See README
+"Verified build" for exactly what the proofs do and do not
+cover.
+
+### IO claim (`design/07-io-claims.md`, Tier 1)
+
+- [x] Phase 1 — claim + disk layer: `AllExpected` in
+      `crates/jomodb/specs/Lib.antt`, `Logged::*` conversion,
+      path calls, `requires claim` / `always io` on the open
+      path, `disk::is_db_path`
+- [x] Phase 2 — propagation through log_manager, buffer_pool,
+      tree, tx, db, recovery; drop is no-IO (option (b));
+      abort backoff is `thread::park_timeout`; library proved
+      with zero `#[unconfined]`
+- [x] Phase 3 — CLI: claim extended with terminal shapes
+      (session start, read fd 0, write fd 1, raw write fd 2),
+      `Scanner`/`Printer` sessions, stderr by fd-2 writes,
+      status returned from confined `main`, `is_terminal`
+      removed (prompt by default, `--no-prompt` suppresses;
+      suites pass the flag), `is_db_path` check in `main`;
+      `bazelisk build //crates/jomodb
+      //crates/jomodb-cli:jomodb_cli` exit 0, no axioms, zero
+      `#[unconfined]` in library or CLI; run-all green
+- [ ] Phase 4 — Tier 2 occupancy/durability ensures
+      (flush watermark, commit durability, WAL rule)

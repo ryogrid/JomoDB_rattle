@@ -38,10 +38,10 @@ echo "crash: write-loop kill -9 x$ITER ok"
 
 # --- REPL kill -9 mid-transaction ---
 DB="$TMP/replkill.db"
-printf 'begin\nput keep yes\ncommit\nquit\n' | "$CLI" "$DB" > /dev/null
+printf 'begin\nput keep yes\ncommit\nquit\n' | "$CLI" --no-prompt "$DB" > /dev/null
 FIFO="$TMP/in.fifo"
 mkfifo "$FIFO"
-"$CLI" "$DB" < "$FIFO" > "$TMP/replkill.out" 2>&1 &
+"$CLI" --no-prompt "$DB" < "$FIFO" > "$TMP/replkill.out" 2>&1 &
 PID=$!
 exec 3> "$FIFO"
 printf 'begin\nput lost nope\n' >&3
@@ -49,7 +49,7 @@ sleep 0.5
 kill -9 "$PID" 2>/dev/null || true
 wait "$PID" 2>/dev/null || true
 exec 3>&-
-printf 'begin\nget keep\nget lost\ncommit\nquit\n' | "$CLI" "$DB" > "$TMP/replkill2.out"
+printf 'begin\nget keep\nget lost\ncommit\nquit\n' | "$CLI" --no-prompt "$DB" > "$TMP/replkill2.out"
 grep -q "^yes$" "$TMP/replkill2.out" || fail "REPL kill: committed lost"
 grep -q "^(not found)$" "$TMP/replkill2.out" || fail "REPL kill: uncommitted visible"
 echo "crash: REPL kill -9 ok"
