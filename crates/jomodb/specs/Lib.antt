@@ -20,7 +20,7 @@ from RattleGenerated.Prelude use
 
 pub from Rattle.std.specs.System.Files use Kept
 from Rattle.std.specs.System.Fs.Clauses use
-    Ghost, IsClose, IsOpen, IsRead, IsStart, IsWrite
+    Ghost, IsClose, IsOpen, IsRead, IsStart, IsWrite, OpenFile
 pub from Rattle.std.specs.System.Fs.Clauses use IsPath
 from Rattle.std.specs.System.Fs.Control use
     IsOpenBy, IsReadAt, IsResize, IsSync, IsWriteAt, Options, clock
@@ -31,6 +31,7 @@ from Rattle.std.specs.Lemmas.Fs use Means
 pub from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Sessions use Log, no_calls, then_call
+pub from RattleDescriptions.Io.Known use HasMade
 
 -- A database path fit to open, with room for the longest suffix
 -- (".rebuild", 8 bytes) under the path-length limit.
@@ -135,3 +136,143 @@ AllExpected (then_call earlier session call) = AllExpected earlier × IsNext cal
 
 abbrev pub IsClaim {κ} : Ghost {κ} → Type κ
 IsClaim ghost = Means ghost AllExpected
+
+-- Tier 2 occupancy predicates (design/07-io-claims.md section 6).
+-- These are statements over one file session's exchange history
+-- (OpenFile.session.calls, in order), plus a union form over every
+-- session opened on a WAL path. The union form is what the log
+-- manager can maintain: its state mutex and the WAL file mutex are
+-- different locks, and no contract-visible identity ties the
+-- session in the disk manager to the log manager's watermarks, so
+-- "the same session wrote and then synced" is stated only where a
+-- single call (or a single locked wrapper) sees both exchanges.
+-- See design/07 section 6 for the precise boundary.
+
+
+abbrev pub InCall : Exchange → List Exchange → Type 0
+InCall _ [] = ⊥
+InCall call (head ∷ rest) = (head ≡ call) ⊎ InCall call rest
+
+-- A positioned write exchange that landed byte i: the request
+-- sent `bytes` at `offset` and the result counts `count` bytes
+-- written, covering i.
+abbrev pub WriteCovers : ℕ → ℕ → Exchange → Type 0
+WriteCovers descriptor i call =
+    (bytes : List ℕ) × (offset count : ℕ)
+    × IsWriteAt descriptor bytes offset call
+    × (call.result ≡ pos count) × offset ≤ i × i < offset + count
+
+-- Every byte of [base, lsn) was landed by some write exchange in
+-- this call list, on this descriptor. Contents are not compared:
+-- this is occupancy, not a byte-stream equality.
+abbrev pub CoveredBy : ℕ → List Exchange → ℕ → ℕ → Type 0
+CoveredBy descriptor calls base lsn =
+    (i : ℕ) → base ≤ i → i < lsn
+    → (call : Exchange) × InCall call calls × WriteCovers descriptor i call
+
+abbrev pub SyncOk : ℕ → Exchange → Type 0
+SyncOk descriptor call =
+    IsSync descriptor call × (count : ℕ) × (call.result ≡ pos count)
+
+-- In this session, a successful sync exchange postdates writes
+-- covering [base, lsn) on the same descriptor.
+abbrev pub SyncedCover : OpenFile → ℕ → ℕ → Type 0
+SyncedCover file base lsn =
+    (before after : List Exchange) × (sync : Exchange)
+    × (file.session.calls ≡ before ++ [ sync ] ++ after)
+    × SyncOk file.descriptor sync
+    × CoveredBy file.descriptor before base lsn
+
+-- The session was opened on this WAL path (create or existing),
+-- and the open returned this descriptor.
+abbrev pub WalOpened : List ℕ → OpenFile → Type 0
+WalOpened wal_path file =
+    (open_call : Exchange) × (rest : List Exchange)
+    × (file.session.calls ≡ open_call ∷ rest)
+    × (IsOpenBy rw_create (wal_path ++ [ 0 ]) open_call
+       ⊎ IsOpenBy rw_existing (wal_path ++ [ 0 ]) open_call)
+    × (open_call.result ≡ pos file.descriptor)
+
+-- The session was opened on the database path, or on its
+-- `.rebuild` sibling (the rebuild disk pairs the rebuild file
+-- with the real WAL under the database path).
+abbrev pub DbOpened : List ℕ → OpenFile → Type 0
+DbOpened db_path file =
+    (open_call : Exchange) × (rest : List Exchange)
+    × (file.session.calls ≡ open_call ∷ rest)
+    × (IsOpenBy rw_create (db_path ++ [ 0 ]) open_call
+       ⊎ IsOpenBy rw_existing (db_path ++ [ 0 ]) open_call
+       ⊎ IsOpenBy rw_create_trunc
+           ((db_path ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ]) ++ [ 0 ])
+           open_call)
+    × (open_call.result ≡ pos file.descriptor)
+
+-- Every byte of [base, lsn) was landed by a write exchange in
+-- some made session opened on this WAL path. The session may
+-- differ per byte; see the boundary note above.
+abbrev pub UnionCover : List ℕ → ℕ → ℕ → Type 0
+UnionCover wal_path base lsn =
+    (i : ℕ) → base ≤ i → i < lsn
+    → (file : OpenFile) × WalOpened wal_path file × HasMade file.session
+    × (call : Exchange) × InCall call file.session.calls
+    × WriteCovers file.descriptor i call
+
+-- Some made session opened on this WAL path synced after writes
+-- covering [base, synced), for some synced ≥ base. No lower bound
+-- against a caller's target is claimed here; that is the boundary
+-- design/07 section 6 documents.
+abbrev pub SyncedExists : List ℕ → ℕ → Type 0
+SyncedExists wal_path base =
+    (file : OpenFile) × (synced : ℕ)
+    × WalOpened wal_path file × HasMade file.session
+    × base ≤ synced × SyncedCover file base synced
+
+-- One descriptor-IO step's effect on a file value: same
+-- descriptor and session identity, calls extended by `added`.
+abbrev pub Extended : OpenFile → OpenFile → List Exchange → Type 0
+Extended old new added =
+    (new.descriptor ≡ old.descriptor)
+    × (new.session.id ≡ old.session.id)
+    × (new.session.run ≡ old.session.run)
+    × (new.session.calls ≡ old.session.calls ++ added)
+
+-- The session's recorded history ends with a successful sync.
+abbrev pub EndsWithSync : OpenFile → Type 0
+EndsWithSync file =
+    (before : List Exchange) × (sync : Exchange)
+    × (file.session.calls ≡ before ++ [ sync ])
+    × SyncOk file.descriptor sync
+
+-- Union cover with the WAL path existential per byte: what the
+-- disk layer can export, since a plain Mutex's contents (hence
+-- the wrapper's path) are not tied by any contract to the
+-- DiskManager's wal_path field. See design/07 section 6.
+abbrev pub UnionCoverAny : ℕ → ℕ → Type 0
+UnionCoverAny base lsn =
+    (i : ℕ) → base ≤ i → i < lsn
+    → (path : List ℕ) × (file : OpenFile)
+    × WalOpened path file × HasMade file.session
+    × (call : Exchange) × InCall call file.session.calls
+    × WriteCovers file.descriptor i call
+
+abbrev pub SyncedExistsAny : ℕ → Type 0
+SyncedExistsAny base =
+    (path : List ℕ) × SyncedExists path base
+
+-- A sync in some WAL-opened session postdating writes covering
+-- [base2, synced) for some base ≤ base2 ≤ synced: the prefix
+-- [base, base2) is the pre-existing WAL prefix the log manager
+-- was started past, not writes of this session.
+abbrev pub SyncedExistsAnyFrom : ℕ → Type 0
+SyncedExistsAnyFrom base =
+    (path : List ℕ) × (file : OpenFile) × (base2 synced : ℕ)
+    × WalOpened path file × HasMade file.session
+    × base ≤ base2 × base2 ≤ synced × SyncedCover file base2 synced
+
+-- A sync in some WAL-opened session postdating covering writes,
+-- for some base. The disk layer exports its wrapper base
+-- existentially and no contract ties it to the log manager's
+-- base, so this is the form the log manager can maintain.
+abbrev pub SyncedExistsAnyBase : Type 0
+SyncedExistsAnyBase =
+    (base : ℕ) × SyncedExistsAny base

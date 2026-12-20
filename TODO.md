@@ -228,7 +228,7 @@ WAL round-trip, pin lifetime, …), not open goals. See README
 "Verified build" for exactly what the proofs do and do not
 cover.
 
-### IO claim (`design/07-io-claims.md`, Tier 1)
+### IO claim (`design/07-io-claims.md`, Tier 1 + Tier 2)
 
 - [x] Phase 1 — claim + disk layer: `AllExpected` in
       `crates/jomodb/specs/Lib.antt`, `Logged::*` conversion,
@@ -247,5 +247,12 @@ cover.
       `bazelisk build //crates/jomodb
       //crates/jomodb-cli:jomodb_cli` exit 0, no axioms, zero
       `#[unconfined]` in library or CLI; run-all green
-- [ ] Phase 4 — Tier 2 occupancy/durability ensures
-      (flush watermark, commit durability, WAL rule)
+- [x] Phase 4 — Tier 2 occupancy ensures: session-history
+      predicates in `specs/`, exact helper ensures, disk
+      wrapper invariants with existential `&self` ensures
+      (same-session sync-after-cover at the disk layer),
+      `LogState` union-cover ghost invariant, flush/commit
+      occupancy ensures, write-back page-cover ensures.
+      Literal same-session durability / WAL-rule statements
+      not proved — boundary and future route in
+      `design/07-io-claims.md` section 6

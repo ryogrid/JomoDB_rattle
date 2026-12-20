@@ -18,7 +18,8 @@ The port is complete: all phases in [`TODO.md`](TODO.md) are
 implemented and the full test suite passes (see Tests below).
 
 - **Plain rattle with contracts; verification complete for
-  the library and the CLI, including the Tier 1 IO claim.**
+  the library and the CLI, including the Tier 1 IO claim and
+  Tier 2 occupancy ensures.**
   The code is written in plain (non-dialect) rattle with
   `requires`/`ensures` contracts on the public API and internal
   components, and every contract is discharged: the verified
@@ -26,7 +27,14 @@ implemented and the full test suite passes (see Tests below).
   and no function in the library or the CLI is
   `#[unconfined]` — every system call either makes is proved
   to have one of the shapes in the IO claim
-  (`design/07-io-claims.md`), terminal I/O included. The one
+  (`design/07-io-claims.md`), terminal I/O included, and the
+  Tier 2 occupancy ensures of section 6 there are proved:
+  WAL/page write cover, same-session sync-after-cover at the
+  disk layer, the log manager's union-cover watermark
+  invariant, commit `durable_end` cover, and write-back page
+  cover — with the precise boundary section 6 states (no
+  same-session durability statement above the disk layer, no
+  byte contents, no WAL-before-data order). The one
   deliberate REPL behaviour change: the prompt is printed by
   default and suppressed with `--no-prompt` (`is_terminal` has
   no claimed form), where the original printed it only on a
@@ -114,16 +122,22 @@ sequential read on fd 0, write on fd 1, raw write on fd 2 for
 stderr) — on descriptors obtained from those opens or the
 standard streams. One claim covers the whole program, so the
 terminal shapes are admitted in the claim the library threads
-even though the library itself makes none of those calls. It is a call-shape
-claim only: no ordering (WAL-before-data), offsets, contents,
-or durability is proved. That a write reached the disk, that
-`sync_all` made it durable, or that another process is not
-touching the files still rests on the design
-(`design/03-concurrency-and-recovery.md`) and the crash tests.
-Stronger functional claims (abstract-map semantics, lock grant
-rule, WAL round-trip, commit durability) are likewise not yet
-stated; they are marked `TODO(proof)` in the sources, and
-commit durability is Tier 2 of `design/07-io-claims.md`.
+even though the library itself makes none of those calls.
+Tier 2 occupancy ensures (`design/07-io-claims.md` section 6)
+add session-history facts: disk-layer write cover and
+same-session sync-after-cover, the log manager's union-cover
+watermark invariant, commit `durable_end` cover, and
+write-back page cover. They do not prove ordering
+(WAL-before-data), byte contents, or the literal durability
+statement (a sync postdating the commit record's write in
+the same session, synced prefix reaching the commit end) —
+section 6 states that boundary precisely. That a write
+reached the disk, that `sync_all` made it durable, or that
+another process is not touching the files still rests on the
+design (`design/03-concurrency-and-recovery.md`) and the
+crash tests. Stronger functional claims (abstract-map
+semantics, lock grant rule, WAL round-trip) are likewise not
+yet stated; they are marked `TODO(proof)` in the sources.
 
 ## REPL
 
@@ -172,10 +186,18 @@ Crate `jomodb` mirrors the C++ header one-for-one
 ```rust
 #![targets("x86_64-linux")]
 
+use jomodb::disk::is_db_path;
 use jomodb::{Db, Error};
 
-#[unconfined]
-fn main() {
+// Confined, claimed entry point (design/07-io-claims.md): the
+// claim ghost is named through this crate's specs, which
+// re-export the library's AllExpected/Kept as the CLI's do.
+fn main() -> u8
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    if !is_db_path("demo.db") {
+        return 1;
+    }
     let db = Db::open("demo.db").unwrap();
 
     let mut tx = db.begin().unwrap();
@@ -189,13 +211,12 @@ fn main() {
         Err(e) if e.error == Error::NotFound => { /* missing */ }
         Err(e) => panic!("get failed: {}", e.error.name()),
     }
-    for entry in tx.scan_range("", "").unwrap() {
-        // entry.key: String, entry.value: Vec<u8>, ascending order
-        println!("{} = {}", entry.key, String::from_utf8_lossy(&entry.value));
-    }
+    // Entries are ascending by key.
+    assert_eq!(tx.scan_range("", "").unwrap().len(), 2);
     tx.rollback().unwrap();
 
     db.shutdown().unwrap();
+    0
 }
 ```
 
@@ -281,8 +302,9 @@ a minute.
 - [`design/06-open-decisions.md`](design/06-open-decisions.md) —
   decisions D1–D9 and their outcomes
 - [`design/07-io-claims.md`](design/07-io-claims.md) — the IO
-  claim: Tier 1 call shapes (proved for the library and the
-  CLI), Tier 2 occupancy/durability (planned)
+  claim: Tier 1 call shapes and Tier 2 occupancy ensures
+  (both proved for the library and the CLI; section 6 states
+  the durability boundary)
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
   formal verification proves, and what it does not
 - [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
@@ -309,10 +331,12 @@ Inherited from the original design, plus port-specific notes:
   runtime checks; plain rattle arithmetic/indexing is unchecked,
   so safety rests on the proofs plus the explicit bounds-checking
   discipline. The library's and CLI's I/O is confined under
-  the Tier 1 call-shape claim (see "Verified build"); ordering and
-  durability are not proved, and the stronger functional
-  properties marked `TODO(proof)` are not yet stated, let
-  alone proved.
+  the Tier 1 call-shape claim with Tier 2 occupancy ensures
+  (see "Verified build"); ordering, byte contents and the
+  literal durability statement are not proved
+  (`design/07-io-claims.md` section 6 boundary), and the
+  stronger functional properties marked `TODO(proof)` are
+  not yet stated, let alone proved.
 - Paths are `&str`; a non-UTF-8 filesystem path cannot be named
   through the API.
 - x86_64 Linux only (`#![targets("x86_64-linux")]`).

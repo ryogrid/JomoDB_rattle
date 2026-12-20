@@ -83,6 +83,9 @@ pub struct Watermarks {
 // when they fit, and the buffer only shrinks otherwise.
 #[derive(Drop)]
 struct LogState {
+    // LSN this log manager started appending from (0 fresh, the
+    // recovery valid log end when reopening). Tier 2 base.
+    base: Lsn,
     buffer: Vec<u8>,
     buffer_base_lsn: Lsn,
     next_lsn: Lsn,
@@ -94,6 +97,34 @@ struct LogState {
     sticky: Option<ErrorState>,
     // Watermark invariant (see header): flushed <= written <= next.
     ghost watermarks: { flushed_lsn ≤ written_lsn × written_lsn ≤ next_lsn },
+    // Tier 2 occupancy invariant (design/07 section 6): every
+    // byte of [base, written) was landed by a write exchange in
+    // some made session opened on a WAL path (the session may
+    // differ per byte; no contract-visible identity ties this
+    // state to the disk manager's WAL session), and once flushed
+    // passes base some such session synced after covering
+    // writes. The geometry clauses are what the union-cover
+    // maintenance at spill/direct/flush completions needs:
+    // buffer_base lags written only during a spill claim, whose
+    // range written does not enter until it lands; and the
+    // buffer holds [buffer_base, next) except during an
+    // oversized direct write.
+    ghost tier2: {
+        base ≤ flushed_lsn × flushed_lsn ≤ written_lsn
+        × written_lsn ≤ next_lsn
+        × specs.UnionCoverAny base written_lsn
+        × (flushed_lsn ≤ base ⊎ specs.SyncedExistsAnyBase)
+        × base ≤ buffer_base_lsn
+        × (sticky ≡ None
+           → next_lsn ≡ buffer_base_lsn + length buffer
+             ⊎ next_lsn ≤ in_flight_end + length buffer
+             ⊎ buffer_base_lsn ≤ written_lsn)
+        × (write_in_flight ≡ true
+           → base ≤ in_flight_begin × in_flight_begin ≤ in_flight_end
+             × in_flight_begin ≤ written_lsn)
+        × (buffer_base_lsn ≤ written_lsn
+           ⊎ buffer_base_lsn ≤ in_flight_end)
+    },
 }
 
 #[derive(Drop)]
@@ -163,6 +194,28 @@ fn drop_flushed_prefix(state: &mut LogState)
     }
 }
 
+// Flush copy write + sync, factored out so its Tier 2 ensures
+// (union cover of the copied range, a synced session exists)
+// are proved where the disk ensures are local facts.
+fn write_and_sync(
+    disk: &DiskManager,
+    offset: u64,
+    bytes: &[u8],
+) -> Result<u64>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    ensures occupancy {
+        (covered : _) → result ≡ Ok covered
+        → specs.UnionCoverAny offset (offset + length bytes.now)
+          × specs.SyncedExistsAnyBase
+          × (covered ≥ offset + length bytes.now
+             ⊎ covered < offset)
+    }
+{
+    let covered = disk.wal_write_at(offset, bytes)?;
+    disk.wal_flush()?;
+    Ok(covered)
+}
+
 impl LogManager {
     /// A log manager with the default 256 KiB append buffer,
     /// appending from `start_lsn` (0 for a fresh database, the
@@ -190,6 +243,7 @@ impl LogManager {
             disk: disk,
             capacity: if capacity == 0 { 1 } else { capacity },
             state: Mutex::new(LogState {
+                base: start_lsn,
                 buffer: Vec::new(),
                 buffer_base_lsn: start_lsn,
                 next_lsn: start_lsn,
@@ -222,6 +276,11 @@ impl LogManager {
     // (ghost buffer contents under the mutex).
     pub fn append(&self, record: &[u8]) -> Result<Lsn>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (lsn : _) → result ≡ Ok lsn
+            → (base written : _) × base ≤ written × written ≤ lsn
+              × specs.UnionCoverAny base written
+        }
     {
         let mut state = self.state.lock();
         loop {
@@ -239,8 +298,22 @@ impl LogManager {
                         return Err(ErrorState::new(Error::InvalidArgument));
                     }
                 };
-                state.buffer.extend_from_slice(record);
-                state.next_lsn = end;
+                // Whole-state assignment so the Tier 2 geometry
+                // invariant holds in one step (design/07 s6).
+                let mut buffer = state.buffer[..].to_vec();
+                buffer.extend_from_slice(record);
+                *state = LogState {
+                    base: state.base,
+                    buffer,
+                    buffer_base_lsn: state.buffer_base_lsn,
+                    next_lsn: end,
+                    written_lsn: state.written_lsn,
+                    flushed_lsn: state.flushed_lsn,
+                    write_in_flight: state.write_in_flight,
+                    in_flight_begin: state.in_flight_begin,
+                    in_flight_end: state.in_flight_end,
+                    sticky: state.sticky,
+                };
                 return Ok(lsn);
             }
             if state.write_in_flight {
@@ -249,6 +322,32 @@ impl LogManager {
                 // retry from the sticky check. Fitting records
                 // above never wait: they copy into the fresh
                 // buffer while a spill is in flight.
+                state = self.cv.wait(state);
+                continue;
+            }
+            let buffer_end = match state
+                .buffer_base_lsn
+                .checked_add(state.buffer.len() as u64)
+            {
+                Some(e) => e,
+                None => state.next_lsn,
+            };
+            if state.next_lsn > buffer_end {
+                // Defensive geometry guard, as below.
+                state = self.cv.wait(state);
+                continue;
+            }
+            if state.buffer_base_lsn > state.written_lsn {
+                // Defensive: reachable states with nothing in
+                // flight have buffer_base <= written; wait rather
+                // than claim past the written prefix.
+                state = self.cv.wait(state);
+                continue;
+            }
+            if state.buffer.len() == 0 && state.written_lsn < state.next_lsn {
+                // Defensive: reachable states have written == next
+                // here (buffer drained, nothing in flight); wait
+                // rather than reserve past the written prefix.
                 state = self.cv.wait(state);
                 continue;
             }
@@ -265,24 +364,40 @@ impl LogManager {
                         return Err(ErrorState::new(Error::InvalidArgument));
                     }
                 };
-                state.next_lsn = end;
-                state.write_in_flight = true;
-                state.in_flight_begin = lsn;
-                state.in_flight_end = end;
+                *state = LogState {
+                    base: state.base,
+                    buffer: Vec::new(),
+                    buffer_base_lsn: state.buffer_base_lsn,
+                    next_lsn: end,
+                    written_lsn: state.written_lsn,
+                    flushed_lsn: state.flushed_lsn,
+                    write_in_flight: true,
+                    in_flight_begin: lsn,
+                    in_flight_end: end,
+                    sticky: state.sticky,
+                };
                 drop(state);
                 let result = self.disk.wal_write_at(lsn, record);
                 state = self.state.lock();
-                state.write_in_flight = false;
                 match result {
-                    Ok(()) => {
-                        state.written_lsn =
-                            max_lsn(state.written_lsn, min_lsn(end, state.next_lsn));
-                        state.buffer_base_lsn = end;
+                    Ok(_covered) => {
+                        // Advance written only when the direct
+                        // range joins the written prefix (reachable
+                        // states always do; defensive clamp as in
+                        // flush, design/07 section 6).
+                        if lsn <= state.written_lsn {
+                            state.written_lsn = max_lsn(
+                                state.written_lsn,
+                                min_lsn(end, state.next_lsn),
+                            );
+                        }
+                        state.write_in_flight = false;
                         self.cv.notify_all();
                         return Ok(lsn);
                     }
                     Err(e) => {
                         state.sticky = Some(e);
+                        state.write_in_flight = false;
                         self.cv.notify_all();
                         return Err(e);
                     }
@@ -305,21 +420,35 @@ impl LogManager {
             // Copy out + fresh buffer, in place of a swap: no
             // mem::take/swap in the crate's std usage.
             let claimed = state.buffer[..].to_vec();
-            state.buffer = Vec::new();
-            state.buffer_base_lsn = claim_end;
-            state.write_in_flight = true;
-            state.in_flight_begin = claim_begin;
-            state.in_flight_end = claim_end;
+            // Whole-state assignment so the Tier 2 invariant
+            // holds at the claim boundary in one step.
+            *state = LogState {
+                base: state.base,
+                buffer: Vec::new(),
+                buffer_base_lsn: claim_end,
+                next_lsn: state.next_lsn,
+                written_lsn: state.written_lsn,
+                flushed_lsn: state.flushed_lsn,
+                write_in_flight: true,
+                in_flight_begin: claim_begin,
+                in_flight_end: claim_end,
+                sticky: state.sticky,
+            };
             drop(state);
             let result = self.disk.wal_write_at(claim_begin, &claimed[..]);
             state = self.state.lock();
-            state.write_in_flight = false;
             match result {
-                Ok(()) => {
-                    state.written_lsn = max_lsn(
-                        state.written_lsn,
-                        min_lsn(claim_end, state.next_lsn),
-                    );
+                Ok(_covered) => {
+                    state.write_in_flight = false;
+                    if claim_begin <= state.written_lsn {
+                        state.written_lsn = max_lsn(
+                            state.written_lsn,
+                            min_lsn(
+                                claim_begin + claimed.len() as u64,
+                                state.next_lsn,
+                            ),
+                        );
+                    }
                     self.cv.notify_all();
                     // Retry: the record now fits, or is oversized
                     // against the empty buffer, or another write
@@ -328,6 +457,7 @@ impl LogManager {
                 }
                 Err(e) => {
                     state.sticky = Some(e);
+                    state.write_in_flight = false;
                     self.cv.notify_all();
                     return Err(e);
                 }
@@ -346,11 +476,20 @@ impl LogManager {
     /// written) or copies out the buffered prefix, writes it, and
     /// syncs. Fails fast with the sticky error once the log is
     /// poisoned, including when the poison lands while waiting.
-    // TODO(proof): Ok(()) implies flushed_lsn >= min(target,
-    // next_lsn at entry) and flushed <= written <= next still
-    // holds (ghost watermarks under the mutex).
+    // Tier 2 occupancy ensures below (design/07 section 6):
+    // Ok implies union cover up to some goal <= target and a
+    // synced WAL session past the base. The clamp
+    // goal = min(target, next_lsn at entry) and
+    // flushed_lsn >= goal are not contract-visible across the
+    // mutex releases; see the section 6 boundary.
     pub fn flush_up_to(&self, target: Lsn) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (base goal : _) × goal ≤ target
+              × specs.UnionCoverAny base goal
+              × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
+        }
     {
         // Held for the whole call, including the condvar wait
         // (which releases only the append mutex), as in the
@@ -423,27 +562,33 @@ impl LogManager {
         };
         let bytes = state.buffer[0..copy_len].to_vec();
         drop(state);
-        let result = match self.disk.wal_write_at(copy_base, &bytes[..]) {
-            Ok(()) => self.disk.wal_flush(),
-            Err(e) => Err(e),
-        };
+        let result = write_and_sync(&self.disk, copy_base, &bytes[..]);
         state = self.state.lock();
-        match result {
-            Ok(()) => {}
+        let covered = match result {
+            Ok(covered) => covered,
             Err(e) => {
                 state.sticky = Some(e);
                 self.cv.notify_all();
                 return Err(e);
             }
-        }
-        // copy_base + copy_len <= goal, so this cannot overflow;
-        // the fallback keeps written_lsn where it was.
-        let copy_end = match copy_base.checked_add(copy_len as u64) {
-            Some(e) => e,
-            None => copy_base,
         };
-        state.written_lsn =
-            max_lsn(state.written_lsn, min_lsn(copy_end, state.next_lsn));
+        // Advance written only when the copy joins the written
+        // prefix, and only to the disk layer's covered watermark
+        // for the copy write. In reachable states
+        // copy_base <= written_lsn here (the wait above plus
+        // watermark monotonicity); the clamp is the same
+        // defensive shape as the copy-length clamp, and is what
+        // the Tier 2 union-cover invariant can maintain across
+        // the lock release (design/07 section 6).
+        if copy_base <= state.written_lsn {
+            state.written_lsn = max_lsn(
+                state.written_lsn,
+                min_lsn(
+                    min_lsn(covered, copy_base + bytes.len() as u64),
+                    state.next_lsn,
+                ),
+            );
+        }
         let covered = min_lsn(goal, state.written_lsn);
         state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
         drop_flushed_prefix(&mut state);

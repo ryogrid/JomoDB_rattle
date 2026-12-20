@@ -1,0 +1,226 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tier2 ⦃this_target : ThisTarget⦄ where
+
+-- Tier 2 occupancy lemmas (design/07-io-claims.md section 6):
+-- session-history predicates from specs/Lib.antt, and how they
+-- survive one more exchange in the same session.
+
+from Rattle.jomodb.specs use
+    CoveredBy, DbOpened, Extended, InCall, SyncOk, SyncedCover, SyncedExists,
+    UnionCover, UnionCoverAny, WalOpened, rw_create, rw_create_trunc, rw_existing
+from Rattle.std.specs.System.Fs.Clauses use
+    Made, OpenFile, Opens, file_for, if_ok
+from Rattle.std.specs.System.Fs.Control use Did, IsOpenBy
+from RattleDescriptions.Io.Known use HasMade, Session, after
+from RattleDenotation.Platform use Exchange
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub in_append_left : (call : Exchange) (calls added : List Exchange)
+    → InCall call calls → InCall call (calls ++ added)
+in_append_left _ [] _ found = elim found [ ]
+in_append_left _ (head ∷ rest) added found =
+    elim found [ inl is ↦ inl is
+               | inr is ↦ inr (in_append_left _ rest added is) ]
+
+pub in_append_right : (call : Exchange) (calls added : List Exchange)
+    → InCall call added → InCall call (calls ++ added)
+in_append_right _ [] _ found = found
+in_append_right _ (_ ∷ rest) added found =
+    inr (in_append_right _ rest added found)
+
+pub covered_append : (descriptor : ℕ) (calls added : List Exchange)
+    (base lsn : ℕ)
+    → CoveredBy descriptor calls base lsn
+    → CoveredBy descriptor (calls ++ added) base lsn
+covered_append _ calls added _ _ covered i low high =
+    let found = covered i low high in
+    (found.0, in_append_left found.0 calls added found.1, found.2)
+
+pub covered_mono : (descriptor : ℕ) (calls : List Exchange)
+    (base base' lsn' lsn : ℕ)
+    → base ≤ base' → lsn' ≤ lsn
+    → CoveredBy descriptor calls base lsn
+    → CoveredBy descriptor calls base' lsn'
+covered_mono _ _ _ _ _ _ low high covered i i_low i_high =
+    covered i (grind only (low, i_low)) (grind only (high, i_high))
+
+pub covered_adjacent : (descriptor : ℕ) (calls : List Exchange)
+    (base mid lsn : ℕ)
+    → CoveredBy descriptor calls base mid
+    → CoveredBy descriptor calls mid lsn
+    → CoveredBy descriptor calls base lsn
+covered_adjacent _ _ _ mid _ left right i low high =
+    let cases : (i < mid) ⊎ (mid ≤ i) = omega in
+    elim cases [ inl lt ↦ left i low lt | inr ge ↦ right i ge high ]
+
+pub union_mono : (wal_path : List ℕ) (base base' lsn' lsn : ℕ)
+    → base ≤ base' → lsn' ≤ lsn
+    → UnionCover wal_path base lsn
+    → UnionCover wal_path base' lsn'
+union_mono _ _ _ _ _ low high covered i i_low i_high =
+    covered i (grind only (low, i_low)) (grind only (high, i_high))
+
+pub union_adjacent : (wal_path : List ℕ) (base mid lsn : ℕ)
+    → UnionCover wal_path base mid
+    → UnionCover wal_path mid lsn
+    → UnionCover wal_path base lsn
+union_adjacent _ _ mid _ left right i low high =
+    let cases : (i < mid) ⊎ (mid ≤ i) = omega in
+    elim cases [ inl lt ↦ left i low lt | inr ge ↦ right i ge high ]
+
+pub union_of_covered : (wal_path : List ℕ) (file : OpenFile)
+    (base lsn : ℕ)
+    → WalOpened wal_path file
+    → HasMade file.session
+    → CoveredBy file.descriptor file.session.calls base lsn
+    → UnionCover wal_path base lsn
+union_of_covered _ file _ _ opened made covered i low high =
+    let found = covered i low high in
+    (file, opened, made, found.0, found.1, found.2)
+
+pub extended_refl : (file : OpenFile) → Extended file file []
+extended_refl _ = (refl, refl, refl, grind (append-nil))
+
+pub extended_trans : (first second third : OpenFile)
+    (added more : List Exchange)
+    → Extended first second added
+    → Extended second third more
+    → Extended first third (added ++ more)
+extended_trans _ _ _ added more one two =
+    (grind only (one.0, two.0), grind only (one.1, two.1),
+     grind only (one.2, two.2),
+     grind (one.3, two.3, append_assoc))
+
+pub wal_opened_extended : (wal_path : List ℕ) (old new : OpenFile)
+    (added : List Exchange)
+    → WalOpened wal_path old
+    → Extended old new added
+    → WalOpened wal_path new
+wal_opened_extended _ old new added opened extended =
+    (opened.0, opened.1 ++ added,
+     grind (opened.2, extended.3),
+     opened.3,
+     grind only (opened.4, extended.0))
+
+pub db_opened_extended : (db_path : List ℕ) (old new : OpenFile)
+    (added : List Exchange)
+    → DbOpened db_path old
+    → Extended old new added
+    → DbOpened db_path new
+db_opened_extended _ old new added opened extended =
+    (opened.0, opened.1 ++ added,
+     grind (opened.2, extended.3),
+     opened.3,
+     grind only (opened.4, extended.0))
+
+pub covered_extended : (old new : OpenFile) (added : List Exchange)
+    (base lsn : ℕ)
+    → CoveredBy old.descriptor old.session.calls base lsn
+    → Extended old new added
+    → CoveredBy new.descriptor new.session.calls base lsn
+covered_extended old new added base lsn covered extended =
+    subst (λ descriptor. CoveredBy descriptor new.session.calls base lsn)
+      (sym extended.0)
+      (subst (λ calls. CoveredBy old.descriptor calls base lsn)
+        (sym extended.3)
+        (covered_append old.descriptor old.session.calls added base lsn
+          covered))
+
+pub synced_cover_extended : (old new : OpenFile)
+    (added : List Exchange) (base lsn : ℕ)
+    → SyncedCover old base lsn
+    → Extended old new added
+    → SyncedCover new base lsn
+synced_cover_extended old new added base lsn synced extended =
+    (synced.0, synced.1 ++ added, synced.2,
+     grind (synced.3, extended.3, append_assoc),
+     subst (λ descriptor. SyncOk descriptor synced.2)
+       (sym extended.0) synced.4,
+     subst (λ descriptor. CoveredBy descriptor synced.0 base lsn)
+       (sym extended.0) synced.5)
+
+-- One Logged::* descriptor call: the session gained exactly that
+-- exchange, and the new session value is made.
+pub did_extended : (old new : OpenFile)
+    (Is Gives : Exchange → Type 0)
+    → Did old new Is Gives
+    → (call : Exchange) × Is call × Gives call
+    × Extended old new [ call ] × HasMade new.session
+did_extended old new _ _ did =
+    (did.call, did.is, did.gives,
+     (grind only (did.made.is), grind only (did.made.is),
+      grind only (did.made.is), grind only (did.made.is)),
+     subst HasMade (ap (λ file. file.session) did.made.is)
+       did.made.is_logged)
+
+-- An open that succeeded: the file's session history is the open
+-- exchange, which returned its descriptor.
+pub opened_wal : {E : Type 0} (error : ℕ → E) (run : _)
+    (old new : List Exchange) (Is : Exchange → Type 0)
+    (wal_path : List ℕ) (file : OpenFile)
+    → ((call : Exchange) → Is call
+       → IsOpenBy rw_create (wal_path ++ [ 0 ]) call
+         ⊎ IsOpenBy rw_existing (wal_path ++ [ 0 ]) call)
+    → Opens error run old new Is (Ok file)
+    → WalOpened wal_path file
+opened_wal _ _ _ _ _ _ file forms opens =
+    (opens.0.0, [], grind (opens.0.3), forms opens.0.0 opens.0.1,
+     grind (opens.0.3))
+
+pub opened_db : {E : Type 0} (error : ℕ → E) (run : _)
+    (old new : List Exchange) (Is : Exchange → Type 0)
+    (db_path : List ℕ) (file : OpenFile)
+    → ((call : Exchange) → Is call
+       → IsOpenBy rw_create (db_path ++ [ 0 ]) call
+         ⊎ IsOpenBy rw_existing (db_path ++ [ 0 ]) call
+         ⊎ IsOpenBy rw_create_trunc
+             ((db_path ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ])
+              ++ [ 0 ]) call)
+    → Opens error run old new Is (Ok file)
+    → DbOpened db_path file
+opened_db _ _ _ _ _ _ file forms opens =
+    (opens.0.0, [], grind (opens.0.3), forms opens.0.0 opens.0.1,
+     grind (opens.0.3))
+
+pub covered_added_extended : (old new : OpenFile)
+    (added : List Exchange) (base lsn : ℕ)
+    → CoveredBy new.descriptor added base lsn
+    → Extended old new added
+    → CoveredBy new.descriptor new.session.calls base lsn
+covered_added_extended old new added base lsn covered extended i low high =
+    let found = covered i low high in
+    (found.0,
+     subst (λ calls. InCall found.0 calls) (sym extended.3)
+       (in_append_right found.0 old.session.calls added found.1),
+     found.2)
+
+pub union_any_mono : (base base' lsn' lsn : ℕ)
+    → base ≤ base' → lsn' ≤ lsn
+    → UnionCoverAny base lsn
+    → UnionCoverAny base' lsn'
+union_any_mono _ _ _ _ low high covered i i_low i_high =
+    covered i (grind only (low, i_low)) (grind only (high, i_high))
+
+pub union_any_adjacent : (base mid lsn : ℕ)
+    → UnionCoverAny base mid
+    → UnionCoverAny mid lsn
+    → UnionCoverAny base lsn
+union_any_adjacent _ mid _ left right i low high =
+    let cases : (i < mid) ⊎ (mid ≤ i) = omega in
+    elim cases [ inl lt ↦ left i low lt | inr ge ↦ right i ge high ]
+
+pub union_any_of_covered : (path : List ℕ) (file : OpenFile)
+    (base lsn : ℕ)
+    → WalOpened path file
+    → HasMade file.session
+    → CoveredBy file.descriptor file.session.calls base lsn
+    → UnionCoverAny base lsn
+union_any_of_covered path file _ _ opened made covered i low high =
+    let found = covered i low high in
+    (path, file, opened, made, found.0, found.1, found.2)

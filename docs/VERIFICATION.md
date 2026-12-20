@@ -158,11 +158,41 @@ the database/WAL/rebuild paths with the stated flags, rename
 `.rebuild` over the database file, removal of `.rebuild`,
 positioned reads/writes, fsync, ftruncate, fstat, close,
 clock reads, and the CLI's terminal shapes: session start,
-sequential read on fd 0, write on fd 1, raw write on fd 2). That is a call-shape claim only — ordering,
-offsets, contents and durability are not proved. A few
-arithmetic facts
-that the durability argument depends on are:
+sequential read on fd 0, write on fd 1, raw write on fd 2).
 
+On top of that, Tier 2 occupancy ensures
+(`design/07-io-claims.md` section 6) prove, in session-history
+terms:
+
+- **Disk layer.** A successful positioned WAL write returns
+  the covered watermark: writes in a made session opened on
+  the WAL path cover the written range and the contiguous
+  prefix `[base, covered)` (`base` is the WAL end at open,
+  so on reopen the pre-existing prefix is excluded), with
+  `covered` reaching the write's end unless the write
+  started past the covered prefix. A successful WAL flush
+  ends a made WAL-opened session with a successful sync
+  exchange postdating writes covering `[base, covered)` —
+  the same-session write-then-sync statement, at this layer.
+  Page writes and database syncs likewise cover the page
+  range / end with a successful sync in a made DB-opened
+  session.
+- **Log manager.** The locked state carries a ghost
+  invariant: `base ≤ flushed ≤ written ≤ next`, every byte
+  of `[base, written)` was landed by a write exchange in
+  some made WAL-opened session (the session may differ per
+  byte), and once `flushed > base` some such session synced
+  after covering writes. `flush_up_to(target)` succeeding
+  implies union cover up to some `goal ≤ target`, with a
+  synced session once `goal > base`.
+- **Commit.** A writing commit that succeeds leaves the
+  transaction's `durable_end` shadow at the Commit record
+  end, with union cover up to some `goal ≤ durable_end` and
+  a synced WAL session. A read-only commit leaves
+  `durable_end = 0`.
+- **Write-back.** A successful frame write-back implies a
+  made DB-opened session recorded writes covering the page's
+  byte range.
 - A successfully appended WAL record occupies
   `[lsn, lsn + size)` with `lsn + size < 2^64` and
   `size ≥ 25`, so commit/abort LSN arithmetic cannot wrap.
@@ -173,12 +203,23 @@ that the durability argument depends on are:
 - The checkpoint LSN written at shutdown is computed with
   checked addition.
 
-The protocol that uses these facts — WAL rule, flush before
+The boundary is precise and is stated in full in
+`design/07-io-claims.md` section 6: session identity is lost
+across the plain mutexes, so above the disk layer cover is a
+per-byte union over any WAL-opened session and the synced
+component is "some session, some base"; the flush clamp
+(`goal = min(target, next_lsn at entry)`, `flushed ≥ goal`,
+`synced ≥ goal`) is not contract-visible; occupancy compares
+offsets/counts/results, never bytes, so no statement about
+the commit record's contents is proved; WAL-sync-before-
+page-write order across the two sessions is inexpressible;
+and the write-back WAL rule goes through `dyn WalFlusher`,
+whose no-op implementation makes a trait-level sync ensures
+false. The protocol itself — WAL rule, flush before
 write-back, checkpoint only after successful force-abort,
 rebuild on torn pages — is implemented as designed and
 covered by crash tests (kill -9, torn-page rebuild, mutual
-crash recovery with the C++ implementation), but is not
-itself a proved statement.
+crash recovery with the C++ implementation).
 
 ## 5. REPL / CLI
 
@@ -199,21 +240,23 @@ parity with the C++ REPL is otherwise tested, not proved.
 
 ## Not proved
 
-- **I/O content and durability.** The Tier 1 claim proves
-  call shapes only (section 4): the proofs say nothing about
-  what bytes reach the file, in what order, whether `sync`
-  made them durable, or what a crash leaves behind. "Commit
-  succeeded ⇒ data survives a crash" is tested (crash
-  harness), not proved; stating it is Tier 2 of
-  `design/07-io-claims.md` (session-history occupancy and
-  the flush watermark). No library or CLI function is
-  `#[unconfined]`.
+- **I/O content and durability.** Tier 1 proves call shapes
+  and Tier 2 proves occupancy (section 4), but neither
+  proves what bytes reach the file, that a sync postdates
+  the commit record's write in the same session above the
+  disk layer, that the synced prefix reaches a commit's end,
+  WAL-before-data order, or what a crash leaves behind.
+  "Commit succeeded ⇒ data survives a crash" is tested
+  (crash harness), not proved; the exact boundary and the
+  redesign that could recover the literal statement are in
+  `design/07-io-claims.md` section 6. No library or CLI
+  function is `#[unconfined]`.
 - **Abstract-map equivalence.** That `get` returns the
   value `put` stored, that scans return keys in ascending
   order within range without repeats, that locate returns
   the page whose range contains the key, and that recovery
   restores exactly the committed state are all
-  `TODO(proof)` (29 such stronger claims are marked in the
+  `TODO(proof)` (26 such stronger claims are marked in the
   sources). These properties are tested — unit tests,
   concurrency stress, and byte-level cross-compatibility
   with the C++ implementation in both directions — but no

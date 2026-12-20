@@ -7,8 +7,15 @@ mod Disk ⦃this_target : ThisTarget⦄ where
 -- differs.
 
 use Rattle.jomodb.crate.needs as needs
+from Rattle.jomodb.crate.proofs.Tier2 use
+    covered_added_extended, covered_adjacent, covered_append,
+    covered_extended, covered_mono, db_opened_extended, did_extended,
+    extended_refl, extended_trans, in_append_right,
+    synced_cover_extended, wal_opened_extended
 from Rattle.jomodb.specs use
-    AllExpected, IsDbPath, IsNext, closes, opens_data, opens_dir,
+    AllExpected, CoveredBy, Extended, HasMade, IsDbPath, IsNext, SyncOk,
+    WalOpened,
+    closes, opens_data, opens_dir,
     opens_existing, opens_rebuild, opens_wal, opens_wal_existing,
     clocks, reads_at, removes, renames, resizes, rw_create, rw_create_trunc,
     rw_existing, status_of, status_of_wal, statuses, syncs, writes_at
@@ -16,7 +23,7 @@ from Rattle.std.contracts use string-String-read-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     sync-arc-object-ArcDyn-read-Hidden
 from Rattle.std.specs.System.Fs.Clauses use
-    Ghost, IsOpen, IsPath, MayDo, MayStart, next, progress
+    Ghost, IsOpen, IsPath, MayDo, MayStart, OpenFile, next, progress
 from Rattle.std.specs.System.Fs.Paths use IsRemoval, IsRename, IsStatusOf
 from Rattle.std.specs.System.Fs.Control use IsOpenBy, Options, are_valid, clock, no_options
 from Rattle.std.specs.Lemmas.Files use may_ask
@@ -25,9 +32,10 @@ from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Known use Session
 from RattleLanguage.Options use all
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from native.List use get_elem?
+from native.List use get_elem?, lengths
 from native.Bool use ltb
 from native.List use length, length-append
+from std.List use append-nil
 from Prim.Native.Nat use suc, ℕ
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -113,26 +121,12 @@ disk-write_all_at_logged-write_at-requires generics known =
     expected generics.File-ghosts.allows known.requires.claim
       known.loop-written.file.session _ λ call is. writes_at _ _ _ _ is
 
-pub disk-impl-DiskManager-sync_db-sync_all-requires {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-sync_db-sync_all-requires-goal {𝓁}
-disk-impl-DiskManager-sync_db-sync_all-requires generics known =
-    expected generics.File-ghosts.allows known.requires.claim
-      known.in-Some.field-0.session _ λ call is. syncs _ _ is
-
 pub disk-impl-DiskManager-db_file_size-metadata-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     needs.disk-impl-DiskManager-db_file_size-metadata-requires-goal {𝓁}
 disk-impl-DiskManager-db_file_size-metadata-requires generics known =
     expected generics.File-ghosts.allows known.requires.claim
       known.in-Some.field-0.session _ λ call is. statuses _ _ is
-
-pub disk-impl-DiskManager-wal_flush-sync_all-requires {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_flush-sync_all-requires-goal {𝓁}
-disk-impl-DiskManager-wal_flush-sync_all-requires generics known =
-    expected generics.File-ghosts.allows known.requires.claim
-      known.in-Some.field-0.session _ λ call is. syncs _ _ is
 
 pub disk-impl-DiskManager-wal_set_len-set_len-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -439,3 +433,411 @@ all_positive (x ∷ rest) each =
 
 pub disk-is_db_path-returns {𝓁} : needs.disk-is_db_path-returns-goal {𝓁}
 disk-is_db_path-returns generics known = grind (all_positive, at_bound)
+
+-- Tier 2 occupancy answers for the exact-IO helpers
+-- (design/07 section 6).
+
+pub disk-sync_all_logged-sync_all-requires {𝓁} :
+    needs.disk-sync_all_logged-sync_all-requires-goal {𝓁}
+disk-sync_all_logged-sync_all-requires generics known =
+    expected generics.File-ghosts.allows known.requires.claim
+      known.args.file.old.session _ λ call is. syncs _ _ is
+
+pub disk-sync_all_logged-returns-clause-extended {𝓁} :
+    needs.disk-sync_all_logged-returns-clause-extended-goal {𝓁}
+disk-sync_all_logged-returns-clause-extended generics known =
+    let did = did_extended _ _ _ _ known.sync_all.ensures.value in
+    (did.0, did.3,
+     λ v is. grind (did.1, did.2, is, did.3.0),
+     did.4)
+
+pub disk-write_all_at_logged-returns-in_0-clause-extended {𝓁} :
+    needs.disk-write_all_at_logged-returns-in_0-clause-extended-goal {𝓁}
+disk-write_all_at_logged-returns-in_0-clause-extended generics known =
+    let inv = known.loop-written.invariant in
+    let did = did_extended _ _ _ _ known.write_at.ensures.value in
+    (inv.1 ++ [ did.0 ],
+     grind (extended_trans known.args.file.old known.loop-written.file known.borrow-write_at.new inv.1 [ did.0 ] inv.2 did.3, known.end-file),
+     λ v is. grind only (is),
+     inr (grind (did.4, known.end-file)))
+
+pub disk-write_all_at_logged-returns-then-not-eq-clause-extended {𝓁} :
+    needs.disk-write_all_at_logged-returns-then-not-eq-clause-extended-goal {𝓁}
+disk-write_all_at_logged-returns-then-not-eq-clause-extended generics known =
+    let inv = known.loop-written.invariant in
+    let did = did_extended _ _ _ _ known.write_at.ensures.value in
+    (inv.1 ++ [ did.0 ],
+     grind (extended_trans known.args.file.old known.loop-written.file known.borrow-write_at.new inv.1 [ did.0 ] inv.2 did.3, known.end-file),
+     λ v is. grind only (is),
+     inr (grind (did.4, known.end-file)))
+
+pub disk-write_all_at_logged-returns-clause-extended {𝓁} :
+    needs.disk-write_all_at_logged-returns-clause-extended-goal {𝓁}
+disk-write_all_at_logged-returns-clause-extended generics known =
+    let inv = known.loop-written.invariant in
+    (inv.1,
+     grind (inv.2, known.end-file),
+     λ v is. grind (inv.3, known.loop-written-test.is,
+       known.len.ensures.value, known.end-file),
+     elim inv.4
+       [ inl zero ↦ inl (grind (zero, known.loop-written-test.is,
+           known.len.ensures.value))
+       | inr made ↦ inr (grind (made, known.end-file)) ])
+
+pub disk-read_exact_at_logged-returns-in_0-clause-extended {𝓁} :
+    needs.disk-read_exact_at_logged-returns-in_0-clause-extended-goal {𝓁}
+disk-read_exact_at_logged-returns-in_0-clause-extended generics known =
+    let inv = known.loop-filled.invariant in
+    let did = did_extended _ _ _ _ known.read_at.ensures.value in
+    (inv.1 ++ [ did.0 ],
+     grind (extended_trans known.args.file.old known.loop-filled.file known.borrow-read_at.new inv.1 [ did.0 ] inv.2 did.3, known.end-file),
+     inr (grind (did.4, known.end-file)))
+
+pub disk-read_exact_at_logged-returns-then-not-eq-clause-extended {𝓁} :
+    needs.disk-read_exact_at_logged-returns-then-not-eq-clause-extended-goal {𝓁}
+disk-read_exact_at_logged-returns-then-not-eq-clause-extended generics known =
+    let inv = known.loop-filled.invariant in
+    let did = did_extended _ _ _ _ known.read_at.ensures.value in
+    (inv.1 ++ [ did.0 ],
+     grind (extended_trans known.args.file.old known.loop-filled.file known.borrow-read_at.new inv.1 [ did.0 ] inv.2 did.3, known.end-file),
+     inr (grind (did.4, known.end-file)))
+
+pub disk-read_exact_at_logged-returns-clause-extended {𝓁} :
+    needs.disk-read_exact_at_logged-returns-clause-extended-goal {𝓁}
+disk-read_exact_at_logged-returns-clause-extended generics known =
+    let inv = known.loop-filled.invariant in
+    (inv.1,
+     grind (inv.2, known.end-file),
+     elim inv.3
+       [ inl zero ↦ inl (grind (zero, known.loop-filled-test.is,
+           known.len.ensures.value))
+       | inr made ↦ inr (grind (made, known.end-file)) ])
+
+pub disk-write_all_at_logged-loop-written-preserved {𝓁} :
+    needs.disk-write_all_at_logged-loop-written-preserved-goal {𝓁}
+disk-write_all_at_logged-loop-written-preserved generics known =
+    let inv = known.loop-written.invariant in
+    let did = did_extended _ _ _ _ known.write_at.ensures.value in
+    elim known.match-write_at.branch
+      [ inl way ↦
+          (grind (inv.0,
+             known.write_at.ensures.at_most way.in-Ok.field-0 way.in-Ok.is,
+             way.written.is, way.written-is, known.index.ensures.value,
+             known.len.ensures.value, lengths),
+           inv.1 ++ [ did.0 ],
+           extended_trans _ _ _ _ _ inv.2 did.3,
+           covered_adjacent _ _ _ _ _
+             (subst (λ descriptor.
+                CoveredBy descriptor (inv.1 ++ [ did.0 ])
+                  known.args.offset
+                  (known.args.offset + known.loop-written.written))
+                (sym did.3.0)
+                (covered_append _ _ _ _ _ inv.3))
+             (λ i low high.
+               (did.0,
+                in_append_right did.0 inv.1 [ did.0 ] (inl refl),
+                (known.index.result.now,
+                 known.args.offset + known.loop-written.written,
+                 way.in-Ok.field-0,
+                 grind (did.1, did.3.0,
+                   known.saturating_add.ensures.value,
+                   known.requires.fits, inv.0,
+                   known.loop-written-test.is, known.len.ensures.value),
+                 grind (did.2, way.in-Ok.is),
+                 low,
+                 grind only (high, way.written.is, way.written-is)))),
+           inr did.4)
+      | inr way ↦
+          (grind (inv.0, way.written-is),
+           inv.1 ++ [ did.0 ],
+           extended_trans _ _ _ _ _ inv.2 did.3,
+           subst (λ descriptor.
+             CoveredBy descriptor (inv.1 ++ [ did.0 ]) known.args.offset
+               (known.args.offset + known.match-write_at.written))
+             (sym did.3.0)
+             (grind (covered_append _ _ _ _ _ inv.3, way.written-is)),
+           inr did.4) ]
+
+pub disk-read_exact_at_logged-loop-filled-preserved {𝓁} :
+    needs.disk-read_exact_at_logged-loop-filled-preserved-goal {𝓁}
+disk-read_exact_at_logged-loop-filled-preserved generics known =
+    let inv = known.loop-filled.invariant in
+    let did = did_extended _ _ _ _ known.read_at.ensures.value in
+    elim known.match-read_at.branch
+      [ inl way ↦
+          (grind (inv.0,
+             known.read_at.ensures.at_most way.in-Ok.field-0 way.in-Ok.is,
+             way.filled.is, way.filled-is, known.index.ensures.value,
+             known.len.ensures.value, lengths),
+           inv.1 ++ [ did.0 ],
+           extended_trans _ _ _ _ _ inv.2 did.3,
+           inr did.4)
+      | inr way ↦
+          (grind (inv.0, way.filled-is),
+           inv.1 ++ [ did.0 ],
+           extended_trans _ _ _ _ _ inv.2 did.3,
+           inr did.4) ]
+
+pub disk-write_all_at_logged-loop-written-init {𝓁} :
+    needs.disk-write_all_at_logged-loop-written-init-goal {𝓁}
+disk-write_all_at_logged-loop-written-init generics known =
+    (omega, [], extended_refl _, λ i low high. grind only (low, high),
+     inl refl)
+
+pub disk-read_exact_at_logged-loop-filled-init {𝓁} :
+    needs.disk-read_exact_at_logged-loop-filled-init-goal {𝓁}
+disk-read_exact_at_logged-loop-filled-init generics known =
+    (omega, [], extended_refl _, inl refl)
+
+-- Tier 2 wrapper invariant preservation and occupancy returns.
+pub disk-impl-DiskManager-wal_write_at-invariant_of-guard {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_write_at-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-wal_write_at-invariant_of-guard generics known =
+    let inv = known.deref_mut-guard.range-invariant in
+    let ext = known.write_all_at_logged.ensures.extended in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some-file.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-wal_read_at-invariant_of-guard {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_read_at-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-wal_read_at-invariant_of-guard generics known =
+    let inv = known.deref_mut-guard.range-invariant in
+    let ext = known.read_exact_at_logged.ensures.extended in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-wal_flush-invariant_of-guard {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_flush-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-wal_flush-invariant_of-guard generics known =
+    let inv = known.deref_mut-guard.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-wal_set_len-invariant_of-guard {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_set_len-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-wal_set_len-invariant_of-guard generics known =
+    let inv = known.deref_mut-guard.range-invariant in
+    let did = did_extended _ _ _ _ known.set_len.ensures.value in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 did.3, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 did.3, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced did.3, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-write_page-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-write_page-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-write_page-returns-clause-occupancy generics known =
+    λ v is. elim known.match-file.branch
+      [ inl way ↦
+          let inv = known.deref_mut-guard.range-invariant in
+          let ext = way.write_all_at_logged.ensures.extended in
+          (known.deref_mut-guard.result.old.path,
+           way.borrow-file-in-Some.new,
+           db_opened_extended _ _ _ _
+             (inv.opened _ way.in-Some-file.is) ext.1,
+           elim ext.3
+             [ inl empty ↦ grind (empty, way.index.ensures.value,
+                 known.ranges.data-length)
+             | inr made ↦ made ],
+           grind (covered_added_extended _ _ _ _ _
+               (ext.2 tt way.in_ok-write_all_at_logged.is) ext.1,
+             known.checked_mul.ensures.value, known.in-Some.is,
+             way.index.ensures.value, known.ranges.data-length))
+      | inr way ↦ grind only (is, way.value-is) ]
+
+pub disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some-goal {𝓁}
+disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some generics known =
+    let inv = known.deref_mut-guard.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy =
+      (grind (inv.occupancy.0, inv.occupancy.1,
+         known.deref-guard.ensures.value),
+       grind (known.deref-guard.ensures.value),
+       λ f is.
+         let old = inv.occupancy.2 _ known.in-Some.is in
+         (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+            known.end-value,
+            known.deref_mut-guard-in-Some.ensures.value),
+          grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+            known.end-value,
+            known.deref_mut-guard-in-Some.ensures.value,
+            known.deref-guard.ensures.value),
+          inr (known.in-Some.field-0.session.calls, [], ext.0,
+            grind (ext.1.3, is, known.end-value, append-nil,
+              known.deref_mut-guard-in-Some.ensures.value),
+            grind (ext.2 tt known.in_ok-sync_all_logged.is, is,
+              known.end-value,
+              known.deref_mut-guard-in-Some.ensures.value),
+            grind (old.1, is, known.end-value,
+              known.deref_mut-guard-in-Some.ensures.value,
+              known.deref-guard.ensures.value)))) }
+
+pub disk-impl-DiskManager-wal_flush-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_flush-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-wal_flush-returns-clause-occupancy generics known =
+    λ v is. elim known.match-file.branch
+      [ inl way ↦
+          let inv = known.deref_mut-guard.range-invariant in
+          let ext = way.sync_all_logged.ensures.extended in
+          let old = inv.occupancy.2 _ way.in-Some.is in
+          (known.deref_mut-guard.result.old.path,
+           way.borrow-file-in-Some.new,
+           known.deref_mut-guard.result.old.base,
+           known.deref_mut-guard.result.old.covered,
+           wal_opened_extended _ _ _ _ old.0 ext.1,
+           ext.3,
+           (way.in-Some.field-0.session.calls, ext.0, ext.1.3,
+            ext.2 tt way.in_ok-sync_all_logged.is),
+           grind (inv.occupancy.0, inv.occupancy.1),
+           (way.in-Some.field-0.session.calls, [], ext.0,
+            grind (ext.1.3, append-nil),
+            ext.2 tt way.in_ok-sync_all_logged.is,
+            grind (old.1, ext.1.0)))
+      | inr way ↦ grind only (is, way.value-is) ]
+
+pub disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered-goal {𝓁}
+disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered generics known =
+    let inv = known.deref_mut-guard.range-invariant in
+    let ext = known.write_all_at_logged.ensures.extended in
+    record { occupancy =
+      (grind (inv.occupancy.0, inv.occupancy.1,
+         known.if-end-covered.is),
+       grind (known.if-end-covered.is),
+       λ f is.
+         let old = inv.occupancy.2 _ known.in-Some-file.is in
+         (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+            known.end-value,
+            known.deref_mut-guard-then-end-covered.ensures.value),
+          grind (covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base known.args.offset known.in-Some.field-0
+            (grind (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base
+                known.deref_mut-guard.result.old.base known.args.offset
+                known.deref-guard.result.now.covered omega
+                known.if-offset-covered.is
+                (grind (known.deref-guard.range-invariant,
+                  known.end-value, known.deref-guard.ensures.value,
+                  known.deref_mut-guard.result.old.base)), is,
+              known.end-value,
+              known.deref_mut-guard-then-end-covered.ensures.value))
+            (grind (covered_added_extended _ _ _ _ _
+                (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+              known.checked_add.ensures.value, known.in-Some.is,
+              known.len.ensures.value, is, known.end-value,
+              known.deref_mut-guard-then-end-covered.ensures.value)),
+            is, known.end-value,
+            known.deref_mut-guard-then-end-covered.ensures.value),
+          elim old.2
+            [ inl e ↦ grind (e, inv.occupancy.0,
+                known.if-end-covered.is)
+            | inr synced ↦ inr (grind
+                (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+                 known.end-value,
+                 known.deref_mut-guard-then-end-covered.ensures.value,
+                 known.deref-guard.ensures.value)) ])) }
+
+pub disk-impl-DiskManager-wal_write_at-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-wal_write_at-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-wal_write_at-returns-clause-occupancy generics known =
+    λ v is.
+    let inv = known.deref_mut-guard.range-invariant in
+    let ext = known.write_all_at_logged.ensures.extended in
+    let old = inv.occupancy.2 _ known.in-Some-file.is in
+    let common : (path : List ℕ) × (file : OpenFile) × (base : ℕ)
+        × WalOpened path file
+        × (length known.args.data.now ≡ 0
+           ⊎ HasMade file.session)
+        × CoveredBy file.descriptor file.session.calls
+            known.args.offset
+            (known.args.offset + length known.args.data.now) =
+      (known.deref_mut-guard.result.old.path,
+       known.borrow-file-in-Some.new,
+       known.deref_mut-guard.result.old.base,
+       wal_opened_extended _ _ _ _ old.0 ext.1,
+       ext.3,
+       grind (covered_added_extended _ _ _ _ _
+           (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+         known.checked_add.ensures.value, known.in-Some.is,
+         known.len.ensures.value)) in
+    elim known.after-if-offset-covered.branch
+      [ inl way ↦
+          (common.0, common.1, common.2,
+           common.3, common.4, common.5,
+           grind (inv.occupancy.0, inv.occupancy.1,
+             way.if-end-covered.is, is),
+           covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base known.args.offset v
+             (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base
+               known.deref_mut-guard.result.old.base known.args.offset
+               known.deref-guard.result.now.covered omega
+               way.if-offset-covered.is
+               (grind (known.deref-guard.range-invariant, known.end-value, known.deref-guard.ensures.value, is)))
+             (grind (covered_added_extended _ _ _ _ _
+                 (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+               known.checked_add.ensures.value, known.in-Some.is,
+               known.len.ensures.value)),
+           inl (grind (known.checked_add.ensures.value,
+             known.in-Some.is, known.len.ensures.value, is)))
+      | inr way ↦ elim way.not-then-offset-covered.branch
+          [ inl way2 ↦
+              (common.0, common.1, common.2,
+               common.3, common.4, common.5,
+               grind (known.deref-guard.range-invariant,
+                 known.end-value, known.deref-guard.ensures.value, is),
+               grind (known.deref-guard.range-invariant,
+                 known.end-value, known.deref-guard.ensures.value, is),
+               inr (grind (way2.if-offset-covered.is, is)))
+          | inr way2 ↦
+              (common.0, common.1, common.2,
+               common.3, common.4, common.5,
+               grind (way2.deref-guard-then-offset-covered.range-invariant,
+                 known.end-value,
+                 way2.deref-guard-then-offset-covered.ensures.value, is),
+               grind (way2.deref-guard-then-offset-covered.range-invariant,
+                 known.end-value,
+                 way2.deref-guard-then-offset-covered.ensures.value, is),
+               inl (grind (way2.if-end-covered.is,
+                 known.checked_add.ensures.value, known.in-Some.is,
+                 known.len.ensures.value, is))) ] ]

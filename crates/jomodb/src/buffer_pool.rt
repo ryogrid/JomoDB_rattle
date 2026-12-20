@@ -44,9 +44,12 @@ pub trait WalFlusher {
 #[derive(Clone, Copy, Debug)]
 pub struct NoopWalFlusher;
 
-// TODO(proof): NoopWalFlusher always returns Ok, but impl methods
-// cannot add clauses and the trait must allow failure; state via a
-// ghost member or spec predicate if a caller ever needs it.
+// NoopWalFlusher always returns Ok without flushing, so the
+// WalFlusher trait carries no occupancy ensures: a trait clause
+// "Ok implies WAL synced covering lsn" would be false here, and
+// a ghost member on `dyn` has no generated proof (design/07
+// sections 4 and 6). Write-back therefore proves page-write
+// occupancy only, not the WAL rule.
 impl WalFlusher for NoopWalFlusher {
     fn flush_up_to(&self, _disk: &DiskManager, _lsn: Lsn) -> Result<()>
     {
@@ -430,6 +433,14 @@ impl BufferPool {
     // releasing it), so latch -> state mutex has no cycle.
     fn write_back_frame(&self, frame: usize) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (path : _) × (file : _) × (id : _)
+              × specs.DbOpened path file
+              × specs.HasMade file.session
+              × specs.CoveredBy file.descriptor file.session.calls
+                  (id * 4096) (id * 4096 + 4096)
+        }
     {
         let page_id = {
             let state = self.state.lock();

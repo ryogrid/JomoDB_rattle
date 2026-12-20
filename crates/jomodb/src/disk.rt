@@ -65,6 +65,10 @@ fn read_exact_at_logged(
     offset: usize,
 ) -> io::Result<()>
     requires claim { specs.IsClaim File-ghosts.allows }
+    ensures extended {
+        (added : _) × specs.Extended file.old file.new added
+        × (length buffer.old ≡ 0 ⊎ specs.HasMade file.new.session)
+    }
 {
     let mut filled = 0;
     while filled < buffer.len() {
@@ -98,6 +102,14 @@ fn write_all_at_logged(
     offset: usize,
 ) -> io::Result<()>
     requires claim { specs.IsClaim File-ghosts.allows }
+    requires fits { offset + length bytes.now ≤ 2 ^ 64 }
+    ensures extended {
+        (added : _) × specs.Extended file.old file.new added
+        × ((v : _) → result ≡ Ok v
+           → specs.CoveredBy file.new.descriptor added offset
+               (offset + length bytes.now))
+        × (length bytes.now ≡ 0 ⊎ specs.HasMade file.new.session)
+    }
 {
     let mut written = 0;
     while written < bytes.len() {
@@ -120,6 +132,21 @@ fn write_all_at_logged(
         }
     }
     Ok(())
+}
+
+/// One fsync exchange on an open file, with its occupancy
+/// ensures: the session gained exactly that exchange, successful,
+/// after every exchange recorded before it in the session.
+fn sync_all_logged(file: &mut File) -> io::Result<()>
+    requires claim { specs.IsClaim File-ghosts.allows }
+    ensures extended {
+        (sync : _) × specs.Extended file.old file.new [ sync ]
+        × ((v : _) → result ≡ Ok v
+           → specs.SyncOk file.new.descriptor sync)
+        × specs.HasMade file.new.session
+    }
+{
+    Logged::sync_all(file)
 }
 
 /// Whether `filepath` satisfies the IsDbPath precondition of
@@ -224,6 +251,9 @@ fn open_data_create(filepath: &str) -> Result<File>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
+    ensures opened {
+        (f : _) → result ≡ Ok f → specs.DbOpened (filepath.now) f
+    }
 {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true);
@@ -235,6 +265,9 @@ fn open_data_existing(filepath: &str) -> Result<File>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
+    ensures opened {
+        (f : _) → result ≡ Ok f → specs.DbOpened (filepath.now) f
+    }
 {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
@@ -246,6 +279,9 @@ fn open_wal_create(filepath: &str) -> Result<File>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
+    ensures opened {
+        (f : _) → result ≡ Ok f → specs.WalOpened (filepath.now ++ [ 46, 119, 97, 108 ]) f
+    }
 {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true);
@@ -258,6 +294,9 @@ fn open_wal_existing(filepath: &str) -> Result<File>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
+    ensures opened {
+        (f : _) → result ≡ Ok f → specs.WalOpened (filepath.now ++ [ 46, 119, 97, 108 ]) f
+    }
 {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
@@ -270,6 +309,9 @@ fn open_rebuild_truncate(filepath: &str) -> Result<File>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
+    ensures opened {
+        (f : _) → result ≡ Ok f → specs.DbOpened (filepath.now) f
+    }
 {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(true);
@@ -278,10 +320,46 @@ fn open_rebuild_truncate(filepath: &str) -> Result<File>
     Ok(file)
 }
 
+// The DB file under its mutex, with the Tier 2 invariant that
+// its session was opened on the database (or rebuild) path.
+// Descriptor IO extends the session history; the invariant is
+// preserved by every method below (design/07 section 6).
+#[derive(Drop)]
+struct DiskDbFile {
+    file: Option<File>,
+    path: String,
+    ghost opened: {
+        (f : _) → file ≡ Some f → specs.DbOpened path f
+    },
+}
+
+// The WAL file under its mutex, with Tier 2 occupancy state:
+// `covered` is the contiguous prefix [base, covered) landed by
+// write exchanges in this session, `synced` the prefix a sync
+// exchange in this session postdates (or base, before any sync
+// this DiskManager has done). Both are proof-facing shadows:
+// they are updated under the WAL mutex after each successful
+// write/sync and read nowhere else, so behaviour is unchanged.
+#[derive(Drop)]
+struct DiskWalFile {
+    file: Option<File>,
+    path: String,
+    base: u64,
+    covered: u64,
+    synced: u64,
+    ghost occupancy: {
+        base ≤ synced × synced ≤ covered
+        × ((f : _) → file ≡ Some f
+           → specs.WalOpened path f
+             × specs.CoveredBy f.descriptor f.session.calls base covered
+             × (synced ≡ base ⊎ specs.SyncedCover f base synced))
+    },
+}
+
 #[derive(Drop)]
 pub struct DiskManager {
-    db_file: Mutex<Option<File>>,
-    wal_file: Mutex<Option<File>>,
+    db_file: Mutex<DiskDbFile>,
+    wal_file: Mutex<DiskWalFile>,
     // Tracked WAL end. Atomic because the log manager's positioned
     // writes run concurrently by design (claim write vs flush).
     wal_end: AtomicU64,
@@ -300,10 +378,24 @@ impl DiskManager {
     /// size (0 for a fresh database, the file size when reopening).
     pub fn new(db_path: &str, db_file: File, wal_file: File, wal_end: u64)
         -> DiskManager
+        requires db_opened { specs.DbOpened db_path.now db_file }
+        requires wal_opened {
+            specs.WalOpened (db_path.now ++ [ 46, 119, 97, 108 ])
+                wal_file
+        }
     {
         DiskManager {
-            db_file: Mutex::new(Some(db_file)),
-            wal_file: Mutex::new(Some(wal_file)),
+            db_file: Mutex::new(DiskDbFile {
+                file: Some(db_file),
+                path: String::from(db_path),
+            }),
+            wal_file: Mutex::new(DiskWalFile {
+                file: Some(wal_file),
+                path: wal_path_for(db_path),
+                base: wal_end,
+                covered: wal_end,
+                synced: wal_end,
+            }),
             wal_end: AtomicU64::new(wal_end),
             fail_wal_writes: AtomicBool::new(false),
             fail_wal_flush: AtomicBool::new(false),
@@ -321,7 +413,7 @@ impl DiskManager {
         };
         let mut image: PageImage = [0u8; PAGE_SIZE];
         let mut guard = self.db_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => {
                 // A short read (the page is wholly or partly
                 // past EOF) is Error::Corrupt, not Io: a split
@@ -347,15 +439,25 @@ impl DiskManager {
         }
     }
 
+    /// Whole-page positioned write. Tier 2 ensures: on Ok, a made
+    /// session opened on the database (or rebuild) path recorded
+    /// write exchanges covering the page's byte range.
     pub fn write_page(&self, id: PageId, data: &PageImage) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (path : _) × (file : _) × specs.DbOpened path file
+              × specs.HasMade file.session
+              × specs.CoveredBy file.descriptor file.session.calls
+                  (id * 4096) (id * 4096 + 4096)
+        }
     {
         let offset = match id.checked_mul(PAGE_SIZE as u64) {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
         let mut guard = self.db_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => {
                 write_all_at_logged(file, &data[..], offset as usize)?;
                 Ok(())
@@ -364,13 +466,22 @@ impl DiskManager {
         }
     }
 
+    /// Tier 2 ensures: on Ok, a made session opened on the
+    /// database (or rebuild) path ends with a successful sync
+    /// exchange, after every exchange recorded before it there.
     pub fn sync_db(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (path : _) × (file : _) × specs.DbOpened path file
+              × specs.HasMade file.session
+              × specs.EndsWithSync file
+        }
     {
         let mut guard = self.db_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => {
-                Logged::sync_all(file)?;
+                sync_all_logged(file)?;
                 Ok(())
             }
             None => Err(ErrorState::new(Error::DbClosed)),
@@ -381,7 +492,7 @@ impl DiskManager {
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.db_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => Ok(Logged::metadata(file)?.len()),
             None => Err(ErrorState::new(Error::DbClosed)),
         }
@@ -389,11 +500,23 @@ impl DiskManager {
 
     /// Appends at the current end of the WAL and returns the offset
     /// the bytes occupy (LSN = byte offset). Callers are serialized
-    /// by the log manager (Phase 4).
-    // TODO(proof): Ok(offset) implies the bytes occupy
-    // [offset, offset + length data) and wal_end >= that end.
+    /// by the log manager (Phase 4). Tier 2 ensures as
+    /// `wal_write_at`, at the returned offset.
     pub fn wal_append(&self, data: &[u8]) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (offset : _) → result ≡ Ok offset
+            → (path : _) × (file : _) × (base covered : _)
+              × specs.WalOpened path file
+              × (length data.now ≡ 0 ⊎ specs.HasMade file.session)
+              × specs.CoveredBy file.descriptor file.session.calls
+                  offset (offset + length data.now)
+              × base ≤ covered
+              × specs.CoveredBy file.descriptor file.session.calls
+                  base covered
+              × (covered ≥ offset + length data.now
+                 ⊎ covered < offset)
+        }
     {
         let offset = self.wal_end.load(Ordering::SeqCst);
         self.wal_write_at(offset, data)?;
@@ -414,8 +537,30 @@ impl DiskManager {
     /// Positioned WAL write at an explicit offset (the log
     /// manager's claim / flush / direct writes). Advances the
     /// tracked end if the write extends the file.
-    pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<()>
+    ///
+    /// Tier 2 ensures: on Ok, a session opened on the WAL path
+    /// (made, unless the write was empty) recorded write
+    /// exchanges covering [offset, offset + length data), and
+    /// covering the contiguous prefix [base, covered) for the
+    /// wrapper's base/covered watermarks, where covered reaches
+    /// the write's end unless the write started past the covered
+    /// prefix (a gap the log manager's protocol never creates
+    /// for bytes it later flushes; see design/07 section 6).
+    pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (covered : _) → result ≡ Ok covered
+            → (path : _) × (file : _) × (base : _)
+              × specs.WalOpened path file
+              × (length data.now ≡ 0 ⊎ specs.HasMade file.session)
+              × specs.CoveredBy file.descriptor file.session.calls
+                  offset (offset + length data.now)
+              × base ≤ covered
+              × specs.CoveredBy file.descriptor file.session.calls
+                  base covered
+              × (covered ≥ offset + length data.now
+                 ⊎ covered < offset)
+        }
     {
         if self.fail_wal_writes.load(Ordering::SeqCst) {
             return Err(ErrorState {
@@ -430,15 +575,24 @@ impl DiskManager {
             Some(e) => e,
             None => return Err(ErrorState::new(Error::InvalidArgument)),
         };
-        {
+        let covered = {
             let mut guard = self.wal_file.lock();
-            match &mut *guard {
+            match &mut guard.file {
                 Some(file) => {
                     write_all_at_logged(file, data, offset as usize)?;
+                    // Occupancy shadow (see DiskWalFile): extend
+                    // the covered prefix when this write joins it.
+                    // The returned watermark is what lets the log
+                    // manager advance its written watermark in a
+                    // contract-visible way (design/07 section 6).
+                    if offset <= guard.covered && end > guard.covered {
+                        guard.covered = end;
+                    }
+                    guard.covered
                 }
                 None => return Err(ErrorState::new(Error::DbClosed)),
             }
-        }
+        };
         // Advance the tracked end atomically: concurrent positioned
         // writes must not lose each other's extension.
         let mut current = self.wal_end.load(Ordering::SeqCst);
@@ -453,7 +607,7 @@ impl DiskManager {
                 Err(actual) => current = actual,
             }
         }
-        Ok(())
+        Ok(covered)
     }
 
     /// Positioned WAL read (the recovery scanner). A read past
@@ -463,7 +617,7 @@ impl DiskManager {
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.wal_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => {
                 read_exact_at_logged(file, out, offset as usize)?;
                 Ok(())
@@ -472,8 +626,23 @@ impl DiskManager {
         }
     }
 
+    /// Tier 2 ensures: on Ok, a made session opened on the WAL
+    /// path ends with a successful sync exchange, and in that
+    /// session the sync postdates writes covering the wrapper's
+    /// contiguous prefix [base, covered). Which prefix a caller
+    /// may rely on is the log manager's watermark question
+    /// (design/07 section 6 boundary).
     pub fn wal_flush(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (path : _) × (file : _) × (base covered : _)
+              × specs.WalOpened path file
+              × specs.HasMade file.session
+              × specs.EndsWithSync file
+              × base ≤ covered
+              × specs.SyncedCover file base covered
+        }
     {
         if self.fail_wal_flush.load(Ordering::SeqCst) {
             return Err(ErrorState {
@@ -485,9 +654,10 @@ impl DiskManager {
             });
         }
         let mut guard = self.wal_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => {
-                Logged::sync_all(file)?;
+                sync_all_logged(file)?;
+                guard.synced = guard.covered;
                 Ok(())
             }
             None => Err(ErrorState::new(Error::DbClosed)),
@@ -501,9 +671,20 @@ impl DiskManager {
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.wal_file.lock();
-        match &mut *guard {
+        match &mut guard.file {
             Some(file) => {
                 Logged::set_len(file, len as usize)?;
+                // Reset the occupancy watermarks in one assignment
+                // so the wrapper invariant holds throughout.
+                let path = guard.path.clone();
+                let file = guard.file.take();
+                *guard = DiskWalFile {
+                    file: file,
+                    path: path,
+                    base: len,
+                    covered: len,
+                    synced: len,
+                };
                 self.wal_end.store(len, Ordering::SeqCst);
                 Ok(())
             }
@@ -531,13 +712,13 @@ impl DiskManager {
     pub fn close_files(&self) {
         {
             let mut guard = self.db_file.lock();
-            if let Some(file) = guard.take() {
+            if let Some(file) = guard.file.take() {
                 let _ = file.close();
             }
         }
         {
             let mut guard = self.wal_file.lock();
-            if let Some(file) = guard.take() {
+            if let Some(file) = guard.file.take() {
                 let _ = file.close();
             }
         }

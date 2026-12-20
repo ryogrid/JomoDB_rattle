@@ -14,6 +14,7 @@ from Rattle.jomodb.crate.given use
     tree-leaf_half_fits-given, tree-choose_leaf_split-given,
     tree-internal_half_fits-given, tree-choose_internal_split-given,
     lock_manager-impl-LockManager-new-given,
+    disk-read_exact_at_logged-given, disk-write_all_at_logged-given,
     log_manager-impl-LogManager-append-given,
     log_manager-impl-LogManager-flush_up_to-given,
     buffer_pool-impl-BufferPool-new-given,
@@ -43,7 +44,7 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.jomodb.types use Write
-from Rattle.jomodb.specs use AllExpected
+from Rattle.jomodb.specs use AllExpected, CoveredBy, Extended, HasMade
 from Rattle.std.specs.Lemmas.Fs use ghost_for
 from RattleLanguage.Options use all
 
@@ -297,4 +298,22 @@ disk-is_db_path = record {
   loop-i = λ now. now.i ≤ length now.bytes.now
     × ((j x : ℕ) → j < now.i → get_elem? now.bytes.now j ≡ Some x
         → 0 < x);
+}
+
+-- ===== Tier 2 occupancy section (design/07 section 6) =====
+abbrev pub disk-write_all_at_logged {𝓁} :
+    (generics : _) → disk-write_all_at_logged-given {𝓁, _} generics
+disk-write_all_at_logged generics = record {
+  loop-written = λ now. now.written ≤ length now.args.bytes.now
+    × (added : _) × Extended now.args.file.old now.file.old added
+    × CoveredBy now.file.old.descriptor added now.args.offset
+        (now.args.offset + now.written)
+    × (now.written ≡ 0 ⊎ HasMade now.file.old.session);
+}
+abbrev pub disk-read_exact_at_logged {𝓁} :
+    (generics : _) → disk-read_exact_at_logged-given {𝓁, _} generics
+disk-read_exact_at_logged generics = record {
+  loop-filled = λ now. now.filled ≤ length now.args.buffer.old
+    × (added : _) × Extended now.args.file.old now.file.old added
+    × (now.filled ≡ 0 ⊎ HasMade now.file.old.session);
 }

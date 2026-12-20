@@ -336,6 +336,12 @@ pub fn abort_transaction(
 pub struct Tx {
     inner: Arc<DbInner>,
     state: Arc<Mutex<TxState>>,
+    // Tier 2 shadow: end offset of the Commit record whose WAL
+    // flush succeeded in `commit` (0 = no such flush yet). Read
+    // nowhere; it is what the commit durability ensures names,
+    // since the write set itself sits behind the state mutex
+    // (design/07 section 6).
+    durable_end: u64,
     _not_sync: PhantomData<*mut ()>,
 }
 
@@ -347,6 +353,7 @@ impl Tx {
         Tx {
             inner: inner,
             state: state,
+            durable_end: 0,
             _not_sync: PhantomData,
         }
     }
@@ -574,12 +581,23 @@ impl Tx {
     /// read-only commit appends nothing. Append/flush failure:
     /// tx aborted, no runtime rollback, Db poisoned; the WAL at
     /// next recovery decides the outcome.
-    // TODO(proof): ensures Ok implies the Commit record is
-    // durable (flushed_lsn >= commit record end) and the phase
-    // is Committed; Err leaves the phase Aborted with locks
-    // released and no runtime undo.
+    // Tier 2 occupancy ensures below: a writing commit that
+    // returns Ok leaves durable_end at the Commit record end,
+    // with union cover up to some goal <= that end and a synced
+    // WAL session (design/07 section 6 boundary: no same-session
+    // sync-after-commit-record statement, no byte contents, no
+    // synced >= end lower bound).
+    // TODO(proof): phase Committed on Ok; Err leaves the phase
+    // Aborted with locks released and no runtime undo.
     pub fn commit(&mut self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → self.new.durable_end ≡ 0
+              ⊎ (base goal : _) × goal ≤ self.new.durable_end
+                × specs.UnionCoverAny base goal
+                × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
+        }
     {
         let inner = self.inner.clone();
         let mut guard = self.state.lock();
@@ -597,7 +615,9 @@ impl Tx {
                     }
                 };
             match inner.wal.flush_up_to(lsn + (size as u64)) {
-                Ok(()) => {}
+                Ok(()) => {
+                    self.durable_end = lsn + (size as u64);
+                }
                 Err(e) => {
                     release_locks(&inner, state);
                     state.phase = TxPhase::Aborted;

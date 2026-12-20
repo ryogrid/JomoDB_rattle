@@ -1,12 +1,16 @@
 # 07 — IO claim threading design
 
-Status: Phases 1–3 implemented. The library and the CLI are
+Status: Phases 1–4 implemented. The library and the CLI are
 proved under the Tier 1 claim with zero `#[unconfined]` in
 either (`bazelisk build //crates/jomodb
 //crates/jomodb-cli:jomodb_cli` exit 0, no axioms; run-all
 green): every system call either makes is checked to have one
 of the shapes in section 3, extended with the CLI's terminal
-shapes (Phase 3, section 10). Drop took option (b) of section
+shapes (Phase 3, section 10). Tier 2 occupancy ensures
+(Phase 4, section 6) are proved in the strongest form the
+contract surface supports; the section 6 boundary states
+exactly which parts of the literal durability statements
+remain unproved and why. Drop took option (b) of section
 4 (the experiment confirmed a `Drop` impl cannot discharge
 `requires claim` over the generic File ghost), and sleep is
 `thread::park_timeout` (section 7). This
@@ -281,40 +285,120 @@ Mechanical, behaviour-preserving except where noted:
 
 ## 6. Tier 2: occupancy and watermark facts
 
-Tier 1 restricts call shapes. The stronger facts worth having are
-statements over a file's session history, stated as `ensures` on
-the disk/log helpers (the session is visible in contracts via
-`file.old.session` / `file.new.session`), e.g.:
+Tier 1 restricts call shapes. Tier 2 adds session-history
+predicates in `specs/` (`CoveredBy`, `SyncedCover`,
+`WalOpened`/`DbOpened`, `UnionCoverAny`, `SyncedExistsAnyBase`,
+…) and occupancy `ensures` on the disk/log/tx/buffer-pool
+helpers. What is proved:
 
-- `wal_write_at(offset, bytes)` Ok ⇒ the session gained exactly
-  one `IsWriteAt` exchange with those bytes at that offset, result
-  Ok. (This is nearly free: it is `Logged::write_at`'s own
-  ensures, re-exported.)
-- `wal_flush` Ok ⇒ session gained an `IsSync` exchange, result Ok,
-  after all previously recorded writes in that session.
-- `LogManager::flush_up_to(lsn)` Ok ⇒ in the WAL session, every
-  write exchange recorded before the sync covers `[0, lsn)` —
-  needs the log manager's buffer/spill accounting tied to session
-  history: the hard part is that buffered records are written by
-  whichever thread spills/flushes, so the invariant must live on
-  `LogState` ghost state relating `written`/`flushed` watermarks
-  to the session's exchange list. Feasible but real work; this is
-  the `TODO(proof)` "flush watermark" item made precise.
-- `Tx::commit` Ok ⇒ a sync exchange on the WAL session postdates
-  the write exchange containing this transaction's commit record.
-  That is the durability statement the current build cannot make.
-  It composes from the two items above plus `append_record`
-  occupancy.
-- Write-back WAL rule: `write_page` for a page with LSN `l` is
-  preceded in the WAL session by a sync covering `l`. Same
-  machinery, one more composition step.
+- Exact helper level (`&mut File`): `write_all_at_logged` Ok
+  ⇒ the session extended by exchanges whose successful writes
+  cover `[offset, offset+length)`; `sync_all_logged` Ok ⇒ the
+  session extended by exactly one successful sync exchange;
+  `read_exact_at_logged` likewise for extension. (Not exactly
+  one write exchange: short writes and `Interrupted` loop.)
+- Disk layer (`&self`, files behind mutexes): the wrapper
+  structs inside the mutexes (`DiskDbFile`/`DiskWalFile`)
+  carry ghost invariants — the file was opened on the wrapper
+  path, and for the WAL, writes in its session cover the
+  contiguous prefix `[base, covered)`, with a sync postdating
+  covering writes for `[base, synced)` once `synced > base`.
+  `base` is the WAL end at open (reset by `wal_set_len`): the
+  pre-existing prefix on reopen was not written this session,
+  so every statement is relative to a base, never `[0, lsn)`.
+  Runtime shadow watermarks (`base`/`covered`/`synced`, read
+  nowhere else) maintain the invariant. The `&self` ensures
+  are existential over path/file/base: `wal_write_at` Ok
+  returns the covered watermark and states cover of the
+  written range and of `[base, covered)`, with
+  `covered ≥ offset+length` unless the write started past the
+  covered prefix (a gap); `wal_flush` Ok ⇒ a made WAL-opened
+  session ends with a successful sync postdating writes
+  covering `[base, covered)`; `write_page`/`sync_db` Ok ⇒ a
+  made DB-opened session covering the page range / ending
+  with a successful sync.
+- Log manager: `LogState` carries a ghost `tier2` invariant:
+  `base ≤ flushed ≤ written ≤ next`, every byte of
+  `[base, written)` was landed by a write exchange in some
+  made WAL-opened session (`UnionCoverAny` — the session may
+  differ per byte), and once `flushed > base` some such
+  session synced after covering writes
+  (`SyncedExistsAnyBase`), plus the buffer-geometry clauses
+  the maintenance needs. `append` Ok ⇒ union cover up to some
+  `written ≤ lsn`; `flush_up_to(target)` Ok ⇒ union cover up
+  to some `goal ≤ target`, with a synced session once
+  `goal > base`.
+- `Tx::commit`: a writing commit that returns Ok leaves the
+  `durable_end` shadow at the Commit record end, with union
+  cover up to some `goal ≤ durable_end` and a synced WAL
+  session. A read-only commit leaves `durable_end ≡ 0`.
+- Write-back: `write_back_frame` Ok ⇒ a made DB-opened
+  session recorded writes covering the page's byte range.
 
-Tier 2 does not need a stronger claim predicate; it needs session
-history predicates in `specs/` and ghost invariants on `LogState`
-(and possibly `PoolState`). A fully ordered claim predicate
-(WAL-before-data as a log property) would need session identity
-in the claim, which brings back wrapper invariants/brands; not
-recommended — Tier 2 ensures give the same usable facts locally.
+### The boundary (what Tier 2 does not prove)
+
+The literal statements — "`flush_up_to(lsn)` Ok ⇒ writes
+before the sync in the WAL session cover `[0, lsn)`",
+"`commit` Ok ⇒ a sync postdates the write containing the
+commit record", "page write preceded by a WAL sync covering
+the page LSN" — are **not** proved, for contract-surface
+reasons, not for lack of trying:
+
+- **Session identity is lost across mutexes.** Plain
+  `Mutex<T>` contracts expose only the lock level, not the
+  contents, so a `&self` ensures cannot name the WAL session
+  inside the disk mutex, tie the wrapper path to
+  `self.wal_path`, or tie `LogState`'s watermarks to that
+  session. Existential witnesses from successive calls may
+  therefore differ in proof logic even though reachable
+  states always use the one session. This is why cover is a
+  per-byte union over any WAL-opened session, why the synced
+  component is "some session, some base", and why no
+  same-session write-then-sync statement composes at the
+  log/tx level. (At the disk layer, inside one lock hold,
+  the same-session statement *is* proved: `wal_flush`'s
+  `SyncedCover`.)
+- **The flush clamp is not contract-visible.**
+  `goal = min(target, next_lsn at entry)` and
+  `flushed ≥ goal` need watermark monotonicity across lock
+  releases, which no contract states. Hence `goal ≤ target`
+  existential, with no lower bound tying `goal` to the
+  target or to a commit record end, and no
+  `synced ≥ goal` bound. Defensive clamps in the code
+  (written advances only when the written range joins the
+  written prefix; append waits rather than claim past the
+  written prefix or the buffer geometry) are unreachable in
+  reachable states and exist so the invariant is maintainable
+  across lock releases; behaviour is otherwise unchanged.
+- **Occupancy is not contents.** Cover predicates compare
+  offsets, counts and results, never bytes. "The write
+  containing the commit record" as a byte statement would
+  need a byte-stream invariant tied across append/flush;
+  existential byte streams per call do not compose.
+- **Cross-session order is inexpressible.** WAL sync (WAL
+  session) before page write (DB session) cannot be stated
+  from the two session histories; the caller's own
+  `io.old/io.new` contain only its path calls.
+- **The write-back WAL rule goes through `dyn WalFlusher`.**
+  `NoopWalFlusher` returns Ok without flushing (test-helper
+  use), so a trait ensures "Ok ⇒ synced covering lsn" is
+  false, and a ghost member on `dyn` has no generated proof
+  (§4). The page LSN ≤ `next_lsn` fact the clamp needs is
+  likewise not contract-visible.
+
+Mechanisms that could recover identity exist —
+`KeyedMutex<T: HasKey>` (contracts see the key), `Seen<T>`
+snapshots, ghost `Half`/`Element` state — but using them
+means restructuring the disk methods into closures and the
+log-manager append/flush protocol into a phase machine with
+listener waits (condvar wait takes a `MutexGuard`;
+`KeyedMutex` has no guard). That is a redesign with real
+behaviour/proof risk, recorded here as the future route if
+the literal durability statement is ever required. Tier 2
+does not need a stronger claim predicate, and a fully
+ordered claim predicate would need session identity in the
+claim, which brings back wrapper invariants/brands; not
+recommended.
 
 ## 7. Sleep, clocks, and other leftovers
 
@@ -362,8 +446,9 @@ recommended — Tier 2 ensures give the same usable facts locally.
   callers. Incremental `.dev --only` keeps this tractable; expect
   the crate to re-prove in tens of seconds per edit.
 - Claim strength honesty: Tier 1 alone is a syscall-shape claim,
-  not a durability proof. README must say so, with Tier 2 as the
-  stated follow-on. Do not oversell.
+  not a durability proof, and Tier 2 as proved is occupancy
+  with the §6 boundary, still not the literal durability
+  statement. README must say so. Do not oversell.
 
 ## 9. Prototype result (already done)
 
@@ -442,14 +527,20 @@ AnyPrint and AnyScan ghosts) and `always io`; apart from
 `main` and the stderr loop, the default tactic discharges
 them.
 
-Phase 4 — Tier 2 occupancy (est. 100–300 goals, the genuinely
-hard part): session-history predicates, `LogState` ghost
-invariant, flush watermark, commit durability ensures, WAL-rule
-ensures. Each item independently landable; commit durability is
-the headline.
+Phase 4 — Tier 2 occupancy: session-history predicates,
+`LogState` ghost invariant, flush watermark, commit
+durability ensures, WAL-rule ensures. **Done** in the
+strongest form the contract surface supports: exact helper
+ensures, disk wrapper invariants with existential `&self`
+ensures, the `LogState` union-cover invariant, commit
+`durable_end` ensures, and write-back page-cover ensures.
+The literal same-session durability statements are not
+proved; §6 states the boundary precisely (session identity
+across mutexes, flush clamp, contents, cross-session order,
+`dyn WalFlusher`) and the redesign that could recover them.
 
-Open decisions for the owner: whether Tier 2 (Phase 4) is in
-scope now or recorded as follow-on. (Sleep replacement was
+Open decisions for the owner: none outstanding for the IO
+claim. (Sleep replacement was
 resolved in Phase 2, §7; `is_terminal` prompt behaviour in
 Phase 3, §10; the `IsPath` precondition in the public API,
 §8, stands as stated.)
