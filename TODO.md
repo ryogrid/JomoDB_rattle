@@ -2,7 +2,7 @@
 
 Port of [ryogrid/JomoDB](https://github.com/ryogrid/JomoDB) (C++23)
 to the rattle language. Design: `design/00-overview.md` …
-`design/06-open-decisions.md`. The original `jomodb-design/`
+`design/11-abstract-model.md`. The original `jomodb-design/`
 documents remain normative for behaviour.
 
 Working rules:
@@ -223,8 +223,10 @@ restated to the true statement and noted here.
 Verification is complete for the library and CLI.
 `jomodb-test-helper` remains `proved = False`. Remaining
 `TODO(proof)` items in the sources are stronger functional
-claims not yet stated (abstract-map semantics, WAL
-round-trip, pin lifetime, …), not open goals. See README
+claims not yet stated (whole-tree abstract-map semantics
+on real code, pin lifetime, …), not open goals. (The WAL
+codec round-trip was stated and proved in section-5
+phase 1 below.) See README
 "Verified build" for exactly what the proofs do and do not
 cover.
 
@@ -245,13 +247,16 @@ cover.
       ghost invariant (duplicate-free `lock_keys`, write-set
       keys locked while Active/Aborting), abort Ok leaves
       phase `Aborted` with `lock_keys` empty
-- [ ] Temporal repeatable-read statement (successive reads
-      same value across concurrent commits) and tree
-      abstract-map ensures: inexpressible on the current
-      API (state behind `Arc<Mutex<..>>` / `RwLock`, model
-      `Unit`; no interleaving vocabulary). Boundary and
-      ghost-token redesign route in `design/08` section 3;
-      not attempted, behaviour unchanged
+- [ ] Temporal repeatable-read statement in literal
+      interleaving form (successive reads same value across
+      concurrent commits) and tree abstract-map ensures:
+      inexpressible on the then-current API (state behind
+      `Arc<Mutex<..>>` / `RwLock`, model `Unit`; no
+      interleaving vocabulary). Superseded in part by
+      section-5 phase 4 stage (c) below (Tx pinned-shadow
+      temporal ensures, scan ascending/in-range order);
+      the literal statement remains in the Tier B item
+      below
 
 ### IO claim (`design/07-io-claims.md`, Tier 1 + Tier 2)
 
@@ -466,3 +471,7 @@ semantics stay compatible; verified build green at each commit.
       abstract map, recovery content fold on real code,
       literal same-session WAL identity
 - [x] Docs: VERIFICATION/README/design10 status updated
+      to the Tier A boundary; evidence re-captured in
+      `docs/verification-build-output.txt` at 7f5b07b
+      (clean verified build, axiom grep 0, theorem/verdict
+      artifacts, planted-bug negative control refused)

@@ -1,28 +1,47 @@
 JomoDB_rattle - verified build evidence
 =======================================
 
-date: 2026-12-20T15:18:09+09:00
-commit: ee02b9cd882cefdadeb6f17b7bef3a2890903330 (master)
+date: 2026-12-21T04:41:48+09:00
+commit: 7f5b07b9686702c4992b1b1eea1131c4e7bf2abe (master)
+working tree on top of that commit: README.md, TODO.md,
+docs/VERIFICATION.md wording updates and this evidence file
+only; no source changes (git status at the end)
 rattle tree: commit 3237c1496bb7566637d2bacf51c67d8c984d4e56 (no version number)
-machine: <redacted> (x86_64 Linux); user and home paths redacted below
-bazel: 9.3.1 (pinned in .bazelversion; bazelisk-downloaded binary
+machine: <redacted-host> (x86_64 Linux); user and home paths
+redacted below
+bazel: bazel 9.3.1 (pinned in .bazelversion; bazelisk-downloaded binary
 invoked directly, recorded as bazelisk below)
 
-What this shows: a clean verified build of the library and CLI
-succeeds (exit 0), which in rattle means every contract goal is
-discharged -- including the pinned-key stability lemmas
-(proofs/Pinned.antt), the abstract trace induction over the
-single-key grant/deny/mark/release model (specs.KeyStep/KeyTrace,
-proofs/Trace.antt; model-to-program correspondence informal,
-design/08 section 2.2) and the strengthened try_acquire denial /
-mark_* ensures; no axiom is printed (grep count 0); run-all
-passes; and a negative control -- removing the provenance
-transition from mark_uncommitted -- is rejected (exit 1), so
-the mark_* ensures (version >= 1, actual-entry witness) is not
-vacuous.
-Claim scope and boundaries: docs/VERIFICATION.md, design/08
-sections 2.1, 2.2 and 3, design/09 sections 2.2-2.3. The test
-helper crate is proved = False and outside this evidence.
+What this shows: a clean verified build of the library and
+CLI succeeds (exit 0), which in rattle means every contract
+goal is discharged -- including section-5 phase 1 pure
+functions (byte/page/log codecs, CRC-32C spec, compare
+total order, log analysis), phase 2 page ghost invariant,
+phase 3 abstract-model theorems (scan, whole-tree
+invariant, Theorem B recovery, redo idempotence, rollback;
+bridge to real code informal, design/11), and phase 4
+Tier A stages (a)-(c): flush_exact bound with commit
+synced_shadow >= durable_end and write-back exact flush,
+exact in-entry provenance with validate compare/learn,
+Tx pinned-shadow temporal ensures with scan
+ascending/in-range order. No axiom is printed (grep count
+0) and no axiom is declared in crates/ specs or proofs;
+no function in the library or CLI is #[unconfined]
+(grep count 0). Theorem/verdict artifacts are listed with
+sizes and sha256. run-all passes. A negative control --
+removing the short-sync check from
+LogManager::flush_exact so Ok no longer implies
+synced >= target -- is rejected (exit nonzero), so the
+flush_exact ensures is not vacuous; the same goal selector
+passes on the unmodified code first.
+Boundaries (not proved): literal Tier B / brand claims --
+dynamic counted pin-fragment algebra, lock-table
+transition in exchange form, whole-tree abstract map and
+recovery content fold on real code, literal same-session
+WAL identity above the disk layer, WAL byte contents, no
+public brand API (docs/VERIFICATION.md, design/10
+sections 6.1-6.3). The test helper crate is proved = False
+and outside this evidence.
 
 ----------------------------------------------------------------
 command: bazelisk clean
@@ -39,54 +58,78 @@ Loading: 0 packages loaded
 Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 
-INFO: Analyzed 2 targets (175 packages loaded, 8334 targets configured).
-[5 / 81] Action external/rattle+/bazel/compiler_logic.hashes; 0s linux-sandbox ... (3 actions, 1 running)
-[9 / 81] Running the object step of @rattle//library/core:core; 0s linux-sandbox ... (6 actions, 2 running)
-[34 / 81] Checking the logic of @rattle//bazel:checked_logic; 1s linux-sandbox ... (3 actions, 2 running)
+Analyzing: 2 targets (175 packages loaded, 8344 targets configured)
+[1 / 1] no actions running
+INFO: Analyzed 2 targets (175 packages loaded, 8344 targets configured).
+[7 / 81] Running the interface step of @rattle//library/core:core; 0s linux-sandbox ... (3 actions, 2 running)
+[33 / 81] Checking the logic of @rattle//bazel:checked_logic; 0s linux-sandbox ... (3 actions running)
 [42 / 81] Checking the logic of @rattle//bazel:checked_logic; 2s linux-sandbox
 [43 / 81] [Prepa] Checking the logic of @rattle//bazel:checked_linux_logic
 [43 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 1s linux-sandbox ... (3 actions running)
 [44 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 3s linux-sandbox ... (2 actions running)
 [45 / 81] Checking the contracts of @rattle//library/core:core; 5s linux-sandbox
-[45 / 81] Checking the contracts of @rattle//library/core:core; 15s linux-sandbox
-[46 / 81] [Prepa] Checking the theorem of @rattle//library/global:global.tests ... (4 actions, 0 running)
-[48 / 81] Checking the theorem of @rattle//library/global:global.tests; 1s linux-sandbox ... (6 actions running)
-[51 / 81] Checking the theorem of @rattle//library/core:core; 2s linux-sandbox ... (6 actions, 3 running)
-[52 / 81] Checking the theorem of @rattle//library/core:core; 3s linux-sandbox ... (8 actions, 5 running)
-[54 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (7 actions, 6 running)
-[58 / 81] Checking the theorem of @rattle//library/core:core; 5s linux-sandbox ... (6 actions, 5 running)
-[59 / 81] Checking the theorem of @rattle//library/core:core; 7s linux-sandbox ... (5 actions running)
-[61 / 81] Checking the theorem of @rattle//library/core:core; 9s linux-sandbox ... (6 actions, 3 running)
-[62 / 81] Checking the theorem of @rattle//library/core:core; 10s linux-sandbox ... (5 actions, 4 running)
-[63 / 81] Checking the theorem of @rattle//library/core:core; 14s linux-sandbox ... (5 actions, 3 running)
-[64 / 81] Checking the theorem of @rattle//library/core:core; 16s linux-sandbox ... (4 actions, 3 running)
-[65 / 81] Checking the theorem of @rattle//library/core:core; 22s linux-sandbox ... (4 actions, 2 running)
-[65 / 81] Checking the theorem of @rattle//library/core:core; 23s linux-sandbox ... (4 actions, 3 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 27s linux-sandbox ... (3 actions, 2 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 35s linux-sandbox ... (3 actions running)
-[67 / 81] Checking the theorem of @rattle//library/core:core; 36s linux-sandbox ... (5 actions, 2 running)
-[69 / 81] Checking the theorem of @rattle//library/core:core; 37s linux-sandbox ... (3 actions, 2 running)
-[69 / 81] Checking the theorem of @rattle//library/core:core; 38s linux-sandbox ... (3 actions running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 40s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 50s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 80s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 116s linux-sandbox ... (5 actions running)
-[72 / 81] Checking the theorem of @rattle//library/std:std; 78s linux-sandbox ... (4 actions, 3 running)
-[72 / 81] Checking the theorem of @rattle//library/std:std; 79s linux-sandbox ... (4 actions running)
-[73 / 81] Checking the theorem of @rattle//library/std:std; 84s linux-sandbox ... (3 actions running)
-[74 / 81] Checking the theorem of @rattle//library/std:std; 93s linux-sandbox ... (2 actions running)
-[75 / 81] Checking the theorem of @rattle//library/std:std; 98s linux-sandbox ... (2 actions, 1 running)
-[76 / 81] Checking the theorem of @rattle//library/std:std; 100s linux-sandbox
-[76 / 81] Checking the theorem of @rattle//library/std:std; 109s linux-sandbox
-[77 / 81] [Prepa] Checking the typing of @rattle//library/std:std ... (2 actions, 0 running)
-[77 / 81] Checking the typing of @rattle//library/std:std; 1s linux-sandbox ... (2 actions running)
-[78 / 81] Checking the typing of @rattle//library/std:std; 5s linux-sandbox ... (2 actions, 1 running)
+[45 / 81] Checking the contracts of @rattle//library/core:core; 16s linux-sandbox
+[46 / 81] [Prepa] Checking the contracts of @rattle//library/global:global ... (4 actions, 0 running)
+[50 / 81] Checking the theorem of @rattle//library/global:global.tests; 1s linux-sandbox ... (5 actions, 4 running)
+[51 / 81] Checking the contracts of @rattle//library/os:os; 2s linux-sandbox ... (4 actions running)
+[54 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (4 actions running)
+[55 / 81] Checking the theorem of @rattle//library/core:core; 6s linux-sandbox ... (6 actions running)
+[60 / 81] Checking the theorem of @rattle//library/core:core; 7s linux-sandbox ... (7 actions, 4 running)
+[61 / 81] Checking the theorem of @rattle//library/core:core; 8s linux-sandbox ... (6 actions, 5 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 9s linux-sandbox ... (5 actions, 4 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 20s linux-sandbox ... (5 actions, 4 running)
+[63 / 81] Checking the theorem of @rattle//library/core:core; 21s linux-sandbox ... (5 actions, 4 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 23s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 34s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 36s linux-sandbox ... (3 actions running)
+[67 / 81] Checking the theorem of @rattle//library/core:core; 37s linux-sandbox ... (5 actions, 4 running)
+[69 / 81] Checking the theorem of @rattle//library/core:core; 38s linux-sandbox ... (3 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 39s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 41s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 51s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 81s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 123s linux-sandbox ... (5 actions, 4 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 123s linux-sandbox ... (5 actions running)
+[71 / 81] Checking the theorem of @rattle//library/std:std; 85s linux-sandbox ... (5 actions, 4 running)
+[72 / 81] Checking the theorem of @rattle//library/std:std; 86s linux-sandbox ... (4 actions running)
+[73 / 81] Checking the theorem of @rattle//library/std:std; 94s linux-sandbox ... (3 actions running)
+[74 / 81] Checking the theorem of @rattle//library/std:std; 103s linux-sandbox ... (2 actions running)
+[74 / 81] Checking the theorem of @rattle//library/std:std; 114s linux-sandbox ... (2 actions running)
+[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 44s linux-sandbox ... (2 actions, 1 running)
+[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 45s linux-sandbox ... (2 actions running)
+[76 / 81] Checking the typing of @rattle//library/std:std; 5s linux-sandbox ... (2 actions, 1 running)
+[76 / 81] Checking the typing of @rattle//library/std:std; 6s linux-sandbox ... (2 actions running)
+[78 / 81] [Prepa] Checking the verdict of //crates/jomodb-cli:jomodb_cli
+[78 / 81] Checking the verdict of //crates/jomodb-cli:jomodb_cli; 1s linux-sandbox
+[79 / 81] [Prepa] RattlePublish crates/jomodb-cli/jomodb_cli
 INFO: Found 2 targets...
-INFO: Elapsed time: 208.096s, Critical Path: 189.07s
+INFO: Elapsed time: 221.557s, Critical Path: 211.52s
 INFO: 81 processes: 12 internal, 69 linux-sandbox.
 INFO: Build completed successfully, 81 total actions
-axiom grep count: 0
-build_exit=0
+exit: 0
+
+----------------------------------------------------------------
+axiom / unconfined grep counts
+----------------------------------------------------------------
+axiom lines in build output: 0
+command: grep -rni axiom crates/jomodb/specs crates/jomodb/proofs crates/jomodb-cli/specs crates/jomodb-cli/proofs | wc -l
+command: grep -rn unconfined crates/jomodb/src crates/jomodb-cli/src | wc -l
+0
+0
+
+----------------------------------------------------------------
+theorem/verdict artifacts
+----------------------------------------------------------------
+command: ls -l bazel-bin/crates/jomodb/jomodb.theorem bazel-bin/crates/jomodb/jomodb.tests.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.tests.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
+command: sha256sum bazel-bin/crates/jomodb/jomodb.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
+-r-xr-xr-x 1 <redacted-user> <redacted-user>        0 Dec 21 04:44 bazel-bin/crates/jomodb-cli/jomodb_cli.tests.theorem
+-r-xr-xr-x 1 <redacted-user> <redacted-user>  3814651 Dec 21 04:44 bazel-bin/crates/jomodb-cli/jomodb_cli.theorem
+-r-xr-xr-x 1 <redacted-user> <redacted-user>   463000 Dec 21 04:45 bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
+-r-xr-xr-x 1 <redacted-user> <redacted-user>        0 Dec 21 04:43 bazel-bin/crates/jomodb/jomodb.tests.theorem
+-r-xr-xr-x 1 <redacted-user> <redacted-user> 27199696 Dec 21 04:45 bazel-bin/crates/jomodb/jomodb.theorem
+e450e958c6ed8ab08fbe4a0c90b7fc29e16966d74b6fb23b19e3967f2b181cb1  bazel-bin/crates/jomodb/jomodb.theorem
+356ead0855a2599fa678f98832b753dc96426ae24698628a1e28de016631b545  bazel-bin/crates/jomodb-cli/jomodb_cli.theorem
+8ac9765b45fb6be2f35c9d2eed8c00fa1d8e2348327d8a0b789a802a4d3e2ee2  bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
 
 ----------------------------------------------------------------
 command: ./tests/run-all.sh
@@ -234,6 +277,9 @@ ok - log flush watermark
 ok - log flush clamps
 ok - log oversized direct write
 ok - log oversized flush
+ok - log flush_exact bound
+ok - log flush_exact past next Corrupt
+ok - log flush_exact short poisons
 ok - log flush failure Io
 ok - log sticky latched
 ok - log append after sticky Io
@@ -251,6 +297,16 @@ ok - lock S re-request own X (no downgrade issue)
 ok - lock still X after S re-request
 ok - lock grant after release
 ok - lock disjoint X
+ok - prov acquire
+ok - prov learn exact
+ok - prov mismatch refused
+ok - prov absent mismatch refused
+ok - prov reacquire
+ok - prov relearn after release
+ok - prov mark exact
+ok - prov stale cell refused after mark
+ok - prov undo mark exact
+ok - prov validate after undo
 ok - tx own write visible
 ok - tx finished TxNotActive
 ok - tx committed visible
@@ -279,6 +335,13 @@ ok - tx scan lock blocks writer
 ok - tx scan phantom visible
 ok - tx read-only no WAL growth
 ok - tx concurrent disjoint commits
+ok - tx pinned reread same
+ok - tx pinned put then get
+ok - tx pinned overwrite then get
+ok - tx pinned delete then NotFound
+ok - tx scan ascending in-range
+ok - tx rollback finished
+ok - tx shutdown force-abort finished
 ok - db frame_count 0 InvalidArgument
 ok - db frame_count huge InvalidArgument
 ok - db one file Corrupt
@@ -331,7 +394,7 @@ ok - rebuild empty wal refused
 ok - recovery geometry Corrupt no rebuild
 ok - short root rebuild recovers
 ok - short meta rebuild recovers
-239 passed, 0 failed
+259 passed, 0 failed
 == repl ==
 repl: ok
 == crash ==
@@ -349,26 +412,109 @@ stress: ok
 compat: C++ jomodb-cli built
 compat: create/read/write both directions ok
 compat: seeded DB both directions ok
-compat: C++ recovers rattle crash DB (44 entries, min 43)
+compat: C++ recovers rattle crash DB (56 entries, min 55)
 compat: rattle rebuilds torn C++ DB ok
 compat: ok
 all suites passed
 exit: 0
 
 ----------------------------------------------------------------
-negative control: remove entry.transition() from
-LockManager::mark_uncommitted in lock_manager.rt, then
-bazelisk run //crates/jomodb:jomodb.dev -- --only lock_manager-impl-LockManager-mark_uncommitted
+command: bazelisk run //crates/jomodb:jomodb.dev -- --only log_manager-impl-LogManager-flush_exact
 ----------------------------------------------------------------
--                        entry.transition();
-+                        /* negative control: transition removed */
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 1 target configured).
+INFO: Found 1 target...
+Target //crates/jomodb:jomodb.dev up-to-date:
+  bazel-bin/crates/jomodb/jomodb.dev
+INFO: Elapsed time: 0.942s, Critical Path: 0.68s
+INFO: 6 processes: 6 internal.
+INFO: Build completed successfully, 6 total actions
+INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
+jomodb passes its trial, given --only log_manager-impl-LogManager-flush_exact. Only a build checks the rest, and gives a verdict.
+exit: 0
+
+----------------------------------------------------------------
+negative control: replace `if synced < target {` with
+`if false {` in LogManager::flush_exact
+(crates/jomodb/src/log_manager.rt), then
+command: bazelisk run //crates/jomodb:jomodb.dev -- --only log_manager-impl-LogManager-flush_exact
+----------------------------------------------------------------
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured).
+INFO: Found 1 target...
+Target //crates/jomodb:jomodb.dev up-to-date:
+  bazel-bin/crates/jomodb/jomodb.dev
+INFO: Elapsed time: 0.222s, Critical Path: 0.00s
+INFO: 2 processes: 2 internal.
+INFO: Build completed successfully, 2 total actions
+INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
+error: `log_manager-impl-LogManager-flush_exact` has goals that its tactic doesn't prove
+   --> crates/jomodb/src/log_manager.rt:627:5
+    |
+627 |     pub fn flush_exact(&self, target: Lsn) -> Result<u64>
+    |     ^
+      this-call : ThisCall
+      args : { self : RefValue log_manager-LogManager-Value; target : ℕ; }
+      requires : ⟦claim : specs.IsClaim File-ghosts.allows⟧
+      ranges : { target : args.target < (2 ^ 64); }
+      flush_up_to : { result : result-Result-Value ⊤ error-ErrorState-Value; ensures : ⟦value : (e : _) → result ≡ Err e → e.error ≢ types.error-Error.NotFound; occupancy : (v : _) → result ≡ Ok v → (base goal : _) × goal ≤ target × specs.UnionCoverAny base goal × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)⟧ where target = args.target, result = flush_up_to.result; }
+      in_err-flush_up_to : { field-0 : error-ErrorState-Value; is : flush_up_to.result ≡ result-Result-make-Err ⊤ error-ErrorState-Value in_err-flush_up_to.field-0; }
+      -- no longer known: in_err-flush_up_to
+      in_ok-flush_up_to : { field-0 : ⊤; is : flush_up_to.result ≡ result-Result-make-Ok ⊤ error-ErrorState-Value in_ok-flush_up_to.field-0; }
+      flushed_lsn-synced : { result : ℕ; range : flushed_lsn-synced.result < (2 ^ 64); }
+      if : { is : false ≡ true; }
+      corrupt-e : { result : error-ErrorState-Value; ensures : { value : ⟦result.error ≡ types.error-Error.Corrupt⟧ where result = corrupt-e.result; }; }
+      lock-state : { result : sync-mutex-MutexGuard-Value log_manager-LogState-Value; ensures : { value : ⟦result.debt.is_owed ≡ false⟧ where result = lock-state.result; }; }
+      deref-state : { result : RefValue log_manager-LogState-Value; ensures : { value : ⟦deref_gives self.now result.now⟧ where self = { now = lock-state.result; }, result = deref-state.result; }; range-invariant : log_manager-LogState-invariant-as-written deref-state.result.now; range-base : deref-state.result.now.base < (2 ^ 64); range-buffer_base_lsn : deref-state.result.now.buffer_base_lsn < (2 ^ 64); range-next_lsn : deref-state.result.now.next_lsn < (2 ^ 64); range-written_lsn : deref-state.result.now.written_lsn < (2 ^ 64); range-flushed_lsn : deref-state.result.now.flushed_lsn < (2 ^ 64); range-in_flight_begin : deref-state.result.now.in_flight_begin < (2 ^ 64); range-in_flight_end : deref-state.result.now.in_flight_end < (2 ^ 64); }
+      is_none : { result : Bool; ensures : { value : ⟦result ≡ elim self.now [ Some _ ↦ false | None ↦ true ]⟧ where self = { now = deref-state.result.now.sticky; }, result = is_none.result; }; }
+      if-is_none : { is : is_none.result ≡ true; }
+      borrow-deref_mut : { new : sync-mutex-MutexGuard-Value log_manager-LogState-Value; }
+      deref_mut-state : { result : MutValue log_manager-LogState-Value; ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state.result; new = borrow-deref_mut.new; }, result = deref_mut-state.result; range-invariant; range-base; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; }
+      -- no longer known: if-is_none, borrow-deref_mut, deref_mut-state
+      if-is_none : { state : sync-mutex-MutexGuard-Value log_manager-LogState-Value; branch :
+      | inl way
+        if-is_none : { is : is_none.result ≡ true; }
+        borrow-deref_mut : { new : sync-mutex-MutexGuard-Value log_manager-LogState-Value; }
+        deref_mut-state : { result : MutValue log_manager-LogState-Value; ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state.result; new = borrow-deref_mut.new; }, result = deref_mut-state.result; range-invariant; range-base; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; }
+        end-value : deref_mut-state.result.new ≡ { base = deref_mut-state.result.old.base; buffer = deref_mut-state.result.old.buffer; buffer_base_lsn = deref_mut-state.result.old.buffer_base_lsn; next_lsn = deref_mut-state.result.old.next_lsn; written_lsn = deref_mut-state.result.old.written_lsn; flushed_lsn = deref_mut-state.result.old.flushed_lsn; write_in_flight = deref_mut-state.result.old.write_in_flight; in_flight_begin = deref_mut-state.result.old.in_flight_begin; in_flight_end = deref_mut-state.result.old.in_flight_end; sticky = option-Option-make-Some error-ErrorState-Value corrupt-e.result; }
+        state-is : if-is_none.state ≡ borrow-deref_mut.new
+      | inr way
+        if-is_none : { is : is_none.result ≡ false; }
+        state-is : if-is_none.state ≡ lock-state.result
+      }
+      notify_all : { result : ⊤; }
+      drop-state : ⟦dropped self⟧ where self = if-is_none.state
+      -- no longer known: if, corrupt-e, lock-state, deref-state, is_none, if-is_none, notify_all, drop-state
+      if : { is : false ≡ false; }
+    goal returns-clause-unnamed-2, line 654 : ⟦(synced : _) → result ≡ Ok synced → synced ≥ target⟧ where target = args.target, result = result-Result-make-Ok ℕ error-ErrorState-Value flushed_lsn-synced.result
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.jomodb.crate.needs use log_manager-impl-LogManager-flush_exact-returns-clause-unnamed-2-goal
+      from Rattle.std.contracts use string-String-read-Hidden
+      pub log_manager-impl-LogManager-flush_exact-returns-clause-unnamed-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → log_manager-impl-LogManager-flush_exact-returns-clause-unnamed-2-goal {𝓁}
+[... output truncated ...]
 exit: 1
-error: `transition-ghosts` is not a field of record `lock_manager-impl-LockManager-mark_uncommitted-given` — it has no fields
-   --> crates/jomodb/proofs/Invariants.antt:387:3
-    |
---
-error: `record {in-Some-holder_mode : record {field-0 : lock_manager-LockMode-Value; is : Equal {𝓁} (option-Option-Value lock_manager-LockMode-Value) way.holder_mode.result (option-Option-make-Some {𝓁} lock_manager-LockMode-Value field-0)}; in-Exclusive : record {is : Equal {𝓁} lock_manager-LockMode-Value in-Some-holder_mode.field-0 (lock_manager-LockMode-make-Exclusive {𝓁})}; value-is : Equal {𝓁} Bool way.after-match-holder_mode.value true}`
-   --> crates/jomodb/proofs/LockManager.antt:547:29
-    |
-negative control reverted; working tree restored to the
-committed state above.
+
+negative control reverted; log_manager.rt diff after restore: (empty)
+
+----------------------------------------------------------------
+command: git status --porcelain
+----------------------------------------------------------------
+ M README.md
+ M TODO.md
+ M docs/VERIFICATION.md
+ M docs/verification-build-output.txt
+
+summary: clean_exit=0 build_exit=0 axiom_grep=0 run_all_exit=0 selector_clean_exit=0 negative_exit=1

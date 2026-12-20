@@ -252,15 +252,32 @@ the algorithms rely on:
   free returned entries each matching the pinned
   shadow. Scan completeness / phantom-freedom is not
   claimed (`design/10` stage (c)).
-- **CRC-32C.** Empty input leaves the state unchanged and
-  checksums to 0; finalisation is the bitwise complement of
-  the state. (That this equals the standard CRC-32C of the
-  input is tested against known vectors and the C++
-  implementation, not proved against a specification.)
+- **CRC-32C.** The implementation equals the specification
+  `specs.crc32c_spec` for every input, and the specification
+  gives the standard test vector (`"123456789"` ->
+  `0xE3069283`); empty input checksums to 0.
+- **Codecs and comparison.** Byte load/store (2/4/8-byte)
+  round-trips, page codec round-trips (meta/tree page/cell,
+  checksum seal = verify), and the log-record codec
+  round-trip (encode then decode is the identity; decoded
+  bytes are an encoding) are proved. `compare_bytes` is a
+  total order whose sign is dictionary order.
 - **Log records.** Encoding produces images of the claimed
   length with fields truncated explicitly to their on-disk
   widths (no silent wrap); decoding rejects spans that do
   not fit the buffer.
+- **Log analysis.** `analyze_wal` returns the longest valid
+  prefix (`valid_log_end`), committed/loser classification
+  per the stated rule, and `max_tx_id` as the true maximum;
+  the next-tx seed exceeds it (or is `None` exactly at the
+  u64 maximum).
+- **Abstract model.** Scan completeness/order, the
+  whole-tree invariant, Theorem B recovery (both paths),
+  redo idempotence and rollback correctness (before-image
+  restoration incl. pending-undo resume) are proved over
+  the abstract model in `specs/Abstract.antt`
+  (`design/11-abstract-model.md`). The bridge from the
+  model to real code is informal; see "Not proved".
 
 ## 4. Durability-adjacent clauses that are proved
 
@@ -387,7 +404,7 @@ parity with the C++ REPL is otherwise tested, not proved.
 - **Concurrency correctness.** The lock-grant rule, the
   holder-list transitions, the lock-entry invariant, the
   exclusion lemmas, the transaction lock bookkeeping,
-  the no-dirty-reads provenance-class claim and the
+  the no-dirty-reads exact-provenance (Tier A) claim and the
   pinned-key stability per-step invariant are proved
   (section 3; `design/08-repeatable-read.md` sections
   2-2.1, `design/09-no-dirty-reads.md` section 2.2), as

@@ -14,8 +14,14 @@ file and its append-only WAL file (`<dbfile>.wal`, never truncated).
 
 ## Status
 
-The port is complete: all phases in [`TODO.md`](TODO.md) are
-implemented and the full test suite passes (see Tests below).
+The port is complete and the full test suite passes (see
+Tests below). In [`TODO.md`](TODO.md) every item is done
+except the literal Tier B / brand claims listed there
+(dynamic counted pin-fragment algebra, lock-table
+transition in exchange form, whole-tree abstract map and
+recovery fold on real code, literal same-session WAL
+identity); the Tier A forms of those claims are proved,
+with the boundaries below.
 
 - **Plain rattle with contracts; verification complete for
   the library and the CLI, including the Tier 1 IO claim and
@@ -133,11 +139,16 @@ Tier 2 occupancy ensures (`design/07-io-claims.md` section 6)
 add session-history facts: disk-layer write cover and
 same-session sync-after-cover, the log manager's union-cover
 watermark invariant, commit `durable_end` cover, and
-write-back page cover. They do not prove ordering
-(WAL-before-data), byte contents, or the literal durability
-statement (a sync postdating the commit record's write in
-the same session, synced prefix reaching the commit end) —
-section 6 states that boundary precisely. That a write
+write-back page cover. Phase 4 stage (a) adds the
+`flush_exact` watermark bound: a successful flush implies
+`synced >= target` (a short sync errors and poisons), a
+successful writing commit leaves `synced_shadow >=
+durable_end`, and write-back flushes the exact page LSN
+before the page write. They do not prove byte contents or
+the literal durability statement (a sync postdating the
+commit record's write in the same session above the disk
+layer) — section 6 and `design/10` section 6.1 state that
+boundary precisely. That a write
 reached the disk, that `sync_all` made it durable, or that
 another process is not touching the files still rests on the
 design (`design/03-concurrency-and-recovery.md`) and the
@@ -147,33 +158,41 @@ crash tests.
 library and CLI is discharged with no axioms and no
 `#[unconfined]`: safety of the unchecked arithmetic/indexing,
 the Tier 1 IO call-shape claim and Tier 2 occupancy ensures
-above, the No-Wait lock grant rule and holder transitions
-exactly over holder lists, transaction lock bookkeeping,
-no dirty reads in provenance-class form (every pinning
-access -- `get`, `put`/`delete_` before-image and
-read-your-writes, each key `scan_range` returns -- observes
-a value classified committed-or-own, Shared-only forcing
-committed), and pinned-key stability: while a transaction
-holds Shared or Exclusive on a key, no other transaction
-holds or can be granted Exclusive on it, no provenance
-transition by another actor can fire on it, and its
-provenance class (committed under Shared, committed-or-own
-under Exclusive) survives other transactions' grants and
-releases -- repeatable read for point keys modulo the
-cell-byte tie (that cell bytes equal the provenance value),
-which is not a proved contract; the composition over
-interleavings is proved as an induction over an abstract
-trace model (`design/08-repeatable-read.md` section 2.2),
-with the model-to-program correspondence informal;
-phantoms remain
-possible for keys a scan does not return. The full
-inventory and boundaries are in
-[`docs/VERIFICATION.md`](docs/VERIFICATION.md)
-(`design/08-repeatable-read.md` section 2.1,
-`design/09-no-dirty-reads.md` section 2.2). Other stronger
-functional claims (abstract-map semantics, WAL round-trip)
-are likewise not yet stated; they are marked `TODO(proof)`
-in the sources.
+above, the pure-function layer (byte load/store and page/log
+codec round-trips, CRC-32C equal to its specification with
+the `"123456789"` test vector, `compare_bytes` a total
+order, log analysis giving the longest valid prefix with
+committed/loser classification and the true maximum tx id),
+the No-Wait lock grant rule and holder transitions exactly
+over holder lists, transaction lock bookkeeping, no dirty
+reads in exact-provenance (Tier A) form — every pinning
+access (`get`, `put`/`delete_` before-image and
+read-your-writes, each key `scan_range` returns) observes a
+value classified committed-or-own with the exact provenance
+value stored in the lock entry and runtime-compared by
+`validate` while the entry is alive (relearn after entry
+removal/reopen is scoped out) — pinned-key stability while
+a transaction holds Shared or Exclusive on a key, and the
+Tx pinned-shadow temporal ensures: successive operations on
+one handle compose through its pinned view, with scan
+returning ascending, in-range, duplicate-free entries
+matching the shadow; phantoms remain possible for keys a
+scan does not return. Composition over interleavings is
+also proved as an induction over an abstract single-key
+trace model, and scan completeness/order, the whole-tree
+invariant, Theorem B recovery, redo idempotence and
+rollback correctness are proved over an abstract model
+(`design/11-abstract-model.md`); in both cases the
+model-to-program correspondence is informal, not
+machine-checked. Not proved (Tier B / literal brand,
+`design/10`): the dynamic counted pin-fragment algebra,
+the lock-table transition in exchange form, the whole-tree
+abstract map and recovery content fold on real code, and
+literal same-session WAL identity above the disk layer;
+there is no public brand API. The full inventory and
+boundaries are in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+Remaining stronger functional claims are marked
+`TODO(proof)` in the sources.
 
 ## REPL
 
@@ -311,7 +330,7 @@ Notes:
 ./tests/run-all.sh
 ```
 
-Runs, in order: the unit suite (239 checks: page surgery, CRC
+Runs, in order: the unit suite (259 checks: page surgery, CRC
 vectors, buffer pool, tree model tests, lock/log/tx/db,
 recovery), the REPL transcript suite, the crash harness
 (`kill -9` loop plus torn-page rebuild and gate cases), a
@@ -345,14 +364,26 @@ a minute.
   — the repeatable-read claim stated precisely (pinned
   keys, phantoms explicit), the proved compositional core
   including pinned-key stability (section 2.1) and the
-  abstract trace induction (section 2.2), and the
-  boundary: temporal composition and the cell-byte tie
-  are not proved contracts
+  abstract trace induction (section 2.2); the Tier A
+  pinned-shadow temporal ensures are in `design/10`
+  stage (c), the literal interleaving-level statement
+  remains Tier B
 - [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
   — no dirty reads via a per-key provenance ghost: the
   provenance-class claim proved for every pinning access
-  (scan-returned keys included), the exact value tie as
-  the stated boundary
+  (scan-returned keys included); the exact in-entry
+  provenance with validate compare/learn is `design/10`
+  stage (b), relearn after entry removal/reopen scoped out
+- [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)
+  — brand/token redesign connecting the abstract map to
+  the code: Tier A stages (a)–(c) landed (exact flush
+  bound, exact provenance, pinned-shadow temporal
+  ensures); Tier B algebra, public brand API and literal
+  same-session identity not landed (section 6.1 vs 6.2)
+- [`design/11-abstract-model.md`](design/11-abstract-model.md)
+  — abstract-model theorems (scan, whole-tree invariant,
+  Theorem B recovery, redo idempotence, rollback
+  correctness); model-to-code bridge informal
 - [`docs/VERIFICATION.md`](docs/VERIFICATION.md) — what the
   formal verification proves, and what it does not
 - [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
@@ -374,10 +405,10 @@ Inherited from the original design, plus port-specific notes:
 - Isolation is REPEATABLE READ level: scans lock only returned
   keys, so phantoms are possible; there is no snapshot
   (`design/08-repeatable-read.md` states the claim exactly;
-  its compositional core, pinned-key stability and the
-  no-dirty-reads provenance-class claim are proved, the
-  temporal composition and cell-byte tie are not — see
-  "Verified build").
+  pinned-key stability, exact-provenance no-dirty-reads and
+  the pinned-shadow temporal ensures are proved in Tier A
+  form, the literal interleaving-level statement is not —
+  see "Verified build").
 - One `Db` per process; files are not locked against other
   processes.
 - Contracts are proved (verified build above) but insert no
@@ -388,8 +419,9 @@ Inherited from the original design, plus port-specific notes:
   (see "Verified build"); ordering, byte contents and the
   literal durability statement are not proved
   (`design/07-io-claims.md` section 6 boundary), and the
-  stronger functional properties marked `TODO(proof)` are
-  not yet stated, let alone proved.
+  stronger functional properties marked `TODO(proof)`
+  (whole-tree abstract map, locate range, recovery fold
+  on real code) are not proved.
 - Paths are `&str`; a non-UTF-8 filesystem path cannot be named
   through the API.
 - x86_64 Linux only (`#![targets("x86_64-linux")]`).
