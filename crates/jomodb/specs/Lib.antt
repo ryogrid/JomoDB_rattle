@@ -6,12 +6,17 @@ pub from Rattle.jomodb.specs.Bytes use
 pub mod Abstract
 pub mod Algebra
 pub from Rattle.jomodb.specs.Algebra use
-    add_nat, auth_db_written_of, agree_db_written, agree_session,
+    add_key, add_nat, allb, auth_db_written_of,
+    agree_db_written, agree_session,
     auth_db_session, auth_master,
     auth_session, composition, encode_part, initial_part,
-    mem_nat, no_dup_nat,
-    reservoir_part, tree_shape, part_of_model,
-    master_next_of, master_bound_of, shape_root_of,
+    map_list, master_next, mem_nat, next_after_seed,
+    no_dup_keys, no_dup_nat, remove_key, remove_nat,
+    reservoir_part, reservoir_part_mirrors, tree_shape,
+    tx_view, part_of_model,
+    master_next_of, master_bound_of, master_active_of,
+    master_auth_keys_of, master_known_of, view_ws_of,
+    shape_root_of,
     shape_level_of, shape_epoch_of, auth_base_of
 pub mod Codec
 pub mod Page

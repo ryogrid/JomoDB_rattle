@@ -176,6 +176,40 @@ reservoir_part next base covered synced written root
       agree_session 0 0,
       agree_session 0 0 ]
 
+-- Phase 3 (design/10 sections 3.4, 5.2, 9): the master
+-- runtime mirrors move in operation (next_tx, active_set,
+-- auth_keys), so reclaim returns the exact mirrors and the
+-- reservoir carries them across attempts, exactly as the
+-- phase-2 auth watermarks are carried. Resetting
+-- active_set/auth_keys between attempts is not MaySplit
+-- against a hypothetical TxView/AuthKey/Pin composing with
+-- the reservoir part; the reset with joined deposits is
+-- the phase-5 mechanism (section 5.7), retested there.
+-- known_pages stays empty (interim invariant, phases 1-4).
+-- The runtime next_tx mirror is Option: None is the
+-- exhausted state, ghost next_tx = u64::MAX + 1, and begin
+-- answers Corrupt forever rather than wrapping to 0
+-- (section 5.2).
+abbrev pub master_next : Option ℕ → ℕ
+master_next None = 18446744073709551616
+master_next (Some n) = n
+
+abbrev pub next_after_seed : Option ℕ → ℕ → Option ℕ
+next_after_seed None _ = None
+next_after_seed (Some n) seed = Some (max n seed)
+
+abbrev pub reservoir_part_mirrors : ℕ → List ℕ
+    → List AlgKey → ℕ → ℕ → ℕ → List ℕ
+    → ℕ → ℕ → ℕ → ℕ → Part
+reservoir_part_mirrors next active auth_keys base covered
+        synced written root level epoch bound =
+    [ auth_master next active auth_keys [] bound,
+      tree_shape root level epoch,
+      auth_session base covered synced,
+      auth_db_session written,
+      agree_session 0 0,
+      agree_session 0 0 ]
+
 abbrev pub key_eq : AlgKey → AlgKey → Bool
 key_eq [] [] = true
 key_eq [] (_ ∷ _) = false
@@ -1601,6 +1635,27 @@ abbrev pub master_bound_of : Part → ℕ
 master_bound_of [] = 2
 master_bound_of (auth_master _ _ _ _ bound ∷ _) = bound
 master_bound_of (_ ∷ rest) = master_bound_of rest
+
+abbrev pub master_active_of : Part → List ℕ
+master_active_of [] = []
+master_active_of (auth_master _ active _ _ _ ∷ _) = active
+master_active_of (_ ∷ rest) = master_active_of rest
+
+abbrev pub master_auth_keys_of : Part → List AlgKey
+master_auth_keys_of [] = []
+master_auth_keys_of (auth_master _ _ auth_keys _ _ ∷ _) =
+    auth_keys
+master_auth_keys_of (_ ∷ rest) = master_auth_keys_of rest
+
+abbrev pub master_known_of : Part → List ℕ
+master_known_of [] = []
+master_known_of (auth_master _ _ _ known _ ∷ _) = known
+master_known_of (_ ∷ rest) = master_known_of rest
+
+abbrev pub view_ws_of : Part → List (AlgKey × AlgVal)
+view_ws_of [] = []
+view_ws_of (tx_view _ _ ws ∷ _) = ws
+view_ws_of (_ ∷ rest) = view_ws_of rest
 
 abbrev pub shape_root_of : Part → ℕ
 shape_root_of [] = 1

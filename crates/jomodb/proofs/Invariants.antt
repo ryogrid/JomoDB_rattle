@@ -59,6 +59,16 @@ from Rattle.jomodb.crate.given use
     brand-exchange_agree_learn2-given,
     brand-exchange_auth_db_write-given,
     brand-split_agree_fragment-given,
+    brand-exchange_master_begin-given,
+    brand-exchange_master_end-given,
+    brand-exchange_master_write-given,
+    brand-remove_nat_vec-given,
+    brand-add_key_vec-given,
+    brand-key_eq_vec-given,
+    brand-clone_auth_keys-given,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-given,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-given,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-given,
     brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-given,
     disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-given,
     disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-given,
@@ -71,8 +81,11 @@ from Rattle.jomodb.crate.given use
     disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-given,
     log_manager-impl-LogManager-B-take_retained_locked-given
 from Rattle.jomodb.specs.Algebra use
-    add_nat, agree_db_written, agree_session,
-    remove_nat,
+    add_key, add_nat, agree_db_written, agree_session,
+    map_list, master_active_of, master_auth_keys_of,
+    master_known_of, master_next, part_of_model,
+    remove_key, remove_nat, view_ws_of,
+    reservoir_part_mirrors, tx_view,
     auth_db_written_of, part_of_model,
     auth_base_of, auth_db_session,
     auth_master, auth_session, encode_part, initial_part,
@@ -99,7 +112,7 @@ from std.List use Perm, append-nil, append_assoc, map, reverse
 use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.jomodb.types use Exclusive, Shared, Write, lock_manager-LockMode
+from Rattle.jomodb.types use Exclusive, Shared, Write, lock_manager-LockMode, tx-BundleState, tx-TxPhase
 from Rattle.jomodb.specs.Bytes use
     LexLe, LexLt, byte_at, crc32c_bits, crc32c_state,
     crc32c_table_entry,
@@ -576,13 +589,58 @@ tree-impl-Tree-B-split_internal_chain generics = record {
 -- ===== begin tx/db/recovery section =====
 abbrev pub tx-abort_transaction {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-abort_transaction-given {𝓁, _} generics
 tx-abort_transaction generics = record {
-  loop-state = λ now. NoDup now.state.old.lock_keys
-    × ((e : _) → Elem e now.state.old.write_set
+  loop-state = λ now.
+    (now.state.old.bundle_state
+       ≡ tx-BundleState.AbsentEnded
+     ⊎ now.state.old.bundle_state
+       ≡ tx-BundleState.PresentFinishing
+     ⊎ now.state.old.bundle_state
+       ≡ tx-BundleState.AbsentFinishing)
+    × (now.state.old.bundle_state
+         ≡ tx-BundleState.AbsentEnded
+       ⊎ now.state.old.bundle_state
+         ≡ tx-BundleState.AbsentFinishing
+       → now.state.old.bundle ≡ None)
+    × now.state.old.view_write
+        ≡ map_list (λ e. (e.key, e.before))
+              now.state.old.write_set
+          ++ now.state.old.view_suffix
+    × now.state.old.id ≥ 1
+    × NoDup now.state.old.lock_keys
+    × now.state.old.phase ≡ tx-TxPhase.Aborted;
+  loop-applied = λ now. now.backoff_us ≤ 2000;
+  loop-state-2 = λ now. NoDup now.state.old.lock_keys
+    × ((now.state.old.bundle_state
+          ≡ tx-BundleState.PresentActive
+        ⊎ now.state.old.bundle_state
+          ≡ tx-BundleState.Exchanging
+        ⊎ now.state.old.bundle_state
+          ≡ tx-BundleState.PresentFinishing)
+       → (e : _) → Elem e now.state.old.write_set
        → Elem e.key now.state.old.lock_keys)
     × now.state.old.id ≥ 1
     × now.state.old.generation
-      ≡ now.args.state.old.generation;
-  loop-applied = λ now. now.backoff_us ≤ 2000;
+      ≡ now.args.state.old.generation
+    × (now.state.old.bundle_state
+           ≡ tx-BundleState.PresentFinishing
+       ⊎ now.state.old.bundle_state
+           ≡ tx-BundleState.AbsentFinishing
+       ⊎ now.state.old.bundle_state
+           ≡ tx-BundleState.AbsentEnded)
+    × (now.state.old.bundle_state
+           ≡ tx-BundleState.PresentFinishing
+       → (f : _) × now.state.old.bundle ≡ Some f
+           × f.name ≡ generics.B-DbBrand.element_name
+           × f.part ≡ encode_part
+               [ tx_view now.state.old.id []
+                   now.state.old.view_write ])
+    × (now.state.old.bundle_state
+           ≡ tx-BundleState.AbsentFinishing
+       → now.state.old.bundle ≡ None)
+    × now.state.old.view_write
+        ≡ map_list (λ e. (e.key, e.before))
+              now.state.old.write_set
+          ++ now.state.old.view_suffix;
 }
 
 abbrev pub db-impl-DbInner-B-active_tx_count {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-active_tx_count-given {𝓁, _} generics
@@ -1001,8 +1059,11 @@ brand-impl-Reservoir-B-prepare generics = record {
     part = encode_part initial_part };
   split-exchanged-ghosts = λ args. record {
     parts = λ part.
-      (encode_part (reservoir_part
-          (cond args.was_initial args.seed args.old_next)
+      (encode_part (reservoir_part_mirrors
+          (cond args.was_initial args.seed
+              (max (master_next args.old_next) args.seed))
+          (cond args.was_initial [] args.old_active)
+          (cond args.was_initial [] args.old_auth_keys)
           args.base
           (cond args.was_initial args.base args.old_covered)
           (cond args.was_initial args.base args.old_synced)
@@ -1021,8 +1082,9 @@ brand-impl-Reservoir-B-split_pieces generics = record {
   new-elem-ghosts = λ args. record { part = encode_part [] };
   split-master-ghosts = λ args. record {
     parts = λ part.
-      (encode_part [ auth_master args.next_tx
-          [] [] [] args.bound ],
+      (encode_part [ auth_master
+          (master_next args.next_tx)
+          args.active args.auth_keys [] args.bound ],
        encode_part
          [ tree_shape args.root args.level args.epoch,
            auth_session args.base args.covered args.synced,
@@ -1228,6 +1290,121 @@ brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once generics 
     parts = λ part.
       (encode_part [ agree_session 0 0 ],
        encode_part [ agree_session 0 0 ]) };
+}
+
+abbrev pub brand-exchange_master_begin {𝓁} :
+    (generics : _) →
+    brand-exchange_master_begin-given {𝓁} generics
+brand-exchange_master_begin generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  split-master_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_master (args.id + 1)
+          (add_nat args.id
+              (master_active_of (part_of_model part)))
+          (master_auth_keys_of (part_of_model part))
+          (master_known_of (part_of_model part))
+          args.bound ],
+       encode_part [ tx_view args.id [] [],
+          agree_session 0 0 ]) };
+  split-bundle-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ tx_view args.id [] [] ],
+       encode_part [ agree_session 0 0 ]) };
+}
+
+abbrev pub brand-exchange_master_end {𝓁} :
+    (generics : _) →
+    brand-exchange_master_end-given {𝓁} generics
+brand-exchange_master_end generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  split-master_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_master
+          (master_next args.next_tx)
+          (remove_nat args.tx
+              (master_active_of (part_of_model part)))
+          (master_auth_keys_of (part_of_model part))
+          (master_known_of (part_of_model part))
+          args.bound ],
+       encode_part []) };
+}
+
+abbrev pub brand-exchange_master_write {𝓁} :
+    (generics : _) →
+    brand-exchange_master_write-given {𝓁} generics
+brand-exchange_master_write generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  split-master_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_master
+          (master_next args.next_tx)
+          (master_active_of (part_of_model part))
+          (add_key args.key
+              (master_auth_keys_of (part_of_model part)))
+          (master_known_of (part_of_model part))
+          args.bound ],
+       encode_part [ tx_view args.tx []
+          (view_ws_of (part_of_model part)
+           ++ [ (args.key, args.before) ]) ]) };
+}
+
+abbrev pub brand-remove_nat_vec {𝓁} :
+    brand-remove_nat_vec-given {𝓁, _}
+brand-remove_nat_vec = record {
+  filter = λ now.
+    now.i ≤ length now.args.active.now
+    × now.out ≡ remove_nat now.args.tx
+        (take now.i now.args.active.now);
+}
+
+abbrev pub brand-add_key_vec {𝓁} :
+    brand-add_key_vec-given {𝓁, _}
+brand-add_key_vec = record {
+  filter = λ now.
+    now.i ≤ length now.args.auth_keys.now
+    × now.filtered ≡ remove_key now.args.key.now
+        (take now.i now.args.auth_keys.now);
+}
+
+abbrev pub brand-key_eq_vec {𝓁} :
+    brand-key_eq_vec-given {𝓁, _}
+brand-key_eq_vec = record {
+  eq = λ now.
+    now.i ≤ length now.args.a.now
+    × length now.args.a.now ≡ length now.args.b.now
+    × take now.i now.args.a.now
+      ≡ take now.i now.args.b.now;
+}
+
+abbrev pub brand-clone_auth_keys {𝓁} :
+    brand-clone_auth_keys-given {𝓁, _}
+brand-clone_auth_keys = record {
+  copy = λ now.
+    now.i ≤ length now.args.auth_keys.now
+    × now.out ≡ take now.i now.args.auth_keys.now;
+}
+
+abbrev pub brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-MasterState-B-end-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-MasterState-B-end-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-MasterState-B-write-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-MasterState-B-write-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
 }
 
 abbrev pub disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once {𝓁} :

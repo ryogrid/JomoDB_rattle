@@ -680,7 +680,28 @@ semantics stay compatible; verified build green at each commit.
       by grep). Written-pages records meeting write_page
       calls since wiring; pre-wiring plain initialization
       writes are excluded. Interim known_pages empty.
-      Phases 3-7 with gates in design/10 section 9
+      Plumbing phase 3 landed (design/10 sections 3.4,
+      5.2, 9): AuthMaster runtime mirrors
+      (next/active/auth_keys, known_pages empty interim),
+      begin under lifecycle with master as id source and
+      agree issuance in the begin exchange, AtomicU64
+      counter removed, TxView bundle fragment in TxState
+      with named bundle states, finishing-path end
+      exchanges removing the id from the active set when
+      the master is present, failed begin consumes no id
+      (tested), shutdown force-abort / writing-drop
+      pending undo / retry bundle completion tested via
+      the active mirror. Deviations: TxView pinned list
+      stays empty until phase-4 pin fragments (a nonempty
+      pinned mirror cannot be maintained soundly without
+      AuthKey/Pin joins); write-history invariant extends
+      the Tier A write-set map by a suffix retained across
+      undo pops, with exact append ensures at each write
+      push; reservoir carries next/active/auth_keys
+      mirrors across open attempts (reset deferred to
+      phase 5) and its next id is at least the recovery
+      seed, closing the phase-1 build_inner gap.
+      Phases 4-7 with gates in design/10 section 9
       remain; reservoir tied/deposit reset retest is
       the phase 5 gate. Open owner decisions before
       their phases: load re-entry confirmation

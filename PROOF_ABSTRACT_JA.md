@@ -14,12 +14,13 @@ JomoDB_rattle について、形式手法の前提知識がない読者にも分
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) にあります。
 食い違う場合はそちらが正です。
 
-**現状について。** この文書は Tier B フェーズ1–2を含む
+**現状について。** この文書は Tier B フェーズ1–3を含む
 `master`（2026-12-21）の状態を述べています。証明作業は
 継続中で、「Tier B」と呼ぶブランド再設計（第7節）は、
 フェーズ0の変更と遷移 helper 群を含む単体で証明済みの代数に加え、
-実行系への組み込みがフェーズ2（ブランド配管とセッション断片）まで
-入っています。フェーズ3–7は未実装です。作業が進むにつれて
+実行系への組み込みがフェーズ3（ブランド配管、セッション断片、
+AuthMaster の begin／end と TxView バンドルの骨格）まで
+入っています。フェーズ4–7は未実装です。作業が進むにつれて
 この文書も更新し、主張は少しずつ強くなっていきます。
 早い段階で出てくる用語を二つだけ先に説明します。
 *pinning access* とは、キーにロックを取ってその値を観測または
@@ -263,7 +264,9 @@ exec——があれば証明は失敗します。
 （オフセットと被覆は証明済み、*バイト内容*は比較されず、
 上記のコミットと書き戻しの主張は Tier B フェーズ2以降
 ブランド要素の名前に結び付いた文字通りの agree 断片の主張であり、
-ディスク層より上のそれ以外の同一セッション同一性は主張されない）
+begin／end のスロットの主張はフェーズ3以降文字通りの AuthMaster の
+主張であり、ディスク層より上のそれ以外の同一セッション同一性は
+主張されない）
 を含む設計は
 [`design/07-io-claims.md`](design/07-io-claims.md) にあります。
 
@@ -455,7 +458,7 @@ pin したトランザクションを決して解放しない有限トレース�
 | ページ、分割、探索 | [`specs/Page.antt`](crates/jomodb/specs/Page.antt)、[`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | ページ不変条件、正確な手術効果、分割はキー列をちょうど二つに分ける、探索は lower bound |
 | ログ解析 | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt)、[`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | 最長の有効な接頭辞、コミット済み／敗者の分類、実際の最大トランザクション ID |
 | スキャン／木／復旧／ロールバックのモデル | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt)、[`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt)、[`design/11-abstract-model.md`](design/11-abstract-model.md) | モデルレベルの正しさ。コードへの橋渡しは非形式 |
-| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | フェーズ0 specs 変更を含む数え上げ付き表明代数は単体で証明済み。組み込みはフェーズ2（ブランド配管、セッション断片）まで実装済み、フェーズ3–7は未実装 |
+| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | フェーズ0 specs 変更を含む数え上げ付き表明代数は単体で証明済み。組み込みはフェーズ3（ブランド配管、セッション断片、AuthMaster begin／end + TxView バンドル）まで実装済み、フェーズ4–7は未実装 |
 
 ## 6. 形式化の過程で見つかったこと
 
@@ -489,15 +492,20 @@ pin したトランザクションを決して解放しない有限トレース�
 
 ## 7. 証明されていないこと（正直な線引き）
 
-- **Tier B フェーズ3–7は未実装です。**
+- **Tier B フェーズ4–7は未実装です。**
   この master では、Tier B は単体のカウント付き表明代数（counted assertion algebra）
   にフェーズ0の specs 変更を証明したものに加え、実行系への
-  組み込みフェーズ1–2からなります。すなわち公開ブランド API
+  組み込みフェーズ1–3からなります。すなわち公開ブランド API
   （`Db<B>`／`Tx<B>`）、base／reservoir、sealing、parked 断片
-  （暫定 `known_pages` は空）、セッション断片です。実行系について
+  （暫定 `known_pages` は空）、セッション断片、AuthMaster の
+  begin／end と `TxView` バンドルの骨格（pinned リストは空。
+  書き込み履歴は各 write push で正確に追加され、不変条件としては
+  Tier A の write-set 写像を undo pop を跨いで保持される接尾辞で
+  拡張します）です。実行系について
   証明されている文字通りの同一性の主張は、第4.3節のコミットと
-  書き戻しの agree 断片の主張だけです。残りの組み込み——master の
-  begin／end 交換、交換（exchange）形式のロック表遷移、実コードに
+  書き戻しの agree 断片の主張と、フェーズ3の begin／end スロットの
+  主張だけです。残りの組み込み——pin 断片と `TxView` の pinned
+  ミラー、交換（exchange）形式のロック表遷移、実コードに
   接続された木全体の抽象マップと復旧の畳み込み（recovery fold）——は
   未実装であり、実行系に対するそれ以上の Tier B の主張は
   なされていません。設計は

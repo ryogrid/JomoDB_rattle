@@ -1573,7 +1573,10 @@ fn test_tx(c: &mut Checks) {
     let mut tx = db.begin().unwrap();
     c.check("tx rollback undoes", tx.get("temp").is_err());
     tx.put("temp2", b"2").unwrap();
+    let dropped_id = tx.id();
     drop(tx);
+    c.check("master active holds writing-drop tx",
+        db.master_mirrors_for_test().1.contains(&dropped_id));
     let mut tx = db.begin().unwrap();
     match tx.get("temp2") {
         Err(e) => c.check("tx drop defers undo, key locked",
@@ -1829,7 +1832,12 @@ fn test_db(c: &mut Checks) {
     seed.commit().unwrap();
     let mut idle = db.begin().unwrap();
     idle.put("gone", b"x").unwrap();
+    let idle_id = idle.id();
+    c.check("master active holds idle tx",
+        db.master_mirrors_for_test().1.contains(&idle_id));
     db.shutdown().unwrap();
+    c.check("master active drops idle tx at shutdown",
+        !db.master_mirrors_for_test().1.contains(&idle_id));
     match idle.get("keep") {
         Err(e) => c.check("db idle tx DbClosed after shutdown",
             e.error == Error::DbClosed),
@@ -1861,10 +1869,13 @@ fn test_db(c: &mut Checks) {
             e.error == Error::Io),
         Ok(()) => c.check("db commit flush failure Io", false),
     }
+    let mirrors_before = db.master_mirrors_for_test();
     match db.begin() {
         Err(e) => c.check("db poisoned begin Io", e.error == Error::Io),
         Ok(_) => c.check("db poisoned begin Io", false),
     }
+    c.check("failed begin consumes no id",
+        db.master_mirrors_for_test() == mirrors_before);
     match bystander.get("a") {
         Err(e) => c.check("db poisoned active tx Io",
             e.error == Error::Io),
@@ -1894,6 +1905,8 @@ fn test_db(c: &mut Checks) {
             e.error == Error::Io),
         Ok(()) => c.check("pending undo rollback fails Io", false),
     }
+    c.check("master active holds pending-undo tx",
+        db.master_mirrors_for_test().1.contains(&tx.id()));
     // Lock still held while undo is pending.
     let mut other = db.begin().unwrap();
     match other.put("k", b"v3") {
@@ -1901,8 +1914,11 @@ fn test_db(c: &mut Checks) {
             e.error == Error::TxAborted),
         Ok(()) => c.check("pending undo keeps lock", false),
     }
+    let pending_id = tx.id();
     drop(other);
     c.check("pending undo retry succeeds", tx.rollback().is_ok());
+    c.check("master active drops tx after undo retry",
+        !db.master_mirrors_for_test().1.contains(&pending_id));
     let mut tx = db.begin().unwrap();
     c.check("pending undo restored before-image",
         tx.get("k").unwrap() == b"v1".to_vec());

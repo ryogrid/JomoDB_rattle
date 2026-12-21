@@ -190,7 +190,7 @@ tied leaf/internal/orphan assertions, AuthMaster, agree
 fragments, absence rule, `initial_part`) is proved
 standalone in `specs/Algebra.antt` + `proofs/Algebra.antt`
 with its transition helpers and scratch mutation checks.
-Tier B phases 1-2 (`design/10` section 9) have landed:
+Tier B phases 1-3 (`design/10` section 9) have landed:
 phase 1 is the public brand API (`Db<B>`/`Tx<B>`, one
 caller element per instance), the sealed `pub(crate)`
 internal surface, and the stage-B base exchange with the
@@ -199,8 +199,21 @@ join on a failed open attempt, combined adjustment
 between attempts); phase 2 is the session fragments
 (AuthSession/AuthDbSession exchanges in the disk
 wrappers, per-call scratch agree fragments, the handle
-agree fragment split at `begin`). The literal-identity
-statements now proved are exactly these two: a
+agree fragment split at `begin`); phase 3 is the
+AuthMaster begin/end exchange under the lifecycle mutex
+(master as the transaction-id source, agree issuance in
+the begin exchange, `AtomicU64` counter removed), the
+`TxView` bundle fragment in `TxState` with its bundle
+state machine, write-history append mirror and empty
+pinned list, and finishing-path end exchanges removing
+the transaction from the master active set when the
+master fragment is present. The `TxView` pinned list
+stays empty until phase-4 pin fragments exist, so the
+Tier A pinned map is not mirrored in the assertion; the
+write-history invariant extends the Tier A write-set map
+by a suffix retained across undo pops, with exact append
+ensures at each write push. The literal-identity
+statements now proved are exactly these: a
 successful writing commit leaves the transaction
 handle's agree fragment with `synced >= durable_end`
 (the Commit record's end) and the agree fragment's name
@@ -209,16 +222,21 @@ write-back first leaves its per-call scratch agree
 fragment with `synced >= page_lsn` (scratch fragment
 name equal to the brand element name) before the page
 joins the historical written-pages set and an
-`AgreeDbWritten(page)` fragment is issued. The
+`AgreeDbWritten(page)` fragment is issued; and the
+phase-3 begin/end slot statements (a begun id was not in
+the master active set and is added with the next id
+advanced; a finishing end exchange removes the id from
+the active set when the master is present). The
 written-pages set records meeting `write_page` calls
 since wiring, carried across open attempts; pre-wiring
 plain initialization writes are not in it. The interim
 invariant holds: `known_pages` is empty, there are no
 page assertions and no AuthKey deposits yet. Not proved
 for the running system (Tier B / literal brand,
-`design/10` phases 3-7): master begin/end exchange, the
+`design/10` phases 4-7): pin fragments and a pinned
+mirror in `TxView`, the
 dynamic counted pin-fragment algebra plumbed into the
-code beyond phase 2, the lock-table transition in
+code beyond phase 3, the lock-table transition in
 exchange form, and the whole-tree abstract map and
 recovery content fold on real code; byte contents and
 physical durability are also not proved. The full

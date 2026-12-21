@@ -17,6 +17,26 @@
 // known_pages is empty, the registry fragment is parked
 // empty, and no page assertion or AuthKey deposit exists.
 //
+// Phase 3 (design/10 sections 3.4, 5.2, 9): AuthMaster
+// begin/end + TxState bundle skeleton. Master runtime
+// mirrors (next_tx Option, active_set, auth_keys,
+// known_pages empty) move only in the begin/end/write
+// exchanges below, under the master mutex (always last);
+// begin allocates the id and issues TxView(id, [], [])
+// plus the handle AgreeSession(0, 0), end removes the id
+// against TxView(tx, [], ws) for arbitrary ws, and the
+// write exchange appends the write-set mirror entry and
+// adds the key to auth_keys. The TxView pinned list
+// stays empty until phase-4 pins: mirroring pinned
+// observations in the assertion is not MaySplit without
+// the AuthKey/Pin join (a hypothetical own-uncommitted
+// AuthKey or Pin in others would break on the update,
+// and clearing the pinned list at end would break
+// against the same hypothetical), so the pinned map
+// remains the Tier A runtime shadow in TxState. Reclaim
+// returns the exact master mirrors and the reservoir
+// carries them across attempts (reset is phase 5).
+//
 // Phase 2 (design/10 sections 3.2, 5.4, 5.5, 9): session
 // fragments. The auth session fragments live in the disk
 // WAL/DB wrapper mutexes (disk.rt) and meet agree
@@ -39,7 +59,7 @@
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        add_nat, agree_db_written, agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, no_dup_nat, reservoir_part, tree_shape
+        add_key, add_nat, agree_db_written, agree_session, allb, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, master_next, mem_nat, next_after_seed, no_dup_keys, no_dup_nat, remove_nat, reservoir_part, reservoir_part_mirrors, tree_shape, tx_view
 };
 
 use std::algebra::{Algebra, Element, Half};
@@ -108,25 +128,52 @@ pub(crate) type Fragment = Element<DbAlgebra>;
 // order.
 
 /// AuthMaster fragment + runtime mirror sets, in the
-/// master mutex Arc-shared to pool/tree/lock manager.
+/// master mutex Arc-shared to pool/tree/lock manager
+/// (design/10 sections 3.4, 5.2, 9 phase 3). The mirrors
+/// are next_tx (Option: None is exhausted, ghost
+/// u64::MAX + 1), active_set, auth_keys and known_pages
+/// (empty through phase 4, interim invariant). seed_next
+/// and bound are the wiring-time mirrors in the
+/// KeyedMutex key: reclaim proves the returned next_tx
+/// ghost is at least the seed ghost, so the reservoir
+/// next_tx never decreases across attempts. Begin/end/
+/// write exchanges below are the only mirror transitions
+/// in operation; each joins the master fragment with the
+/// bundle fragment (begin: master alone, issuing TxView
+/// and the handle agree fragment) under this mutex, which
+/// is always last in the section 3.4 lock order.
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 #[keyed_by(HasKey)]
 pub(crate) struct MasterState<B: DbBrand> {
     fragment: Option<Fragment>,
     pub(crate) present: bool,
-    pub(crate) next_tx: u64,
+    pub(crate) seed_next: Option<u64>,
+    pub(crate) next_tx: Option<u64>,
+    pub(crate) active: Vec<u64>,
+    pub(crate) auth_keys: Vec<Vec<u8>>,
+    pub(crate) known_pages: Vec<u64>,
     pub(crate) bound: u64,
     half: Half,
     _brand: PhantomData<fn() -> B>,
     ghost invariant: {
-        (present ≡ true → count half ≡ 0
+        specs.master_next seed_next ≥ 1
+        × specs.master_next next_tx
+          ≥ specs.master_next seed_next
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × known_pages ≡ []
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × (present ≡ true → count half ≡ 0
             × (f : _) × fragment ≡ Some f
               × f.name ≡ B-DbBrand.element_name
               × f.part ≡ specs.encode_part
-                  [ specs.auth_master next_tx
-                      [] [] [] bound ]
-              × next_tx ≥ 1)
+                  [ specs.auth_master
+                      (specs.master_next next_tx)
+                      active auth_keys known_pages
+                      bound ])
         × (present ≡ false → count half ≡ 1
             × fragment ≡ None)
     },
@@ -135,27 +182,49 @@ pub(crate) struct MasterState<B: DbBrand> {
 impl<B: DbBrand> HasKey for MasterState<B> {
     ghost Key = { ℕ × ℕ × ℕ };
     ghost key = {
-        λ state. (state.next_tx, state.bound, state.half.name)
+        λ state. (specs.master_next state.seed_next,
+            state.bound, state.half.name)
     };
+}
+
+/// Outcome of the begin exchange: the allocated id with
+/// its TxView bundle fragment and handle agree fragment,
+/// or a failure that consumed no id (exhausted next_tx,
+/// or the fragment-absent not-yet-published state).
+#[derive(Drop)]
+pub(crate) enum MasterBegin {
+    Begun(u64, Fragment, Fragment),
+    Exhausted,
+    Absent,
 }
 
 impl<B: DbBrand> MasterState<B> {
     pub(crate) fn new(
         fragment: Fragment,
-        next_tx: u64,
+        next_tx: Option<u64>,
+        active: Vec<u64>,
+        auth_keys: Vec<Vec<u8>>,
         bound: u64,
     ) -> (Arc<KeyedMutex<MasterState<B>>>, Half)
         requires {
             fragment.name ≡ B-DbBrand.element_name
             × fragment.part ≡ specs.encode_part
-                [ specs.auth_master next_tx
-                    [] [] [] bound ]
-            × next_tx ≥ 1
+                [ specs.auth_master
+                    (specs.master_next next_tx)
+                    active auth_keys [] bound ]
+            × specs.master_next next_tx ≥ 1
+            × specs.no_dup_nat active ≡ true
+            × specs.no_dup_keys auth_keys ≡ true
+            × specs.allb (λ t. leb (t + 1)
+                (specs.master_next next_tx)) active ≡ true
         }
         ensures {
             count result.1 ≡ 0
             × result.1.name ≡ result.0.first.half.name
+            × result.0.first.seed_next ≡ next_tx
             × result.0.first.next_tx ≡ next_tx
+            × result.0.first.active ≡ active
+            × result.0.first.auth_keys ≡ auth_keys
             × result.0.first.bound ≡ bound
         }
     {
@@ -163,7 +232,11 @@ impl<B: DbBrand> MasterState<B> {
         let state = MasterState {
             fragment: Some(fragment),
             present: true,
+            seed_next: next_tx,
             next_tx: next_tx,
+            active: active,
+            auth_keys: auth_keys,
+            known_pages: Vec::new(),
             bound: bound,
             half: half,
             _brand: PhantomData,
@@ -171,55 +244,654 @@ impl<B: DbBrand> MasterState<B> {
         (Arc::new(KeyedMutex::new(state)), token)
     }
 
+    /// Reservoir reclaim: take the fragment and the exact
+    /// runtime mirrors back out. The returned next_tx
+    /// ghost is at least the wiring seed ghost (key +
+    /// invariant), so the reservoir carries a
+    /// non-decreasing next_tx across attempts.
     pub(crate) fn take(
         state: &KeyedMutex<MasterState<B>>,
         token: &mut Half,
-        next_tx: u64,
+        seed_opt: Option<u64>,
         bound: u64,
-    ) -> Fragment
+    ) -> (Fragment, Option<u64>, Vec<u64>, Vec<Vec<u8>>)
         requires {
             count token.old ≡ 0
             × token.old.name ≡ state.now.first.half.name
-            × state.now.first.next_tx ≡ next_tx
+            × state.now.first.seed_next ≡ seed_opt
             × state.now.first.bound ≡ bound
         }
         ensures {
-            result.name ≡ B-DbBrand.element_name
-            × result.part ≡ specs.encode_part
-                [ specs.auth_master next_tx
-                    [] [] [] bound ]
+            result.0.name ≡ B-DbBrand.element_name
+            × result.0.part ≡ specs.encode_part
+                [ specs.auth_master
+                    (specs.master_next result.1)
+                    result.2 result.3 [] bound ]
+            × specs.master_next result.1
+              ≥ specs.master_next seed_opt
+            × specs.no_dup_nat result.2 ≡ true
+            × specs.no_dup_keys result.3 ≡ true
+            × specs.allb (λ t. leb (t + 1)
+                (specs.master_next result.1)) result.2
+              ≡ true
             × count token.new ≡ 1
         }
     {
-        match state.with(move |state|
+        let taken = state.with(move |state|
             requires {
                 count token.old ≡ 0
                 × token.old.name ≡ state.old.half.name
+                × specs.master_next state.old.seed_next
+                  ≡ specs.master_next seed_opt
+                × state.old.bound ≡ bound
             }
             ensures key {
-                state.new.next_tx ≡ state.old.next_tx
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
                 × state.new.bound ≡ state.old.bound
                 × state.new.half.name ≡ state.old.half.name
             }
             ensures own {
                 count token.new ≡ 1
-                × (f : _) × result ≡ Some f
+                × (f : _) × result.0 ≡ Some f
                   × f.name ≡ B-DbBrand.element_name
                   × f.part ≡ specs.encode_part
                       [ specs.auth_master
-                          state.old.next_tx [] [] []
+                          (specs.master_next state.old.next_tx)
+                          state.old.active
+                          state.old.auth_keys []
                           state.old.bound ]
+                  × result.1 ≡ state.old.next_tx
+                  × result.2 ≡ state.old.active
+                  × result.3 ≡ state.old.auth_keys
+                  × specs.master_next state.old.next_tx
+                    ≥ specs.master_next seed_opt
+                  × specs.no_dup_nat state.old.active
+                    ≡ true
+                  × specs.no_dup_keys state.old.auth_keys
+                    ≡ true
+                  × specs.allb (λ t. leb (t + 1)
+                      (specs.master_next
+                          state.old.next_tx))
+                      state.old.active ≡ true
             }
         {
+            let _seed_check = seed_opt;
+            let _bound_check = bound;
             token.advance(&mut state.half);
             state.present = false;
-            state.fragment.take()
-        }) {
-            Some(fragment) => fragment,
-            None => Element::new(),
+            (
+                state.fragment.take(),
+                state.next_tx,
+                std::mem::replace(
+                    &mut state.active, Vec::new(),
+                ),
+                std::mem::replace(
+                    &mut state.auth_keys, Vec::new(),
+                ),
+            )
+        });
+        match taken.0 {
+            Some(fragment) => {
+                (fragment, taken.1, taken.2, taken.3)
+            }
+            None => {
+                (Element::new(), taken.1, taken.2, taken.3)
+            }
         }
     }
+
+    /// Begin exchange (design/10 section 5.2, M4): allocate
+    /// id = next_tx, insert it into active_set, split out
+    /// TxView(id, [], []) and AgreeSession(0, 0). Slot
+    /// exclusion is the closure ensures: id was not in the
+    /// old active_set (every active id is below next_tx)
+    /// and is in the new one. Exhausted/absent consume no
+    /// id and change no mirror.
+    pub(crate) fn begin(
+        state: &KeyedMutex<MasterState<B>>,
+    ) -> MasterBegin
+        ensures {
+            (id : _) (bundle : _) (agree : _)
+            → result ≡ types.brand-MasterBegin.Begun
+                id bundle agree
+            → id ≥ 1
+              × bundle.name ≡ B-DbBrand.element_name
+              × bundle.part ≡ specs.encode_part
+                  [ specs.tx_view id [] [] ]
+              × agree.name ≡ B-DbBrand.element_name
+              × agree.part ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ]
+        }
+    {
+        state.with(move |state|
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                ((id : _) (bundle : _) (agree : _)
+                 → result ≡ types.brand-MasterBegin.Begun
+                     id bundle agree
+                 → state.old.present ≡ true
+                   × id ≥ 1
+                   × specs.mem_nat id state.old.active
+                     ≡ false
+                   × state.new.active
+                     ≡ specs.add_nat id state.old.active
+                   × specs.master_next state.new.next_tx
+                     ≡ id + 1
+                   × state.new.auth_keys
+                     ≡ state.old.auth_keys
+                   × bundle.name
+                     ≡ B-DbBrand.element_name
+                   × bundle.part ≡ specs.encode_part
+                       [ specs.tx_view id [] [] ]
+                   × agree.name
+                     ≡ B-DbBrand.element_name
+                   × agree.part ≡ specs.encode_part
+                       [ specs.agree_session 0 0 ])
+                × (result ≡ types.brand-MasterBegin.Exhausted
+                   → state.old.present ≡ true
+                     × state.old.next_tx ≡ None
+                     × state.new.next_tx
+                       ≡ state.old.next_tx
+                     × state.new.active
+                       ≡ state.old.active
+                     × state.new.auth_keys
+                       ≡ state.old.auth_keys)
+                × (result ≡ types.brand-MasterBegin.Absent
+                   → state.old.present ≡ false
+                     × state.new.next_tx
+                       ≡ state.old.next_tx
+                     × state.new.active
+                       ≡ state.old.active
+                     × state.new.auth_keys
+                       ≡ state.old.auth_keys)
+            }
+        {
+            if !state.present {
+                return MasterBegin::Absent;
+            }
+            let id = match state.next_tx {
+                Some(id) => id,
+                None => return MasterBegin::Exhausted,
+            };
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            let (bundle, agree) = exchange_master_begin::<B>(
+                &mut fragment,
+                id,
+                &state.active[..],
+                &state.auth_keys[..],
+                &state.known_pages[..],
+                state.bound,
+            );
+            state.fragment = Some(fragment);
+            state.active =
+                written_add(&state.active[..], id);
+            state.next_tx = id.checked_add(1);
+            MasterBegin::Begun(id, bundle, agree)
+        })
+    }
+
+    /// End exchange (design/10 section 5.2 table): join
+    /// the bundle TxView(tx, [], ws) for arbitrary ws and
+    /// remove tx from active_set, exactly once (the
+    /// TxState bundle state machine guards the call).
+    /// Returns whether the master fragment was present;
+    /// absent is the not-yet-published state, where the
+    /// bundle fragment is dropped and no slot claim is
+    /// made. Slot exclusion is the closure ensures: tx is
+    /// not in the new active_set.
+    pub(crate) fn end(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle: Fragment,
+        tx: u64,
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+    ) -> bool
+        requires {
+            bundle.name ≡ B-DbBrand.element_name
+            × bundle.part ≡ specs.encode_part
+                [ specs.tx_view tx [] ws.now ]
+            × tx ≥ 1
+        }
+    {
+        state.with(move |state|
+            requires {
+                bundle.name ≡ B-DbBrand.element_name
+                × bundle.part ≡ specs.encode_part
+                    [ specs.tx_view tx [] ws.now ]
+                × tx ≥ 1
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                 → state.old.present ≡ true
+                   × state.new.active
+                     ≡ specs.remove_nat tx
+                         state.old.active
+                   × specs.mem_nat tx state.new.active
+                     ≡ false
+                   × state.new.next_tx
+                     ≡ state.old.next_tx
+                   × state.new.auth_keys
+                     ≡ state.old.auth_keys)
+                × (result ≡ false
+                   → state.old.present ≡ false
+                     × state.new.next_tx
+                       ≡ state.old.next_tx
+                     × state.new.active
+                       ≡ state.old.active
+                     × state.new.auth_keys
+                       ≡ state.old.auth_keys)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            exchange_master_end::<B>(
+                &mut fragment,
+                bundle,
+                state.next_tx,
+                &state.active[..],
+                &state.auth_keys[..],
+                &state.known_pages[..],
+                state.bound,
+                tx,
+                ws,
+            );
+            state.fragment = Some(fragment);
+            state.active =
+                remove_nat_vec(&state.active[..], tx);
+            true
+        })
+    }
+
+    /// Write-set mirror append joined with the master:
+    /// auth_keys gains the written key and the bundle
+    /// TxView write set gains (key, before). The pinned
+    /// list stays empty until phase-4 pins. Absent master
+    /// drops the bundle and returns None (the caller
+    /// records the named absent-finishing bundle state;
+    /// unreachable once published).
+    pub(crate) fn write(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle: Fragment,
+        tx: u64,
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        key: Vec<u8>,
+        before: Option<Vec<u8>>,
+    ) -> Option<Fragment>
+        requires {
+            bundle.name ≡ B-DbBrand.element_name
+            × bundle.part ≡ specs.encode_part
+                [ specs.tx_view tx [] ws.now ]
+            × tx ≥ 1
+        }
+        ensures {
+            (f : _) → result ≡ Some f
+            → f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  [ specs.tx_view tx []
+                      (ws.now ++ [ (key, before) ]) ]
+        }
+    {
+        state.with(move |state|
+            requires {
+                bundle.name ≡ B-DbBrand.element_name
+                × bundle.part ≡ specs.encode_part
+                    [ specs.tx_view tx [] ws.now ]
+                × tx ≥ 1
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                ((f : _) → result ≡ Some f
+                 → state.old.present ≡ true
+                   × state.new.auth_keys
+                     ≡ specs.add_key key
+                         state.old.auth_keys
+                   × state.new.active
+                     ≡ state.old.active
+                   × state.new.next_tx
+                     ≡ state.old.next_tx
+                   × f.name ≡ B-DbBrand.element_name
+                   × f.part ≡ specs.encode_part
+                       [ specs.tx_view tx []
+                           (ws.now ++ [ (key, before) ]) ])
+                × (result ≡ None
+                   → state.old.present ≡ false
+                     × state.new.next_tx
+                       ≡ state.old.next_tx
+                     × state.new.active
+                       ≡ state.old.active
+                     × state.new.auth_keys
+                       ≡ state.old.auth_keys)
+            }
+        {
+            if !state.present {
+                return None;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            let mut bundle = bundle;
+            exchange_master_write::<B>(
+                &mut fragment,
+                &mut bundle,
+                state.next_tx,
+                &state.active[..],
+                &state.auth_keys[..],
+                &state.known_pages[..],
+                state.bound,
+                tx,
+                ws,
+                key.clone(),
+                before.clone(),
+            );
+            state.fragment = Some(fragment);
+            state.auth_keys =
+                add_key_vec(&state.auth_keys[..], &key[..]);
+            Some(bundle)
+        })
+    }
+
+    /// Runtime mirrors snapshot (tests): next_tx and
+    /// active_set.
+    pub(crate) fn mirrors(
+        state: &KeyedMutex<MasterState<B>>,
+    ) -> (Option<u64>, Vec<u64>)
+        ensures {
+            specs.master_next result.0 ≥ 1
+            × specs.no_dup_nat result.1 ≡ true
+        }
+    {
+        state.with(move |state|
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                result.0 ≡ state.old.next_tx
+                × result.1 ≡ state.old.active
+                × specs.master_next state.old.next_tx ≥ 1
+                × specs.no_dup_nat state.old.active ≡ true
+                × state.new.next_tx ≡ state.old.next_tx
+                × state.new.active ≡ state.old.active
+                × state.new.auth_keys
+                  ≡ state.old.auth_keys
+            }
+        {
+            (state.next_tx, state.active.clone())
+        })
+    }
 }
+
+/// `remove_nat tx active` on the runtime mirror.
+pub(crate) fn remove_nat_vec(
+    active: &[u64],
+    tx: u64,
+) -> Vec<u64>
+    ensures {
+        result ≡ specs.remove_nat tx active.now
+    }
+{
+    let mut out: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'filter: loop {
+        if i >= active.len() {
+            break;
+        }
+        let x = active[i];
+        if x != tx {
+            out.push(x);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Byte-list equality, exact against specs.key_eq.
+pub(crate) fn key_eq_vec(a: &[u8], b: &[u8]) -> bool
+    ensures {
+        result ≡ specs.key_eq a.now b.now
+    }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    'eq: loop {
+        if i >= a.len() {
+            break;
+        }
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `add_key key auth_keys` on the runtime mirror: key
+/// first, then the previous set without key.
+pub(crate) fn add_key_vec(
+    auth_keys: &[Vec<u8>],
+    key: &[u8],
+) -> Vec<Vec<u8>>
+    ensures {
+        result ≡ specs.add_key key.now auth_keys.now
+    }
+{
+    let mut filtered: Vec<Vec<u8>> = Vec::new();
+    let mut i: usize = 0;
+    'filter: loop {
+        if i >= auth_keys.len() {
+            break;
+        }
+        if !key_eq_vec(&auth_keys[i][..], key) {
+            filtered.push(auth_keys[i].clone());
+        }
+        i += 1;
+    }
+    filtered.insert(0, key.to_vec());
+    filtered
+}
+
+
+/// Deep clone of the auth-key mirror with an equality
+/// contract (nested clone equality is not automatic).
+pub(crate) fn clone_auth_keys(
+    auth_keys: &[Vec<u8>],
+) -> Vec<Vec<u8>>
+    ensures {
+        result ≡ auth_keys.now
+    }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i: usize = 0;
+    'copy: loop {
+        if i >= auth_keys.len() {
+            break;
+        }
+        out.push(auth_keys[i].clone());
+        i += 1;
+    }
+    out
+}
+
+// Master exchange helpers (design/10 sections 3.4, 5.2):
+// join the master fragment with the bundle fragment where
+// there is one, exchange the joined part by the
+// corresponding transition helper (proofs/Algebra.antt
+// transition_begin_tx / transition_end_tx /
+// transition_master_write), and split it back by
+// ownership. The caller holds the master mutex; the
+// mirrors it passes are the master assertion values.
+
+pub(crate) fn exchange_master_begin<B: DbBrand>(
+    master: &mut Fragment,
+    id: u64,
+    active: &[u64],
+    auth_keys: &[Vec<u8>],
+    known: &[u64],
+    bound: u64,
+) -> (Fragment, Fragment)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master id active.now auth_keys.now known.now
+                bound ]
+        × id ≥ 1
+        × specs.no_dup_nat active.now ≡ true
+        × specs.no_dup_keys auth_keys.now ≡ true
+        × specs.no_dup_nat known.now ≡ true
+        × specs.allb (λ pg. leb (pg + 1) bound)
+            known.now ≡ true
+        × specs.allb (λ t. leb (t + 1) id)
+            active.now ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master (id + 1)
+                (specs.add_nat id active.now) auth_keys.now known.now
+                bound ]
+        × result.0.name ≡ B-DbBrand.element_name
+        × result.0.part ≡ specs.encode_part
+            [ specs.tx_view id [] [] ]
+        × result.1.name ≡ B-DbBrand.element_name
+        × result.1.part ≡ specs.encode_part
+            [ specs.agree_session 0 0 ]
+    }
+{
+    let master_old = std::mem::replace(master, Element::new());
+    let (master_new, rest) = master_old.split();
+    let (bundle, agree) = rest.split();
+    *master = master_new;
+    (bundle, agree)
+}
+
+pub(crate) fn exchange_master_end<B: DbBrand>(
+    master: &mut Fragment,
+    bundle: Fragment,
+    next_tx: Option<u64>,
+    active: &[u64],
+    auth_keys: &[Vec<u8>],
+    known: &[u64],
+    bound: u64,
+    tx: u64,
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx)
+                active.now auth_keys.now known.now bound ]
+        × bundle.name ≡ B-DbBrand.element_name
+        × bundle.part ≡ specs.encode_part
+            [ specs.tx_view tx [] ws.now ]
+        × specs.master_next next_tx ≥ 1
+        × tx ≥ 1
+        × specs.no_dup_nat active.now ≡ true
+        × specs.no_dup_keys auth_keys.now ≡ true
+        × specs.no_dup_nat known.now ≡ true
+        × specs.allb (λ pg. leb (pg + 1) bound)
+            known.now ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active.now ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx)
+                (specs.remove_nat tx active.now) auth_keys.now
+                known.now bound ]
+    }
+{
+    let master_old = std::mem::replace(master, Element::new());
+    let whole = master_old.join(bundle);
+    let (master_new, _empty) = whole.split();
+    *master = master_new;
+}
+
+pub(crate) fn exchange_master_write<B: DbBrand>(
+    master: &mut Fragment,
+    bundle: &mut Fragment,
+    next_tx: Option<u64>,
+    active: &[u64],
+    auth_keys: &[Vec<u8>],
+    known: &[u64],
+    bound: u64,
+    tx: u64,
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+    key: Vec<u8>,
+    before: Option<Vec<u8>>,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx)
+                active.now auth_keys.now known.now bound ]
+        × bundle.old.name ≡ B-DbBrand.element_name
+        × bundle.old.part ≡ specs.encode_part
+            [ specs.tx_view tx [] ws.now ]
+        × specs.master_next next_tx ≥ 1
+        × tx ≥ 1
+        × specs.no_dup_nat active.now ≡ true
+        × specs.no_dup_keys auth_keys.now ≡ true
+        × specs.no_dup_nat known.now ≡ true
+        × specs.allb (λ pg. leb (pg + 1) bound)
+            known.now ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active.now ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx)
+                active.now (specs.add_key key auth_keys.now)
+                known.now bound ]
+        × bundle.new.name ≡ B-DbBrand.element_name
+        × bundle.new.part ≡ specs.encode_part
+            [ specs.tx_view tx []
+                (ws.now ++ [ (key, before) ]) ]
+    }
+{
+    let master_old = std::mem::replace(master, Element::new());
+    let bundle_old =
+        std::mem::replace(bundle, Element::new());
+    let whole = master_old.join(bundle_old);
+    let (master_new, bundle_new) = whole.split();
+    *master = master_new;
+    *bundle = bundle_new;
+}
+
 
 /// TreeShape fragment, in the tree shape mutex.
 #[derive(Drop)]
@@ -1048,19 +1720,28 @@ pub(crate) enum ReservoirState {
 /// The fragment reservoir held across one open's attempts
 /// (design/10 section 5.7). The mirrors are the runtime
 /// shadows the exchanges are constructed from: master
-/// next_tx/page_bound, auth base/covered/synced and the
-/// written-pages set, shape root/level/epoch. The auth
-/// mirrors are monotone across attempts: reclaim reads
-/// the advanced values back from the disk wrappers and
-/// the next wiring re-installs them unchanged.
-/// known_pages and auth_keys are empty throughout phases
-/// 1-4 (interim invariant), so they have no mirror here.
+/// next_tx/active_set/auth_keys/page_bound, auth
+/// base/covered/synced and the written-pages set, shape
+/// root/level/epoch. The auth and master mirrors are
+/// monotone across attempts: reclaim reads the advanced
+/// values back from the owners and the next wiring
+/// re-installs them unchanged (auth_keys/active_set reset
+/// is the phase-5 mechanism with joined deposits; a
+/// reset here would not be MaySplit against a
+/// hypothetical TxView/AuthKey/Pin composing with the
+/// reservoir part). known_pages is empty throughout
+/// phases 1-4 (interim invariant), so it has no mirror
+/// here. Prepare raises next_tx to at least the attempt
+/// seed at every wiring, so the master id source is
+/// never behind the WAL/meta seed.
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 pub(crate) struct Reservoir<B: DbBrand> {
     elem: Option<Fragment>,
     pub(crate) state: ReservoirState,
-    pub(crate) next_tx: u64,
+    pub(crate) next_tx: Option<u64>,
+    pub(crate) active: Vec<u64>,
+    pub(crate) auth_keys: Vec<Vec<u8>>,
     pub(crate) base: u64,
     pub(crate) covered: u64,
     pub(crate) synced: u64,
@@ -1072,37 +1753,48 @@ pub(crate) struct Reservoir<B: DbBrand> {
     _brand: PhantomData<fn() -> B>,
     ghost invariant: {
         epoch ≤ 2
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
         × (state ≡ types.brand-ReservoirState.Initial
          → (e : _) × elem ≡ Some e
            × e.name ≡ B-DbBrand.element_name
            × e.part ≡ specs.encode_part
                specs.initial_part
-           × epoch ≡ 0)
+           × epoch ≡ 0 × active ≡ [] × auth_keys ≡ [])
         × base ≤ synced × synced ≤ covered
         × specs.no_dup_nat written ≡ true
         × (state ≡ types.brand-ReservoirState.Ready
            → (e : _) × elem ≡ Some e
              × e.name ≡ B-DbBrand.element_name
              × e.part ≡ specs.encode_part
-                 (specs.reservoir_part next_tx base
+                 (specs.reservoir_part_mirrors
+                     (specs.master_next next_tx)
+                     active auth_keys base
                      covered synced written
                      root level epoch bound)
-             × next_tx ≥ 1 × root < bound)
+             × root < bound)
         × (state ≡ types.brand-ReservoirState.Wired
-           → elem ≡ None × next_tx ≥ 1 × root < bound)
+           → elem ≡ None × root < bound)
         × (state ≡ types.brand-ReservoirState.Adjusting
            → elem ≡ None
              ⊎ ((e : _) × elem ≡ Some e
                 × e.name ≡ B-DbBrand.element_name
                 × (e.part ≡ specs.encode_part
                        specs.initial_part
-                   ⊎ ((n b c sy w r l ep bd : _)
+                   ⊎ ((n act ak b c sy w r l ep bd : _)
                       × e.part ≡ specs.encode_part
-                          (specs.reservoir_part
-                              n b c sy w r l ep bd)
+                          (specs.reservoir_part_mirrors
+                              n act ak b c sy w r l ep bd)
                       × n ≥ 1 × r < bd
                       × b ≤ sy × sy ≤ c
-                      × specs.no_dup_nat w ≡ true))))
+                      × specs.no_dup_nat w ≡ true
+                      × specs.no_dup_nat act ≡ true
+                      × specs.no_dup_keys ak ≡ true
+                      × specs.allb (λ t. leb (t + 1) n)
+                          act ≡ true))))
     },
 }
 
@@ -1120,7 +1812,9 @@ impl<B: DbBrand> Reservoir<B> {
         Reservoir {
             elem: Some(elem),
             state: ReservoirState::Initial,
-            next_tx: 0,
+            next_tx: Some(1),
+            active: Vec::new(),
+            auth_keys: Vec::new(),
             base: 0,
             covered: 0,
             synced: 0,
@@ -1148,14 +1842,12 @@ impl<B: DbBrand> Reservoir<B> {
     /// wirings): shape exchanged to (root, level), epoch
     /// incremented on adjustment, page_bound raised to at
     /// least max(bound_floor, root + 1) and never decreased,
-    /// AuthKey deposits/auth_keys reset and tied state reset
-    /// (both vacuous in phases 1-4: the reservoir part
-    /// carries auth_keys and known_pages empty and no page
-    /// or AuthKey assertion; the phase-5 retest covers the
-    /// non-vacuous reset). Auth watermarks and next_tx only
-    /// grow: base is the same valid_log_end in every
-    /// attempt and next_tx keeps the first seed, which is
-    /// at least every later attempt's runtime seed.
+    /// next_tx raised to at least the attempt seed and
+    /// never decreased (the phase-1 gap: reservoir
+    /// next_tx >= tx_seed at every wiring, now that the
+    /// master is the id source). Active_set/auth_keys and
+    /// the auth watermarks are carried unchanged; their
+    /// reset is phase 5 (joined deposits, tied state).
     pub(crate) fn prepare(
         &mut self,
         seed: u64,
@@ -1163,7 +1855,9 @@ impl<B: DbBrand> Reservoir<B> {
         root: u64,
         level: u64,
         bound_floor: u64,
-        old_next: u64,
+        old_next: Option<u64>,
+        old_active: Vec<u64>,
+        old_auth_keys: Vec<Vec<u8>>,
         old_epoch: u64,
         old_bound: u64,
         old_root: u64,
@@ -1176,6 +1870,8 @@ impl<B: DbBrand> Reservoir<B> {
         requires {
             seed ≥ 1 × root < bound_floor
             × old_next ≡ self.old.next_tx
+            × old_active ≡ self.old.active
+            × old_auth_keys ≡ self.old.auth_keys
             × old_epoch ≡ self.old.epoch
             × old_epoch ≤ 1
             × old_bound ≡ self.old.bound
@@ -1188,11 +1884,18 @@ impl<B: DbBrand> Reservoir<B> {
                ↔ self.old.state
                    ≡ types.brand-ReservoirState.Initial)
             × (was_initial ≡ false
-               → old_next ≥ 1 × old_root < old_bound
+               → specs.master_next old_next ≥ 1
+                 × old_root < old_bound
                  × base ≤ old_synced
                  × old_synced ≤ old_covered
                  × specs.no_dup_nat old_written
-                   ≡ true)
+                   ≡ true
+                 × specs.no_dup_nat old_active ≡ true
+                 × specs.no_dup_keys old_auth_keys
+                   ≡ true
+                 × specs.allb (λ t. leb (t + 1)
+                     (specs.master_next old_next))
+                     old_active ≡ true)
             × (self.old.state
                    ≡ types.brand-ReservoirState.Initial
                ⊎ self.old.state
@@ -1209,16 +1912,26 @@ impl<B: DbBrand> Reservoir<B> {
             × self.new.base ≡ base
             × self.new.bound ≥ bound_floor
             × self.new.bound > root
+            × specs.master_next self.new.next_tx ≥ seed
             × (self.old.state
                    ≡ types.brand-ReservoirState.Initial
-               → self.new.next_tx ≡ seed
+               → self.new.next_tx ≡ Some seed
+                 × self.new.active ≡ []
+                 × self.new.auth_keys ≡ []
                  × self.new.epoch ≡ 0
                  × self.new.covered ≡ base
                  × self.new.synced ≡ base
                  × self.new.written ≡ [])
             × (self.old.state
                    ≡ types.brand-ReservoirState.Ready
-               → self.new.next_tx ≡ self.old.next_tx
+               → specs.master_next self.new.next_tx
+                   ≡ max
+                       (specs.master_next
+                           self.old.next_tx)
+                       seed
+                 × self.new.active ≡ self.old.active
+                 × self.new.auth_keys
+                   ≡ self.old.auth_keys
                  × self.new.epoch ≡ self.old.epoch + 1
                  × self.new.bound ≥ self.old.bound
                  × self.new.covered ≡ self.old.covered
@@ -1226,7 +1939,20 @@ impl<B: DbBrand> Reservoir<B> {
                  × self.new.written ≡ self.old.written)
         }
     {
-        let next_tx = if was_initial { seed } else { old_next };
+        let next_tx = if was_initial {
+            Some(seed)
+        } else {
+            match old_next {
+                None => None,
+                Some(n) => {
+                    if n > seed {
+                        Some(n)
+                    } else {
+                        Some(seed)
+                    }
+                }
+            }
+        };
         let epoch = if was_initial { 0 } else { old_epoch + 1 };
         let mut bound = bound_floor;
         if root + 1 > bound {
@@ -1237,6 +1963,13 @@ impl<B: DbBrand> Reservoir<B> {
         }
         self.state = ReservoirState::Adjusting;
         self.next_tx = next_tx;
+        if was_initial {
+            self.active = Vec::new();
+            self.auth_keys = Vec::new();
+        } else {
+            self.active = old_active;
+            self.auth_keys = old_auth_keys;
+        }
         self.base = base;
         if was_initial {
             self.covered = base;
@@ -1266,7 +1999,9 @@ impl<B: DbBrand> Reservoir<B> {
     /// are empty (interim invariant).
     pub(crate) fn split_pieces(
         &mut self,
-        next_tx: u64,
+        next_tx: Option<u64>,
+        active: Vec<u64>,
+        auth_keys: Vec<Vec<u8>>,
         base: u64,
         covered: u64,
         synced: u64,
@@ -1279,6 +2014,8 @@ impl<B: DbBrand> Reservoir<B> {
         requires {
             self.old.state ≡ types.brand-ReservoirState.Ready
             × next_tx ≡ self.old.next_tx
+            × active ≡ self.old.active
+            × auth_keys ≡ self.old.auth_keys
             × base ≡ self.old.base
             × covered ≡ self.old.covered
             × synced ≡ self.old.synced
@@ -1291,6 +2028,8 @@ impl<B: DbBrand> Reservoir<B> {
         ensures {
             self.new.state ≡ types.brand-ReservoirState.Wired
             × self.new.next_tx ≡ self.old.next_tx
+            × self.new.active ≡ self.old.active
+            × self.new.auth_keys ≡ self.old.auth_keys
             × self.new.base ≡ self.old.base
             × self.new.root ≡ self.old.root
             × self.new.level ≡ self.old.level
@@ -1302,8 +2041,10 @@ impl<B: DbBrand> Reservoir<B> {
             × result.master.name ≡ B-DbBrand.element_name
             × result.master.part
               ≡ specs.encode_part
-                  [ specs.auth_master self.old.next_tx
-                      [] [] [] self.old.bound ]
+                  [ specs.auth_master
+                      (specs.master_next self.old.next_tx)
+                      self.old.active self.old.auth_keys
+                      [] self.old.bound ]
             × result.shape.name ≡ B-DbBrand.element_name
             × result.shape.part
               ≡ specs.encode_part
@@ -1365,15 +2106,17 @@ impl<B: DbBrand> Reservoir<B> {
     /// into the reservoir, before the attempt's inner is
     /// dropped. No fragment is dropped or recreated per
     /// attempt; the joined part is the reservoir part for
-    /// the unchanged mirrors.
+    /// the mirrors the reclaim read back from the owners.
     pub(crate) fn join_pieces(&mut self, pieces: Pieces)
         requires {
             self.old.state ≡ types.brand-ReservoirState.Wired
             × pieces.master.name ≡ B-DbBrand.element_name
             × pieces.master.part
               ≡ specs.encode_part
-                  [ specs.auth_master self.old.next_tx
-                      [] [] [] self.old.bound ]
+                  [ specs.auth_master
+                      (specs.master_next self.old.next_tx)
+                      self.old.active self.old.auth_keys
+                      [] self.old.bound ]
             × pieces.shape.name ≡ B-DbBrand.element_name
             × pieces.shape.part
               ≡ specs.encode_part
@@ -1407,6 +2150,8 @@ impl<B: DbBrand> Reservoir<B> {
         ensures {
             self.new.state ≡ types.brand-ReservoirState.Ready
             × self.new.next_tx ≡ self.old.next_tx
+            × self.new.active ≡ self.old.active
+            × self.new.auth_keys ≡ self.old.auth_keys
             × self.new.base ≡ self.old.base
             × self.new.root ≡ self.old.root
             × self.new.level ≡ self.old.level
@@ -1457,6 +2202,8 @@ impl<B: DbBrand> Reservoir<B> {
             × self.new.synced ≡ synced
             × self.new.written ≡ written
             × self.new.next_tx ≡ self.old.next_tx
+            × self.new.active ≡ self.old.active
+            × self.new.auth_keys ≡ self.old.auth_keys
             × self.new.base ≡ self.old.base
             × self.new.root ≡ self.old.root
             × self.new.level ≡ self.old.level
@@ -1470,7 +2217,54 @@ impl<B: DbBrand> Reservoir<B> {
         self.written = written;
         self.state = ReservoirState::Wired;
     }
+
+    /// Record the master mirrors taken back at reclaim
+    /// (design/10 sections 5.2, 5.7): next_tx only grows
+    /// (the take ensures the returned ghost is at least
+    /// the wiring seed), active_set/auth_keys are carried
+    /// exact. State stays Wired; the join that follows
+    /// carries the updated mirrors into the reservoir
+    /// part.
+    pub(crate) fn update_master_mirrors(
+        &mut self,
+        next_tx: Option<u64>,
+        active: Vec<u64>,
+        auth_keys: Vec<Vec<u8>>,
+    )
+        requires {
+            self.old.state
+                ≡ types.brand-ReservoirState.Wired
+            × specs.master_next next_tx
+              ≥ specs.master_next self.old.next_tx
+            × specs.no_dup_nat active ≡ true
+            × specs.no_dup_keys auth_keys ≡ true
+            × specs.allb (λ t. leb (t + 1)
+                (specs.master_next next_tx)) active ≡ true
+        }
+        ensures {
+            self.new.state
+                ≡ types.brand-ReservoirState.Wired
+            × self.new.next_tx ≡ next_tx
+            × self.new.active ≡ active
+            × self.new.auth_keys ≡ auth_keys
+            × self.new.base ≡ self.old.base
+            × self.new.covered ≡ self.old.covered
+            × self.new.synced ≡ self.old.synced
+            × self.new.written ≡ self.old.written
+            × self.new.root ≡ self.old.root
+            × self.new.level ≡ self.old.level
+            × self.new.epoch ≡ self.old.epoch
+            × self.new.bound ≡ self.old.bound
+        }
+    {
+        self.state = ReservoirState::Adjusting;
+        self.next_tx = next_tx;
+        self.active = active;
+        self.auth_keys = auth_keys;
+        self.state = ReservoirState::Wired;
+    }
 }
+
 
 /// Split an empty fragment into `count` empty fragments
 /// (registry/stripes in phases 1-4).

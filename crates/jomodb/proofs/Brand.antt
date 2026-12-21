@@ -38,9 +38,14 @@ from Rattle.jomodb.crate.needs use
     brand-empty_fragments-loop-i-preserved-goal,
     brand-join_empty_fragments-loop-fragments-preserved-goal,
     db-build_inner-returns-clause-wired-goal,
+    brand-clone_auth_keys-copy-preserved-goal,
+    brand-clone_auth_keys-returns-goal,
+    db-build_inner-prepare-requires-goal,
+    db-build_inner-split_pieces-pieces-requires-goal,
+    db-build_inner-new-master-requires-goal,
     db-build_inner-returns-in-Err-clause-failed-goal,
-    brand-impl-MasterState-B-take-with-requires-clause-allowed-goal,
-    brand-impl-MasterState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-take-with-taken-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-take-with-taken-requires-clause-keeps_key-goal,
     brand-impl-MasterState-B-take-returns-goal,
     brand-impl-ShapeState-B-take-with-requires-clause-allowed-goal,
     brand-impl-ShapeState-B-take-with-requires-clause-keeps_key-goal,
@@ -140,7 +145,43 @@ from Rattle.jomodb.crate.needs use
     brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires-goal,
     brand-impl-Reservoir-B-join_pieces-invariant_of-self-goal,
     db-build_inner-install_auth-auth_wal_token-requires-goal,
-    db-reclaim_inner-returns-clause-reclaimed-goal
+    db-reclaim_inner-returns-clause-reclaimed-goal,
+    brand-exchange_master_begin-split-master_new-requires-clause-laws-goal,
+    brand-exchange_master_begin-split-master_new-requires-clause-fits-goal,
+    brand-exchange_master_begin-split-bundle-requires-clause-laws-goal,
+    brand-exchange_master_begin-split-bundle-requires-clause-fits-goal,
+    brand-exchange_master_begin-returns-goal,
+    brand-exchange_master_end-join-whole-requires-goal,
+    brand-exchange_master_end-split-master_new-requires-clause-laws-goal,
+    brand-exchange_master_end-split-master_new-requires-clause-fits-goal,
+    brand-exchange_master_end-returns-goal,
+    brand-exchange_master_write-join-whole-requires-goal,
+    brand-exchange_master_write-split-master_new-requires-clause-laws-goal,
+    brand-exchange_master_write-split-master_new-requires-clause-fits-goal,
+    brand-exchange_master_write-returns-goal,
+    brand-remove_nat_vec-filter-preserved-goal,
+    brand-remove_nat_vec-returns-goal,
+    brand-add_key_vec-filter-preserved-goal,
+    brand-add_key_vec-returns-goal,
+    brand-key_eq_vec-eq-preserved-goal,
+    brand-key_eq_vec-returns-goal,
+    brand-key_eq_vec-overflow_add-i-goal,
+    brand-key_eq_vec-returns-then-len-len-goal,
+    brand-key_eq_vec-returns-then-a-b-goal,
+    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-exchange_master_end-requires-goal,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-exchange_master_write-requires-goal,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires-goal,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-begin-returns-goal,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-mirrors-returns-goal
 from Rattle.std.contracts use
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
@@ -148,8 +189,11 @@ from Rattle.std.contracts use
     sync-keyed_mutex-KeyedMutex-read-Hidden,
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.jomodb.specs use key_eq as lib_key_eq
+from Rattle.jomodb.crate.proofs.Algebra use
+    key_eq_false_of_length_ne, key_eq_false_of_elem_ne, take_length_self, take_suc_append_elem, key_eq_refl
 from native.List use take_of_length-le, take-suc, get_elem?-eq-get_or
-from std.List use append-nil
+from std.List use append_assoc, append-nil
 from Rattle.jomodb.crate.proofs.Algebra use
     elem_append, elem_of_get_elem, elem_take,
     encode_merge_empty,
@@ -158,6 +202,21 @@ from Rattle.jomodb.crate.proofs.Algebra use
     may_split_prepare_initial, may_split_split,
     may_split_transition, transition_base_reservoir,
     is_valid_composed_encode_parts,
+    may_split_prepare_mirrors, valid_reservoir_part_mirrors,
+    composed_reservoir_pieces_mirrors,
+    transition_begin_tx, transition_end_tx,
+    transition_master_write, valid_begin_new,
+    valid_end_new, valid_master_write_new,
+    master_view_of_valid, valid_master_view_pair,
+    valid_tx_agree_tail, valid_of_compose_encode,
+    no_dup_add_nat, no_dup_filter_nat, mem_nat_remove,
+    mem_nat_false_of_allb_leb, decode_encode_part,
+    valid_master_write_new_of_join, allb_lt_remove_nat,
+    allb_leb_add_nat_suc, key_eq_true,
+    no_dup_add_key,
+    composed_eq,
+    allb_lt_weaken, remove_key_take_suc, dec_list_enc,
+    dec_bytes_enc,
     transition_reservoir_adjust, valid_agree_tail,
     valid_auth_db_tail, valid_reservoir_part,
     valid_session_tail, transition_agree_write,
@@ -171,35 +230,45 @@ from Rattle.jomodb.crate.proofs.Algebra use
     composed_reservoir_pieces, remove_nat_append, add_nat_eq,
     remove_nat_take_suc
 from Rattle.jomodb.specs.Algebra use
-    add_nat, agree_db_written, agree_session,
+    add_key, add_nat, agree_db_written, agree_session,
     auth_db_session, auth_master,
     auth_session, encode_part, initial_part,
-    reservoir_part, tree_shape
+    master_next, remove_key, remove_nat,
+    reservoir_part, reservoir_part_mirrors, tree_shape,
+    tx_view, key_eq
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 
-pub brand-impl-MasterState-B-take-with-requires-clause-allowed {𝓁} :
+pub key_eq_lib : (a b : List ℕ)
+    → key_eq a b ≡ lib_key_eq a b
+key_eq_lib [] [] = refl
+key_eq_lib [] (_ ∷ _) = refl
+key_eq_lib (_ ∷ _) [] = refl
+key_eq_lib (_ ∷ xs) (_ ∷ ys) =
+    grind only (key_eq_lib xs ys)
+
+pub brand-impl-MasterState-B-take-with-taken-requires-clause-allowed {𝓁} :
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-MasterState-B-take-with-requires-clause-allowed-goal {𝓁}
-brand-impl-MasterState-B-take-with-requires-clause-allowed generics known =
+    brand-impl-MasterState-B-take-with-taken-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-take-with-taken-requires-clause-allowed generics known =
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
     valid_reservoir_part)
 
-pub brand-impl-MasterState-B-take-with-requires-clause-keeps_key {𝓁} :
+pub brand-impl-MasterState-B-take-with-taken-requires-clause-keeps_key {𝓁} :
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-MasterState-B-take-with-requires-clause-keeps_key-goal {𝓁}
-brand-impl-MasterState-B-take-with-requires-clause-keeps_key generics known =
+    brand-impl-MasterState-B-take-with-taken-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-take-with-taken-requires-clause-keeps_key generics known =
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
@@ -212,10 +281,7 @@ pub brand-impl-MasterState-B-take-returns {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     brand-impl-MasterState-B-take-returns-goal {𝓁}
 brand-impl-MasterState-B-take-returns generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
+  grind (known)
 
 pub brand-impl-ShapeState-B-take-with-requires-clause-allowed {𝓁} :
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
@@ -356,9 +422,12 @@ brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-laws generics kno
 pub brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits-goal {𝓁}
 brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits generics known =
   grind only (known,
-    may_split_prepare known.args.seed known.args.base
+    may_split_prepare_mirrors known.args.seed
+    known.args.base
     known.args.root known.args.level
-    known.args.bound_floor known.args.old_next
+    known.args.bound_floor
+    (master_next known.args.old_next)
+    known.args.old_active known.args.old_auth_keys
     known.args.old_epoch known.args.old_bound
     known.args.old_root known.args.old_level
     known.args.old_covered known.args.old_synced
@@ -370,7 +439,7 @@ brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits generics kno
 
 pub brand-impl-Reservoir-B-prepare-invariant_of-self {𝓁} : brand-impl-Reservoir-B-prepare-invariant_of-self-goal {𝓁}
 brand-impl-Reservoir-B-prepare-invariant_of-self generics known =
-  grind only (known)
+  grind (known, allb_lt_weaken)
 
 pub brand-impl-Reservoir-B-prepare-returns {𝓁} : brand-impl-Reservoir-B-prepare-returns-goal {𝓁}
 brand-impl-Reservoir-B-prepare-returns generics known =
@@ -391,7 +460,8 @@ brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-fits generics k
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
-    valid_reservoir_part)
+    valid_reservoir_part_mirrors,
+    composed_reservoir_pieces_mirrors)
 
 pub brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws generics known =
@@ -600,7 +670,7 @@ pub db-build_inner-returns-in-Err-clause-failed {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
     → db-build_inner-returns-in-Err-clause-failed-goal {𝓁}
 db-build_inner-returns-in-Err-clause-failed generics known =
-  grind (known)
+  grind (known, equal_clones)
 
 pub db-build_inner-returns-clause-wired {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden
@@ -614,7 +684,7 @@ pub db-build_inner-returns-clause-wired {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
     → db-build_inner-returns-clause-wired-goal {𝓁}
 db-build_inner-returns-clause-wired generics known =
-  grind (known)
+  grind (known, equal_clones)
 
 pub db-open_existing_once-returns-in_err-disk {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden
@@ -1559,28 +1629,37 @@ pub brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires {𝓁
     brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires-goal {𝓁}
 brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires generics known =
   grind (known,
-    composed_reservoir_pieces known.args.self.old.next_tx
+    composed_reservoir_pieces_mirrors
+      (master_next known.args.self.old.next_tx)
+      known.args.self.old.active
+      known.args.self.old.auth_keys
       known.args.self.old.base known.args.self.old.covered
       known.args.self.old.synced known.args.self.old.written
       known.args.self.old.root known.args.self.old.level
       known.args.self.old.epoch known.args.self.old.bound
       (grind only (known)) (grind only (known))
       (grind only (known)) (grind only (known))
-      (grind only (known)),
-    auth_db_written_of_encode known.args.self.old.written)
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known)),
+    auth_db_written_of_encode known.args.self.old.written,
+    dec_list_enc, dec_bytes_enc)
 
 pub brand-impl-Reservoir-B-join_pieces-invariant_of-self {𝓁} :
     brand-impl-Reservoir-B-join_pieces-invariant_of-self-goal {𝓁}
 brand-impl-Reservoir-B-join_pieces-invariant_of-self generics known =
   record { invariant = (grind (known),
+   grind (known), grind (known), grind (known),
+   grind (known),
    λ eq. grind (known, eq),
    grind (known), grind (known), grind (known),
    λ eq. (known.join_empty_fragments-whole.result,
      grind (known, eq),
      grind (known, eq),
      grind (known, eq,
-       composed_reservoir_pieces
-         known.args.self.old.next_tx
+       composed_reservoir_pieces_mirrors
+         (master_next known.args.self.old.next_tx)
+         known.args.self.old.active
+         known.args.self.old.auth_keys
          known.args.self.old.base
          known.args.self.old.covered
          known.args.self.old.synced
@@ -1591,10 +1670,11 @@ brand-impl-Reservoir-B-join_pieces-invariant_of-self generics known =
          known.args.self.old.bound
          (grind only (known)) (grind only (known))
          (grind only (known)) (grind only (known))
-         (grind only (known)),
+         (grind only (known)) (grind only (known))
+         (grind only (known)) (grind only (known)),
        auth_db_written_of_encode
-         known.args.self.old.written),
-     grind (known, eq),
+         known.args.self.old.written,
+       dec_list_enc, dec_bytes_enc),
      grind (known, eq)),
    λ eq. grind (known, eq),
    λ eq. grind (known, eq)) }
@@ -1624,3 +1704,383 @@ pub db-reclaim_inner-returns-clause-reclaimed {𝓁} :
     → db-reclaim_inner-returns-clause-reclaimed-goal {𝓁}
 db-reclaim_inner-returns-clause-reclaimed generics known =
   grind (known)
+
+-- Tier B phase-3 master begin/end/write exchange answers
+-- (design/10 sections 3.4, 5.2, 9 phase 3): the split
+-- fits are may_split_transition over transition_begin_tx /
+-- transition_end_tx / transition_master_write with the
+-- valid_*_new lemmas; slot exclusion is the MasterState
+-- closure ensures, proved from the mirrors invariant and
+-- the exchange ensures.
+
+pub brand-exchange_master_begin-split-master_new-requires-clause-laws {𝓁} :
+    brand-exchange_master_begin-split-master_new-requires-clause-laws-goal {𝓁}
+brand-exchange_master_begin-split-master_new-requires-clause-laws generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-exchange_master_begin-split-master_new-requires-clause-fits {𝓁} :
+    brand-exchange_master_begin-split-master_new-requires-clause-fits-goal {𝓁}
+brand-exchange_master_begin-split-master_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+    [ auth_master known.args.id known.args.active.now
+        known.args.auth_keys.now known.args.known.now
+        known.args.bound ]
+    [ auth_master (known.args.id + 1)
+        (add_nat known.args.id known.args.active.now)
+        known.args.auth_keys.now known.args.known.now
+        known.args.bound,
+      tx_view known.args.id [] [],
+      agree_session 0 0 ]
+    [ auth_master (known.args.id + 1)
+        (add_nat known.args.id known.args.active.now)
+        known.args.auth_keys.now known.args.known.now
+        known.args.bound ]
+    [ tx_view known.args.id [] [], agree_session 0 0 ]
+    refl
+    (valid_begin_new known.args.id known.args.active.now
+      known.args.auth_keys.now known.args.known.now
+      known.args.bound
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known)))
+    (λ o ok. transition_begin_tx known.args.id
+      known.args.active.now known.args.auth_keys.now
+      known.args.known.now known.args.bound o ok))
+
+pub brand-exchange_master_begin-split-bundle-requires-clause-laws {𝓁} :
+    brand-exchange_master_begin-split-bundle-requires-clause-laws-goal {𝓁}
+brand-exchange_master_begin-split-bundle-requires-clause-laws generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-exchange_master_begin-split-bundle-requires-clause-fits {𝓁} :
+    brand-exchange_master_begin-split-bundle-requires-clause-fits-goal {𝓁}
+brand-exchange_master_begin-split-bundle-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+    [ tx_view known.args.id [] [], agree_session 0 0 ]
+    [ tx_view known.args.id [] [] ]
+    [ agree_session 0 0 ]
+    refl
+    (valid_tx_agree_tail known.args.id
+      (grind only (known))))
+
+pub brand-exchange_master_begin-returns {𝓁} :
+    brand-exchange_master_begin-returns-goal {𝓁}
+brand-exchange_master_begin-returns generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-exchange_master_end-join-whole-requires {𝓁} :
+    brand-exchange_master_end-join-whole-requires-goal {𝓁}
+brand-exchange_master_end-join-whole-requires generics known =
+  grind (known, is_algebra, valid_master_view_pair,
+    decode_encode_part)
+
+pub brand-exchange_master_end-split-master_new-requires-clause-laws {𝓁} :
+    brand-exchange_master_end-split-master_new-requires-clause-laws-goal {𝓁}
+brand-exchange_master_end-split-master_new-requires-clause-laws generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-exchange_master_end-split-master_new-requires-clause-fits {𝓁} :
+    brand-exchange_master_end-split-master_new-requires-clause-fits-goal {𝓁}
+brand-exchange_master_end-split-master_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+    [ auth_master (master_next known.args.next_tx)
+        known.args.active.now known.args.auth_keys.now
+        known.args.known.now known.args.bound,
+      tx_view known.args.tx [] known.args.ws.now ]
+    [ auth_master (master_next known.args.next_tx)
+        (remove_nat known.args.tx known.args.active.now)
+        known.args.auth_keys.now known.args.known.now
+        known.args.bound ]
+    [ auth_master (master_next known.args.next_tx)
+        (remove_nat known.args.tx known.args.active.now)
+        known.args.auth_keys.now known.args.known.now
+        known.args.bound ]
+    []
+    refl
+    (valid_end_new (master_next known.args.next_tx)
+      known.args.active.now known.args.auth_keys.now
+      known.args.known.now known.args.bound known.args.tx
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known)))
+    (λ o ok. transition_end_tx
+      (master_next known.args.next_tx) known.args.tx
+      known.args.active.now known.args.auth_keys.now
+      known.args.known.now known.args.bound known.args.ws.now
+      o ok))
+
+pub brand-exchange_master_end-returns {𝓁} :
+    brand-exchange_master_end-returns-goal {𝓁}
+brand-exchange_master_end-returns generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-exchange_master_write-join-whole-requires {𝓁} :
+    brand-exchange_master_write-join-whole-requires-goal {𝓁}
+brand-exchange_master_write-join-whole-requires generics known =
+  grind (known, is_algebra, valid_master_view_pair,
+    decode_encode_part)
+
+pub brand-exchange_master_write-split-master_new-requires-clause-laws {𝓁} :
+    brand-exchange_master_write-split-master_new-requires-clause-laws-goal {𝓁}
+brand-exchange_master_write-split-master_new-requires-clause-laws generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-exchange_master_write-split-master_new-requires-clause-fits {𝓁} :
+    brand-exchange_master_write-split-master_new-requires-clause-fits-goal {𝓁}
+brand-exchange_master_write-split-master_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+    [ auth_master (master_next known.args.next_tx)
+        known.args.active.now known.args.auth_keys.now
+        known.args.known.now known.args.bound,
+      tx_view known.args.tx [] known.args.ws.now ]
+    [ auth_master (master_next known.args.next_tx)
+        known.args.active.now
+        (add_key known.args.key known.args.auth_keys.now)
+        known.args.known.now known.args.bound,
+      tx_view known.args.tx []
+        (known.args.ws.now
+         ++ [ (known.args.key, known.args.before) ]) ]
+    [ auth_master (master_next known.args.next_tx)
+        known.args.active.now
+        (add_key known.args.key known.args.auth_keys.now)
+        known.args.known.now known.args.bound ]
+    [ tx_view known.args.tx []
+        (known.args.ws.now
+         ++ [ (known.args.key, known.args.before) ]) ]
+    refl
+    (valid_master_write_new_of_join
+      (master_next known.args.next_tx) known.args.tx
+      known.args.active.now known.args.auth_keys.now
+      known.args.known.now known.args.bound known.args.ws.now
+      known.args.key known.args.before
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known))
+      (grind only (known)))
+    (λ o ok. transition_master_write
+      (master_next known.args.next_tx) known.args.tx
+      known.args.active.now known.args.auth_keys.now
+      known.args.known.now known.args.bound known.args.ws.now
+      known.args.key known.args.before o ok))
+
+pub brand-exchange_master_write-returns {𝓁} :
+    brand-exchange_master_write-returns-goal {𝓁}
+brand-exchange_master_write-returns generics known =
+  grind (known, is_algebra, decode_encode_part)
+
+pub brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires {𝓁} :
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires-goal {𝓁}
+brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+
+pub brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state generics known =
+  grind (known, no_dup_add_nat, allb_leb_add_nat_suc)
+
+pub brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-returns generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc,
+    mem_nat_false_of_allb_leb)
+
+pub brand-impl-MasterState-B-begin-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-MasterState-B-begin-returns-goal {𝓁}
+brand-impl-MasterState-B-begin-returns generics known =
+  grind (known)
+
+pub brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-invariant_of-state generics known =
+  grind (known, no_dup_filter_nat, allb_lt_remove_nat)
+
+pub brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-returns generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc,
+    mem_nat_remove)
+
+pub brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state generics known =
+  grind (known, no_dup_add_key, equal_clones,
+    dec_list_enc, dec_bytes_enc)
+
+pub brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+
+pub brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-mirrors-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-MasterState-B-mirrors-returns-goal {𝓁}
+brand-impl-MasterState-B-mirrors-returns generics known =
+  grind (known)
+
+pub brand-remove_nat_vec-filter-preserved {𝓁} :
+    brand-remove_nat_vec-filter-preserved-goal {𝓁}
+brand-remove_nat_vec-filter-preserved known =
+  elim known.if-x-tx.branch
+    [ inl way ↦ (omega, grind (known, way,
+        known.filter.invariant,
+        remove_nat_take_suc known.args.tx
+          known.args.active.now known.filter.i
+          known.element-active.value
+          known.element-active.is))
+    | inr way ↦ (omega, grind (known, way,
+        known.filter.invariant,
+        remove_nat_take_suc known.args.tx
+          known.args.active.now known.filter.i
+          known.element-active.value
+          known.element-active.is, append-nil)) ]
+
+pub brand-remove_nat_vec-returns {𝓁} :
+    brand-remove_nat_vec-returns-goal {𝓁}
+brand-remove_nat_vec-returns known =
+  grind (known, known.filter.invariant, known.if-i-len.is,
+    take_of_length-le {A = ℕ} known.args.active.now
+      {i = length known.args.active.now} (omega))
+
+pub brand-add_key_vec-filter-preserved {𝓁} :
+    brand-add_key_vec-filter-preserved-goal {𝓁}
+brand-add_key_vec-filter-preserved known =
+  grind (known, known.filter.invariant, equal_clones,
+    key_eq_lib,
+    remove_key_take_suc known.args.key.now
+      known.args.auth_keys.now known.filter.i
+      known.element-auth_keys.value
+      known.element-auth_keys.is, append-nil)
+
+pub brand-add_key_vec-returns {𝓁} :
+    brand-add_key_vec-returns-goal {𝓁}
+brand-add_key_vec-returns known =
+  grind (known, known.filter.invariant, known.if-i-len.is,
+    equal_clones,
+    take_of_length-le known.args.auth_keys.now
+      {i = length known.args.auth_keys.now} (omega))
+pub brand-key_eq_vec-eq-preserved {𝓁} :
+    brand-key_eq_vec-eq-preserved-goal {𝓁}
+brand-key_eq_vec-eq-preserved known =
+  grind (known, known.eq.invariant, get_elem?-eq-get_or,
+    take-suc known.args.a.now known.eq.i 0
+      (grind only (known)),
+    take-suc known.args.b.now known.eq.i 0
+      (grind only (known)))
+
+pub brand-key_eq_vec-returns {𝓁} :
+    brand-key_eq_vec-returns-goal {𝓁}
+brand-key_eq_vec-returns known =
+  grind (known, known.eq.invariant, key_eq_lib,
+    key_eq_refl, key_eq_false_of_length_ne,
+    take_of_length-le known.args.a.now
+      {i = length known.args.a.now} (omega),
+    take_of_length-le known.args.b.now
+      {i = length known.args.b.now} (omega))
+
+pub brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state generics known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known), grind (known),
+    grind (known), grind (known),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-exchange_master_end-requires {𝓁} :
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-exchange_master_end-requires-goal {𝓁}
+brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-exchange_master_end-requires generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-exchange_master_write-requires {𝓁} :
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-exchange_master_write-requires-goal {𝓁}
+brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-exchange_master_write-requires generics known =
+  grind (known, equal_clones)
+
+pub brand-key_eq_vec-overflow_add-i {𝓁} :
+    brand-key_eq_vec-overflow_add-i-goal {𝓁}
+brand-key_eq_vec-overflow_add-i known =
+  grind (known, known.eq.invariant)
+
+pub brand-key_eq_vec-returns-then-len-len {𝓁} :
+    brand-key_eq_vec-returns-then-len-len-goal {𝓁}
+brand-key_eq_vec-returns-then-len-len known =
+  grind (known, key_eq_lib, key_eq_false_of_length_ne)
+
+pub brand-key_eq_vec-returns-then-a-b {𝓁} :
+    brand-key_eq_vec-returns-then-a-b-goal {𝓁}
+brand-key_eq_vec-returns-then-a-b known =
+  grind (known, known.eq.invariant, key_eq_lib,
+    key_eq_false_of_elem_ne known.args.a.now
+      known.args.b.now known.eq.i
+      known.element-a.value known.element-b.value)
+
+pub db-build_inner-prepare-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-build_inner-prepare-requires-goal {𝓁}
+db-build_inner-prepare-requires generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+
+pub db-build_inner-split_pieces-pieces-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-build_inner-split_pieces-pieces-requires-goal {𝓁}
+db-build_inner-split_pieces-pieces-requires generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+
+pub db-build_inner-new-master-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-build_inner-new-master-requires-goal {𝓁}
+db-build_inner-new-master-requires generics known =
+  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+
+pub brand-clone_auth_keys-copy-preserved {𝓁} : brand-clone_auth_keys-copy-preserved-goal {𝓁}
+brand-clone_auth_keys-copy-preserved known =
+  grind (known, known.copy.invariant.1,
+    equal_clones,
+    take_suc_append_elem known.args.auth_keys.now
+      known.copy.i known.element-auth_keys.value
+      (grind only (known)))
+
+pub brand-clone_auth_keys-returns {𝓁} : brand-clone_auth_keys-returns-goal {𝓁}
+brand-clone_auth_keys-returns known =
+  grind (known, known.copy.invariant,
+    take_length_self known.args.auth_keys.now)

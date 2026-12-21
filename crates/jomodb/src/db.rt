@@ -11,21 +11,22 @@ ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, WalRec, max_tx };
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, master_next, reservoir_part, tree_shape
 };
 
 use std::cell::HasKey;
 use std::algebra::{Element, Half};
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, KeyedMutex, Mutex};
 
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    split_agree_fragment, AgreeSourceState, DbAlgebra,
-    DbBrand, MasterState, Pieces, RegistryState, Reservoir,
-    ReservoirState, ShapeState,
+    split_agree_fragment, AgreeSession, AgreeSourceState,
+    clone_auth_keys, DbAlgebra, DbBrand, MasterBegin,
+    MasterState, Pieces,
+    RegistryState, Reservoir, ReservoirState, ShapeState,
 };
 
 use crate::buffer_pool::BufferPool;
@@ -89,12 +90,13 @@ fn check_options(options: &Options) -> Result<()>
 // pruned on registration and on snapshot, so strong refs do
 // not accumulate beyond the next begin/shutdown.
 #[derive(Drop)]
-struct Lifecycle {
+#[keyed_by(DbBrand)]
+struct Lifecycle<B: DbBrand> {
     closing: bool,
     closed: bool,
     close_attempted: bool,
     shutdown_done: bool,
-    registry: Vec<Arc<Mutex<TxState>>>,
+    registry: Vec<Arc<Mutex<TxState<B>>>>,
 }
 
 /// Shared internal state behind every Db/Tx handle. The
@@ -116,7 +118,7 @@ pub(crate) struct DbInner<B: DbBrand> {
     pub(crate) tree: Arc<Tree<B>>,
     pub(crate) locks: LockManager<B>,
     pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
-    pub(crate) master_next: u64,
+    pub(crate) master_next: Option<u64>,
     pub(crate) master_bound: u64,
     master_token: Half,
     shape_token: Half,
@@ -125,12 +127,11 @@ pub(crate) struct DbInner<B: DbBrand> {
     agree_log_token: Half,
     agree_pool_token: Half,
     registry_token: Half,
-    lifecycle: Mutex<Lifecycle>,
+    lifecycle: Mutex<Lifecycle<B>>,
     // Serializes concurrent shutdown calls.
     close_mutex: Mutex<()>,
     closing_flag: AtomicBool,
     closed_flag: AtomicBool,
-    next_tx_id: AtomicU64,
     pub(crate) path: String,
     _brand: PhantomData<fn() -> B>,
 }
@@ -157,18 +158,12 @@ impl<B: DbBrand> DbInner<B> {
         self.tree.set_closed();
     }
 
-    // Registration re-checks closing under the lifecycle mutex:
-    // shutdown sets closing before snapshotting the registry
-    // under the same mutex, so a registration either lands in
-    // that snapshot or observes closing and fails. No tx can
-    // slip in behind the abort pass.
-    fn try_register_tx(&self, state: &Arc<Mutex<TxState>>) -> bool {
-        let mut life = self.lifecycle.lock();
-        if life.closing || life.closed {
-            return false;
-        }
-        // Prune finished states opportunistically.
-        let mut kept: Vec<Arc<Mutex<TxState>>> = Vec::new();
+    // Prune finished registry states; caller holds the
+    // lifecycle mutex (begin, before the master exchange,
+    // so TxState locks are never nested inside the master
+    // mutex).
+    fn prune_registry(life: &mut Lifecycle<B>) {
+        let mut kept: Vec<Arc<Mutex<TxState<B>>>> = Vec::new();
         let mut i = 0usize;
         while i < life.registry.len() {
             let phase = life.registry[i].lock().phase;
@@ -177,15 +172,13 @@ impl<B: DbBrand> DbInner<B> {
             }
             i += 1;
         }
-        kept.push(state.clone());
         life.registry = kept;
-        true
     }
 
-    fn registry_snapshot(&self) -> Vec<Arc<Mutex<TxState>>> {
+    fn registry_snapshot(&self) -> Vec<Arc<Mutex<TxState<B>>>> {
         let mut life = self.lifecycle.lock();
-        let mut out: Vec<Arc<Mutex<TxState>>> = Vec::new();
-        let mut kept: Vec<Arc<Mutex<TxState>>> = Vec::new();
+        let mut out: Vec<Arc<Mutex<TxState<B>>>> = Vec::new();
+        let mut kept: Vec<Arc<Mutex<TxState<B>>>> = Vec::new();
         let mut i = 0usize;
         while i < life.registry.len() {
             let phase = life.registry[i].lock().phase;
@@ -434,7 +427,8 @@ fn build_inner<B: DbBrand>(
           × (reservoir.old.state
                ≡ types.brand-ReservoirState.Initial
              → reservoir.new.epoch ≡ 0)
-          × reservoir.new.next_tx ≥ 1
+          × specs.master_next reservoir.new.next_tx
+            ≥ tx_seed
           × reservoir.new.base ≡ log_start
           × reservoir.new.root ≡ meta.root_page_id
           × reservoir.new.level ≡ root_level
@@ -468,7 +462,8 @@ fn build_inner<B: DbBrand>(
           × count inner.registry_token ≡ 0
           × inner.registry_token.name
             ≡ inner.pool.registry.first.half.name
-          × inner.master.first.next_tx ≡ reservoir.new.next_tx
+          × inner.master.first.seed_next
+            ≡ reservoir.new.next_tx
           × inner.master.first.bound ≡ reservoir.new.bound
           × inner.tree.shape.first.root ≡ reservoir.new.root
           × inner.tree.shape.first.level ≡ reservoir.new.level
@@ -490,7 +485,8 @@ fn build_inner<B: DbBrand>(
           × reservoir.new.base ≡ log_start
           × reservoir.new.root ≡ meta.root_page_id
           × reservoir.new.level ≡ root_level
-          × reservoir.new.next_tx ≥ 1
+          × specs.master_next reservoir.new.next_tx
+            ≥ tx_seed
           × reservoir.new.bound ≥ bound_floor
     }
 {
@@ -504,6 +500,9 @@ fn build_inner<B: DbBrand>(
     let was_initial =
         reservoir.state == ReservoirState::Initial;
     let old_written = reservoir.written.clone();
+    let old_active = reservoir.active.clone();
+    let old_auth_keys =
+        clone_auth_keys(&reservoir.auth_keys[..]);
     reservoir.prepare(
         tx_seed,
         log_start,
@@ -511,6 +510,8 @@ fn build_inner<B: DbBrand>(
         root_level,
         bound_floor,
         reservoir.next_tx,
+        old_active,
+        old_auth_keys,
         reservoir.epoch,
         reservoir.bound,
         reservoir.root,
@@ -523,6 +524,8 @@ fn build_inner<B: DbBrand>(
     let written = reservoir.written.clone();
     let pieces = reservoir.split_pieces(
         reservoir.next_tx,
+        reservoir.active.clone(),
+        clone_auth_keys(&reservoir.auth_keys[..]),
         reservoir.base,
         reservoir.covered,
         reservoir.synced,
@@ -535,6 +538,8 @@ fn build_inner<B: DbBrand>(
     let (master, master_token) = MasterState::new(
         pieces.master,
         reservoir.next_tx,
+        reservoir.active.clone(),
+        clone_auth_keys(&reservoir.auth_keys[..]),
         reservoir.bound,
     );
     let (auth_wal_token, auth_db_token) = disk.install_auth(
@@ -557,15 +562,19 @@ fn build_inner<B: DbBrand>(
         let mut auth_wal_token = auth_wal_token;
         let mut auth_db_token = auth_db_token;
         let mut master_token = master_token;
-        let master_frag = MasterState::take(
-            &master,
-            &mut master_token,
-            reservoir.next_tx,
-            reservoir.bound,
-        );
+        let (master_frag, m_next, m_active, m_auth_keys) =
+            MasterState::take(
+                &master,
+                &mut master_token,
+                reservoir.next_tx,
+                reservoir.bound,
+            );
         let (auth_wal, auth_db, covered, synced, written) =
             disk.take_auth(&mut auth_wal_token, &mut auth_db_token);
         reservoir.update_auth_mirrors(covered, synced, written);
+        reservoir.update_master_mirrors(
+            m_next, m_active, m_auth_keys,
+        );
         reservoir.join_pieces(Pieces {
             master: master_frag,
             shape: pieces.shape,
@@ -605,12 +614,13 @@ fn build_inner<B: DbBrand>(
                 let mut auth_wal_token = auth_wal_token;
                 let mut auth_db_token = auth_db_token;
                 let mut agree_log_token = agree_log_token;
-                let master_frag = MasterState::take(
-                    &master,
-                    &mut master_token,
-                    reservoir.next_tx,
-                    reservoir.bound,
-                );
+                let (master_frag, m_next, m_active, m_auth_keys) =
+                    MasterState::take(
+                        &master,
+                        &mut master_token,
+                        reservoir.next_tx,
+                        reservoir.bound,
+                    );
                 let (auth_wal, auth_db, covered, synced, written) =
                     disk.take_auth(
                         &mut auth_wal_token,
@@ -618,6 +628,9 @@ fn build_inner<B: DbBrand>(
                     );
                 reservoir.update_auth_mirrors(
                     covered, synced, written,
+                );
+                reservoir.update_master_mirrors(
+                    m_next, m_active, m_auth_keys,
                 );
                 let agree_log = AgreeSourceState::take(
                     &wal.agree_source,
@@ -677,7 +690,6 @@ fn build_inner<B: DbBrand>(
         close_mutex: Mutex::new(()),
         closing_flag: AtomicBool::new(false),
         closed_flag: AtomicBool::new(false),
-        next_tx_id: AtomicU64::new(tx_seed),
         path: String::from(filepath),
         _brand: PhantomData,
     })
@@ -725,7 +737,7 @@ fn reclaim_inner<B: DbBrand>(
         × count inner.old.registry_token ≡ 0
         × inner.old.registry_token.name
           ≡ inner.old.pool.registry.first.half.name
-        × inner.old.master.first.next_tx
+        × inner.old.master.first.seed_next
           ≡ reservoir.old.next_tx
         × inner.old.master.first.bound ≡ reservoir.old.bound
         × inner.old.tree.shape.first.root ≡ reservoir.old.root
@@ -740,7 +752,8 @@ fn reclaim_inner<B: DbBrand>(
     ensures reclaimed {
         reservoir.new.state
             ≡ types.brand-ReservoirState.Ready
-        × reservoir.new.next_tx ≡ reservoir.old.next_tx
+        × specs.master_next reservoir.new.next_tx
+          ≥ specs.master_next reservoir.old.next_tx
         × reservoir.new.base ≡ reservoir.old.base
         × reservoir.new.root ≡ reservoir.old.root
         × reservoir.new.level ≡ reservoir.old.level
@@ -750,12 +763,13 @@ fn reclaim_inner<B: DbBrand>(
         × reservoir.new.synced ≤ reservoir.new.covered
     }
 {
-    let master = MasterState::take(
-        &inner.master,
-        &mut inner.master_token,
-        reservoir.next_tx,
-        reservoir.bound,
-    );
+    let (master, m_next, m_active, m_auth_keys) =
+        MasterState::take(
+            &inner.master,
+            &mut inner.master_token,
+            reservoir.next_tx,
+            reservoir.bound,
+        );
     let shape = ShapeState::take(
         &inner.tree.shape,
         &mut inner.shape_token,
@@ -772,6 +786,9 @@ fn reclaim_inner<B: DbBrand>(
     // reset (design/10 section 5.7): record what this
     // attempt left in the auth fragments before the join.
     reservoir.update_auth_mirrors(covered, synced, written);
+    reservoir.update_master_mirrors(
+        m_next, m_active, m_auth_keys,
+    );
     let agree_log = AgreeSourceState::take(
         &inner.wal.agree_source,
         &mut inner.agree_log_token,
@@ -840,7 +857,7 @@ fn fail_after_recovery<B: DbBrand>(
         × count inner.registry_token ≡ 0
         × inner.registry_token.name
           ≡ inner.pool.registry.first.half.name
-        × inner.master.first.next_tx
+        × inner.master.first.seed_next
           ≡ reservoir.old.next_tx
         × inner.master.first.bound ≡ reservoir.old.bound
         × inner.tree.shape.first.root ≡ reservoir.old.root
@@ -859,6 +876,8 @@ fn fail_after_recovery<B: DbBrand>(
             ≡ types.brand-ReservoirState.Ready
         × reservoir.new.base ≡ valid_log_end
         × reservoir.new.epoch ≡ reservoir.old.epoch
+        × specs.master_next reservoir.new.next_tx
+          ≥ specs.master_next reservoir.old.next_tx
     }
 {
     reclaim_inner(&mut inner, reservoir);
@@ -896,8 +915,9 @@ fn open_existing_once<B: DbBrand>(
     // prefix exists: max_tx of its record sequence, which is
     // analysis.max_tx_id. That this seed is the one passed to
     // build_inner is by construction (the seed_after_wal
-    // result below); the AtomicU64 model carries no value to
-    // state the tie as a contract.
+    // result below); build_inner's ensures state the
+    // reservoir next_tx ghost is at least that seed, and
+    // the master is the id source from there.
     ensures seed {
         (inner : _) → result ≡ Ok inner
         → (records : List WalRec) × (a : _) × (seed : ℕ)
@@ -1388,40 +1408,66 @@ impl<B: DbBrand> Db<B> {
         })
     }
 
-    /// Begin a transaction. Always succeeds on an open, healthy
-    /// Db; DbClosed after shutdown begins; Error::Io once
-    /// poisoned.
+    /// Begin a transaction (design/10 sections 3.4, 5.2):
+    /// under the lifecycle mutex, check closing/closed and
+    /// the sticky WAL error, prune finished registry
+    /// states, then run the master begin exchange, which
+    /// allocates the id from AuthMaster next_tx, inserts
+    /// it into active_set, and issues TxView(id, [], [])
+    /// plus AgreeSession(0, 0). Registration lands in the
+    /// same lifecycle hold, so shutdown's closing +
+    /// snapshot either sees this transaction or begin
+    /// observes closing first: no registered-but-no-bundle
+    /// or bundle-but-unregistered window. A failed begin
+    /// (DbClosed, poisoned Io, exhausted Corrupt) consumes
+    /// no id; exhaustion is permanent (next_tx None), not
+    /// a wrapping counter.
     pub fn begin(&self) -> Result<Tx<B>>
+        ensures {
+            (tx : _) → result ≡ Ok tx
+            → tx.id_shadow ≥ 1
+              × tx.agree.covered ≡ 0
+              × tx.agree.synced ≡ 0
+        }
     {
-        if self.inner.is_closing() || self.inner.is_closed() {
+        let mut life = self.inner.lifecycle.lock();
+        if life.closing || life.closed {
             return Err(ErrorState::new(Error::DbClosed));
         }
         if let Some(sticky) = self.inner.wal.sticky_error() {
             return Err(sticky);
         }
-        let agree = match self.inner.wal.split_agree() {
-            Some(agree) => agree,
-            None => {
-                return Err(ErrorState::new(Error::DbClosed));
+        DbInner::prune_registry(&mut life);
+        match MasterState::begin(&self.inner.master) {
+            MasterBegin::Begun(id, bundle, agree_frag) => {
+                let state = Arc::new(Mutex::new(
+                    TxState::new(id, bundle),
+                ));
+                life.registry.push(state.clone());
+                Ok(Tx::from_parts(
+                    self.inner.clone(),
+                    state,
+                    id,
+                    AgreeSession::from_fragment(
+                        agree_frag, 0, 0,
+                    ),
+                ))
             }
-        };
-        let id = self.inner.next_tx_id.fetch_add(1, Ordering::SeqCst);
-        if id == 0 {
-            // Tx IDs exhausted (wrapped past u64::MAX): no fresh
-            // ID exists that cannot repeat in the WAL.
-            return Err(ErrorState::corrupt());
+            MasterBegin::Exhausted => {
+                Err(ErrorState::corrupt())
+            }
+            MasterBegin::Absent => {
+                Err(ErrorState::new(Error::DbClosed))
+            }
         }
-        let state = Arc::new(Mutex::new(TxState::new(id)));
-        if !self.inner.try_register_tx(&state) {
-            return Err(ErrorState::new(Error::DbClosed));
-        }
-        // Handle agree fragment: AgreeSession(0, 0) split
-        // from the log manager's agree source under the
-        // source mutex (design/10 section 5.5; phase 3's
-        // master begin exchange takes over later), split
-        // above before the ID is consumed so the absent
-        // source branch cannot leak a registration.
-        Ok(Tx::from_parts(self.inner.clone(), state, id, agree))
+    }
+
+    /// Master runtime mirrors snapshot (tests): next_tx
+    /// and active_set.
+    pub(crate) fn master_mirrors_for_test(
+        &self,
+    ) -> (Option<u64>, Vec<u64>) {
+        MasterState::mirrors(&self.inner.master)
     }
 
     /// Graceful shutdown; see DbInner::shutdown. The only public

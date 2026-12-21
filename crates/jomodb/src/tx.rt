@@ -20,13 +20,18 @@
 // state validation, liveness (design/04 section 1.1) and the
 // abstract-state transition; runtime checks enforce them.
 
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        encode_part, map_list, tx_view
+};
+
 use std::cell::HasKey;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::brand::{AgreeSession, DbBrand};
+use crate::brand::{AgreeSession, DbBrand, Fragment, MasterState};
 use crate::db::DbInner;
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockMode;
@@ -61,12 +66,38 @@ pub(crate) struct WriteEntry {
     pub(crate) before: Option<Vec<u8>>,
 }
 
+/// TxView bundle state machine (design/10 sections 3.4,
+/// 5.2, 9 phase 3). PresentActive: bundle fragment held,
+/// phase Active. PresentFinishing: bundle held while a
+/// finishing path (commit, abort/undo, writing drop) runs;
+/// the end exchange has not happened yet. Exchanging: the
+/// named intermediate inside a joined master exchange
+/// (write append or end), bundle taken out or reinstalled.
+/// AbsentFinishing: bundle fragment absent (master absent
+/// at the write exchange; unreachable once published) but
+/// the transaction not yet ended. AbsentEnded: end
+/// exchange done exactly once, phase Committed/Aborted.
+/// The TxView pinned list is empty until phase-4 pins
+/// (see brand.rt); view_write is the write-set mirror:
+/// it appends exactly (key, before) at every write push
+/// and extends the Tier A write-set map while undo pops
+/// the runtime write set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BundleState {
+    PresentActive,
+    PresentFinishing,
+    Exchanging,
+    AbsentFinishing,
+    AbsentEnded,
+}
+
 /// Per-transaction state, shared between the Tx handle and (weakly)
 /// the DbInner registry so shutdown can force-abort an idle Tx
 /// (design/01 section 2). Every operation takes the state mutex
 /// for its duration; force-abort serializes on the same mutex.
 #[derive(Drop)]
-pub(crate) struct TxState {
+#[keyed_by(DbBrand)]
+pub(crate) struct TxState<B: DbBrand> {
     pub(crate) id: TxId,
     pub(crate) phase: TxPhase,
     pub(crate) write_set: Vec<WriteEntry>,
@@ -96,6 +127,16 @@ pub(crate) struct TxState {
     /// Before-images restored by abort undo, in undo order
     /// (rollback content shadow).
     pub(crate) restored: Vec<(String, Option<Vec<u8>>)>,
+    /// TxView(id, [], view_write) bundle fragment and its
+    /// state machine (design/10 section 5.2).
+    pub(crate) bundle: Option<Fragment>,
+    pub(crate) bundle_state: BundleState,
+    pub(crate) view_write: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    /// Suffix of view_write beyond the runtime write set:
+    /// abort undo pops write_set entries into here, so
+    /// view_write = map write_set ++ view_suffix always.
+    pub(crate) view_suffix: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    _brand: PhantomData<fn() -> B>,
     // Repeatable-read bookkeeping invariant (design/08
     // section 2): locked keys are recorded once each, and
     // while active or aborting, every write-set key is a
@@ -109,19 +150,118 @@ pub(crate) struct TxState {
     // release_locks' ensures at each ending path.
     ghost rr_state: {
         specs.NoDup lock_keys
-        × (phase ≡ types.tx-TxPhase.Active
-           ⊎ phase ≡ types.tx-TxPhase.Aborting
+        × ((phase ≡ types.tx-TxPhase.Active
+            ⊎ phase ≡ types.tx-TxPhase.Aborting)
+           × (bundle_state
+                  ≡ types.tx-BundleState.PresentActive
+              ⊎ bundle_state
+                  ≡ types.tx-BundleState.Exchanging
+              ⊎ bundle_state
+                  ≡ types.tx-BundleState.PresentFinishing)
            → (e : _) → specs.Elem e write_set
              → specs.Elem e.key lock_keys)
         × id ≥ 1
+        × (bundle_state
+               ≡ types.tx-BundleState.PresentActive
+           → phase ≡ types.tx-TxPhase.Active
+             × (f : _) × bundle ≡ Some f
+               × f.name ≡ B-DbBrand.element_name
+               × f.part ≡ specs.encode_part
+                   [ specs.tx_view id [] view_write ]
+             × view_write
+                 ≡ specs.map_list
+                       (λ e. (e.key, e.before))
+                       write_set
+                   ++ view_suffix)
+        × (bundle_state
+               ≡ types.tx-BundleState.PresentFinishing
+           → (f : _) × bundle ≡ Some f
+               × f.name ≡ B-DbBrand.element_name
+               × f.part ≡ specs.encode_part
+                   [ specs.tx_view id [] view_write ]
+             × view_write
+                 ≡ specs.map_list
+                       (λ e. (e.key, e.before))
+                       write_set
+                   ++ view_suffix)
+        × (bundle_state ≡ types.tx-BundleState.Exchanging
+           → (bundle ≡ None
+              ⊎ (f : _) × bundle ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.tx_view id []
+                          view_write ])
+             × view_write
+                 ≡ specs.map_list
+                       (λ e. (e.key, e.before))
+                       write_set
+                   ++ view_suffix)
+        × (bundle_state
+               ≡ types.tx-BundleState.AbsentFinishing
+           → bundle ≡ None
+             × view_write
+                 ≡ specs.map_list
+                       (λ e. (e.key, e.before))
+                       write_set
+                   ++ view_suffix)
+        × (bundle_state ≡ types.tx-BundleState.AbsentEnded
+           → bundle ≡ None
+             × view_write
+                 ≡ specs.map_list
+                       (λ e. (e.key, e.before))
+                       write_set
+                   ++ view_suffix)
+        × (phase ≡ types.tx-TxPhase.Active
+           → bundle_state
+                 ≡ types.tx-BundleState.PresentActive
+             ⊎ bundle_state
+                 ≡ types.tx-BundleState.PresentFinishing
+             ⊎ bundle_state
+                 ≡ types.tx-BundleState.AbsentFinishing
+             ⊎ bundle_state
+                 ≡ types.tx-BundleState.Exchanging
+             ⊎ bundle_state
+                 ≡ types.tx-BundleState.AbsentEnded)
+        × (phase ≡ types.tx-TxPhase.Aborting
+           → bundle_state
+                 ≡ types.tx-BundleState.PresentFinishing
+             ⊎ bundle_state
+                 ≡ types.tx-BundleState.AbsentFinishing
+             ⊎ bundle_state
+                 ≡ types.tx-BundleState.AbsentEnded)
+        × ((phase ≡ types.tx-TxPhase.Committed
+            → bundle_state
+                  ≡ types.tx-BundleState.AbsentEnded
+              ⊎ bundle_state
+                  ≡ types.tx-BundleState.PresentFinishing
+              ⊎ bundle_state
+                  ≡ types.tx-BundleState.AbsentFinishing)
+           × (phase ≡ types.tx-TxPhase.Aborted
+              → bundle_state
+                  ≡ types.tx-BundleState.AbsentEnded
+                ⊎ bundle_state
+                  ≡ types.tx-BundleState.PresentFinishing
+                ⊎ bundle_state
+                  ≡ types.tx-BundleState.AbsentFinishing))
+        × (phase ≡ types.tx-TxPhase.Active
+           → view_suffix ≡ [])
     },
 }
 
-impl TxState {
-    #[total]
-    pub(crate) fn new(id: TxId) -> TxState
-        requires { id ≥ 1 }
-        ensures { result.phase ≡ types.tx-TxPhase.Active }
+impl<B: DbBrand> TxState<B> {
+    pub(crate) fn new(id: TxId, bundle: Fragment) -> TxState<B>
+        requires {
+            id ≥ 1
+            × bundle.name ≡ B-DbBrand.element_name
+            × bundle.part ≡ specs.encode_part
+                [ specs.tx_view id [] [] ]
+        }
+        ensures {
+            result.phase ≡ types.tx-TxPhase.Active
+            × result.bundle_state
+              ≡ types.tx-BundleState.PresentActive
+            × result.id ≡ id
+        }
     {
         TxState {
             id: id,
@@ -136,6 +276,11 @@ impl TxState {
             pinned: Vec::new(),
             generation: 0,
             restored: Vec::new(),
+            bundle: Some(bundle),
+            bundle_state: BundleState::PresentActive,
+            view_write: Vec::new(),
+            view_suffix: Vec::new(),
+            _brand: PhantomData,
         }
     }
 
@@ -157,7 +302,7 @@ impl TxState {
 // path that clears the list.
 fn acquire_lock<B: DbBrand>(
     inner: &DbInner<B>,
-    state: &mut TxState,
+    state: &mut TxState<B>,
     key: &str,
     mode: LockMode,
 ) -> bool
@@ -176,6 +321,10 @@ fn acquire_lock<B: DbBrand>(
     ensures { state.new.phase ≡ state.old.phase }
     ensures { state.new.write_set ≡ state.old.write_set }
     ensures { state.new.id ≡ state.old.id }
+    ensures {
+        state.new.bundle_state ≡ state.old.bundle_state
+        × state.new.view_write ≡ state.old.view_write
+    }
 {
     if !inner.locks.try_acquire(state.id, key, mode) {
         return false;
@@ -199,11 +348,15 @@ fn acquire_lock<B: DbBrand>(
 // check_usable excludes poisoned-Db observations from the
 // claim scope). Duplicate write-set keys transition more
 // than once; each is version-incrementing and class-stable.
-fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
+fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
     ensures { state.new.lock_keys ≡ state.old.lock_keys }
     ensures { state.new.write_set ≡ state.old.write_set }
     ensures { state.new.phase ≡ state.old.phase }
     ensures { state.new.id ≡ state.old.id }
+    ensures {
+        state.new.bundle_state ≡ state.old.bundle_state
+        × state.new.view_write ≡ state.old.view_write
+    }
 {
     let mut i = 0usize;
     while i < state.write_set.len() {
@@ -213,11 +366,16 @@ fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
     }
 }
 
-fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
+fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
     requires {
         state.old.write_set ≡ []
         ⊎ state.old.phase ≡ types.tx-TxPhase.Committed
         ⊎ state.old.phase ≡ types.tx-TxPhase.Aborted
+        ⊎ (state.old.phase ≡ types.tx-TxPhase.Active
+           × (state.old.bundle_state
+                  ≡ types.tx-BundleState.AbsentFinishing
+              ⊎ state.old.bundle_state
+                  ≡ types.tx-BundleState.AbsentEnded))
     }
     ensures { state.new.lock_keys ≡ [] }
     ensures { state.new.phase ≡ state.old.phase }
@@ -226,6 +384,10 @@ fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
     ensures { state.new.generation ≡ state.old.generation }
     ensures { state.new.pinned ≡ state.old.pinned }
     ensures { state.new.restored ≡ state.old.restored }
+    ensures {
+        state.new.bundle_state ≡ state.old.bundle_state
+        × state.new.view_write ≡ state.old.view_write
+    }
 {
     inner.locks.release_all(state.id, &state.lock_keys[..]);
     state.lock_keys.clear();
@@ -236,7 +398,7 @@ fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
 // the page stamp is their sum (the record's end offset).
 fn append_record<B: DbBrand>(
     inner: &DbInner<B>,
-    state: &mut TxState,
+    state: &mut TxState<B>,
     record: &mut LogRecord,
 ) -> Result<(Lsn, usize)>
     ensures { (p : _) → result ≡ Ok p → p.0 + p.1 < 2 ^ 64 }
@@ -248,6 +410,10 @@ fn append_record<B: DbBrand>(
     ensures { state.new.generation ≡ state.old.generation }
     ensures { state.new.pinned ≡ state.old.pinned }
     ensures { state.new.restored ≡ state.old.restored }
+    ensures {
+        state.new.bundle_state ≡ state.old.bundle_state
+        × state.new.view_write ≡ state.old.view_write
+    }
     ensures {
         (e : _) → result ≡ Err e
         → e.error ≢ types.error-Error.NotFound
@@ -271,12 +437,191 @@ fn append_record<B: DbBrand>(
     Ok((lsn, size))
 }
 
+/// Move the bundle to a finishing state before the phase
+/// leaves Active (commit, abort, drop): PresentFinishing
+/// if the fragment is held, AbsentFinishing if it is not.
+/// No exchange happens here; the end exchange is
+/// end_bundle, after undo/commit completes.
+fn mark_finishing<B: DbBrand>(state: &mut TxState<B>)
+    ensures {
+        state.new.bundle_state
+            ≡ types.tx-BundleState.PresentFinishing
+        ⊎ state.new.bundle_state
+            ≡ types.tx-BundleState.AbsentFinishing
+        ⊎ state.new.bundle_state
+            ≡ types.tx-BundleState.AbsentEnded
+    }
+    ensures {
+        state.new.phase ≡ state.old.phase
+        × state.new.write_set ≡ state.old.write_set
+        × state.new.view_write ≡ state.old.view_write
+        × state.new.view_suffix ≡ state.old.view_suffix
+        × state.new.id ≡ state.old.id
+        × state.new.lock_keys ≡ state.old.lock_keys
+        × state.new.pinned ≡ state.old.pinned
+        × state.new.generation ≡ state.old.generation
+        × state.new.restored ≡ state.old.restored
+        × state.new.bundle ≡ state.old.bundle
+    }
+{
+    match state.bundle_state {
+        BundleState::PresentActive => {
+            state.bundle_state = BundleState::PresentFinishing;
+        }
+        BundleState::Exchanging => {
+            if state.bundle.is_some() {
+                state.bundle_state =
+                    BundleState::PresentFinishing;
+            } else {
+                state.bundle_state =
+                    BundleState::AbsentFinishing;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Append one write-set entry joined with the master
+/// (design/10 section 5.2): the bundle TxView write set
+/// and view_write gain (key, before) exactly, auth_keys
+/// gains key, and the runtime write set gains the entry.
+/// Lock order: TxState, then master last; the caller has
+/// released the stripe and WAL append locks. Absent
+/// master (unpublished) drops the bundle into the named
+/// AbsentFinishing state; the runtime entry is still
+/// appended, preserving Tier A behavior.
+fn push_write<B: DbBrand>(
+    inner: &DbInner<B>,
+    state: &mut TxState<B>,
+    key: &str,
+    before: Option<Vec<u8>>,
+)
+    requires {
+        state.old.phase ≡ types.tx-TxPhase.Active
+        × specs.Elem key.now state.old.lock_keys
+    }
+    ensures {
+        state.new.phase ≡ types.tx-TxPhase.Active
+        × (e : _)
+          × state.new.write_set
+            ≡ state.old.write_set ++ [ e ]
+          × e.key ≡ key.now × e.before ≡ before
+        × state.new.view_write
+          ≡ state.old.view_write
+            ++ [ (key.now, before) ]
+        × (state.new.bundle_state
+               ≡ types.tx-BundleState.PresentActive
+           ⊎ state.new.bundle_state
+               ≡ types.tx-BundleState.AbsentFinishing)
+        × state.new.id ≡ state.old.id
+    }
+{
+    if state.bundle_state == BundleState::AbsentFinishing {
+        state.view_write
+            .push((key.as_bytes().to_vec(), before.clone()));
+        state.write_set.push(WriteEntry {
+            key: String::from(key),
+            before: before,
+        });
+        return;
+    }
+    state.bundle_state = BundleState::Exchanging;
+    let bundle = match state.bundle.take() {
+        Some(bundle) => bundle,
+        None => {
+            state.bundle_state = BundleState::AbsentFinishing;
+            state.view_write
+                .push((key.as_bytes().to_vec(), before.clone()));
+            state.write_set.push(WriteEntry {
+                key: String::from(key),
+                before: before,
+            });
+            return;
+        }
+    };
+    let exchanged = MasterState::write(
+        &inner.master,
+        bundle,
+        state.id,
+        &state.view_write[..],
+        key.as_bytes().to_vec(),
+        before.clone(),
+    );
+    state.view_write
+        .push((key.as_bytes().to_vec(), before.clone()));
+    state.write_set.push(WriteEntry {
+        key: String::from(key),
+        before: before,
+    });
+    match exchanged {
+        Some(bundle) => {
+            state.bundle = Some(bundle);
+            state.bundle_state = BundleState::PresentActive;
+        }
+        None => {
+            state.bundle_state = BundleState::AbsentFinishing;
+        }
+    }
+}
+
+/// End exchange (design/10 section 5.2 table), exactly
+/// once: join the bundle TxView(id, [], view_write) with
+/// the master, removing id from active_set. Callers run
+/// it just before setting phase Committed/Aborted
+/// (commit success and poisoned failure, abort
+/// completion, read-only drop), so a finished phase
+/// always has AbsentEnded. AbsentEnded is a no-op, so an
+/// already-finished transaction never exchanges twice.
+fn end_bundle<B: DbBrand>(
+    inner: &DbInner<B>,
+    state: &mut TxState<B>,
+)
+    ensures {
+        state.new.bundle_state
+            ≡ types.tx-BundleState.AbsentEnded
+        × state.new.bundle ≡ None
+        × state.new.phase ≡ state.old.phase
+        × state.new.write_set ≡ state.old.write_set
+        × state.new.view_write ≡ state.old.view_write
+        × state.new.id ≡ state.old.id
+        × state.new.lock_keys ≡ state.old.lock_keys
+        × state.new.pinned ≡ state.old.pinned
+        × state.new.generation ≡ state.old.generation
+        × state.new.restored ≡ state.old.restored
+    }
+{
+    match state.bundle_state {
+        BundleState::AbsentEnded => {}
+        BundleState::AbsentFinishing => {
+            state.bundle_state = BundleState::AbsentEnded;
+        }
+        _ => {
+            state.bundle_state = BundleState::Exchanging;
+            let bundle = match state.bundle.take() {
+                Some(bundle) => bundle,
+                None => {
+                    state.bundle_state =
+                        BundleState::AbsentEnded;
+                    return;
+                }
+            };
+            let _present = MasterState::end(
+                &inner.master,
+                bundle,
+                state.id,
+                &state.view_write[..],
+            );
+            state.bundle_state = BundleState::AbsentEnded;
+        }
+    }
+}
+
 /// The checks every Tx method starts with: closing/closed Db
 /// answers DbClosed (precedence over TxNotActive), a finished tx
 /// answers TxNotActive, and a poisoned Db (sticky WAL error)
 /// answers Error::Io so no applied-but-undecided state is ever
 /// observed in-process (design/03 section 6).
-pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState) -> Result<()>
+pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState<B>) -> Result<()>
     ensures {
         result ≡ Ok tt
         → state.now.phase ≡ types.tx-TxPhase.Active
@@ -478,7 +823,7 @@ pub(crate) fn scan_in_range_ok(
 /// i.e. a loser, and recovery undoes it — the same end state.
 pub(crate) fn abort_transaction<B: DbBrand>(
     inner: &DbInner<B>,
-    state: &mut TxState,
+    state: &mut TxState<B>,
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
     ensures { result ≡ Ok tt → state.new.lock_keys ≡ [] }
@@ -488,6 +833,36 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         result ≡ Ok tt
         → state.new.generation ≢ state.old.generation
     }
+    ensures {
+        result ≡ Ok tt
+        → state.new.bundle_state
+          ≡ types.tx-BundleState.AbsentEnded
+    }
+    ensures {
+        state.new.phase ≡ types.tx-TxPhase.Aborted
+        → state.new.bundle_state
+          ≡ types.tx-BundleState.AbsentEnded
+    }
+    ensures {
+        state.new.phase ≡ types.tx-TxPhase.Aborting
+        → state.new.bundle_state
+              ≡ types.tx-BundleState.PresentFinishing
+          ⊎ state.new.bundle_state
+              ≡ types.tx-BundleState.AbsentFinishing
+          ⊎ state.new.bundle_state
+              ≡ types.tx-BundleState.AbsentEnded
+    }
+    requires {
+        (state.old.phase ≡ types.tx-TxPhase.Aborted
+         → state.old.bundle_state
+             ≡ types.tx-BundleState.AbsentEnded
+           ⊎ state.old.bundle_state
+             ≡ types.tx-BundleState.PresentFinishing
+           ⊎ state.old.bundle_state
+             ≡ types.tx-BundleState.AbsentFinishing)
+        ⊎ state.old.phase ≡ types.tx-TxPhase.Active
+        ⊎ state.old.phase ≡ types.tx-TxPhase.Aborting
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -496,9 +871,17 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         // reachable state (its lock list is empty) and makes
         // the Ok ensures below hold unconditionally.
         release_locks(inner, state);
-        state.write_set.clear();
+        while let Some(entry) = state.write_set.pop() {
+            let mut suffix = Vec::with_capacity(
+                state.view_suffix.len() + 1,
+            );
+            suffix.push((entry.key.into_bytes(), entry.before));
+            suffix.append(&mut state.view_suffix);
+            state.view_suffix = suffix;
+        }
         state.pinned.clear();
         state.generation = state.generation.wrapping_add(1);
+        end_bundle(inner, state);
         return Ok(());
     }
     if state.phase == TxPhase::Committed {
@@ -513,6 +896,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         state.abort_stamp = state.last_record_end;
         state.abort_record_owed = state.write_set.len() > 0;
     }
+    mark_finishing(state);
     state.phase = TxPhase::Aborting;
     if state.abort_record_owed && !state.abort_record_done {
         let mut record = LogRecord::abort(state.id, state.last_lsn);
@@ -608,6 +992,16 @@ pub(crate) fn abort_transaction<B: DbBrand>(
                         key.clone(),
                         before.clone(),
                     ));
+                    let mut suffix =
+                        Vec::with_capacity(
+                            state.view_suffix.len() + 1,
+                        );
+                    suffix.push((
+                        key.as_bytes().to_vec(),
+                        before,
+                    ));
+                    suffix.append(&mut state.view_suffix);
+                    state.view_suffix = suffix;
                     state.write_set.pop();
                     break;
                 }
@@ -644,6 +1038,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
     release_locks(inner, state);
     state.pinned.clear();
     state.generation = state.generation.wrapping_add(1);
+    end_bundle(inner, state);
     state.phase = TxPhase::Aborted;
     match first_error {
         Some(e) => Err(e),
@@ -763,7 +1158,7 @@ impl ScanAcc {
 #[keyed_by(HasKey)]
 pub struct Tx<B: DbBrand> {
     inner: Arc<DbInner<B>>,
-    state: Arc<Mutex<TxState>>,
+    state: Arc<Mutex<TxState<B>>>,
     // Tier 2 shadow: end offset of the Commit record whose WAL
     // flush succeeded in `commit` (0 = no such flush yet). Read
     // nowhere; it is what the commit durability ensures names,
@@ -772,12 +1167,11 @@ pub struct Tx<B: DbBrand> {
     durable_end: u64,
     synced_shadow: u64,
     // Handle agree fragment (design/10 sections 3.2, 5.5,
-    // 9 phase 2): AgreeSession(0, 0) split from the log
-    // manager's agree source at begin; commit flushes the
-    // WAL exactly into it, and the commit ensures state
-    // the writing-commit bound over this fragment. Dropped
-    // with the handle; phase 3's master begin/end exchange
-    // takes over its issue and retirement.
+    // 9 phases 2-3): AgreeSession(0, 0) issued by the
+    // master begin exchange; commit flushes the WAL
+    // exactly into it, and the commit ensures state the
+    // writing-commit bound over this fragment. Dropped
+    // with the handle.
     agree: AgreeSession<B>,
     // No-dirty-reads shadows (design/09 sections 2.2, 6.4):
     // the transaction id as set by Db::begin (from_parts is
@@ -811,7 +1205,7 @@ pub struct Tx<B: DbBrand> {
 impl<B: DbBrand> Tx<B> {
     pub(crate) fn from_parts(
         inner: Arc<DbInner<B>>,
-        state: Arc<Mutex<TxState>>,
+        state: Arc<Mutex<TxState<B>>>,
         id: TxId,
         agree: AgreeSession<B>,
     ) -> Tx<B>
@@ -996,10 +1390,7 @@ impl<B: DbBrand> Tx<B> {
                 return Err(e);
             }
         };
-        state.write_set.push(WriteEntry {
-            key: String::from(key),
-            before: lookup.value,
-        });
+        push_write(&inner, state, key, lookup.value);
         match inner.tree.put(key, value, lsn + (size as u64)) {
             Ok(()) => {
                 // Applied under the X lock: provenance to
@@ -1399,10 +1790,7 @@ impl<B: DbBrand> Tx<B> {
                 return Err(e);
             }
         };
-        state.write_set.push(WriteEntry {
-            key: String::from(key),
-            before: lookup.value,
-        });
+        push_write(&inner, state, key, lookup.value);
         match inner.tree.erase(key, lsn + (size as u64)) {
             Ok(()) => {
                 // Applied under the X lock: provenance to
@@ -1710,11 +2098,13 @@ impl<B: DbBrand> Tx<B> {
                         // observations from the claim scope.
                         // No runtime undo, as before.
                         mark_write_set_committed(&inner, state);
+                        mark_finishing(state);
                         state.phase = TxPhase::Aborted;
                         release_locks(&inner, state);
                         state.pinned.clear();
                         state.generation =
                             state.generation.wrapping_add(1);
+                        end_bundle(&inner, state);
                         self.pinned_shadow.clear();
                 self.shadow_valid = false;
                         return Err(e);
@@ -1733,11 +2123,13 @@ impl<B: DbBrand> Tx<B> {
                     // failure above (design/09 section 6.2
                     // option (a), committed-or-poisoned).
                     mark_write_set_committed(&inner, state);
+                    mark_finishing(state);
                     state.phase = TxPhase::Aborted;
                     release_locks(&inner, state);
                     state.pinned.clear();
                     state.generation =
                         state.generation.wrapping_add(1);
+                    end_bundle(&inner, state);
                     self.pinned_shadow.clear();
                 self.shadow_valid = false;
                     return Err(e);
@@ -1748,10 +2140,12 @@ impl<B: DbBrand> Tx<B> {
         // transition to Committed (present preserved) before
         // holders are released (design/09 section 6.2).
         mark_write_set_committed(&inner, state);
+        mark_finishing(state);
         state.phase = TxPhase::Committed;
         release_locks(&inner, state);
         state.pinned.clear();
         state.generation = state.generation.wrapping_add(1);
+        end_bundle(&inner, state);
         self.pinned_shadow.clear();
                 self.shadow_valid = false;
         Ok(())
@@ -1840,10 +2234,13 @@ impl<B: DbBrand> Drop for Tx<B> {
                 guard.pinned.clear();
                 guard.generation =
                     guard.generation.wrapping_add(1);
+                mark_finishing(&mut *guard);
+                end_bundle(&inner, &mut *guard);
                 guard.phase = TxPhase::Aborted;
             } else if guard.phase == TxPhase::Active {
                 guard.abort_stamp = guard.last_record_end;
                 guard.abort_record_owed = guard.write_set.len() > 0;
+                mark_finishing(&mut *guard);
                 guard.phase = TxPhase::Aborting;
             }
         }

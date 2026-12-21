@@ -347,6 +347,27 @@ terms:
   records meeting `write_page` calls since wiring and is
   carried across open attempts; pre-wiring plain
   initialization writes are not in it.
+- **Begin/end (Tier B phase 3).** `begin` runs under the
+  lifecycle mutex with the AuthMaster fragment as the
+  transaction-id source: a begun id was not in the master
+  active set, is added to it, the next id advances past
+  it, and the handle agree fragment is issued by the same
+  exchange; failed begins (closing/closed, sticky WAL
+  error, absent master, exhausted id space) consume no
+  id. The `TxView` bundle fragment lives in `TxState`
+  with an empty pinned list (pin fragments are phase 4;
+  the Tier A pinned map is not mirrored in the
+  assertion) and a write-history list that appends
+  exactly `(key, before)` at each write push and extends
+  the Tier A write-set map by a suffix retained across
+  undo pops. Finishing paths run the end exchange,
+  removing the id from the master active set when the
+  master fragment is present; writing-drop and pending
+  undo retain the bundle and the active slot until a
+  finishing retry. The reservoir carries the master
+  next/active/auth-key mirrors across open attempts and
+  its next id is at least the recovery seed
+  (`build_inner` ensures), closing the phase-1 gap.
 - A successfully appended WAL record occupies
   `[lsn, lsn + size)` with `lsn + size < 2^64` and
   `size ≥ 25`, so commit/abort LSN arithmetic cannot wrap.
@@ -360,7 +381,9 @@ terms:
 The boundary is precise: since Tier B phase 2 the
 commit and write-back statements above are literal
 agree-fragment statements tied to the brand element
-name; no other literal same-session identity above the
+name, and since phase 3 the begin/end slot statements
+above are literal AuthMaster statements; no other
+literal same-session identity above the
 disk layer is claimed, and cover otherwise remains a
 per-byte union over any WAL-opened session with the
 synced component "some session, some base". Occupancy compares
@@ -427,7 +450,7 @@ parity with the C++ REPL is otherwise tested, not proved.
   release steps (`design/08` section 2.2). What is not
   proved is the lock-table transition in exchange /
   algebra form plumbed into the code (Tier B phases
-  1-7; the phase-0 specs delta and its transition helpers
+  4-7; the phase-0 specs delta and its transition helpers
   are proved standalone in the algebra specs/proofs),
   latch ordering, and deadlock freedom. The temporal statement now proved is the
   handle-shadow form (section 3): successive operations

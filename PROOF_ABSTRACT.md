@@ -16,13 +16,14 @@ detailed inventory in
 document and those disagree, they win.
 
 **Status note.** This file describes the state of `master`
-including Tier B phases 1-2 (2026-12-21).
+including Tier B phases 1-3 (2026-12-21).
 Proof work is ongoing: the "Tier B" brand redesign
 (section 7) has a proved standalone algebra with the
 phase-0 delta and its transition helpers, and its
 plumbing into the running system has landed through
-phase 2 (brand plumbing and session fragments);
-phases 3-7 have not landed. This file is updated as that work lands,
+phase 3 (brand plumbing, session fragments, and
+AuthMaster begin/end with the TxView bundle skeleton);
+phases 4-7 have not landed. This file is updated as that work lands,
 so some statements below will strengthen over time. Two
 terms used early: a *pinning access* is an operation that
 locks a key and observes or sets its value (section 4.4),
@@ -277,8 +278,10 @@ The design, including the exact boundary (offsets and
 coverage are proved; the *bytes* are not compared; the
 commit and write-back statements above are literal
 agree-fragment statements tied to the brand element
-name since Tier B phase 2, and no other literal
-same-session identity above the disk layer is claimed), is in
+name since Tier B phase 2, the begin/end slot statements
+are literal AuthMaster statements since phase 3, and no
+other literal same-session identity above the disk
+layer is claimed), is in
 [`design/07-io-claims.md`](design/07-io-claims.md).
 
 ### 4.4 Isolation: no dirty reads, pinned keys are stable
@@ -479,7 +482,7 @@ Tier B is for.
 | Pages, split, search | [`specs/Page.antt`](crates/jomodb/specs/Page.antt), [`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | Page invariant, exact surgery effects, split partitions, search is lower bound |
 | Log analysis | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt), [`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | Longest valid prefix, committed/loser classification, true max tx id |
 | Scan/tree/recovery/rollback model | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt), [`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt), [`design/11-abstract-model.md`](design/11-abstract-model.md) | Model-level correctness; bridge to code informal |
-| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra with phase-0 specs delta proved standalone; plumbing landed through phase 2 (brand plumbing, session fragments), phases 3-7 not yet landed |
+| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra with phase-0 specs delta proved standalone; plumbing landed through phase 3 (brand plumbing, session fragments, AuthMaster begin/end + TxView bundle), phases 4-7 not yet landed |
 
 ## 6. Things found while formalising
 
@@ -516,17 +519,23 @@ design documents:
 
 ## 7. What is not proved (the honest boundary)
 
-- **Tier B phases 3-7 are not landed.** On this master,
+- **Tier B phases 4-7 are not landed.** On this master,
   Tier B consists of the standalone counted assertion
   algebra with the phase-0 specs delta proved, plus
-  plumbing phases 1-2 in the running system: a public
+  plumbing phases 1-3 in the running system: a public
   branded API (`Db<B>`/`Tx<B>`), base/reservoir,
   sealing, parked fragments (interim `known_pages`
-  empty), and session fragments. The literal-identity
+  empty), session fragments, and AuthMaster begin/end
+  with the `TxView` bundle skeleton (empty pinned list;
+  write-history append mirror extending the Tier A
+  write-set map by a suffix retained across undo pops).
+  The literal-identity
   statements proved for the running system are exactly
   the commit and write-back agree-fragment statements
-  in section 4.3. The remaining plumbing — master
-  begin/end exchange, the lock-table transition in
+  in section 4.3 and the phase-3 begin/end slot
+  statements. The remaining plumbing — pin fragments
+  and a pinned mirror in `TxView`, the lock-table
+  transition in
   exchange form, whole-tree abstract map and recovery
   fold connected to real code — has not landed, and no
   further Tier B claim is made for the running system.

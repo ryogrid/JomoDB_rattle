@@ -3753,7 +3753,23 @@ existing ensures to make room.
   begin consumes no id, tested; mutation check:
   active-set removal omitted, end ensures refused. Interim
   invariant held: `known_pages = ∅`, no page assertions
-  (Major 2).
+  (Major 2). Landed with deviations: the `TxView` pinned
+  list stays empty until phase-4 pin fragments (a nonempty
+  pinned mirror cannot be maintained soundly without
+  AuthKey/Pin joins: clearing or ending with pinned keys
+  would break `auth_view_ok`/`pin_view_ok` against
+  hypothetical own-uncommitted AuthKey/Pin assertions in
+  others); the write-history invariant extends the Tier A
+  write-set map by a suffix retained across undo pops,
+  with exact append ensures at each write push and an
+  empty suffix while Active; the reservoir carries the
+  master next/active/auth_keys mirrors across open
+  attempts (reset deferred to phase 5 with joined
+  deposits) and its next id is raised to at least the
+  recovery seed, closing the phase-1 `build_inner` gap;
+  absent-master finishing is a named bundle state with
+  conditional slot exclusion; the end exchange runs just
+  before the finished phase is set on abort/drop paths.
 - **Phase 4 — lock fragments.** Stripe fragments with
   `AuthKey` assertions (mode class included, K3)
   replacing entry halves, first-grant creation via
