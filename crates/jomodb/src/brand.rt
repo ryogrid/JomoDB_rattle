@@ -391,7 +391,7 @@ impl<B: DbBrand> MasterState<B> {
             → id ≥ 1
               × bundle.name ≡ B-DbBrand.element_name
               × bundle.part ≡ specs.encode_part
-                  [ specs.tx_view id [] [] ]
+                  (specs.bundle_part id [] [])
               × agree.name ≡ B-DbBrand.element_name
               × agree.part ≡ specs.encode_part
                   [ specs.agree_session 0 0 ]
@@ -425,7 +425,7 @@ impl<B: DbBrand> MasterState<B> {
                    × bundle.name
                      ≡ B-DbBrand.element_name
                    × bundle.part ≡ specs.encode_part
-                       [ specs.tx_view id [] [] ]
+                       (specs.bundle_part id [] [])
                    × agree.name
                      ≡ B-DbBrand.element_name
                    × agree.part ≡ specs.encode_part
@@ -495,7 +495,7 @@ impl<B: DbBrand> MasterState<B> {
         requires {
             bundle.name ≡ B-DbBrand.element_name
             × bundle.part ≡ specs.encode_part
-                [ specs.tx_view tx [] ws.now ]
+                (specs.bundle_part tx [] ws.now)
             × tx ≥ 1
         }
     {
@@ -503,7 +503,7 @@ impl<B: DbBrand> MasterState<B> {
             requires {
                 bundle.name ≡ B-DbBrand.element_name
                 × bundle.part ≡ specs.encode_part
-                    [ specs.tx_view tx [] ws.now ]
+                    (specs.bundle_part tx [] ws.now)
                 × tx ≥ 1
             }
             ensures key {
@@ -561,105 +561,6 @@ impl<B: DbBrand> MasterState<B> {
             state.active =
                 remove_nat_vec(&state.active[..], tx);
             true
-        })
-    }
-
-    /// Write-set mirror append joined with the master:
-    /// auth_keys gains the written key and the bundle
-    /// TxView write set gains (key, before). The pinned
-    /// list stays empty until phase-4 pins. Absent master
-    /// drops the bundle and returns None (the caller
-    /// records the named absent-finishing bundle state;
-    /// unreachable once published).
-    pub(crate) fn write(
-        state: &KeyedMutex<MasterState<B>>,
-        bundle: Fragment,
-        tx: u64,
-        ws: &[(Vec<u8>, Option<Vec<u8>>)],
-        key: Vec<u8>,
-        before: Option<Vec<u8>>,
-    ) -> Option<Fragment>
-        requires {
-            bundle.name ≡ B-DbBrand.element_name
-            × bundle.part ≡ specs.encode_part
-                [ specs.tx_view tx [] ws.now ]
-            × tx ≥ 1
-        }
-        ensures {
-            (f : _) → result ≡ Some f
-            → f.name ≡ B-DbBrand.element_name
-              × f.part ≡ specs.encode_part
-                  [ specs.tx_view tx []
-                      (ws.now ++ [ (key, before) ]) ]
-        }
-    {
-        state.with(move |state|
-            requires {
-                bundle.name ≡ B-DbBrand.element_name
-                × bundle.part ≡ specs.encode_part
-                    [ specs.tx_view tx [] ws.now ]
-                × tx ≥ 1
-            }
-            ensures key {
-                specs.master_next state.new.seed_next
-                  ≡ specs.master_next state.old.seed_next
-                × state.new.bound ≡ state.old.bound
-                × state.new.half.name ≡ state.old.half.name
-                × state.new.seed_active
-                  ≡ state.old.seed_active
-                × state.new.seed_auth_keys
-                  ≡ state.old.seed_auth_keys
-            }
-            ensures own {
-                ((f : _) → result ≡ Some f
-                 → state.old.present ≡ true
-                   × state.new.auth_keys
-                     ≡ specs.add_key key
-                         state.old.auth_keys
-                   × state.new.active
-                     ≡ state.old.active
-                   × state.new.next_tx
-                     ≡ state.old.next_tx
-                   × f.name ≡ B-DbBrand.element_name
-                   × f.part ≡ specs.encode_part
-                       [ specs.tx_view tx []
-                           (ws.now ++ [ (key, before) ]) ])
-                × (result ≡ None
-                   → state.old.present ≡ false
-                     × state.new.next_tx
-                       ≡ state.old.next_tx
-                     × state.new.active
-                       ≡ state.old.active
-                     × state.new.auth_keys
-                       ≡ state.old.auth_keys)
-            }
-        {
-            if !state.present {
-                return None;
-            }
-            state.pristine = false;
-            let mut fragment = match state.fragment.take() {
-                Some(fragment) => fragment,
-                None => Element::new(),
-            };
-            let mut bundle = bundle;
-            exchange_master_write::<B>(
-                &mut fragment,
-                &mut bundle,
-                state.next_tx,
-                &state.active[..],
-                &state.auth_keys[..],
-                &state.known_pages[..],
-                state.bound,
-                tx,
-                ws,
-                key.clone(),
-                before.clone(),
-            );
-            state.fragment = Some(fragment);
-            state.auth_keys =
-                add_key_vec(&state.auth_keys[..], &key[..]);
-            Some(bundle)
         })
     }
 
@@ -815,8 +716,7 @@ pub(crate) fn clone_auth_keys(
 // join the master fragment with the bundle fragment where
 // there is one, exchange the joined part by the
 // corresponding transition helper (proofs/Algebra.antt
-// transition_begin_tx / transition_end_tx /
-// transition_master_write), and split it back by
+// transition_begin_tx / transition_end_tx), and split it back by
 // ownership. The caller holds the master mutex; the
 // mirrors it passes are the master assertion values.
 
@@ -850,7 +750,7 @@ pub(crate) fn exchange_master_begin<B: DbBrand>(
                 bound ]
         × result.0.name ≡ B-DbBrand.element_name
         × result.0.part ≡ specs.encode_part
-            [ specs.tx_view id [] [] ]
+            (specs.bundle_part id [] [])
         × result.1.name ≡ B-DbBrand.element_name
         × result.1.part ≡ specs.encode_part
             [ specs.agree_session 0 0 ]
@@ -882,7 +782,7 @@ pub(crate) fn exchange_master_end<B: DbBrand>(
                 active.now auth_keys.now known.now bound ]
         × bundle.name ≡ B-DbBrand.element_name
         × bundle.part ≡ specs.encode_part
-            [ specs.tx_view tx [] ws.now ]
+            (specs.bundle_part tx [] ws.now)
         × specs.master_next next_tx ≥ 1
         × tx ≥ 1
         × specs.no_dup_nat active.now ≡ true
@@ -907,61 +807,6 @@ pub(crate) fn exchange_master_end<B: DbBrand>(
     let (master_new, _empty) = whole.split();
     *master = master_new;
 }
-
-pub(crate) fn exchange_master_write<B: DbBrand>(
-    master: &mut Fragment,
-    bundle: &mut Fragment,
-    next_tx: Option<u64>,
-    active: &[u64],
-    auth_keys: &[Vec<u8>],
-    known: &[u64],
-    bound: u64,
-    tx: u64,
-    ws: &[(Vec<u8>, Option<Vec<u8>>)],
-    key: Vec<u8>,
-    before: Option<Vec<u8>>,
-)
-    requires {
-        master.old.name ≡ B-DbBrand.element_name
-        × master.old.part ≡ specs.encode_part
-            [ specs.auth_master
-                (specs.master_next next_tx)
-                active.now auth_keys.now known.now bound ]
-        × bundle.old.name ≡ B-DbBrand.element_name
-        × bundle.old.part ≡ specs.encode_part
-            [ specs.tx_view tx [] ws.now ]
-        × specs.master_next next_tx ≥ 1
-        × tx ≥ 1
-        × specs.no_dup_nat active.now ≡ true
-        × specs.no_dup_keys auth_keys.now ≡ true
-        × specs.no_dup_nat known.now ≡ true
-        × specs.allb (λ pg. leb (pg + 1) bound)
-            known.now ≡ true
-        × specs.allb (λ t. leb (t + 1)
-            (specs.master_next next_tx)) active.now ≡ true
-    }
-    ensures {
-        master.new.name ≡ B-DbBrand.element_name
-        × master.new.part ≡ specs.encode_part
-            [ specs.auth_master
-                (specs.master_next next_tx)
-                active.now (specs.add_key key auth_keys.now)
-                known.now bound ]
-        × bundle.new.name ≡ B-DbBrand.element_name
-        × bundle.new.part ≡ specs.encode_part
-            [ specs.tx_view tx []
-                (ws.now ++ [ (key, before) ]) ]
-    }
-{
-    let master_old = std::mem::replace(master, Element::new());
-    let bundle_old =
-        std::mem::replace(bundle, Element::new());
-    let whole = master_old.join(bundle_old);
-    let (master_new, bundle_new) = whole.split();
-    *master = master_new;
-    *bundle = bundle_new;
-}
-
 
 /// TreeShape fragment, in the tree shape mutex.
 #[derive(Drop)]
@@ -2818,7 +2663,9 @@ pub(crate) fn exchange_release_last<B: DbBrand>(
     *stripe_head = stripe_new;
 }
 
-/// Release one shared pin while holders remain.
+/// Release one shared pin while holders remain:
+/// count is the remaining holder count (>= 1), so the
+/// two-shared-holder release (2 -> 1) is included.
 pub(crate) fn exchange_release_shared<B: DbBrand>(
     bundle_head: &mut Fragment,
     stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
@@ -2831,14 +2678,14 @@ pub(crate) fn exchange_release_shared<B: DbBrand>(
 )
     requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, false, obs)] ++ tail)) ws, specs.pin tx key specs.mode_shared (specs.obs_of_opt obs) ]
-        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1 + 1) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1) ]
         × tx ≥ 1 × count ≥ 1
         × specs.no_dup_keys (specs.pin_mirror_keys
             ([(key, false, obs)] ++ tail))
           ≡ true
         × specs.prov_not_uncommitted (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
         × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
-        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_shared) (count + 1) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_shared) (count) ≡ true
         × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) specs.class_shared tx key
             specs.mode_shared (specs.obs_of_opt obs) ≡ true
         × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx
@@ -2847,7 +2694,7 @@ pub(crate) fn exchange_release_shared<B: DbBrand>(
     }
     ensures {
         bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx ((specs.pinned_of_mirrors tail)) ws ]
-        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count) ]
     }
 {
     let bundle_old =
@@ -4330,6 +4177,32 @@ pub(crate) fn clone_ws(
     let mut i: usize = 0;
     'clone_ws: loop {
         if i >= ws.len() {
+            break;
+        }
+        out.push((
+            clone_bytes(&ws[i].0[..]),
+            clone_opt_bytes(&ws[i].1),
+        ));
+        i += 1;
+    }
+    out
+}
+
+/// Exact clone of a write-set prefix.
+pub(crate) fn clone_ws_prefix(
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+    n: usize,
+) -> Vec<(Vec<u8>, Option<Vec<u8>>)>
+    requires { n ≤ length ws.now }
+    ensures {
+        result ≡ take n ws.now
+    }
+{
+    let mut out: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+        Vec::new();
+    let mut i: usize = 0;
+    'clone_ws_prefix: loop {
+        if i >= n {
             break;
         }
         out.push((

@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Tx ⦃this_target : ThisTarget⦄ where
 
+from Rattle.core.specs.Lemmas.Auto use with_lists, with_elements
+
 -- Manual answers for the transaction lock-bookkeeping goals
 -- (design/08 section 2).
 
@@ -9,6 +11,31 @@ from Rattle.jomodb.crate.needs use
     tx-abort_transaction-loop-state-2-init-goal,
     tx-abort_transaction-loop-state-2-preserved-goal,
     tx-acquire_lock-invariant_of-state-goal,
+    tx-acquire_lock-invariant_of-state-2-goal,
+    tx-acquire_lock-invariant_of-state-then-eq-goal,
+    tx-acquire_lock-returns-then-not-granted-clause-unnamed-2-goal,
+    tx-acquire_lock-returns-then-eq-clause-unnamed-9-goal,
+    tx-acquire_lock-returns-clause-unnamed-9-goal,
+    tx-validate_lock-invariant_of-state-goal,
+    tx-validate_lock-returns-clause-unnamed-2-goal,
+    tx-mark_write-invariant_of-state-goal,
+    tx-mark_write-returns-goal,
+    tx-mark_write_set_committed-invariant_of-state-goal,
+    tx-mark_write_set_committed-returns-clause-unnamed-6-goal,
+    tx-release_locks-returns-clause-unnamed-3-goal,
+    tx-release_locks-returns-clause-unnamed-4-goal,
+    tx-release_locks-returns-clause-unnamed-5-goal,
+    tx-release_locks-returns-clause-unnamed-6-goal,
+    tx-release_locks-returns-clause-unnamed-7-goal,
+    tx-release_locks-returns-clause-unnamed-8-goal,
+    tx-release_locks-returns-clause-unnamed-9-goal,
+    tx-release_locks-returns-clause-unnamed-10-goal,
+    tx-abort_transaction-mark_undo_bundle-requires-goal,
+    tx-abort_transaction-invariant_of-state-3-goal,
+    tx-remove_lock_key-loop-i-preserved-goal,
+    tx-remove_lock_key-returns-goal,
+    tx-remove_lock_key-returns-clause-unnamed-2-goal,
+    tx-remove_lock_key-returns-clause-unnamed-3-goal,
     tx-impl-Tx-B-delete_-invariant_of-state-goal,
     tx-impl-Tx-B-delete_-invariant_of-state-2-goal,
     tx-impl-Tx-B-put-invariant_of-state-goal,
@@ -16,7 +43,6 @@ from Rattle.jomodb.crate.needs use
     tx-acquire_lock-loop-i-preserved-goal,
     tx-acquire_lock-returns-clause-unnamed-3-goal,
     tx-acquire_lock-returns-goal,
-    tx-acquire_lock-returns-then-eq-goal,
     tx-impl-Tx-B-delete_-returns-in-Err-goal,
     tx-lookup_pinned-returns-then-compare_bytes-eq0-goal,
     tx-lookup_pinned-loop-i-preserved-goal,
@@ -28,8 +54,6 @@ from Rattle.jomodb.crate.needs use
     tx-abort_transaction-returns-then-goal,
     tx-impl-Tx-B-put-invariant_of-state-in-Some-goal,
     tx-impl-Tx-B-put-returns-goal,
-    tx-impl-Tx-B-put-push_write-requires-goal,
-    tx-impl-Tx-B-delete_-push_write-requires-goal,
     tx-impl-Tx-B-get-returns-goal,
     tx-impl-Tx-B-delete_-returns-in-Err-2-goal,
     tx-impl-Tx-B-delete_-invariant_of-state-in-Some-goal,
@@ -51,15 +75,15 @@ from Rattle.jomodb.crate.needs use
     tx-scan_in_range_ok-returns-goal,
     tx-mark_finishing-invariant_of-state-goal,
     tx-mark_finishing-returns-goal,
-    tx-push_write-invariant_of-state-goal,
-    tx-push_write-returns-goal,
     tx-end_bundle-invariant_of-state-goal,
     tx-end_bundle-invariant_of-state-2-goal,
     tx-release_locks-invariant_of-state-goal,
+    tx-abort_transaction-prove-in-Ok-goal,
+    tx-abort_transaction-prove-goal,
+    tx-release_locks-loop-i-preserved-goal,
+    tx-mark_write_set_committed-loop-i-preserved-goal,
+    tx-mark_write_set_committed-loop-i-init-goal,
     tx-end_bundle-returns-goal,
-    tx-push_write-invariant_of-state-in-None-goal,
-    tx-push_write-write-exchanged-requires-goal,
-    tx-push_write-invariant_of-state-2-goal,
     tx-end_bundle-end-_present-requires-goal,
     tx-abort_transaction-invariant_of-state-goal,
     tx-abort_transaction-invariant_of-state-then-not-abort_record_done-goal,
@@ -93,13 +117,19 @@ from native.List use get_elem?, lengths
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.jomodb.crate.proofs.RepeatableRead use
     elem_append_cases, elem_append_left, elem_append_right,
-    elem_of_get, elem_take, elem_take_succ,
+    elem_of_get, elem_take, elem_take_succ, elem_take_succ_intro,
     nodup_append_single, take_all
 from Rattle.jomodb.specs use Elem, NoDup, ObservedExact, committed, lex_sign, map_list, pinned_lookup, present_of
+from Rattle.jomodb.specs.Algebra use PinMirror, AlgKey, AlgVal, encode_part, bundle_part,
+    pin_mirror_keys, set_pin_mirror, remove_pin_mirror,
+    lookup_pin_mirror, no_dup_keys, key_eq
+from Rattle.jomodb.crate.proofs.Algebra use
+    lookup_pin_mirror_set, elem_pin_mirror_keys,
+    key_eq_true, no_dup_remove_pin_mirror_keys
 from Rattle.jomodb.crate.proofs.Algebra use
     map_list_append_single, map_list_take_prefix,
     map_list_take_pop, take_append_length, snoc_eq_take_last,
-    dec_list_enc, dec_bytes_enc
+    dec_list_enc, dec_bytes_enc, take_append_last_elem
 from std.List use append_assoc
 from Rattle.jomodb.types use tx-WriteEntry, tx-BundleState, tx-TxPhase
 from Rattle.core.specs.Lemmas.Traits.CmpLists use
@@ -181,38 +211,150 @@ suffix_pop key_of before_of ys y suffix view eq =
         (λ x. (key_of x, before_of x)) ys y,
       append_assoc)
 
+pub elem_keys_remove_inv : (mirrors : List PinMirror)
+    (key k : AlgKey)
+    → Elem k (pin_mirror_keys
+        (remove_pin_mirror key mirrors))
+    → Elem k (pin_mirror_keys mirrors)
+unfolding pin_mirror_keys remove_pin_mirror
+elem_keys_remove_inv [] key k elem = elim elem [ ]
+elem_keys_remove_inv ((k2, e, o) ∷ rest) key k elem =
+  grind (elem, elem_keys_remove_inv rest key k)
+
+pub nodup_take_at_absent : (xs : List (List ℕ))
+    (i : ℕ) (x : List ℕ)
+    → NoDup xs → get_elem? xs i ≡ Some x
+    → ¬ Elem x (take i xs)
+nodup_take_at_absent [] i x nodup at-i = grind (at-i)
+nodup_take_at_absent (y ∷ rest) zero x nodup at-i =
+  grind (at-i)
+nodup_take_at_absent (y ∷ rest) (suc i) x nodup at-i =
+  λ found. elim found
+    [ inl eq ↦ nodup.0 (grind (eq, at-i,
+        elem_of_get rest i x at-i))
+    | inr rest-found ↦
+        nodup_take_at_absent rest i x nodup.1 at-i
+          rest-found ]
+
+pub elem_keys_remove_neq :
+    (mirrors : List PinMirror) (key k : AlgKey)
+    → Elem k (pin_mirror_keys
+        (remove_pin_mirror key mirrors))
+    → k ≢ key
+unfolding pin_mirror_keys remove_pin_mirror
+elem_keys_remove_neq [] key k elem = elim elem [ ]
+elem_keys_remove_neq ((mk, e, o) ∷ rest) key k elem =
+  let cases : key_eq mk key ≡ true
+        ⊎ key_eq mk key ≡ false = grind in
+  elim cases
+    [ inl eq ↦ elem_keys_remove_neq rest key k
+        (grind (elem, eq))
+    | inr neq ↦ elim (subst (λ b. Elem k (pin_mirror_keys (cond (not b) ((mk, e, o) ∷ remove_pin_mirror key rest) (remove_pin_mirror key rest)))) neq elem)
+        [ inl eq ↦ λ same. grind (eq, same, neq,
+            key_eq_refl key)
+        | inr rest-elem ↦
+            elem_keys_remove_neq rest key k rest-elem ] ]
+
+elem_keys_remove_intro : (mirrors : List PinMirror)
+    (key k : AlgKey)
+    → k ≢ key
+    → Elem k (pin_mirror_keys mirrors)
+    → Elem k (pin_mirror_keys
+        (remove_pin_mirror key mirrors))
+unfolding pin_mirror_keys remove_pin_mirror
+elem_keys_remove_intro [] key k neq elem = elim elem [ ]
+elem_keys_remove_intro ((k2, e, o) ∷ rest) key k neq elem =
+  grind (elem, neq,
+    elem_keys_remove_intro rest key k neq,
+    key_eq_true k2 key, key_eq_true k key)
+
+pub elem_keys_set_inv : (mirrors : List PinMirror)
+    (key k : AlgKey) (e : Bool) (o : Option AlgVal)
+    → Elem k (pin_mirror_keys
+        (set_pin_mirror mirrors key e o))
+    → k ≡ key ⊎ Elem k (pin_mirror_keys mirrors)
+unfolding set_pin_mirror pin_mirror_keys
+elem_keys_set_inv mirrors key k e o elem =
+  elim elem
+    [ inl eq ↦ inl eq
+    | inr rest_elem ↦ inr
+        (elem_keys_remove_inv mirrors key k rest_elem) ]
+
+pub elem_keys_set_intro : (mirrors : List PinMirror)
+    (key k : AlgKey) (e : Bool) (o : Option AlgVal)
+    → Elem k (pin_mirror_keys mirrors)
+    → Elem k (pin_mirror_keys
+        (set_pin_mirror mirrors key e o))
+unfolding set_pin_mirror pin_mirror_keys
+elem_keys_set_intro mirrors key k e o elem =
+  let cases : key_eq k key ≡ true
+        ⊎ key_eq k key ≡ false = grind in
+  elim cases
+    [ inl eq ↦ inl (key_eq_true k key eq)
+    | inr neq ↦ inr (elem_keys_remove_intro mirrors
+        key k (λ same. grind (neq, same,
+          key_eq_refl key)) elem) ]
+
+pub elem_keys_of_lookup : (mirrors : List PinMirror)
+    (k : AlgKey) (e : Bool) (o : Option AlgVal)
+    → lookup_pin_mirror mirrors k ≡ Some (e, o)
+    → Elem k (pin_mirror_keys mirrors)
+unfolding lookup_pin_mirror pin_mirror_keys
+elem_keys_of_lookup [] k e o h = grind (h)
+elem_keys_of_lookup ((k2, e2, o2) ∷ rest) k e o h =
+  grind (h, elem_keys_of_lookup rest k e o,
+    key_eq_true k2 k)
+
+pub elem_drop_succ : {A : Type 0} (xs : List A)
+    (i : ℕ) (k x : A)
+    → Elem k (drop i xs)
+    → k ≢ x
+    → get_elem? xs i ≡ Some x
+    → Elem k (drop (i + 1) xs)
+elem_drop_succ [] i k x elem neq get = grind (get)
+elem_drop_succ (y ∷ rest) zero k x elem neq get =
+  grind (elem, neq, get)
+elem_drop_succ (y ∷ rest) (suc i) k x elem neq get =
+  grind (elem_drop_succ rest i k x elem neq get)
+
+pub view_pop_eq : {E : Type 0}
+    (key_of : E → List ℕ)
+    (before_of : E → Option (List ℕ))
+    (prefix : List E) (e : E)
+    (view : List (List ℕ × Option (List ℕ)))
+    → view ≡ map_list (λ x. (key_of x, before_of x))
+        (prefix ++ [ e ])
+    → (view2 : List (List ℕ × Option (List ℕ)))
+      × view ≡ view2 ++ [ (key_of e, before_of e) ]
+      × view2 ≡ map_list (λ x. (key_of x, before_of x))
+          prefix
+view_pop_eq key_of before_of prefix e view eq =
+  (map_list (λ x. (key_of x, before_of x)) prefix,
+   grind (eq, map_list_append_single
+     {B = List ℕ × Option (List ℕ)}
+     (λ x. (key_of x, before_of x)) prefix e),
+   refl)
+
+pub drop_all : {A : Type 0} (xs : List A)
+    → drop (length xs) xs ≡ []
+drop_all [] = refl
+drop_all (_ ∷ xs) = drop_all xs
+
+pub pin_empty_of_no_keys : (mirrors : List PinMirror)
+    → ((k : AlgKey) → Elem k (pin_mirror_keys mirrors)
+        → Elem k [])
+    → mirrors ≡ []
+unfolding pin_mirror_keys
+pin_empty_of_no_keys [] h = refl
+pin_empty_of_no_keys ((k, e, o) ∷ rest) h =
+  elim (h k (inl refl)) [ ]
+
 pub exact_any : {me : ℕ} → {own : Bool}
     → (v : Option (List ℕ)) → ObservedExact me own v
 exact_any v =
   (record { status = 0; tx = 0; present = present_of v;
             version = 1; value = v },
    refl, inl refl, λ _. refl, refl, grind)
-
-pub tx-acquire_lock-returns-then-eq {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-acquire_lock-returns-then-eq-goal {𝓁}
-tx-acquire_lock-returns-then-eq generics known =
-  λ _. let text-eq : known.element-value.value
-          ≡ known.args.key.now =
-        grind (same_if_list_cmp nat_cmp
-            known.deref-2.result.now known.args.key.now
-            (grind (known.eq.ensures.value, known.if-eq.is))
-            (λ x y e. grind (e)),
-          known.deref-2.ensures.value) in
-      grind (elem_of_get known.args.state.old.lock_keys
-          known.loop-i.i known.element-value.value
-          (let at-i : get_elem?
-                known.args.state.old.lock_keys known.loop-i.i
-                ≡ Some known.element-value.value =
-              grind (known.element-value.is,
-                known.deref.ensures.value) in at-i),
-        text-eq, known.end-state)
 
 pub tx-acquire_lock-loop-i-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -255,53 +397,36 @@ pub tx-acquire_lock-invariant_of-state {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-acquire_lock-invariant_of-state-goal {𝓁}
 tx-acquire_lock-invariant_of-state generics known =
-  let nodup-old : NoDup known.args.state.old.lock_keys =
-      grind (known.ranges.state-invariant) in
-  let subset-old : (known.args.state.old.phase
-          ≡ tx-TxPhase.Active
-        ⊎ known.args.state.old.phase ≡ tx-TxPhase.Aborting)
-        × (known.args.state.old.bundle_state
-            ≡ tx-BundleState.PresentActive
-          ⊎ known.args.state.old.bundle_state
-            ≡ tx-BundleState.Exchanging
-          ⊎ known.args.state.old.bundle_state
-            ≡ tx-BundleState.PresentFinishing)
-        → (e : _) → Elem e known.args.state.old.write_set
-        → Elem e.key known.args.state.old.lock_keys =
-      grind (known.ranges.state-invariant) in
-  let id-old : known.args.state.old.id ≥ 1 =
-      grind (known.ranges.state-invariant) in
-  let absent : ¬ Elem known.args.key.now
-        known.args.state.old.lock_keys =
-      λ in-lock. known.loop-i.invariant.1 known.args.key.now
-        (let in-take : Elem known.args.key.now
-              (take known.loop-i.i
-                known.args.state.old.lock_keys) =
-            grind (in-lock,
-              take_all known.args.state.old.lock_keys
-                known.loop-i.i
-                (grind (known.loop-i-test.is,
-                  known.len.ensures.value))) in in-take)
-        refl in
-  grind (nodup_append_single known.args.state.old.lock_keys
-      known.args.key.now nodup-old absent,
-    (λ (eq : (known.args.state.old.phase
-          ≡ tx-TxPhase.Active
-          ⊎ known.args.state.old.phase
-            ≡ tx-TxPhase.Aborting)
-          × (known.args.state.old.bundle_state
-              ≡ tx-BundleState.PresentActive
-            ⊎ known.args.state.old.bundle_state
-              ≡ tx-BundleState.Exchanging
-            ⊎ known.args.state.old.bundle_state
-              ≡ tx-BundleState.PresentFinishing))
-        (e : _) (in-write : Elem e
-          known.args.state.old.write_set).
-        elem_append_left e.key
-        known.args.state.old.lock_keys [ known.args.key.now ]
-        (subset-old eq e in-write)),
-    id-old, known.push.ensures.value,
-    known.from.ensures.value)
+  record { rr_state =
+  (grind (known, known.ranges.state-invariant, elem_append_cases,
+      elem_append_left, elem_append_right,
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind (known, known.ranges.state-invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, known.ranges.state-invariant, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem. grind (known, known.ranges.state-invariant, elem,
+      elem_keys_set_intro, elem_keys_remove_intro,
+      elem_keys_of_lookup, lookup_pin_mirror_set,
+      elem_pin_mirror_keys),
+   grind (known, known.ranges.state-invariant, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind (known, known.ranges.state-invariant),
+   λ phase-or-pin e in-write. grind (known, known.ranges.state-invariant, phase-or-pin, e,
+      in-write, elem_append_left, elem_append_right),
+   grind (known, known.ranges.state-invariant),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   λ eq. grind (known, known.ranges.state-invariant, eq),
+   (λ eq. grind (known, known.ranges.state-invariant, eq),
+    λ eq. grind (known, known.ranges.state-invariant, eq))) }
+
 
 pub tx-acquire_lock-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -345,44 +470,25 @@ pub tx-abort_transaction-loop-state-2-preserved {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-loop-state-2-preserved-goal {𝓁}
 tx-abort_transaction-loop-state-2-preserved generics known =
-  (known.loop-state-2.invariant.0
-  , λ eq e in-pop.
-      known.loop-state-2.invariant.1 eq e
-        (grind (known, in-pop, elem_take))
-  , known.loop-state-2.invariant.2
-  , known.loop-state-2.invariant.3
-  , known.loop-state-2.invariant.4
-  , known.loop-state-2.invariant.5
-  , known.loop-state-2.invariant.6
-  , grind (known, known.loop-state-2.invariant.7, append_assoc,
-      equal_clones,
-      suffix_pop (λ (e : tx-WriteEntry). e.key)
-        (λ (e : tx-WriteEntry). e.before)
-        known.borrow-pop-in-Ok.new
-        known.element-value.value
-        known.loop-state-2.state-view_suffix
-        known.after-if-abort_record_owed.state.view_write
-        (grind (known, known.pop-in-Ok.ensures.rest, take_append_length,
-          snoc_eq_take_last known.loop-state-2.state-write_set
-            known.element-value.value,
-          known.loop-state-2.invariant.7))))
+  (grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   λ k elem. let cases : k ≡ known.index-in-Ok.result.now ⊎ Elem k (pin_mirror_keys known.loop-state-2.state-pin_mirrors) = grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv) in elim cases [ inl eq ↦ subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) (sym eq) (let key-eq : known.element-value.value.key ≡ known.index-in-Ok.result.now = grind (known) in subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) key-eq (known.loop-state-2.invariant.6 (grind (known, known.loop-state-2.invariant)) known.element-value.value (let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in subst (λ xs. Elem known.element-value.value xs) (sym decomp) (elem_append_right known.element-value.value (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) [ known.element-value.value ] (inl refl))))) | inr old-pin ↦ known.loop-state-2.invariant.2 k old-pin ],
+   λ k elem. let old-pin : Elem k (pin_mirror_keys known.loop-state-2.state-pin_mirrors) = known.loop-state-2.invariant.3 k elem in let pin-eq : known.borrow-mark_undo_bundle-in-Ok.new ≡ set_pin_mirror known.loop-state-2.state-pin_mirrors known.index-in-Ok.result.now true (Some known.clone-before.result) = grind (known) in subst (λ m. Elem k (pin_mirror_keys m)) (sym pin-eq) (elem_keys_set_intro _ _ k true (Some known.clone-before.result) old-pin),
+   let prefix : _ = map_list (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) in let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in let step1 : known.loop-state-2.state-view_write ≡ map_list (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ]) = grind only (known.loop-state-2.invariant.4, decomp) in let step2 : map_list (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ]) ≡ prefix ++ [ (known.element-value.value.key, known.element-value.value.before) ] = map_list_append_single (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) known.element-value.value in let ws-old : known.loop-state-2.state-view_write ≡ prefix ++ [ (known.index-in-Ok.result.now, known.clone-before.result) ] = grind only (known, step1, step2, known.prove-in-Ok, equal_clones) in let view-pop : known.borrow-mark_undo_bundle-in-Ok-2.new ≡ prefix = grind (known, known.mark_undo_bundle.ensures, ws-old) in let pop-eq : known.borrow-pop-in-Ok.new ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set = grind (known, decomp) in grind only (view-pop, pop-eq),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   λ phase-or-pin e in-write. known.loop-state-2.invariant.6 (grind (known, phase-or-pin)) e (let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in grind (known, in-write, decomp, elem_append_left)),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones))
 
--- put and delete_ share one shape: the pushed write entry's
--- key was just granted (acquire_lock ensures) and
--- append_record preserved the lock list, so the write-set
--- component of the TxState invariant survives the push.
-pub tx-impl-Tx-B-put-invariant_of-state {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-B-put-invariant_of-state-goal {𝓁}
-tx-impl-Tx-B-put-invariant_of-state generics known =
-  grind (known, elem_append_cases, elem_append_left,
-    elem_append_right)
 
 pub tx-impl-Tx-B-put-invariant_of-state-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -917,96 +1023,6 @@ pub tx-mark_finishing-returns {𝓁} :
 tx-mark_finishing-returns generics known =
   grind (known)
 
-pub tx-push_write-invariant_of-state-2 {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-push_write-invariant_of-state-2-goal {𝓁}
-tx-push_write-invariant_of-state-2 generics known =
-  record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. lock_append (λ y. y.key)
-      known.args.state.old.write_set
-      known.args.state.old.lock_keys
-      (record { key = known.from-2.result;
-                before = known.args.before }) e
-      (λ y in-old.
-        known.ranges.state-invariant.rr_state.1
-          (eq.0, grind (known, eq,
-            known.ranges.state-invariant.rr_state.8)) y in-old)
-      (grind (known))
-      (grind (known, in-write)),
-   grind (known),
-   λ eq. elim known.match-exchanged.branch
-      [ inl way ↦ (grind (known, eq, way),
-          way.in-Some-exchanged.field-0,
-          grind (known, eq, way),
-          grind (known, eq, way,
-            known.push-2.ensures.value,
-            known.to_vec-2.ensures.value,
-            known.as_bytes-2.ensures.same,
-            known.clone-3.ensures.value,
-            known.clone-2.ensures.value, equal_clones),
-          grind (known, eq, way,
-            known.push-2.ensures.value,
-            known.to_vec-2.ensures.value,
-            known.as_bytes-2.ensures.same,
-            known.clone-3.ensures.value,
-            known.clone-2.ensures.value, equal_clones),
-          grind (known.push-2.ensures.value,
-            known.push-3.ensures.value,
-            known.from-2.ensures.value,
-            known.to_vec-2.ensures.value,
-            known.as_bytes-2.ensures.same,
-            known.clone-3.ensures.value, equal_clones,
-            suffix_append (λ e. e.key) (λ e. e.before)
-              known.args.state.old.write_set
-              known.args.state.old.view_suffix
-              known.args.state.old.view_write
-              record { key = known.from-2.result;
-                       before = known.args.before }
-              (grind (known))
-              (grind (known, eq))))
-      | inr way ↦ grind (known, eq, way) ],
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. (grind (known, eq),
-      grind (known.push-2.ensures.value,
-        known.push-3.ensures.value,
-        known.from-2.ensures.value,
-        known.to_vec-2.ensures.value,
-        known.as_bytes-2.ensures.same,
-        known.clone-3.ensures.value, equal_clones,
-        suffix_append (λ e. e.key) (λ e. e.before)
-          known.args.state.old.write_set
-          known.args.state.old.view_suffix
-          known.args.state.old.view_write
-          record { key = known.from-2.result;
-                   before = known.args.before }
-          (grind (known))
-          (grind (known, eq)))),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
-
 pub tx-end_bundle-end-_present-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
@@ -1029,34 +1045,33 @@ pub tx-abort_transaction-invariant_of-state {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-invariant_of-state-goal {𝓁}
 tx-abort_transaction-invariant_of-state generics known =
+  let old = known.ranges.state-invariant.rr_state in
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind only (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
       elem_append_right),
+   λ k elem. grind (known, old, elem, elem_keys_set_intro,
+      elem_keys_remove_intro, elem_keys_of_lookup,
+      lookup_pin_mirror_set, elem_pin_mirror_keys),
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
    grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
 
 
 pub tx-abort_transaction-invariant_of-state-then-not-abort_record_done {𝓁} :
@@ -1069,34 +1084,34 @@ pub tx-abort_transaction-invariant_of-state-then-not-abort_record_done {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-invariant_of-state-then-not-abort_record_done-goal {𝓁}
 tx-abort_transaction-invariant_of-state-then-not-abort_record_done generics known =
+  let old = known.ranges.state-invariant.rr_state in
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind only (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
       elem_append_right),
+   λ k elem. grind (known, old, elem, elem_keys_set_intro,
+      elem_keys_remove_intro, elem_keys_of_lookup,
+      lookup_pin_mirror_set, elem_pin_mirror_keys),
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
    grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
 
 pub tx-abort_transaction-loop-state-2-init {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1108,12 +1123,25 @@ pub tx-abort_transaction-loop-state-2-init {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-loop-state-2-init-goal {𝓁}
 tx-abort_transaction-loop-state-2-init generics known =
-  (grind (known),
-   λ eq e in-write. grind (known, eq, e, in-write,
-       known.ranges.state-invariant.rr_state.1),
-   grind (known), grind (known), grind (known),
-   grind (known), grind (known),
-   grind (known, append_nil))
+  (grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil))
+
 
 pub tx-abort_transaction-invariant_of-state-in-None {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1125,24 +1153,34 @@ pub tx-abort_transaction-invariant_of-state-in-None {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-invariant_of-state-in-None-goal {𝓁}
 tx-abort_transaction-invariant_of-state-in-None generics known =
+  let old = known.ranges.state-invariant.rr_state in
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. elim eq.0
-     [ inl h ↦ grind (known, h, eq.1, e, in-write)
-     | inr h ↦ grind (known, h, eq.1, e, in-write,
-         known.loop-state-2.invariant.4) ],
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
+      elem_append_right),
+   λ k elem. grind (known, old, elem, elem_keys_set_intro,
+      elem_keys_remove_intro, elem_keys_of_lookup,
+      lookup_pin_mirror_set, elem_pin_mirror_keys),
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
    grind (known),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
 
 pub tx-abort_transaction-invariant_of-state-then {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1154,24 +1192,33 @@ pub tx-abort_transaction-invariant_of-state-then {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-invariant_of-state-then-goal {𝓁}
 tx-abort_transaction-invariant_of-state-then generics known =
+  let old = known.ranges.state-invariant.rr_state in
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. elim eq.0
-     [ inl h ↦ grind (known, h, eq.1, e, in-write)
-     | inr h ↦ grind (known, h, eq.1, e, in-write,
-         known.loop-state-2.invariant.4) ],
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
+      elem_append_right),
+   λ k elem. grind (known, old, elem, elem_keys_set_intro,
+      elem_keys_remove_intro, elem_keys_of_lookup,
+      lookup_pin_mirror_set, elem_pin_mirror_keys),
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
    grind (known),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
 
 
 pub tx-abort_transaction-returns-in-None {𝓁} :
@@ -1206,17 +1253,24 @@ pub tx-abort_transaction-loop-state-init {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-loop-state-init-goal {𝓁}
 tx-abort_transaction-loop-state-init generics known =
-  (grind only (known,
-     known.ranges.state-invariant.rr_state.10.1),
-   grind only (known,
-     known.ranges.state-invariant.rr_state.7),
-   grind only (known,
-     known.ranges.state-invariant.rr_state.7),
-   grind only (known,
-     known.ranges.state-invariant.rr_state.2),
-   grind only (known,
-     known.ranges.state-invariant.rr_state.0),
-   grind only (known))
+  (grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones))
+
 
 pub tx-abort_transaction-loop-state-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1228,22 +1282,24 @@ pub tx-abort_transaction-loop-state-preserved {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-loop-state-preserved-goal {𝓁}
 tx-abort_transaction-loop-state-preserved generics known =
-  (known.loop-state.invariant.0,
-   known.loop-state.invariant.1,
-   grind (known, append_assoc, equal_clones,
-     known.loop-state.invariant.2,
-     suffix_pop (λ (e : tx-WriteEntry). e.key)
-       (λ (e : tx-WriteEntry). e.before)
-       known.borrow-pop.new known.in-Some.field-0
-       known.loop-state.state-view_suffix
-       known.borrow-release_locks.new.view_write
-       (grind (known, known.pop.ensures.rest, take_append_length,
-         snoc_eq_take_last known.loop-state.state-write_set
-           known.in-Some.field-0,
-         known.loop-state.invariant.2))),
-   known.loop-state.invariant.3,
-   known.loop-state.invariant.4,
-   known.loop-state.invariant.5)
+  (grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   let prefix : _ = map_list (λ e. (e.key, e.before)) (take (length known.loop-state.state-write_set - 1) known.loop-state.state-write_set) in let decomp : known.loop-state.state-write_set ≡ take (length known.loop-state.state-write_set - 1) known.loop-state.state-write_set ++ [ known.in-Some.field-0 ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in let step1 : known.loop-state.state-view_write ≡ map_list (λ e. (e.key, e.before)) (take (length known.loop-state.state-write_set - 1) known.loop-state.state-write_set ++ [ known.in-Some.field-0 ]) = grind only (known.loop-state.invariant.4, decomp) in let step2 : map_list (λ e. (e.key, e.before)) (take (length known.loop-state.state-write_set - 1) known.loop-state.state-write_set ++ [ known.in-Some.field-0 ]) ≡ prefix ++ [ (known.in-Some.field-0.key, known.in-Some.field-0.before) ] = map_list_append_single (λ e. (e.key, e.before)) (take (length known.loop-state.state-write_set - 1) known.loop-state.state-write_set) known.in-Some.field-0 in let view-old : known.loop-state.state-view_write ≡ prefix ++ [ (known.in-Some.field-0.key, known.in-Some.field-0.before) ] = grind only (step1, step2) in let view-pop : known.borrow-pop-in-Some.new ≡ prefix = grind only (view-old, decomp, with_lists, known.pop-in-Some.ensures, take_append_length) in let write-pop : known.borrow-pop.new ≡ take (length known.loop-state.state-write_set - 1) known.loop-state.state-write_set = grind (known, decomp) in grind only (view-pop, write-pop),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   λ eq. grind (known, known.loop-state.invariant, eq),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones))
+
 
 pub tx-impl-Tx-B-scan_range-abort_transaction-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1278,102 +1334,6 @@ pub tx-impl-Tx-B-scan_range-abort_transaction-in-Err-requires {𝓁} :
     tx-impl-Tx-B-scan_range-abort_transaction-in-Err-requires-goal {𝓁}
 tx-impl-Tx-B-scan_range-abort_transaction-in-Err-requires generics known = grind (known, known.before)
 
-pub tx-push_write-invariant_of-state {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-push_write-invariant_of-state-goal {𝓁}
-tx-push_write-invariant_of-state generics known =
-  record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
-      elem_append_right),
-   grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. (grind (known, eq),
-      grind (known, eq, append_assoc, equal_clones,
-        suffix_append (λ e. e.key) (λ e. e.before)
-          known.args.state.old.write_set
-          known.args.state.old.view_suffix
-          known.args.state.old.view_write
-          record { key = known.from.result;
-                   before = known.args.before }
-          (grind (known,
-            known.ranges.state-invariant.rr_state.11))
-          (grind (known, eq,
-            known.ranges.state-invariant.rr_state.6)))),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
-
-pub tx-push_write-invariant_of-state-in-None {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-push_write-invariant_of-state-in-None-goal {𝓁}
-tx-push_write-invariant_of-state-in-None generics known =
-  record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
-      elem_append_right),
-   grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. (grind (known, eq),
-      grind (known, eq, append_assoc, equal_clones,
-        suffix_append (λ e. e.key) (λ e. e.before)
-          known.args.state.old.write_set
-          known.args.state.old.view_suffix
-          known.args.state.old.view_write
-          record { key = known.from-in-None.result;
-                   before = known.args.before }
-          (grind (known,
-            known.ranges.state-invariant.rr_state.11))
-          (grind (known, eq,
-            known.ranges.state-invariant.rr_state.6)))),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
-
 pub tx-end_bundle-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
@@ -1384,34 +1344,34 @@ pub tx-end_bundle-invariant_of-state {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-end_bundle-invariant_of-state-goal {𝓁}
 tx-end_bundle-invariant_of-state generics known =
+  let old = known.ranges.state-invariant.rr_state in
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
       elem_append_right),
+   λ k elem. grind (known, old, elem, elem_keys_set_intro,
+      elem_keys_remove_intro, elem_keys_of_lookup,
+      lookup_pin_mirror_set, elem_pin_mirror_keys),
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
    grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
 
 pub tx-end_bundle-invariant_of-state-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1423,34 +1383,34 @@ pub tx-end_bundle-invariant_of-state-2 {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     tx-end_bundle-invariant_of-state-2-goal {𝓁}
 tx-end_bundle-invariant_of-state-2 generics known =
+  let old = known.ranges.state-invariant.rr_state in
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
-      elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
       elem_append_right),
+   λ k elem. grind (known, old, elem, elem_keys_set_intro,
+      elem_keys_remove_intro, elem_keys_of_lookup,
+      lookup_pin_mirror_set, elem_pin_mirror_keys),
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
    grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
 
 pub tx-release_locks-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1463,50 +1423,77 @@ pub tx-release_locks-invariant_of-state {𝓁} :
     tx-release_locks-invariant_of-state-goal {𝓁}
 tx-release_locks-invariant_of-state generics known =
   record { rr_state =
-  (grind (known, append_assoc, elem_append_cases,
+  (grind (known, known.loop-i.invariant, elem_append_cases,
       elem_append_left, elem_append_right,
-      map_list_append_single, equal_clones),
-   λ eq e in-write. grind (known, eq, e, in-write,
-      known.ranges.state-invariant.rr_state.1,
-      elem_append_cases, elem_append_left,
-      elem_append_right),
-   grind (known),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq, append_assoc, equal_clones,
-      suffix_append (λ e. e.key) (λ e. e.before)
-        known.args.state.old.write_set),
-   λ eq. grind (known, eq),
-   λ eq. grind (known, eq),
-   (λ eq. grind (known, eq), λ eq. grind (known, eq)),
-   λ eq. grind (known, eq)) }
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind (known, known.loop-i.invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, known.loop-i.invariant, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem. grind (known, known.loop-i.invariant, elem,
+      elem_keys_set_intro, elem_keys_remove_intro,
+      elem_keys_of_lookup, lookup_pin_mirror_set,
+      elem_pin_mirror_keys),
+   grind (known, known.loop-i.invariant, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind (known, known.loop-i.invariant),
+   λ phase-or-pin e in-write. grind (known, known.loop-i.invariant, phase-or-pin, e,
+      in-write, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant),
+   λ eq. let form : (f : _) × known.loop-i.state-bundle ≡ Some f
+       × f.part ≡ encode_part (bundle_part
+           known.args.state.old.id
+           known.borrow-clear-2.new
+           known.loop-i.state-view_write) =
+       let pin-empty : known.loop-i.state-pin_mirrors ≡ [] =
+         pin_empty_of_no_keys _ (λ k elem.
+           let lock-elem : Elem k known.loop-i.state-lock_keys =
+             known.loop-i.invariant.2 k elem in
+           let drop-elem : Elem k (drop known.loop-i.i
+                 known.clone-keys.result) =
+             known.loop-i.invariant.18 k lock-elem in
+           grind (known, drop-elem,
+             drop_all known.clone-keys.result)) in
+       grind (known, known.loop-i.invariant, eq, pin-empty) in
+     (grind (known, eq), form.0, form.1, grind (known, eq, form), form.2),
+   λ eq. let form : (f : _) × known.loop-i.state-bundle ≡ Some f
+       × f.part ≡ encode_part (bundle_part
+           known.args.state.old.id
+           known.borrow-clear-2.new
+           known.loop-i.state-view_write) =
+       let pin-empty : known.loop-i.state-pin_mirrors ≡ [] =
+         pin_empty_of_no_keys _ (λ k elem.
+           let lock-elem : Elem k known.loop-i.state-lock_keys =
+             known.loop-i.invariant.2 k elem in
+           let drop-elem : Elem k (drop known.loop-i.i
+                 known.clone-keys.result) =
+             known.loop-i.invariant.18 k lock-elem in
+           grind (known, drop-elem,
+             drop_all known.clone-keys.result)) in
+       grind (known, known.loop-i.invariant, eq, pin-empty) in
+     (form.0, form.1, grind (known, eq, form), form.2),
+   λ eq. elim (known.loop-i.invariant.10 eq)
+       [ inl n ↦ inl n
+       | inr f ↦ inr (f.0, f.1, f.2,
+           grind (known, f,
+             pin_empty_of_no_keys _ (λ k elem.
+               let lock-elem : Elem k
+                     known.loop-i.state-lock_keys =
+                 known.loop-i.invariant.2 k elem in
+               let drop-elem : Elem k (drop known.loop-i.i
+                     known.clone-keys.result) =
+                 known.loop-i.invariant.18 k lock-elem in
+               grind (known, drop-elem,
+                 drop_all known.clone-keys.result)))) ],
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   (λ eq. grind (known, known.loop-i.invariant, eq),
+    λ eq. grind (known, known.loop-i.invariant, eq))) }
 
-pub tx-push_write-returns {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-push_write-returns-goal {𝓁}
-tx-push_write-returns generics known =
-  (grind (known),
-   record { key = known.from-2.result;
-            before = known.args.before },
-   grind (known), grind (known), grind (known),
-   grind (known, equal_clones, append_assoc),
-   grind (known), grind (known))
 
 pub tx-end_bundle-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -1520,7 +1507,7 @@ pub tx-end_bundle-returns {𝓁} :
 tx-end_bundle-returns generics known =
   grind (known)
 
-pub tx-push_write-write-exchanged-requires {𝓁} :
+pub tx-acquire_lock-invariant_of-state-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
@@ -1528,11 +1515,490 @@ pub tx-push_write-write-exchanged-requires {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-push_write-write-exchanged-requires-goal {𝓁}
-tx-push_write-write-exchanged-requires generics known =
+    tx-acquire_lock-invariant_of-state-2-goal {𝓁}
+tx-acquire_lock-invariant_of-state-2 generics known =
+  record { rr_state =
+  (let absent : ¬ Elem known.args.key.now
+         known.args.state.old.lock_keys =
+       λ elem. (known.loop-i.invariant.1
+         known.args.key.now
+         (grind (known, elem,
+           take_all known.args.state.old.lock_keys))) refl in
+     let push-eq : known.borrow-push.new
+         ≡ known.args.state.old.lock_keys
+           ++ [ known.args.key.now ] =
+       grind (known) in
+     subst (λ xs. NoDup xs) (sym push-eq)
+       (nodup_append_single _ _
+          known.ranges.state-invariant.rr_state.0 absent),
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem. elim (elem_append_cases k
+         known.args.state.old.lock_keys
+         [ known.args.key.now ]
+         (let push-eq : known.borrow-push.new
+               ≡ known.args.state.old.lock_keys
+                 ++ [ known.args.key.now ] =
+             grind (known) in
+           subst (λ xs. Elem k xs) push-eq elem))
+       [ inl old-elem ↦
+           let old-pin : Elem k (pin_mirror_keys
+                 known.args.state.old.pin_mirrors) =
+             known.ranges.state-invariant.rr_state.3
+               k old-elem in
+           let cases : known.borrow-try_acquire_bundle-2.new
+                 ≡ known.args.state.old.pin_mirrors
+               ⊎ (e : Bool) × (o : Option AlgVal)
+                 × known.borrow-try_acquire_bundle-2.new
+                 ≡ set_pin_mirror
+                     known.args.state.old.pin_mirrors
+                     known.args.key.now e o =
+             grind (known) in
+           elim cases
+             [ inl eq ↦ subst
+                 (λ m. Elem k (pin_mirror_keys m))
+                 (sym eq) old-pin
+             | inr c ↦ subst
+                 (λ m. Elem k (pin_mirror_keys m))
+                 (sym c.2)
+                 (elem_keys_set_intro _ _ k c.0 c.1
+                    old-pin) ]
+       | inr key-elem ↦
+           let lookup : (e : Bool) × (o : Option AlgVal)
+               × lookup_pin_mirror
+                   known.borrow-try_acquire_bundle-2.new
+                   known.args.key.now ≡ Some (e, o) =
+             grind (known) in
+           grind only (known, key-elem, lookup,
+             elem_keys_of_lookup) ],
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant),
+   λ phase-or-pin e in-write.
+     let old-elem : Elem e.key
+           known.args.state.old.lock_keys =
+       known.ranges.state-invariant.rr_state.6
+         (grind (known, phase-or-pin))
+         e in-write in
+     grind only (known, old-elem, elem_append_left),
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   (λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+    λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq))) }
+
+
+pub tx-acquire_lock-invariant_of-state-then-eq {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-invariant_of-state-then-eq-goal {𝓁}
+tx-acquire_lock-invariant_of-state-then-eq generics known =
+  record { rr_state =
+  (grind only (known, known.loop-i.invariant, known.ranges.state-invariant, elem_append_cases,
+      elem_append_left, elem_append_right,
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem.
+     let cases : k ≡ known.args.key.now
+         ⊎ Elem k (pin_mirror_keys
+             known.args.state.old.pin_mirrors) =
+       grind only (known, elem, elem_keys_set_inv,
+         elem_keys_remove_inv) in
+     elim cases
+       [ inl eq ↦ subst (λ x. Elem x
+             known.args.state.old.lock_keys) (sym eq)
+           (grind (known, elem_of_get, same_if_list_cmp))
+       | inr old-pin ↦
+           known.ranges.state-invariant.rr_state.2
+             k old-pin ],
+   λ k elem.
+     let old-pin : Elem k (pin_mirror_keys
+           known.args.state.old.pin_mirrors) =
+       known.ranges.state-invariant.rr_state.3 k elem in
+     let cases : known.borrow-try_acquire_bundle-2.new
+           ≡ known.args.state.old.pin_mirrors
+         ⊎ (e : Bool) × (o : Option AlgVal)
+           × known.borrow-try_acquire_bundle-2.new
+           ≡ set_pin_mirror
+               known.args.state.old.pin_mirrors
+               known.args.key.now e o =
+       grind (known) in
+     elim cases
+       [ inl eq ↦ subst
+           (λ m. Elem k (pin_mirror_keys m))
+           (sym eq) old-pin
+       | inr c ↦ subst
+           (λ m. Elem k (pin_mirror_keys m))
+           (sym c.2)
+           (elem_keys_set_intro _ _ k c.0 c.1 old-pin) ],
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant),
+   λ phase-or-pin e in-write.
+     known.ranges.state-invariant.rr_state.6
+       (grind (known, phase-or-pin))
+       e in-write,
+   grind only (known, known.loop-i.invariant, known.ranges.state-invariant),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+   (λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq),
+    λ eq. grind only (known, known.loop-i.invariant, known.ranges.state-invariant, eq))) }
+
+
+pub tx-validate_lock-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-validate_lock-invariant_of-state-goal {𝓁}
+tx-validate_lock-invariant_of-state generics known =
+  record { rr_state =
+  (grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, elem_append_cases,
+      elem_append_left, elem_append_right,
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem.
+     let old_elem : Elem k (pin_mirror_keys
+           known.args.state.old.pin_mirrors) =
+       known.ranges.state-invariant.rr_state.3 k elem in
+     let cases : known.borrow-validate_bundle-2.new
+           ≡ known.args.state.old.pin_mirrors
+         ⊎ (own : Bool) × known.borrow-validate_bundle-2.new
+           ≡ set_pin_mirror
+               known.args.state.old.pin_mirrors
+               known.args.key.now own
+               (Some known.args.value.now) =
+       grind (known, known.validate_bundle-result.ensures) in
+     elim cases
+       [ inl eq ↦ subst
+           (λ m. Elem k (pin_mirror_keys m))
+           (sym eq) old_elem
+       | inr c ↦ subst
+           (λ m. Elem k (pin_mirror_keys m))
+           (sym c.1)
+           (elem_keys_set_intro
+              known.args.state.old.pin_mirrors
+              known.args.key.now k c.0
+              (Some known.args.value.now) old_elem) ],
+   grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant),
+   λ phase-or-pin e in-write. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, phase-or-pin, e,
+      in-write, elem_append_left, elem_append_right),
+   grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+   (λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq),
+    λ eq. grind only (known, known.validate_bundle-result.ensures, known.requires, known.ranges.state-invariant, eq))) }
+
+
+pub tx-mark_write-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-mark_write-invariant_of-state-goal {𝓁}
+tx-mark_write-invariant_of-state generics known =
+  record { rr_state =
+  (grind (known, known.ranges.state-invariant, known.requires, elem_append_cases,
+      elem_append_left, elem_append_right,
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind (known, known.ranges.state-invariant, known.requires, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, known.ranges.state-invariant, known.requires, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem.
+     let old-pin : Elem k (pin_mirror_keys
+           known.args.state.old.pin_mirrors) =
+       known.ranges.state-invariant.rr_state.3 k elem in
+     let cases : known.borrow-mark_write_bundle-2.new
+           ≡ known.args.state.old.pin_mirrors
+         ⊎ (e : Bool) × (o : Option AlgVal)
+           × known.borrow-mark_write_bundle-2.new
+           ≡ set_pin_mirror
+               known.args.state.old.pin_mirrors
+               known.args.key.now e o =
+       grind (known) in
+     elim cases
+       [ inl eq ↦ subst
+           (λ m. Elem k (pin_mirror_keys m))
+           (sym eq) old-pin
+       | inr c ↦ subst
+           (λ m. Elem k (pin_mirror_keys m))
+           (sym c.2)
+           (elem_keys_set_intro _ _ k c.0 c.1 old-pin) ],
+   grind (known, known.ranges.state-invariant, known.requires, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind (known, known.ranges.state-invariant, known.requires),
+   λ phase-or-pin e in-write.
+     let cases : Elem e known.args.state.old.write_set
+         ⊎ e.key ≡ known.args.key.now =
+       grind (known, in-write, elem_append_cases) in
+     elim cases
+       [ inl old-elem ↦
+           known.ranges.state-invariant.rr_state.6
+             (grind (known, phase-or-pin))
+             e old-elem
+       | inr key-eq ↦ grind (known, known.requires,
+           key-eq) ],
+   grind (known, known.ranges.state-invariant, known.requires),
+   λ eq. let form : (f : _) ×
+         known.match-marked.state-bundle ≡ Some f
+       × f.part ≡ encode_part (bundle_part
+           known.args.state.old.id
+           known.borrow-mark_write_bundle-2.new
+           known.match-marked.state-view_write) =
+       grind (known, eq) in
+     (grind (known, eq), form.0, form.1,
+      grind (known, eq, form), form.2),
+   λ eq. let form : (f : _) ×
+         known.match-marked.state-bundle ≡ Some f
+       × f.part ≡ encode_part (bundle_part
+           known.args.state.old.id
+           known.borrow-mark_write_bundle-2.new
+           known.match-marked.state-view_write) =
+       grind (known, eq) in
+     (form.0, form.1, grind (known, eq, form), form.2),
+   λ eq. inr (let form : (f : _) ×
+         known.match-marked.state-bundle ≡ Some f
+       × f.part ≡ encode_part (bundle_part
+           known.args.state.old.id
+           known.borrow-mark_write_bundle-2.new
+           known.match-marked.state-view_write) =
+       grind (known, eq) in
+     (form.0, form.1, grind (known, eq, form), form.2)),
+   λ eq. grind (known, known.ranges.state-invariant, known.requires, eq),
+   λ eq. grind (known, known.ranges.state-invariant, known.requires, eq),
+   λ eq. grind (known, known.ranges.state-invariant, known.requires, eq),
+   λ eq. grind (known, known.ranges.state-invariant, known.requires, eq),
+   (λ eq. grind (known, known.ranges.state-invariant, known.requires, eq),
+    λ eq. grind (known, known.ranges.state-invariant, known.requires, eq))) }
+
+
+pub tx-mark_write_set_committed-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-mark_write_set_committed-invariant_of-state-goal {𝓁}
+tx-mark_write_set_committed-invariant_of-state generics known =
+  record { rr_state =
+  (grind (known, known.loop-i.invariant, elem_append_cases,
+      elem_append_left, elem_append_right,
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind (known, known.loop-i.invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, known.loop-i.invariant, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem. grind (known, known.loop-i.invariant, elem,
+      elem_keys_set_intro, elem_keys_remove_intro,
+      elem_keys_of_lookup, lookup_pin_mirror_set,
+      elem_pin_mirror_keys),
+   grind (known, known.loop-i.invariant, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind (known, known.loop-i.invariant),
+   λ phase-or-pin e in-write. grind (known, known.loop-i.invariant, phase-or-pin, e,
+      in-write, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   λ eq. grind (known, known.loop-i.invariant, eq),
+   (λ eq. grind (known, known.loop-i.invariant, eq),
+    λ eq. grind (known, known.loop-i.invariant, eq))) }
+
+
+pub tx-abort_transaction-invariant_of-state-3 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-abort_transaction-invariant_of-state-3-goal {𝓁}
+tx-abort_transaction-invariant_of-state-3 generics known =
+  record { rr_state =
+  (grind (known, elem_append_cases,
+      elem_append_left, elem_append_right,
+      map_list_append_single, equal_clones,
+      nodup_append_single),
+   grind (known, no_dup_remove_pin_mirror_keys),
+   λ k elem. grind (known, elem,
+      elem_keys_set_inv, elem_keys_remove_inv,
+      elem_append_left, elem_append_right),
+   λ k elem. grind (known, elem,
+      elem_keys_set_intro, elem_keys_remove_intro,
+      elem_keys_of_lookup, lookup_pin_mirror_set,
+      elem_pin_mirror_keys),
+   grind (known, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop,
+      suffix_append),
+   grind (known),
+   λ phase-or-pin e in-write. grind (known, phase-or-pin, e,
+      in-write, elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq),
+   (λ eq. grind (known, eq),
+    λ eq. grind (known, eq))) }
+
+pub tx-acquire_lock-returns-then-not-granted-clause-unnamed-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-returns-then-not-granted-clause-unnamed-2-goal {𝓁}
+tx-acquire_lock-returns-then-not-granted-clause-unnamed-2 generics known =
+  grind (known, elem_keys_set_inv, elem_keys_set_intro, lookup_pin_mirror_set)
+
+pub tx-acquire_lock-returns-then-eq-clause-unnamed-9 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-returns-then-eq-clause-unnamed-9-goal {𝓁}
+tx-acquire_lock-returns-then-eq-clause-unnamed-9 generics known =
+  grind (known, elem_keys_set_inv, elem_keys_set_intro, lookup_pin_mirror_set)
+
+pub tx-acquire_lock-returns-clause-unnamed-9 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-acquire_lock-returns-clause-unnamed-9-goal {𝓁}
+tx-acquire_lock-returns-clause-unnamed-9 generics known =
+  grind (known, elem_keys_set_inv, elem_keys_set_intro, lookup_pin_mirror_set)
+
+pub tx-validate_lock-returns-clause-unnamed-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-validate_lock-returns-clause-unnamed-2-goal {𝓁}
+tx-validate_lock-returns-clause-unnamed-2 generics known =
+  grind (known, elem_keys_set_inv, elem_keys_set_intro, lookup_pin_mirror_set)
+
+pub tx-mark_write-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-mark_write-returns-goal {𝓁}
+tx-mark_write-returns generics known =
+  (grind (known),
+    record { key = known.args.key.now;
+      before = known.args.before.now },
+    grind (known, known.borrow-push-2, known.from,
+      known.clone-2, equal_clones), refl, refl,
+    grind (known, known.match-marked,
+      known.mark_write_bundle-marked.ensures, equal_clones),
+    grind (known), grind (known),
+    grind (known))
+
+pub tx-mark_write_set_committed-returns-clause-unnamed-6 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-mark_write_set_committed-returns-clause-unnamed-6-goal {𝓁}
+tx-mark_write_set_committed-returns-clause-unnamed-6 generics known =
+  grind (known, elem_keys_set_inv, elem_keys_set_intro, lookup_pin_mirror_set)
+
+pub tx-abort_transaction-mark_undo_bundle-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-abort_transaction-mark_undo_bundle-requires-goal {𝓁}
+tx-abort_transaction-mark_undo_bundle-requires generics known =
+  grind (known, elem_keys_set_inv, elem_keys_set_intro, lookup_pin_mirror_set)
+
+pub tx-release_locks-returns-clause-unnamed-3 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-returns-clause-unnamed-3-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-3 generics known =
   grind (known)
 
-pub tx-impl-Tx-B-put-push_write-requires {𝓁} :
+pub tx-release_locks-returns-clause-unnamed-4 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
@@ -1540,11 +2006,11 @@ pub tx-impl-Tx-B-put-push_write-requires {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-B-put-push_write-requires-goal {𝓁}
-tx-impl-Tx-B-put-push_write-requires generics known =
+    tx-release_locks-returns-clause-unnamed-4-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-4 generics known =
   grind (known)
 
-pub tx-impl-Tx-B-delete_-push_write-requires {𝓁} :
+pub tx-release_locks-returns-clause-unnamed-5 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
@@ -1552,6 +2018,332 @@ pub tx-impl-Tx-B-delete_-push_write-requires {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-B-delete_-push_write-requires-goal {𝓁}
-tx-impl-Tx-B-delete_-push_write-requires generics known =
+    tx-release_locks-returns-clause-unnamed-5-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-5 generics known =
   grind (known)
+
+pub tx-release_locks-returns-clause-unnamed-6 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-returns-clause-unnamed-6-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-6 generics known =
+  grind (known)
+
+pub tx-release_locks-returns-clause-unnamed-7 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-returns-clause-unnamed-7-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-7 generics known =
+  grind (known)
+
+pub tx-release_locks-returns-clause-unnamed-8 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-returns-clause-unnamed-8-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-8 generics known =
+  grind (known)
+
+pub tx-release_locks-returns-clause-unnamed-9 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-returns-clause-unnamed-9-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-9 generics known =
+  grind (known)
+
+pub tx-release_locks-returns-clause-unnamed-10 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-returns-clause-unnamed-10-goal {𝓁}
+tx-release_locks-returns-clause-unnamed-10 generics known =
+  grind (known)
+
+pub tx-remove_lock_key-loop-i-preserved {𝓁} :
+    tx-remove_lock_key-loop-i-preserved-goal {𝓁}
+tx-remove_lock_key-loop-i-preserved known =
+  (grind only (known, known.loop-i.invariant.0),
+   λ k elem. let i-eq : known.i.result
+         ≡ known.loop-i.i + 1 = grind (known) in
+     elim known.if-not-key_eq_vec.branch
+       [ inl way ↦
+           let cases : Elem k known.loop-i.out
+                 ⊎ k ≡ known.element-value.value =
+             grind (known, elem, way,
+               elem_append_cases) in
+           elim cases
+             [ inl old-elem ↦
+                 let parts : Elem k
+                       (take known.loop-i.i
+                         known.args.entries.now)
+                     × k ≢ known.args.key.now =
+                   known.loop-i.invariant.1 k
+                     old-elem in
+                 (subst (λ n. Elem k (take n
+                      known.args.entries.now))
+                    (sym i-eq)
+                    (elem_take_succ_intro known.args.entries.now
+                       known.loop-i.i
+                       known.element-value.value k
+                       (grind (known)) (inl parts.0)),
+                  parts.1)
+             | inr eq ↦
+                 (subst (λ n. Elem k (take n
+                      known.args.entries.now))
+                    (sym i-eq)
+                    (elem_take_succ_intro known.args.entries.now
+                       known.loop-i.i
+                       known.element-value.value k
+                       (grind (known)) (inr eq)),
+                  λ same. grind (known, eq, same, way,
+                    key_eq_refl k,
+                    known.key_eq_vec.ensures)) ]
+       | inr way ↦
+           let old-elem : Elem k known.loop-i.out =
+             grind (known, elem, way) in
+           let parts : Elem k
+                 (take known.loop-i.i
+                   known.args.entries.now)
+               × k ≢ known.args.key.now =
+             known.loop-i.invariant.1 k old-elem in
+           (subst (λ n. Elem k (take n
+                known.args.entries.now)) (sym i-eq)
+              (elem_take_succ_intro known.args.entries.now
+                 known.loop-i.i
+                 known.element-value.value k
+                 (grind (known)) (inl parts.0)),
+            parts.1) ],
+   λ k elem neq. let i-eq : known.i.result
+         ≡ known.loop-i.i + 1 = grind (known) in
+     elim (elem_take_succ known.args.entries.now
+         known.loop-i.i known.element-value.value k
+         (grind (known))
+         (subst (λ n. Elem k (take n
+            known.args.entries.now))
+            (let suc-eq : known.i.result
+                   ≡ suc known.loop-i.i =
+               grind (known) in suc-eq)
+            elem))
+       [ inl old-elem ↦ grind (known,
+           known.loop-i.invariant.2 k old-elem neq,
+           elem_append_left)
+       | inr eq ↦ elim known.if-not-key_eq_vec.branch
+           [ inl way ↦ grind (known, eq, neq, way,
+               elem_append_right)
+           | inr way ↦ grind (known, eq, neq, way,
+               known.key_eq_vec.ensures,
+               key_eq_true
+                 known.element-value.value
+                 known.args.key.now) ] ],
+   λ nodup. let old-nodup : NoDup known.loop-i.out =
+       known.loop-i.invariant.3 nodup in
+     elim known.if-not-key_eq_vec.branch
+       [ inl way ↦
+           let absent : ¬ Elem
+                 known.element-value.value
+                 known.loop-i.out =
+             λ elem. let parts : Elem
+                   known.element-value.value
+                   (take known.loop-i.i
+                     known.args.entries.now)
+                 × known.element-value.value
+                   ≢ known.args.key.now =
+               known.loop-i.invariant.1
+                 known.element-value.value elem in
+             nodup_take_at_absent
+               known.args.entries.now known.loop-i.i
+               known.element-value.value nodup
+               (grind (known)) parts.0 in
+           grind (known, way,
+             nodup_append_single known.loop-i.out
+               known.element-value.value old-nodup
+               absent)
+       | inr way ↦ grind (known, old-nodup, way) ])
+
+pub tx-remove_lock_key-returns {𝓁} :
+    tx-remove_lock_key-returns-goal {𝓁}
+tx-remove_lock_key-returns known =
+  λ k elem. let parts : Elem k
+        (take known.loop-i.i known.args.entries.now)
+      × k ≢ known.args.key.now =
+      known.loop-i.invariant.1 k elem in
+    (grind (known, parts.0, take_all known.args.entries.now),
+     parts.1)
+
+pub tx-remove_lock_key-returns-clause-unnamed-2 {𝓁} :
+    tx-remove_lock_key-returns-clause-unnamed-2-goal {𝓁}
+tx-remove_lock_key-returns-clause-unnamed-2 known =
+  λ k elem neq. known.loop-i.invariant.2 k
+    (grind (known, elem, take_all known.args.entries.now))
+    neq
+
+pub tx-remove_lock_key-returns-clause-unnamed-3 {𝓁} :
+    tx-remove_lock_key-returns-clause-unnamed-3-goal {𝓁}
+tx-remove_lock_key-returns-clause-unnamed-3 known =
+  known.loop-i.invariant.3
+
+
+pub tx-mark_write_set_committed-loop-i-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-mark_write_set_committed-loop-i-preserved-goal {𝓁}
+tx-mark_write_set_committed-loop-i-preserved generics known =
+  (grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   λ k elem. let cases : k ≡ known.index.result.now ⊎ Elem k (pin_mirror_keys known.loop-i.state-pin_mirrors) = grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv) in elim cases [ inl eq ↦ subst (λ x. Elem x known.args.state.old.lock_keys) (sym eq) (subst (λ x. Elem x known.args.state.old.lock_keys) (grind (known)) (known.loop-i.invariant.23 known.element-value.value (grind (known, elem_of_get)))) | inr old-pin ↦ known.loop-i.invariant.2 k old-pin ],
+   λ k elem. let old-pin : Elem k (pin_mirror_keys known.loop-i.state-pin_mirrors) = known.loop-i.invariant.3 k elem in let cases : known.borrow-mark_commit_bundle-2.new ≡ known.loop-i.state-pin_mirrors ⊎ (e : _) × (o : _) × known.borrow-mark_commit_bundle-2.new ≡ set_pin_mirror known.loop-i.state-pin_mirrors known.index.result.now e o = grind (known, known.mark_commit_bundle.ensures) in elim cases [ inl eq ↦ subst (λ m. Elem k (pin_mirror_keys m)) (sym eq) old-pin | inr ex ↦ subst (λ m. Elem k (pin_mirror_keys m)) (sym ex.2) (elem_keys_set_intro known.loop-i.state-pin_mirrors known.index.result.now k ex.0 ex.1 old-pin) ],
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   λ phase-or-pin e in-write. known.loop-i.invariant.23 e in-write,
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant))
+
+pub tx-release_locks-loop-i-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-release_locks-loop-i-preserved-goal {𝓁}
+tx-release_locks-loop-i-preserved generics known =
+  (grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   λ k elem. let old-pin : Elem k (pin_mirror_keys known.loop-i.state-pin_mirrors) = grind only (known, elem, elem_keys_remove_inv) in let old-lock : Elem k known.loop-i.state-lock_keys = known.loop-i.invariant.2 k old-pin in known.remove_lock_key-lock_keys.ensures.unnamed-2 k old-lock (grind (known, elem, elem_keys_remove_neq)),
+   λ k elem. let old-lock : Elem k known.loop-i.state-lock_keys × k ≢ known.index-2.result.now = known.remove_lock_key-lock_keys.ensures.value k elem in let old-pin : Elem k (pin_mirror_keys known.loop-i.state-pin_mirrors) = known.loop-i.invariant.3 k old-lock.0 in let cases : known.borrow-release_one_bundle-2.new ≡ known.loop-i.state-pin_mirrors ⊎ known.borrow-release_one_bundle-2.new ≡ remove_pin_mirror known.index.result.now known.loop-i.state-pin_mirrors = grind (known, known.release_one_bundle.ensures) in elim cases [ inl eq ↦ subst (λ m. Elem k (pin_mirror_keys m)) (sym eq) old-pin | inr eq ↦ subst (λ m. Elem k (pin_mirror_keys m)) (sym eq) (elem_keys_remove_intro known.loop-i.state-pin_mirrors known.index.result.now k (grind (known, old-lock.1)) old-pin) ],
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   λ phase-or-pin e in-write. let old-lock : Elem e.key known.loop-i.state-lock_keys = known.loop-i.invariant.6 (grind (known, phase-or-pin, known.loop-i.invariant)) e in-write in known.remove_lock_key-lock_keys.ensures.unnamed-2 e.key old-lock (grind (known, phase-or-pin, in-write, known.loop-i.invariant)),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   λ k elem. let old-lock : Elem k known.loop-i.state-lock_keys × k ≢ known.index-2.result.now = known.remove_lock_key-lock_keys.ensures.value k elem in let drop-elem : Elem k (drop known.loop-i.i known.clone-keys.result) = known.loop-i.invariant.18 k old-lock.0 in let i-eq : known.i.result ≡ known.loop-i.i + 1 = grind (known) in subst (λ n. Elem k (drop n known.clone-keys.result)) (sym i-eq) (elem_drop_succ known.clone-keys.result known.loop-i.i k known.index.result.now drop-elem (grind (known, old-lock.1)) (grind (known))),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right))
+
+pub tx-abort_transaction-prove {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-abort_transaction-prove-goal {𝓁}
+tx-abort_transaction-prove generics known =
+  (map_list (λ e. (e.key, e.before))
+     (take (length known.loop-state.state-write_set - 1)
+        known.loop-state.state-write_set),
+   (known.in-Some.field-0.key, known.in-Some.field-0.before),
+   grind (known, known.loop-state.invariant.4,
+     take_append_last_elem, map_list_append_single))
+
+pub tx-abort_transaction-prove-in-Ok {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-abort_transaction-prove-in-Ok-goal {𝓁}
+tx-abort_transaction-prove-in-Ok generics known =
+  (take (length known.loop-state-2.state-write_set - 1)
+     known.loop-state-2.state-write_set,
+   known.element-value.value,
+   grind (known, take_append_last_elem),
+   grind (known, equal_clones), grind (known, equal_clones))
+
+pub tx-mark_write_set_committed-loop-i-init {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    tx-mark_write_set_committed-loop-i-init-goal {𝓁}
+tx-mark_write_set_committed-loop-i-init generics known =
+  (grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro))
+

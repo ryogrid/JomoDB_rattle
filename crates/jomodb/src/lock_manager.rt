@@ -20,18 +20,45 @@
 // holder-list transitions are proved as pure functions over a
 // key's holder list (grantable / merged_holders /
 // without_holder below), and LockEntry carries the holder
-// invariant as a ghost field. What cannot be stated is the
-// table transition itself: the stripes are plain Mutexes,
-// whose contract model is Unit, so try_acquire's contract
-// cannot name the table contents before/after. That boundary,
-// and how it limits the repeatable-read claim, is
-// design/08-repeatable-read.md sections 2-3.
+// invariant as a ghost field.
+//
+// Tier B phase 4 (design/10 sections 3.1, 3.4, 5.1): the
+// running lock operations are bundle operations. Each takes
+// the transaction's bundle fragment plus its pin-mirror and
+// write-set mirrors; when the bundle is present and the
+// runtime mirrors agree with the stripe entry/deposit, the
+// stripe AuthKey mirror and (for learn/marks) the master
+// checks, the operation performs the section 3.1 exchange in
+// operated-head form (split -> reorder -> exchange -> join)
+// inside the stripe critical section, joining bundle +
+// stripe (+ master for learn/marks; the registry join is
+// phase 5). Denial and re-lock perform no exchange. On an
+// agreement mismatch or a failed master check the bundle is
+// dropped (the caller records AbsentFinishing) and the
+// runtime transition proceeds exactly as before, with no
+// exchange claim for that transition; the stripe mirror then
+// retains the pre-transition AuthKey, so a later operation
+// on that key sees the mismatch and likewise falls back.
+// With no bundle the runtime transition and the mirror
+// shadows are maintained with no exchange claim.
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, bundle_part, composition, encode_part, initial_part, lookup_pin_mirror, mode_eq, mode_exclusive, no_dup_keys,
-        auth_asserts_of, auth_mirror_keys, auth_mirror_self_ok,
-        allb, pin_mirror_keys, pin_mirror_keys, reservoir_part, set_pin_mirror, tree_shape
+        agree_session, auth_asserts_of, auth_db_session,
+        auth_master, auth_mirror_keys, auth_mirror_self_ok,
+        auth_pin_ok, auth_session, auth_view_ok, bundle_part,
+        class_exclusive, class_none, class_of_kind,
+        class_of_mode, class_ok, class_shared, composition,
+        encode_part, initial_part, lookup_auth_mirror,
+        lookup_last, lookup_pin_mirror, lookup_pinned,
+        mode_eq, mode_exclusive,
+        mode_of_bool, no_dup_keys, obs_agrees_prov,
+        obs_known, obs_of_opt, pinned_of_mirrors,
+        pin_mirror_keys,
+        prov_not_uncommitted, prov_of_mirror, prov_ok,
+        remove_auth_mirror, remove_pin_mirror,
+        reservoir_part, set_auth_mirror, set_pin_mirror,
+        tree_shape, allb
 };
 
 use std::cell::HasKey;
@@ -43,14 +70,14 @@ use std::sync::{Arc, KeyedMutex, Mutex};
 use crate::brand::{
     AuthMirrorRt, DbBrand, Fragment, MasterState, PinMirrorRt,
     clone_auth_mirrors, clone_bytes, clone_opt_bytes,
-    clone_pin_mirrors, clone_ws,
+    clone_pin_mirrors, clone_ws, clone_ws_prefix,
     exchange_grant_none, exchange_grant_shared,
     exchange_release_last, exchange_release_shared,
     exchange_reorder, exchange_upgrade,
     exchange_validate_compare, join_bundle_grant,
     join_bundle_pin, join_bundle_view, join_stripe_head,
     lookup_auth_mirror_rt, lookup_last_ws_rt,
-    lookup_pin_mirror_rt, remove_auth_mirror_rt,
+    key_eq_vec, lookup_pin_mirror_rt, remove_auth_mirror_rt,
     remove_pin_mirror_rt, set_auth_mirror_rt,
     set_pin_mirror_rt, split_bundle_pin_general,
     split_bundle_view, split_stripe_head,
@@ -474,340 +501,3897 @@ impl<B: DbBrand> LockManager<B> {
         }
         out
     }
+}
 
-    /// No-Wait acquisition. Grants (returns true) iff no *other*
-    /// transaction holds a conflicting lock: S vs S is
-    /// compatible; S vs X, X vs S and X vs X conflict. A
-    /// transaction re-locking its own key always succeeds — in
-    /// particular an S→X upgrade is granted iff it is the sole
-    /// holder, and the recorded mode is upgraded (a later S
-    /// re-request never downgrades an X holding). On denial
-    /// (false) the table is unchanged; the caller aborts the
-    /// requester and releases its locks. Never blocks beyond
-    /// the stripe mutex, which is held only for the table
-    /// manipulation itself.
-    // The grant rule is proved in `grantable` and the merged
-    // holder list in `merged_holders`; the table transition
-    // itself has no contract (Mutex model is Unit —
-    // design/08 section 3), so the grant's provenance-class
-    // fact is exported existentially over the return value:
-    // a granted request's key provenance at grant is
-    // committed-or-own (design/09 sections 2.2, 6.5). On
-    // denial the map is not written. An existing entry is
-    // mutated in place so its provenance halves survive the
-    // grant; a first acquire creates the pair at count 0
-    // (Committed(absent) as a class).
-    pub(crate) fn try_acquire_runtime(&self, tx: TxId, key: &str, mode: LockMode) -> bool
+// Bundle-operated lock transitions (design/10 sections
+// 3.1, 3.4, 5.1, 9 phase 4). Each operation below takes
+// the requester's TxState bundle fragment (Option: None
+// is the named absent/fallback state), its pin mirrors
+// and its TxView write-set mirror, and runs under the
+// stripe mutex (then master, always last, for first
+// grant / learn / marks; the registry join is phase 5
+// under the interim known_pages = [] invariant).
+//
+// When the bundle is present and the runtime mirrors
+// agree with the stripe entry/deposit and AuthKey mirror
+// (the agreement checks in each operation), the
+// transition is performed by the operated-head exchange
+// sequence split -> reorder -> section-3.1 exchange ->
+// join, and the bundle/mirror ensures state the exact
+// new TxView/Pin part. Denial and re-lock perform no
+// exchange and leave bundle and mirrors unchanged. On
+// agreement mismatch, or a master check failure, the
+// bundle is dropped (the caller records
+// AbsentFinishing) and the runtime transition proceeds
+// exactly as before; the stripe mirror/fragment keep
+// the pre-transition AuthKey, so a later operation on
+// that key sees the mismatch and likewise falls back.
+// No exchange claim is made for a fallback transition.
+
+fn clone_auth_entry(entry: &AuthMirrorRt) -> AuthMirrorRt
+    ensures { result ≡ entry.now }
+{
+    (
+        clone_bytes(&entry.0[..]),
+        entry.1,
+        entry.2,
+        clone_opt_bytes(&entry.3),
+        clone_opt_bytes(&entry.4),
+        entry.5,
+        entry.6,
+    )
+}
+
+fn clone_obs(
+    obs: &Option<Option<Vec<u8>>>,
+) -> Option<Option<Vec<u8>>>
+    ensures { result ≡ obs.now }
+{
+    match obs {
+        Some(value) => Some(clone_opt_bytes(value)),
+        None => None,
+    }
+}
+
+fn find_deposit(
+    deposits: &[(String, Option<Vec<u8>>, bool)],
+    key: &str,
+) -> Option<(Option<Vec<u8>>, bool)>
+{
+    let mut i = 0usize;
+    'find_deposit: loop {
+        if i >= deposits.len() {
+            return None;
+        }
+        if deposits[i].0 == key {
+            return Some((
+                clone_opt_bytes(&deposits[i].1),
+                deposits[i].2,
+            ));
+        }
+        i += 1;
+    }
+}
+
+fn remove_deposit(
+    deposits: &mut Vec<(String, Option<Vec<u8>>, bool)>,
+    key: &str,
+) {
+    let mut i = 0usize;
+    'remove_deposit: loop {
+        if i >= deposits.len() {
+            break;
+        }
+        if deposits[i].0 == key {
+            deposits.remove(i);
+            break;
+        }
+        i += 1;
+    }
+}
+
+/// The AuthKey mirror's provenance fields are exactly
+/// the entry/deposit provenance shadow.
+fn prov_matches(
+    auth: &AuthMirrorRt,
+    known: bool,
+    prov_tx: u64,
+    value: &Option<Vec<u8>>,
+    before: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ true
+        → (auth.now.1 ≡ 0 × known ≡ false
+             × prov_tx ≡ 0 × auth.now.2 ≡ 0
+             × auth.now.3 ≡ None × auth.now.4 ≡ None
+             × value.now ≡ None × before.now ≡ None)
+          ⊎ (auth.now.1 ≡ 1 × known ≡ true
+             × prov_tx ≡ 0 × auth.now.2 ≡ 0
+             × auth.now.3 ≡ value.now
+             × auth.now.4 ≡ None × before.now ≡ None)
+          ⊎ (auth.now.1 ≡ 2 × known ≡ true
+             × prov_tx ≥ 1 × auth.now.2 ≡ prov_tx
+             × auth.now.3 ≡ value.now
+             × auth.now.4 ≡ before.now)
+    }
+{
+    match auth.1 {
+        0 => {
+            !known && prov_tx == 0 && auth.2 == 0
+                && auth.3.is_none() && auth.4.is_none()
+                && value.is_none() && before.is_none()
+        }
+        1 => {
+            known && prov_tx == 0 && auth.2 == 0
+                && auth.3 == *value && auth.4.is_none()
+                && before.is_none()
+        }
+        2 => {
+            known && prov_tx >= 1 && auth.2 == prov_tx
+                && auth.3 == *value && auth.4 == *before
+        }
+        _ => false,
+    }
+}
+
+/// Exact optional-byte equality with the equality in
+/// the contract (slice equality does not export it).
+fn opt_bytes_eq(
+    a: &Option<Vec<u8>>,
+    b: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        (result ≡ true → a.now ≡ b.now)
+        × (a.now ≡ b.now → result ≡ true)
+    }
+{
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => key_eq_vec(&x[..], &y[..]),
+        _ => false,
+    }
+}
+
+/// Pin observation agrees with AuthKey provenance, in
+/// the specs obs_agrees_prov form the exchange helpers
+/// require (through auth_pin_ok).
+fn obs_matches(
+    auth: &AuthMirrorRt,
+    tx: u64,
+    key: &[u8],
+    exclusive: bool,
+    obs: &Option<Option<Vec<u8>>>,
+    expected_class: u8,
+) -> bool
+    ensures {
+        result ≡ true
+        → auth.now.0 ≡ key.now
+          × auth.now.5 ≡ expected_class
+          × specs.obs_agrees_prov
+              (specs.prov_of_mirror auth.now.1 auth.now.2
+                  auth.now.3 auth.now.4)
+              tx (specs.mode_of_bool exclusive)
+              (specs.obs_of_opt obs.now) ≡ true
+          × specs.prov_ok
+              (specs.prov_of_mirror auth.now.1 auth.now.2
+                  auth.now.3 auth.now.4) ≡ true
+          × auth.now.1 ≤ 2
+          × (auth.now.1 ≡ 2
+             → auth.now.2 ≡ tx × exclusive ≡ true
+               × obs.now ≡ Some auth.now.3)
+          × (obs.now ≡ None → auth.now.1 ≢ 2)
+          × (obs.now ≡ None
+             ⊎ obs.now ≡ Some auth.now.3)
+    }
+{
+    if !key_eq_vec(&auth.0[..], key)
+        || auth.5 != expected_class
+    {
+        return false;
+    }
+    match obs {
+        None => auth.1 == 0 || auth.1 == 1,
+        Some(value) => {
+            opt_bytes_eq(value, &auth.3)
+                && (auth.1 == 1
+                    || (auth.1 == 2 && exclusive
+                        && auth.2 == tx && auth.2 >= 1))
+        }
+    }
+}
+
+/// TxView agreement with an uncommitted provenance, in
+/// the specs auth_view_ok form (full mirror list and
+/// operated-head form).
+fn view_matches(
+    auth: &AuthMirrorRt,
+    tx: u64,
+    key: &[u8],
+    mirrors: &[PinMirrorRt],
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+    exclusive: bool,
+    obs: &Option<Option<Vec<u8>>>,
+) -> bool
+    ensures {
+        result ≡ true
+        → specs.auth_view_ok key.now
+              (specs.prov_of_mirror auth.now.1 auth.now.2
+                  auth.now.3 auth.now.4)
+              tx (specs.pinned_of_mirrors mirrors.now)
+              ws.now ≡ true
+          × specs.auth_view_ok key.now
+              (specs.prov_of_mirror auth.now.1 auth.now.2
+                  auth.now.3 auth.now.4)
+              tx
+              (specs.pinned_of_mirrors
+                  ([(key.now, exclusive, obs.now)]
+                   ++ specs.remove_pin_mirror key.now
+                       mirrors.now))
+              ws.now ≡ true
+    }
+{
+    if auth.1 == 0 || auth.1 == 1 {
+        return true;
+    }
+    if auth.1 != 2 {
+        return false;
+    }
+    if auth.2 != tx || !exclusive {
+        return false;
+    }
+    match obs {
+        Some(value) => {
+            if !opt_bytes_eq(value, &auth.3) {
+                return false;
+            }
+        }
+        None => return false,
+    }
+    match lookup_last_ws_rt(ws, key) {
+        Some(before) => {
+            if !opt_bytes_eq(&before, &auth.4) {
+                return false;
+            }
+        }
+        None => return false,
+    }
+    match lookup_pin_mirror_rt(mirrors, key) {
+        Some((true, Some(value))) => {
+            if !opt_bytes_eq(&value, &auth.3) {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    prove! {
+        specs.lookup_pin_mirror mirrors.now key.now
+          ≡ Some (true, Some auth.now.3)
+        × specs.lookup_last ws.now key.now
+          ≡ Some auth.now.4
+        × specs.lookup_pin_mirror
+              ([(key.now, exclusive, obs.now)]
+               ++ specs.remove_pin_mirror key.now
+                   mirrors.now) key.now
+          ≡ Some (true, Some auth.now.3)
+    };
+    true
+}
+
+/// Split TxView + operated Pin off the bundle, if present.
+fn take_bundle_pin<B: DbBrand>(
+    bundle: &mut Option<Fragment>,
+    tx: u64,
+    mirrors: &[PinMirrorRt],
+    key: &[u8],
+    exclusive: bool,
+    obs: &Option<Option<Vec<u8>>>,
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+) -> Option<(Fragment, Fragment)>
+    requires {
+        tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors.now) ≡ true
+        × specs.lookup_pin_mirror mirrors.now key.now
+          ≡ Some (exclusive, obs.now)
+        × (bundle.old ≡ None
+           ⊎ (f : _) × bundle.old ≡ Some f
+             × f.name ≡ B-DbBrand.element_name
+             × f.part ≡ specs.encode_part
+                 (specs.bundle_part tx mirrors.now ws.now))
+    }
+    ensures {
+        bundle.new ≡ None
+        × ((head : _) (rest : _)
+           → result ≡ Some (head, rest)
+           → head.name ≡ B-DbBrand.element_name
+             × head.part ≡ specs.encode_part
+                 [ specs.tx_view tx
+                       (specs.pinned_of_mirrors mirrors.now)
+                       ws.now,
+                   specs.pin tx key.now
+                       (specs.mode_of_bool exclusive)
+                       (specs.obs_of_opt obs.now) ]
+             × rest.name ≡ B-DbBrand.element_name
+             × rest.part ≡ specs.encode_part
+                 (specs.pins_of_mirrors tx
+                     (specs.remove_pin_mirror key.now
+                         mirrors.now)))
+        × (result ≡ None → bundle.old ≡ None)
+    }
+{
+    match bundle.take() {
+        Some(fragment) => Some(split_bundle_pin_general::<B>(
+            fragment,
+            tx,
+            clone_pin_mirrors(mirrors),
+            clone_bytes(key),
+            exclusive,
+            clone_obs(obs),
+            clone_ws(ws),
+        )),
+        None => None,
+    }
+}
+
+/// Split the TxView head off the bundle, if present.
+fn take_bundle_view<B: DbBrand>(
+    bundle: &mut Option<Fragment>,
+    tx: u64,
+    mirrors: &[PinMirrorRt],
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+) -> Option<(Fragment, Fragment)>
+    requires {
+        tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors.now) ≡ true
+        × (bundle.old ≡ None
+           ⊎ (f : _) × bundle.old ≡ Some f
+             × f.name ≡ B-DbBrand.element_name
+             × f.part ≡ specs.encode_part
+                 (specs.bundle_part tx mirrors.now ws.now))
+    }
+    ensures {
+        bundle.new ≡ None
+        × ((head : _) (rest : _)
+           → result ≡ Some (head, rest)
+           → head.name ≡ B-DbBrand.element_name
+             × head.part ≡ specs.encode_part
+                 [ specs.tx_view tx
+                       (specs.pinned_of_mirrors mirrors.now)
+                       ws.now ]
+             × rest.name ≡ B-DbBrand.element_name
+             × rest.part ≡ specs.encode_part
+                 (specs.pins_of_mirrors tx mirrors.now))
+        × (result ≡ None → bundle.old ≡ None)
+    }
+{
+    match bundle.take() {
+        Some(fragment) => Some(split_bundle_view::<B>(
+            fragment,
+            tx,
+            clone_pin_mirrors(mirrors),
+            clone_ws(ws),
+        )),
+        None => None,
+    }
+}
+
+fn put_bundle_pin<B: DbBrand>(
+    bundle: &mut Option<Fragment>,
+    head: Fragment,
+    rest: Fragment,
+    tx: u64,
+    key: &[u8],
+    exclusive: bool,
+    obs: &Option<Option<Vec<u8>>>,
+    tail: &[PinMirrorRt],
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+)
+    requires {
+        tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, exclusive, obs.now)]
+             ++ tail.now)) ≡ true
+        × head.name ≡ B-DbBrand.element_name
+        × head.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                  (specs.pinned_of_mirrors
+                      ([(key.now, exclusive, obs.now)]
+                       ++ tail.now))
+                  ws.now,
+              specs.pin tx key.now
+                  (specs.mode_of_bool exclusive)
+                  (specs.obs_of_opt obs.now) ]
+        × rest.name ≡ B-DbBrand.element_name
+        × rest.part ≡ specs.encode_part
+            (specs.pins_of_mirrors tx tail.now)
+    }
+    ensures {
+        (f : _) × bundle.new ≡ Some f
+        × f.name ≡ B-DbBrand.element_name
+        × f.part ≡ specs.encode_part
+            (specs.bundle_part tx
+                ([(key.now, exclusive, obs.now)]
+                 ++ tail.now)
+                ws.now)
+    }
+{
+    *bundle = Some(join_bundle_pin::<B>(
+        head,
+        rest,
+        tx,
+        clone_bytes(key),
+        exclusive,
+        clone_obs(obs),
+        clone_pin_mirrors(tail),
+        clone_ws(ws),
+    ));
+}
+
+fn put_bundle_view<B: DbBrand>(
+    bundle: &mut Option<Fragment>,
+    head: Fragment,
+    rest: Fragment,
+    tx: u64,
+    mirrors: &[PinMirrorRt],
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+)
+    requires {
+        tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors.now) ≡ true
+        × head.name ≡ B-DbBrand.element_name
+        × head.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                  (specs.pinned_of_mirrors mirrors.now)
+                  ws.now ]
+        × rest.name ≡ B-DbBrand.element_name
+        × rest.part ≡ specs.encode_part
+            (specs.pins_of_mirrors tx mirrors.now)
+    }
+    ensures {
+        (f : _) × bundle.new ≡ Some f
+        × f.name ≡ B-DbBrand.element_name
+        × f.part ≡ specs.encode_part
+            (specs.bundle_part tx mirrors.now ws.now)
+    }
+{
+    *bundle = Some(join_bundle_view::<B>(
+        head,
+        rest,
+        tx,
+        clone_pin_mirrors(mirrors),
+        clone_ws(ws),
+    ));
+}
+
+fn put_bundle_grant<B: DbBrand>(
+    bundle: &mut Option<Fragment>,
+    head: Fragment,
+    rest: Fragment,
+    tx: u64,
+    mirrors: &[PinMirrorRt],
+    key: &[u8],
+    exclusive: bool,
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+)
+    requires {
+        tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors.now) ≡ true
+        × specs.lookup_pin_mirror mirrors.now key.now
+          ≡ None
+        × head.name ≡ B-DbBrand.element_name
+        × head.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                  (specs.set_pinned
+                      (specs.pinned_of_mirrors mirrors.now)
+                      key.now
+                      (specs.mode_of_bool exclusive,
+                       specs.obs_pending))
+                  ws.now,
+              specs.pin tx key.now
+                  (specs.mode_of_bool exclusive)
+                  specs.obs_pending ]
+        × rest.name ≡ B-DbBrand.element_name
+        × rest.part ≡ specs.encode_part
+            (specs.pins_of_mirrors tx mirrors.now)
+    }
+    ensures {
+        (f : _) × bundle.new ≡ Some f
+        × f.name ≡ B-DbBrand.element_name
+        × f.part ≡ specs.encode_part
+            (specs.bundle_part tx
+                (specs.set_pin_mirror mirrors.now key.now
+                    exclusive None)
+                ws.now)
+    }
+{
+    *bundle = Some(join_bundle_grant::<B>(
+        head,
+        rest,
+        tx,
+        clone_pin_mirrors(mirrors),
+        clone_bytes(key),
+        exclusive,
+        clone_ws(ws),
+    ));
+}
+
+/// Split the operated AuthKey off the stripe fragment.
+/// The stripe enters the named fragment-absent
+/// intermediate state (present false) until
+/// put_stripe_head reinstalls it.
+fn take_stripe_head<B: DbBrand>(
+    stripe: &mut StripeState<B>,
+    entry: &AuthMirrorRt,
+) -> (Fragment, Fragment)
+    requires {
+        stripe.old.present ≡ true
+        × specs.lookup_auth_mirror stripe.old.mirrors
+              entry.now.0
+          ≡ Some entry.now
+    }
+    ensures {
+        stripe.new.present ≡ false
+        × stripe.new.pristine ≡ false
+        × stripe.new.mirrors ≡ stripe.old.mirrors
+        × result.0.name ≡ B-DbBrand.element_name
+        × result.0.part ≡ specs.encode_part
+            [ specs.auth_assert_of entry.now ]
+        × result.1.name ≡ B-DbBrand.element_name
+        × result.1.part ≡ specs.encode_part
+            (specs.auth_asserts_of
+                (specs.remove_auth_mirror entry.now.0
+                    stripe.old.mirrors))
+    }
+{
+    prove! {
+        specs.no_dup_keys
+            (specs.auth_mirror_keys stripe.old.mirrors)
+          ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              stripe.old.mirrors ≡ true
+    };
+    stripe.pristine = false;
+    stripe.present = false;
+    let fragment = std::mem::replace(
+        &mut stripe.fragment,
+        Element::new(),
+    );
+    prove! {
+        fragment.name ≡ B-DbBrand.element_name
+        × fragment.part ≡ specs.encode_part
+            (specs.auth_asserts_of
+                ([(entry.now)]
+                 ++ specs.remove_auth_mirror entry.now.0
+                     stripe.old.mirrors))
+        × specs.no_dup_keys (specs.auth_mirror_keys
+            ([(entry.now)]
+             ++ specs.remove_auth_mirror entry.now.0
+                 stripe.old.mirrors)) ≡ true
+        × specs.auth_mirror_self_ok entry.now ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              (specs.remove_auth_mirror entry.now.0
+                  stripe.old.mirrors) ≡ true
+    };
+    split_stripe_head::<B>(
+        fragment,
+        clone_auth_entry(entry),
+        remove_auth_mirror_rt(&stripe.mirrors[..], &entry.0[..]),
+    )
+}
+
+/// Join an operated AuthKey head back into the stripe,
+/// reinstalling the fragment-present state with the
+/// operated mirror at the front (set form).
+fn put_stripe_head<B: DbBrand>(
+    stripe: &mut StripeState<B>,
+    head: Fragment,
+    rest: Fragment,
+    new_entry: &AuthMirrorRt,
+    mirrors_old: &[AuthMirrorRt],
+)
+    requires {
+        stripe.old.present ≡ false
+        × stripe.old.mirrors ≡ mirrors_old.now
+        × specs.no_dup_keys
+            (specs.auth_mirror_keys mirrors_old.now)
+          ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              mirrors_old.now ≡ true
+        × specs.auth_mirror_self_ok new_entry.now
+          ≡ true
+        × head.name ≡ B-DbBrand.element_name
+        × head.part ≡ specs.encode_part
+            [ specs.auth_assert_of new_entry.now ]
+        × rest.name ≡ B-DbBrand.element_name
+        × rest.part ≡ specs.encode_part
+            (specs.auth_asserts_of
+                (specs.remove_auth_mirror new_entry.now.0
+                    mirrors_old.now))
+    }
+    ensures {
+        stripe.new.present ≡ true
+        × stripe.new.pristine ≡ false
+        × stripe.new.mirrors
+          ≡ specs.set_auth_mirror mirrors_old.now
+              new_entry.now
+    }
+{
+    prove! {
+        specs.no_dup_keys (specs.auth_mirror_keys
+            ([(new_entry.now)]
+             ++ specs.remove_auth_mirror new_entry.now.0
+                 mirrors_old.now)) ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              (specs.remove_auth_mirror new_entry.now.0
+                  mirrors_old.now) ≡ true
+    };
+    let joined = join_stripe_head::<B>(
+        head,
+        rest,
+        clone_auth_entry(new_entry),
+        remove_auth_mirror_rt(mirrors_old, &new_entry.0[..]),
+    );
+    stripe.mirrors =
+        set_auth_mirror_rt(mirrors_old, new_entry);
+    prove! {
+        specs.no_dup_keys (specs.auth_mirror_keys
+            (specs.set_auth_mirror mirrors_old.now
+                new_entry.now)) ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              (specs.set_auth_mirror mirrors_old.now
+                  new_entry.now) ≡ true
+        × (joined).part ≡ specs.encode_part
+            (specs.auth_asserts_of
+                (specs.set_auth_mirror mirrors_old.now
+                    new_entry.now))
+    };
+    stripe.fragment = joined;
+    stripe.pristine = false;
+    stripe.present = true;
+}
+
+/// Join a first-grant AuthKey head onto the whole old
+/// stripe fragment (the key had no mirror entry).
+fn put_stripe_first<B: DbBrand>(
+    stripe: &mut StripeState<B>,
+    head: Fragment,
+    new_entry: &AuthMirrorRt,
+    mirrors_old: &[AuthMirrorRt],
+)
+    requires {
+        stripe.old.present ≡ true
+        × stripe.old.mirrors ≡ mirrors_old.now
+        × specs.lookup_auth_mirror mirrors_old.now
+              new_entry.now.0
+          ≡ None
+        × specs.auth_mirror_self_ok new_entry.now
+          ≡ true
+        × head.name ≡ B-DbBrand.element_name
+        × head.part ≡ specs.encode_part
+            [ specs.auth_assert_of new_entry.now ]
+    }
+    ensures {
+        stripe.new.present ≡ true
+        × stripe.new.pristine ≡ false
+        × stripe.new.mirrors
+          ≡ specs.set_auth_mirror mirrors_old.now
+              new_entry.now
+    }
+{
+    prove! {
+        specs.no_dup_keys
+            (specs.auth_mirror_keys mirrors_old.now)
+          ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              mirrors_old.now ≡ true
+        × specs.remove_auth_mirror new_entry.now.0
+              mirrors_old.now
+          ≡ mirrors_old.now
+    };
+    stripe.pristine = false;
+    stripe.present = false;
+    let old_fragment = std::mem::replace(
+        &mut stripe.fragment,
+        Element::new(),
+    );
+    prove! {
+        old_fragment.name ≡ B-DbBrand.element_name
+        × old_fragment.part ≡ specs.encode_part
+            (specs.auth_asserts_of
+                (specs.remove_auth_mirror new_entry.now.0
+                    mirrors_old.now))
+        × specs.no_dup_keys (specs.auth_mirror_keys
+            ([(new_entry.now)]
+             ++ specs.remove_auth_mirror new_entry.now.0
+                 mirrors_old.now)) ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              (specs.remove_auth_mirror new_entry.now.0
+                  mirrors_old.now) ≡ true
+    };
+    let joined = join_stripe_head::<B>(
+        head,
+        old_fragment,
+        clone_auth_entry(new_entry),
+        remove_auth_mirror_rt(mirrors_old, &new_entry.0[..]),
+    );
+    stripe.mirrors =
+        set_auth_mirror_rt(mirrors_old, new_entry);
+    prove! {
+        specs.no_dup_keys (specs.auth_mirror_keys
+            (specs.set_auth_mirror mirrors_old.now
+                new_entry.now)) ≡ true
+        × specs.allb specs.auth_mirror_self_ok
+              (specs.set_auth_mirror mirrors_old.now
+                  new_entry.now) ≡ true
+        × (joined).part ≡ specs.encode_part
+            (specs.auth_asserts_of
+                (specs.set_auth_mirror mirrors_old.now
+                    new_entry.now))
+    };
+    stripe.fragment = joined;
+    stripe.pristine = false;
+    stripe.present = true;
+}
+impl<B: DbBrand> LockManager<B> {
+    /// No-Wait acquisition as a bundle operation
+    /// (design/10 section 3.1 grant / denial / re-lock /
+    /// upgrade rows). Granted iff no other transaction
+    /// holds a conflicting lock; denial performs no
+    /// exchange and leaves bundle, mirrors and write set
+    /// unchanged, with a named conflicting holder.
+    /// Re-lock performs no exchange. A new grant and a
+    /// sole-holder upgrade perform the section-3.1
+    /// exchange when the bundle is present and the
+    /// mirrors agree with the stripe entry/deposit;
+    /// first grant of a never-locked key joins the
+    /// master (stripe -> master order). Agreement
+    /// mismatch drops the bundle (AbsentFinishing
+    /// fallback) and grants at runtime exactly as
+    /// before.
+    pub(crate) fn try_acquire_bundle(
+        &self,
+        tx: TxId,
+        key: &str,
+        mode: LockMode,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    ) -> bool
+        requires {
+            tx ≥ 1
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.old)
+              ≡ true
+            × (bundle.old ≡ None
+               ⊎ (f : _) × bundle.old ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.old
+                         ws.old))
+        }
+        ensures {
+            ws.new ≡ ws.old
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.new)
+              ≡ true
+            × (bundle.new ≡ None
+               ⊎ (f : _) × bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.new
+                         ws.new))
+            × (bundle.old ≡ None → bundle.new ≡ None)
+        }
         ensures {
             result ≡ true
-            → (p : specs.Prov) × specs.CommittedOrOwn tx p
+            → (e : _) × (o : _)
+              × specs.lookup_pin_mirror mirrors.new
+                  key.now ≡ Some (e, o)
+              × (p : specs.Prov)
+              × specs.CommittedOrOwn tx p
+              × ((e : _) (o : _)
+                 → specs.lookup_pin_mirror mirrors.new
+                       key.now
+                   ≡ Some (e, o)
+                 → (mode
+                        ≡ types.lock_manager-LockMode.Exclusive
+                    → e ≡ true)
+                   × (specs.lookup_pin_mirror mirrors.old
+                          key.now ≡ None
+                      → (mode
+                             ≡ types.lock_manager-LockMode.Exclusive
+                         → e ≡ true)
+                        × o ≡ None)
+                   × (mirrors.new ≡ mirrors.old
+                      ⊎ mirrors.new
+                        ≡ specs.set_pin_mirror mirrors.old
+                            key.now e o))
         }
-        // Denial names a conflicting holder: another
-        // transaction h ≠ tx held the key, and the request
-        // or the held mode was Exclusive (the witness is
-        // grantable's, over the entry's actual holder list;
-        // the list itself is behind the stripe Mutex, whose
-        // model is Unit, so the Elem tie cannot be stated
-        // here — proofs/Pinned.antt pinned_x_conflict_witness
-        // is the holder-list form, with the pinner as
-        // witness).
         ensures denial {
             result ≡ false
             → (h : _) × (m : _) × h ≢ tx
               × (mode ≡ types.lock_manager-LockMode.Exclusive
                  ⊎ m ≡ types.lock_manager-LockMode.Exclusive)
+              × mirrors.new ≡ mirrors.old
+              × bundle.new ≡ bundle.old
         }
     {
-        let mut stripe = self.stripes[stripe_index(key)].lock();
-        if stripe.table.contains_key(key) {
-            // Decide and record in place, so the entry's
-            // provenance halves survive the grant.
-            // merged_holders' preconditions are the LockEntry
-            // invariant and grantable's NoConflict ensures;
-            // the invariant after the assignment is
-            // prov_grant (design/09 section 6.1).
-            match stripe.table.get_mut(key) {
-                Some(entry) => {
-                    if grantable(&entry.holders[..], tx, mode) {
+        let key_bytes = clone_bytes(key.as_bytes());
+        let exclusive = match mode {
+            LockMode::Exclusive => true,
+            LockMode::Shared => false,
+        };
+        let mut stripe =
+            self.stripes[stripe_index(key)].lock();
+        // Snapshots (owned; borrows end before mutation).
+        let mut holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut entry_present = false;
+        let mut prov_value: Option<Vec<u8>> = None;
+        let mut prov_before: Option<Vec<u8>> = None;
+        let mut prov_known = false;
+        let mut prov_tx: u64 = 0;
+        let mut entry_owned = stripe.table.remove(key);
+        match &entry_owned {
+            Some(entry) => {
+                entry_present = true;
+                holders = entry.holders.clone();
+                prov_value = clone_opt_bytes(&entry.prov_value);
+                prov_before =
+                    clone_opt_bytes(&entry.prov_before);
+                prov_known = entry.prov_known;
+                prov_tx = entry.prov_tx;
+            }
+            None => {}
+        }
+        prove! {
+            (e : _) → entry_owned ≡ Some e
+            → holders ≡ (e).holders
+              × prov_tx ≡ (e).prov_tx
+              × prov_known ≡ (e).prov_known
+              × prov_value ≡ (e).prov_value
+              × prov_before ≡ (e).prov_before
+        };
+        let deposit = find_deposit(&stripe.deposits[..], key);
+        let pin_lookup =
+            lookup_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+        let auth_lookup = lookup_auth_mirror_rt(
+            &stripe.mirrors[..],
+            &key_bytes[..],
+        );
+        let grantable_result =
+            grantable(&holders[..], tx, mode);
+        if entry_present && !grantable_result {
+            // Denial: no exchange, nothing changes.
+            if let Some(entry) = entry_owned {
+                stripe.table.insert(String::from(key), entry);
+            }
+            return false;
+        }
+        prove! {
+            grantable_result ≡ true
+        };
+        prove! {
+            specs.NoConflict
+                types.lock_manager-LockMode.Shared
+                holders tx mode
+            × specs.HoldersOk
+                  types.lock_manager-LockMode.Exclusive
+                  holders
+        };
+        let held = if entry_present {
+            holder_mode(&holders[..], tx)
+        } else {
+            None
+        };
+        match held {
+            Some(held_mode) => {
+                let held_exclusive = match held_mode {
+                    LockMode::Exclusive => true,
+                    LockMode::Shared => false,
+                };
+                if !exclusive || held_exclusive {
+                    // Re-lock: no exchange. Agreement is
+                    // still checked so a diverged bundle
+                    // falls back here rather than later.
+                    let mut agree = false;
+                    let mut obs_saved: Option<
+                        Option<Vec<u8>>,
+                    > = None;
+                    if let Some((_, obs)) = &pin_lookup {
+                        obs_saved = clone_obs(obs);
+                    }
+                    match (&pin_lookup, &auth_lookup) {
+                        (
+                            Some((pin_excl, obs)),
+                            Some(auth),
+                        ) => {
+                            agree = stripe.present
+                                && key_eq_vec(
+                                    &auth.0[..],
+                                    &key_bytes[..],
+                                )
+                            && *pin_excl == held_exclusive
+                                && deposit.is_none()
+                                && auth.5
+                                    == if held_exclusive {
+                                        2
+                                    } else {
+                                        1
+                                    }
+                                && auth.6
+                                    == holders.len() as u64
+                                && prov_matches(
+                                    auth,
+                                    prov_known,
+                                    prov_tx,
+                                    &prov_value,
+                                    &prov_before,
+                                )
+                                && obs_matches(
+                                    auth,
+                                    tx,
+                                    &key_bytes[..],
+                                    held_exclusive,
+                                    obs,
+                                    if held_exclusive {
+                                        2
+                                    } else {
+                                        1
+                                    },
+                                )
+                                && view_matches(
+                                    auth,
+                                    tx,
+                                    &key_bytes[..],
+                                    &mirrors[..],
+                                    &ws[..],
+                                    held_exclusive,
+                                    obs,
+                                );
+                        }
+                        _ => {}
+                    }
+                    if !agree {
+                        *bundle = None;
+                        let new_mirrors =
+                            set_pin_mirror_rt(
+                                &mirrors[..],
+                                &key_bytes[..],
+                                held_exclusive,
+                                &obs_saved,
+                            );
+                        prove! {
+                            new_mirrors
+                              ≡ specs.set_pin_mirror
+                                  args.mirrors.old
+                                  key.now held_exclusive
+                                  obs_saved
+                        };
+                        *mirrors = new_mirrors;
+                    }
+                    if let Some(entry) = entry_owned {
+                        stripe
+                            .table
+                            .insert(String::from(key), entry);
+                    }
+                    return true;
+                }
+                // Upgrade: sole shared holder (grantable
+                // with an X request forces sole).
+                let mut agree = false;
+                let mut obs_saved: Option<Option<Vec<u8>>> =
+                    None;
+                match (&pin_lookup, &auth_lookup) {
+                    (Some((pin_excl, obs)), Some(auth)) => {
+                        obs_saved = clone_obs(obs);
+                        agree = stripe.present
+                            && key_eq_vec(
+                                &auth.0[..],
+                                &key_bytes[..],
+                            )
+                            && !*pin_excl
+                            && holders.len() == 1
+                            && deposit.is_none()
+                            && auth.5 == 1 && auth.6 == 1
+                            && auth.1 != 2
+                            && prov_matches(
+                                auth,
+                                prov_known,
+                                prov_tx,
+                                &prov_value,
+                                &prov_before,
+                            )
+                            && obs_matches(
+                                auth,
+                                tx,
+                                &key_bytes[..],
+                                false,
+                                obs,
+                                1,
+                            )
+                            && view_matches(
+                                auth,
+                                tx,
+                                &key_bytes[..],
+                                &mirrors[..],
+                                &ws[..],
+                                false,
+                                obs,
+                            );
+                    }
+                    _ => {}
+                }
+                if bundle.is_some() && agree {
+                    let auth = match &auth_lookup {
+                        Some(auth) => clone_auth_entry(auth),
+                        None => (
+                            clone_bytes(&key_bytes[..]),
+                            0u8,
+                            0u64,
+                            None,
+                            None,
+                            0u8,
+                            0u64,
+                        ),
+                    };
+                    let tail =
+                        remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+                    let mirrors_old_auth =
+                        clone_auth_mirrors(&stripe.mirrors[..]);
+                    match take_bundle_pin::<B>(
+                        bundle,
+                        tx,
+                        &mirrors[..],
+                        &key_bytes[..],
+                        false,
+                        &obs_saved,
+                        &ws[..],
+                    ) {
+                        Some((mut head, rest)) => {
+                            let (mut stripe_head, stripe_rest) =
+                                take_stripe_head::<B>(
+                                    &mut stripe,
+                                    &auth,
+                                );
+                            prove! {
+                                specs.auth_pin_ok key.now
+                                    (specs.prov_of_mirror
+                                        auth.1 auth.2 auth.3
+                                        auth.4)
+                                    (specs.class_of_kind auth.5)
+                                    tx key.now
+                                    (specs.mode_of_bool false)
+                                    (specs.obs_of_opt obs_saved)
+                                  ≡ true
+                                × specs.auth_view_ok key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      tx
+                                      (specs.pinned_of_mirrors
+                                          mirrors.old)
+                                      ws.old ≡ true
+                                × specs.prov_ok
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                  ≡ true
+                                × specs.class_ok
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      (specs.class_of_kind
+                                          auth.5)
+                                      auth.6 ≡ true
+                            };
+                            exchange_reorder::<B>(
+                                &mut head,
+                                &mut stripe_head,
+                                tx,
+                                clone_pin_mirrors(&mirrors[..]),
+                                clone_bytes(&key_bytes[..]),
+                                false,
+                                clone_obs(&obs_saved),
+                                clone_ws(&ws[..]),
+                                auth.1,
+                                auth.2,
+                                clone_opt_bytes(&auth.3),
+                                clone_opt_bytes(&auth.4),
+                                auth.5,
+                                auth.6,
+                            );
+                            prove! {
+                                specs.no_dup_keys
+                                    (specs.pin_mirror_keys
+                                        ([(key.now, false,
+                                           obs_saved)]
+                                         ++ tail)) ≡ true
+                                × specs.prov_not_uncommitted
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                  ≡ true
+                                × specs.auth_pin_ok key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      specs.class_shared tx
+                                      key.now
+                                      specs.mode_shared
+                                      (specs.obs_of_opt
+                                          obs_saved)
+                                  ≡ true
+                                × specs.auth_pin_ok key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      specs.class_exclusive
+                                      tx key.now
+                                      specs.mode_exclusive
+                                      (specs.obs_of_opt
+                                          obs_saved)
+                                  ≡ true
+                                × specs.auth_view_ok key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      tx
+                                      (specs.pinned_of_mirrors
+                                          ([(key.now, false,
+                                             obs_saved)]
+                                           ++ tail))
+                                      ws.old ≡ true
+                            };
+                            exchange_upgrade::<B>(
+                                &mut head,
+                                &mut stripe_head,
+                                tx,
+                                clone_bytes(&key_bytes[..]),
+                                clone_obs(&obs_saved),
+                                clone_pin_mirrors(&tail[..]),
+                                clone_ws(&ws[..]),
+                                auth.1,
+                                auth.2,
+                                clone_opt_bytes(&auth.3),
+                                clone_opt_bytes(&auth.4),
+                            );
+                            prove! {
+                                specs.no_dup_keys
+                                    (specs.pin_mirror_keys
+                                        ([(key.now, true,
+                                           obs_saved)]
+                                         ++ tail)) ≡ true
+                            };
+                            put_bundle_pin::<B>(
+                                bundle,
+                                head,
+                                rest,
+                                tx,
+                                &key_bytes[..],
+                                true,
+                                &obs_saved,
+                                &tail[..],
+                                &ws[..],
+                            );
+                            let new_auth = (
+                                clone_bytes(&key_bytes[..]),
+                                auth.1,
+                                auth.2,
+                                clone_opt_bytes(&auth.3),
+                                clone_opt_bytes(&auth.4),
+                                2u8,
+                                1u64,
+                            );
+                            prove! {
+                                specs.auth_mirror_self_ok
+                                    new_auth ≡ true
+                                × specs.no_dup_keys
+                                      (specs.auth_mirror_keys
+                                          mirrors_old_auth)
+                                  ≡ true
+                                × specs.allb
+                                      specs.auth_mirror_self_ok
+                                      mirrors_old_auth
+                                  ≡ true
+                            };
+                            put_stripe_head::<B>(
+                                &mut stripe,
+                                stripe_head,
+                                stripe_rest,
+                                &new_auth,
+                                &mirrors_old_auth[..],
+                            );
+                        }
+                        None => {}
+                    }
+                } else if bundle.is_some() {
+                    *bundle = None;
+                }
+                // Runtime upgrade in place.
+                match entry_owned {
+                    Some(mut entry) => {
+                        prove! {
+                            (entry).prov_tx ≡ prov_tx
+                            × (prov_tx ≥ 1
+                               → specs.Elem
+                                     (prov_tx,
+                                      types.lock_manager-LockMode.Exclusive)
+                                     holders)
+                        };
                         entry.holders = merged_holders(
-                            &entry.holders[..],
+                            &holders[..],
                             tx,
                             mode,
                         );
-                        true
-                    } else {
-                        false
+                        stripe
+                            .table
+                            .insert(String::from(key), entry);
                     }
+                    None => {}
                 }
-                // contains_key just answered true; unreachable.
-                None => false,
+                let new_mirrors = set_pin_mirror_rt(
+                    &mirrors[..],
+                    &key_bytes[..],
+                    true,
+                    &obs_saved,
+                );
+                prove! {
+                    new_mirrors
+                      ≡ specs.set_pin_mirror args.mirrors.old
+                          key.now true obs_saved
+                };
+                *mirrors = new_mirrors;
+                true
             }
-        } else {
-            // First acquire, or grant against a deposit:
-            // learned provenance survives entry removal in
-            // the deposit (design/10 3.1); relearn after
-            // removal does not exist for learned keys.
-            let mut prov_value: Option<Vec<u8>> = None;
-            let mut prov_known = false;
-            let mut i = 0usize;
-            while i < stripe.deposits.len() {
-                if stripe.deposits[i].0 == key {
-                    let deposit = stripe.deposits.remove(i);
-                    prov_known = deposit.2;
-                    prov_value = if prov_known {
-                        deposit.1
-                    } else {
-                        None
+            None => {
+                // New holder for this transaction.
+                if entry_present {
+                    // Shared grant against live holders
+                    // (grantable forces Shared here).
+                    let mut agree = false;
+                    match (&pin_lookup, &auth_lookup) {
+                        (None, Some(auth)) => {
+                            agree = stripe.present
+                                && key_eq_vec(
+                                    &auth.0[..],
+                                    &key_bytes[..],
+                                )
+                            && !exclusive
+                                && deposit.is_none()
+                                && auth.5 == 1
+                                && auth.6
+                                    == holders.len() as u64
+                                && auth.1 != 2
+                                && prov_matches(
+                                    auth,
+                                    prov_known,
+                                    prov_tx,
+                                    &prov_value,
+                                    &prov_before,
+                                );
+                            if agree {
+                                prove! {
+                                    mode
+                                      ≡ types.lock_manager-LockMode.Shared
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                    if bundle.is_some() && agree {
+                        let auth = match &auth_lookup {
+                            Some(auth) => {
+                                clone_auth_entry(auth)
+                            }
+                            None => (
+                                clone_bytes(&key_bytes[..]),
+                                0u8,
+                                0u64,
+                                None,
+                                None,
+                                0u8,
+                                0u64,
+                            ),
+                        };
+                        let mirrors_old_auth =
+                            clone_auth_mirrors(
+                                &stripe.mirrors[..],
+                            );
+                        match take_bundle_view::<B>(
+                            bundle,
+                            tx,
+                            &mirrors[..],
+                            &ws[..],
+                        ) {
+                            Some((mut head, rest)) => {
+                                let (
+                                    mut stripe_head,
+                                    stripe_rest,
+                                ) = take_stripe_head::<B>(
+                                    &mut stripe,
+                                    &auth,
+                                );
+                                prove! {
+                                    mode
+                                      ≡ types.lock_manager-LockMode.Shared
+                                    × specs.prov_not_uncommitted
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                        ≡ true
+                                    × specs.prov_ok
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                        ≡ true
+                                    × specs.class_ok
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                          specs.class_shared
+                                          (auth.6 + 1) ≡ true
+                                    × specs.auth_pin_ok
+                                          key.now
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                          specs.class_shared
+                                          tx key.now
+                                          specs.mode_shared
+                                          specs.obs_pending
+                                      ≡ true
+                                    × specs.auth_view_ok
+                                          key.now
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                          tx
+                                          (specs.pinned_of_mirrors
+                                              mirrors.old)
+                                          ws.old ≡ true
+                                };
+                                exchange_grant_shared::<B>(
+                                    &mut head,
+                                    &mut stripe_head,
+                                    tx,
+                                    clone_pin_mirrors(
+                                        &mirrors[..],
+                                    ),
+                                    clone_ws(&ws[..]),
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    auth.6 - 1,
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                );
+                                put_bundle_grant::<B>(
+                                    bundle,
+                                    head,
+                                    rest,
+                                    tx,
+                                    &mirrors[..],
+                                    &key_bytes[..],
+                                    false,
+                                    &ws[..],
+                                );
+                                let new_auth = (
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                    1u8,
+                                    auth.6 + 1,
+                                );
+                                prove! {
+                                    specs.auth_mirror_self_ok
+                                        new_auth ≡ true
+                                    × specs.no_dup_keys
+                                          (specs.auth_mirror_keys
+                                              mirrors_old_auth)
+                                      ≡ true
+                                    × specs.allb
+                                          specs.auth_mirror_self_ok
+                                          mirrors_old_auth
+                                      ≡ true
+                                };
+                                put_stripe_head::<B>(
+                                    &mut stripe,
+                                    stripe_head,
+                                    stripe_rest,
+                                    &new_auth,
+                                    &mirrors_old_auth[..],
+                                );
+                            }
+                            None => {}
+                        }
+                    } else if bundle.is_some() {
+                        *bundle = None;
+                    }
+                    match entry_owned {
+                        Some(mut entry) => {
+                            prove! {
+                                (entry).prov_tx ≡ prov_tx
+                                × mode
+                                    ≡ types.lock_manager-LockMode.Shared
+                                × (prov_tx ≥ 1
+                                   → specs.Elem
+                                         (prov_tx,
+                                          types.lock_manager-LockMode.Exclusive)
+                                         holders)
+                            };
+                            entry.holders = merged_holders(
+                                &holders[..],
+                                tx,
+                                mode,
+                            );
+                            prove! {
+                                prov_tx ≥ 1
+                                → specs.Elem
+                                      (prov_tx,
+                                       types.lock_manager-LockMode.Exclusive)
+                                      (entry).holders
+                            };
+                            stripe.table.insert(
+                                String::from(key),
+                                entry,
+                            );
+                        }
+                        None => {}
+                    }
+                    let new_mirrors = set_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                        exclusive,
+                        &None,
+                    );
+                    prove! {
+                        new_mirrors
+                          ≡ specs.set_pin_mirror args.mirrors.old
+                              key.now exclusive None
                     };
-                    break;
+                    *mirrors = new_mirrors;
+                    true
+                } else if deposit.is_some() {
+                    // Grant against a deposit: learned
+                    // provenance is retained exactly;
+                    // relearn after removal does not
+                    // exist for learned keys.
+                    let (dep_value, dep_known) =
+                        match &deposit {
+                            Some((value, known)) => (
+                                clone_opt_bytes(value),
+                                *known,
+                            ),
+                            None => (None, false),
+                        };
+                    let mut agree = false;
+                    match (&pin_lookup, &auth_lookup) {
+                        (None, Some(auth)) => {
+                            agree = stripe.present
+                                && key_eq_vec(
+                                    &auth.0[..],
+                                    &key_bytes[..],
+                                )
+                            && auth.5 == 0
+                                && auth.6 == 0
+                                && prov_matches(
+                                    auth,
+                                    dep_known,
+                                    0,
+                                    &dep_value,
+                                    &None,
+                                );
+                        }
+                        _ => {}
+                    }
+                    if bundle.is_some() && agree {
+                        let auth = match &auth_lookup {
+                            Some(auth) => {
+                                clone_auth_entry(auth)
+                            }
+                            None => (
+                                clone_bytes(&key_bytes[..]),
+                                0u8,
+                                0u64,
+                                None,
+                                None,
+                                0u8,
+                                0u64,
+                            ),
+                        };
+                        let mirrors_old_auth =
+                            clone_auth_mirrors(
+                                &stripe.mirrors[..],
+                            );
+                        match take_bundle_view::<B>(
+                            bundle,
+                            tx,
+                            &mirrors[..],
+                            &ws[..],
+                        ) {
+                            Some((mut head, rest)) => {
+                                let (
+                                    mut stripe_head,
+                                    stripe_rest,
+                                ) = take_stripe_head::<B>(
+                                    &mut stripe,
+                                    &auth,
+                                );
+                                prove! {
+                                    specs.prov_not_uncommitted
+                                        (specs.prov_of_mirror
+                                            auth.1 auth.2
+                                            auth.3 auth.4)
+                                      ≡ true
+                                    × specs.prov_ok
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                      ≡ true
+                                    × specs.class_ok
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                          (specs.class_of_mode
+                                              (specs.mode_of_bool
+                                                  exclusive))
+                                          1 ≡ true
+                                    × specs.auth_pin_ok
+                                          key.now
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                          (specs.class_of_mode
+                                              (specs.mode_of_bool
+                                                  exclusive))
+                                          tx key.now
+                                          (specs.mode_of_bool
+                                              exclusive)
+                                          specs.obs_pending
+                                      ≡ true
+                                    × specs.auth_view_ok
+                                          key.now
+                                          (specs.prov_of_mirror
+                                              auth.1 auth.2
+                                              auth.3 auth.4)
+                                          tx
+                                          (specs.pinned_of_mirrors
+                                              mirrors.old)
+                                          ws.old ≡ true
+                                };
+                                exchange_grant_none::<B>(
+                                    &mut head,
+                                    &mut stripe_head,
+                                    tx,
+                                    clone_pin_mirrors(
+                                        &mirrors[..],
+                                    ),
+                                    clone_ws(&ws[..]),
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    exclusive,
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                );
+                                put_bundle_grant::<B>(
+                                    bundle,
+                                    head,
+                                    rest,
+                                    tx,
+                                    &mirrors[..],
+                                    &key_bytes[..],
+                                    exclusive,
+                                    &ws[..],
+                                );
+                                let new_auth = (
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                    if exclusive {
+                                        2u8
+                                    } else {
+                                        1u8
+                                    },
+                                    1u64,
+                                );
+                                prove! {
+                                    specs.auth_mirror_self_ok
+                                        new_auth ≡ true
+                                    × specs.no_dup_keys
+                                          (specs.auth_mirror_keys
+                                              mirrors_old_auth)
+                                      ≡ true
+                                    × specs.allb
+                                          specs.auth_mirror_self_ok
+                                          mirrors_old_auth
+                                      ≡ true
+                                };
+                                put_stripe_head::<B>(
+                                    &mut stripe,
+                                    stripe_head,
+                                    stripe_rest,
+                                    &new_auth,
+                                    &mirrors_old_auth[..],
+                                );
+                            }
+                            None => {}
+                        }
+                    } else if bundle.is_some() {
+                        *bundle = None;
+                    }
+                    remove_deposit(&mut stripe.deposits, key);
+                    stripe.table.insert(
+                        String::from(key),
+                        LockEntry {
+                            holders: merged_holders(
+                                &[],
+                                tx,
+                                mode,
+                            ),
+                            prov_value: if dep_known {
+                                dep_value
+                            } else {
+                                None
+                            },
+                            prov_before: None,
+                            prov_known: dep_known,
+                            prov_tx: 0,
+                        },
+                    );
+                    let new_mirrors = set_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                        exclusive,
+                        &None,
+                    );
+                    prove! {
+                        new_mirrors
+                          ≡ specs.set_pin_mirror args.mirrors.old
+                              key.now exclusive None
+                    };
+                    *mirrors = new_mirrors;
+                    true
+                } else {
+                    // First grant of a never-locked key:
+                    // AuthKey(Unknown) creation joins the
+                    // master.
+                    let agree = stripe.present
+                            && pin_lookup.is_none()
+                        && auth_lookup.is_none();
+                    if bundle.is_some() && agree {
+                        let mirrors_old_auth =
+                            clone_auth_mirrors(
+                                &stripe.mirrors[..],
+                            );
+                        match take_bundle_view::<B>(
+                            bundle,
+                            tx,
+                            &mirrors[..],
+                            &ws[..],
+                        ) {
+                            Some((mut head, rest)) => {
+                                match MasterState::first_grant(
+                                    &self.master,
+                                    &mut head,
+                                    tx,
+                                    &mirrors[..],
+                                    &ws[..],
+                                    &key_bytes[..],
+                                    exclusive,
+                                ) {
+                                    Some(stripe_head) => {
+                                        put_bundle_grant::<B>(
+                                            bundle,
+                                            head,
+                                            rest,
+                                            tx,
+                                            &mirrors[..],
+                                            &key_bytes[..],
+                                            exclusive,
+                                            &ws[..],
+                                        );
+                                        let new_auth = (
+                                            clone_bytes(
+                                                &key_bytes[..],
+                                            ),
+                                            0u8,
+                                            0u64,
+                                            None,
+                                            None,
+                                            if exclusive {
+                                                2u8
+                                            } else {
+                                                1u8
+                                            },
+                                            1u64,
+                                        );
+                                        prove! {
+                                            specs.auth_mirror_self_ok
+                                                new_auth ≡ true
+                                        };
+                                        put_stripe_first::<B>(
+                                            &mut stripe,
+                                            stripe_head,
+                                            &new_auth,
+                                            &mirrors_old_auth[..],
+                                        );
+                                    }
+                                    None => {
+                                        put_bundle_view::<B>(
+                                            bundle,
+                                            head,
+                                            rest,
+                                            tx,
+                                            &mirrors[..],
+                                            &ws[..],
+                                        );
+                                        *bundle = None;
+                                    }
+                                }
+                            }
+                            None => {}
+                        }
+                    } else if bundle.is_some() {
+                        *bundle = None;
+                    }
+                    stripe.table.insert(
+                        String::from(key),
+                        LockEntry {
+                            holders: merged_holders(
+                                &[],
+                                tx,
+                                mode,
+                            ),
+                            prov_value: None,
+                            prov_before: None,
+                            prov_known: false,
+                            prov_tx: 0,
+                        },
+                    );
+                    let new_mirrors = set_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                        exclusive,
+                        &None,
+                    );
+                    prove! {
+                        new_mirrors
+                          ≡ specs.set_pin_mirror args.mirrors.old
+                              key.now exclusive None
+                    };
+                    *mirrors = new_mirrors;
+                    true
                 }
-                i += 1;
             }
-            stripe.table.insert(
-                String::from(key),
-                LockEntry {
-                    holders: merged_holders(&[], tx, mode),
-                    prov_value: prov_value,
-                    prov_before: None,
-                    prov_known: prov_known,
-                    prov_tx: 0,
-                },
-            );
-            true
         }
     }
 
-    /// Pinning-observation validation (design/09 section
-    /// 6.3): under the stripe mutex, check `tx` actually
-    /// holds `key` and classify the observed `value` by the
-    /// entry's provenance. Some(own) carries the ObservedOk
-    /// ensures (own = the holder mode is Exclusive; own =
-    /// false forces the provenance committed). None means
-    /// no entry or not a holder — unreachable for a caller
-    /// that acquired the key and has not released it, and
-    /// mapped by callers to the existing abort path.
-    pub(crate) fn validate_runtime(
+    /// Pinning-observation validation as a bundle
+    /// operation (design/10 section 3.1 validate rows):
+    /// learn joins bundle + stripe + master (registry
+    /// join is phase 5), compare joins bundle + stripe,
+    /// an already-known observation (including
+    /// read-your-writes) performs the reorder exchange
+    /// with pin/AuthKey unchanged. A cell disagreeing
+    /// with known provenance returns None with no
+    /// exchange and bundle/mirrors unchanged; the
+    /// caller aborts. Agreement mismatch drops the
+    /// bundle and validates at runtime.
+    pub(crate) fn validate_bundle(
         &self,
         tx: TxId,
         key: &str,
         value: &Option<Vec<u8>>,
         present: bool,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
     ) -> Option<(bool, Option<Vec<u8>>)>
-        requires { present ≡ specs.present_of value.now }
+        requires {
+            present ≡ specs.present_of value.now
+            × tx ≥ 1
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.old)
+              ≡ true
+            × (bundle.old ≡ None
+               ⊎ (f : _) × bundle.old ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.old
+                         ws.old))
+        }
         ensures {
-            (own : _) (prov : _) → result ≡ Some (own, prov)
+            ws.new ≡ ws.old
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.new)
+              ≡ true
+            × (bundle.new ≡ None
+               ⊎ (f : _) × bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.new
+                         ws.new))
+            × (bundle.old ≡ None → bundle.new ≡ None)
+        }
+        ensures {
+            (own : _) (prov : _)
+            → result ≡ Some (own, prov)
             → prov ≡ value.now
               × specs.ObservedExact tx own value.now
+              × mirrors.new
+                ≡ specs.set_pin_mirror mirrors.old
+                    key.now own (Some value.now)
+        }
+        ensures {
+            result ≡ None
+            → mirrors.new ≡ mirrors.old
+              × bundle.new ≡ bundle.old
         }
     {
-        let mut stripe = self.stripes[stripe_index(key)].lock();
-        match stripe.table.get_mut(key) {
+        let key_bytes = clone_bytes(key.as_bytes());
+        let mut stripe =
+            self.stripes[stripe_index(key)].lock();
+        let mut holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut entry_present = false;
+        let mut prov_value: Option<Vec<u8>> = None;
+        let mut prov_before: Option<Vec<u8>> = None;
+        let mut prov_known = false;
+        let mut prov_tx: u64 = 0;
+        match stripe.table.get(key) {
             Some(entry) => {
-                let own = match holder_mode(&entry.holders[..], tx) {
-                    Some(LockMode::Exclusive) => true,
-                    Some(LockMode::Shared) => false,
-                    None => return None,
-                };
-                if !entry.prov_known {
-                    // Learn: a fresh/re-created entry's first
-                    // pinning observation is the committed
-                    // cell content (no other tx can hold an
-                    // uncommitted write to it: that would
-                    // retain this entry X-held). Record the
-                    // exact bytes and transition the count
-                    // to Committed(present_of value).
-                    entry.prov_value = value.clone();
+                entry_present = true;
+                holders = entry.holders.clone();
+                prov_value = clone_opt_bytes(&entry.prov_value);
+                prov_before =
+                    clone_opt_bytes(&entry.prov_before);
+                prov_known = entry.prov_known;
+                prov_tx = entry.prov_tx;
+            }
+            None => {}
+        }
+        if !entry_present {
+            return None;
+        }
+        let own = match holder_mode(&holders[..], tx) {
+            Some(LockMode::Exclusive) => true,
+            Some(LockMode::Shared) => false,
+            None => return None,
+        };
+        if prov_known && !opt_bytes_eq(&prov_value, value) {
+            return None;
+        }
+        let deposit = find_deposit(&stripe.deposits[..], key);
+        let pin_lookup =
+            lookup_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+        let auth_lookup = lookup_auth_mirror_rt(
+            &stripe.mirrors[..],
+            &key_bytes[..],
+        );
+        let mut agree = false;
+        let mut obs_saved: Option<Option<Vec<u8>>> = None;
+        match (&pin_lookup, &auth_lookup) {
+            (Some((pin_excl, obs)), Some(auth)) => {
+                obs_saved = clone_obs(obs);
+                agree = stripe.present
+                    && key_eq_vec(
+                        &auth.0[..],
+                        &key_bytes[..],
+                    )
+                            && *pin_excl == own
+                    && deposit.is_none()
+                    && auth.5 == if own { 2 } else { 1 }
+                    && auth.6 == holders.len() as u64
+                    && prov_matches(
+                        auth,
+                        prov_known,
+                        prov_tx,
+                        &prov_value,
+                        &prov_before,
+                    )
+                    && obs_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        own,
+                        obs,
+                        if own { 2 } else { 1 },
+                    )
+                    && view_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        &mirrors[..],
+                        &ws[..],
+                        own,
+                        obs,
+                    );
+            }
+            _ => {}
+        }
+        prove! {
+            agree ≡ true × prov_known ≡ true
+            → obs_saved ≡ None
+              ⊎ obs_saved ≡ Some value.now
+        };
+        if bundle.is_some() && agree {
+            let auth = match &auth_lookup {
+                Some(auth) => clone_auth_entry(auth),
+                None => return None,
+            };
+            let tail =
+                remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+            let mirrors_old_auth =
+                clone_auth_mirrors(&stripe.mirrors[..]);
+            match take_bundle_pin::<B>(
+                bundle,
+                tx,
+                &mirrors[..],
+                &key_bytes[..],
+                own,
+                &obs_saved,
+                &ws[..],
+            ) {
+                Some((mut head, rest)) => {
+                    let (mut stripe_head, stripe_rest) =
+                        take_stripe_head::<B>(&mut stripe, &auth);
+                    prove! {
+                        specs.auth_pin_ok key.now
+                            (specs.prov_of_mirror auth.1
+                                auth.2 auth.3 auth.4)
+                            (specs.class_of_kind auth.5)
+                            tx key.now
+                            (specs.mode_of_bool own)
+                            (specs.obs_of_opt obs_saved)
+                          ≡ true
+                        × specs.auth_view_ok key.now
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              tx
+                              (specs.pinned_of_mirrors
+                                  mirrors.old)
+                              ws.old ≡ true
+                        × specs.prov_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                          ≡ true
+                        × specs.class_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              (specs.class_of_kind auth.5)
+                              auth.6 ≡ true
+                    };
+                    exchange_reorder::<B>(
+                        &mut head,
+                        &mut stripe_head,
+                        tx,
+                        clone_pin_mirrors(&mirrors[..]),
+                        clone_bytes(&key_bytes[..]),
+                        own,
+                        clone_obs(&obs_saved),
+                        clone_ws(&ws[..]),
+                        auth.1,
+                        auth.2,
+                        clone_opt_bytes(&auth.3),
+                        clone_opt_bytes(&auth.4),
+                        auth.5,
+                        auth.6,
+                    );
+                    prove! {
+                        specs.no_dup_keys
+                            (specs.pin_mirror_keys
+                                ([(key.now, own, obs_saved)]
+                                 ++ tail)) ≡ true
+                        × specs.no_dup_keys
+                              (specs.pin_mirror_keys
+                                  ([(key.now, own,
+                                     Some value.now)]
+                                   ++ tail)) ≡ true
+                    };
+                    if !prov_known {
+                        // Learn: bundle + stripe + master.
+                        let mirrors_full = set_pin_mirror_rt(
+                            &mirrors[..],
+                            &key_bytes[..],
+                            own,
+                            &obs_saved,
+                        );
+                        let learned = MasterState::learn(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            own,
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            value,
+                            auth.6,
+                        );
+                        if learned {
+                            put_bundle_pin::<B>(
+                                bundle,
+                                head,
+                                rest,
+                                tx,
+                                &key_bytes[..],
+                                own,
+                                &Some(clone_opt_bytes(value)),
+                                &tail[..],
+                                &ws[..],
+                            );
+                            prove! {
+                                (f : _) × args.bundle.new
+                                    ≡ Some f
+                                  × f.name
+                                    ≡ B-DbBrand.element_name
+                                  × f.part
+                                    ≡ specs.encode_part
+                                        (specs.bundle_part tx
+                                            (specs.set_pin_mirror
+                                                args.mirrors.old
+                                                key.now own
+                                                (Some value.now))
+                                            args.ws.old)
+                            };
+                            let new_auth = (
+                                clone_bytes(&key_bytes[..]),
+                                1u8,
+                                0u64,
+                                clone_opt_bytes(value),
+                                None,
+                                auth.5,
+                                auth.6,
+                            );
+                            prove! {
+                                specs.auth_mirror_self_ok
+                                    new_auth ≡ true
+                                × specs.no_dup_keys
+                                      (specs.auth_mirror_keys
+                                          mirrors_old_auth)
+                                  ≡ true
+                                × specs.allb
+                                      specs.auth_mirror_self_ok
+                                      mirrors_old_auth
+                                  ≡ true
+                            };
+                            put_stripe_head::<B>(
+                                &mut stripe,
+                                stripe_head,
+                                stripe_rest,
+                                &new_auth,
+                                &mirrors_old_auth[..],
+                            );
+                        } else {
+                            put_bundle_pin::<B>(
+                                bundle,
+                                head,
+                                rest,
+                                tx,
+                                &key_bytes[..],
+                                own,
+                                &obs_saved,
+                                &tail[..],
+                                &ws[..],
+                            );
+                            prove! {
+                                specs.auth_mirror_self_ok
+                                    auth ≡ true
+                                × specs.no_dup_keys
+                                      (specs.auth_mirror_keys
+                                          mirrors_old_auth)
+                                  ≡ true
+                                × specs.allb
+                                      specs.auth_mirror_self_ok
+                                      mirrors_old_auth
+                                  ≡ true
+                            };
+                            put_stripe_head::<B>(
+                                &mut stripe,
+                                stripe_head,
+                                stripe_rest,
+                                &auth,
+                                &mirrors_old_auth[..],
+                            );
+                            *bundle = None;
+                        }
+                    } else if obs_saved.is_none() {
+                        // Compare: Pending -> Known(value).
+                        prove! {
+                            specs.class_ok
+                                (specs.prov_of_mirror 1 0
+                                    value.now None)
+                                (specs.class_of_kind auth.5)
+                                auth.6 ≡ true
+                            × specs.auth_view_ok key.now
+                                  (specs.prov_of_mirror 1 0
+                                      value.now None)
+                                  tx
+                                  (specs.pinned_of_mirrors
+                                      ([(key.now, own,
+                                         obs_saved)]
+                                       ++ tail))
+                                  ws.old ≡ true
+                        };
+                        exchange_validate_compare::<B>(
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            clone_bytes(&key_bytes[..]),
+                            own,
+                            clone_pin_mirrors(&tail[..]),
+                            clone_ws(&ws[..]),
+                            clone_opt_bytes(value),
+                            auth.5,
+                            auth.6,
+                        );
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            own,
+                            &Some(clone_opt_bytes(value)),
+                            &tail[..],
+                            &ws[..],
+                        );
+                            prove! {
+                                (f : _) × args.bundle.new
+                                    ≡ Some f
+                                  × f.name
+                                    ≡ B-DbBrand.element_name
+                                  × f.part
+                                    ≡ specs.encode_part
+                                        (specs.bundle_part tx
+                                            (specs.set_pin_mirror
+                                                args.mirrors.old
+                                                key.now own
+                                                (Some value.now))
+                                            args.ws.old)
+                            };
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &auth,
+                            &mirrors_old_auth[..],
+                        );
+                    } else {
+                        // Already Known: reorder exchange
+                        // above is the identity transition.
+                        prove! {
+                            obs_saved ≡ Some value.now
+                        };
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            own,
+                            &obs_saved,
+                            &tail[..],
+                            &ws[..],
+                        );
+                            prove! {
+                                (f : _) × args.bundle.new
+                                    ≡ Some f
+                                  × f.name
+                                    ≡ B-DbBrand.element_name
+                                  × f.part
+                                    ≡ specs.encode_part
+                                        (specs.bundle_part tx
+                                            (specs.set_pin_mirror
+                                                args.mirrors.old
+                                                key.now own
+                                                (Some value.now))
+                                            args.ws.old)
+                            };
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &auth,
+                            &mirrors_old_auth[..],
+                        );
+                    }
+                }
+                None => {}
+            }
+        } else if bundle.is_some() {
+            *bundle = None;
+        }
+        if !prov_known {
+            match stripe.table.get_mut(key) {
+                Some(entry) => {
+                    entry.prov_value = clone_opt_bytes(value);
                     entry.prov_before = None;
                     entry.prov_known = true;
                     entry.prov_tx = 0;
-                } else if entry.prov_value != *value {
-                    // Cell bytes disagree with the exact
-                    // provenance under a live entry (stale
-                    // loaded page / corruption): refuse the
-                    // observation; caller aborts.
-                    return None;
                 }
-                if own {
-                    prove! {
-                        specs.ObservedExact tx true value.now
-                    };
-                } else {
-                    prove! {
-                        specs.ObservedExact tx false value.now
-                    };
-                }
-                Some((own, entry.prov_value.clone()))
+                None => {}
             }
-            None => None,
         }
+        prove! {
+            args.bundle.new ≡ None
+            ⊎ (f : _) × args.bundle.new ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  (specs.bundle_part tx
+                      (specs.set_pin_mirror
+                          args.mirrors.old key.now own
+                          (Some value.now))
+                      args.ws.old)
+        };
+        let new_mirrors = set_pin_mirror_rt(
+            &mirrors[..],
+            &key_bytes[..],
+            own,
+            &Some(clone_opt_bytes(value)),
+        );
+        prove! {
+            new_mirrors
+              ≡ specs.set_pin_mirror args.mirrors.old key.now
+                  own (Some value.now)
+        };
+        prove! {
+            specs.no_dup_keys
+                  (specs.pin_mirror_keys new_mirrors)
+              ≡ true
+            × (args.bundle.new ≡ None
+               ⊎ (f : _) × args.bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx new_mirrors
+                         args.ws.old))
+        };
+        *mirrors = new_mirrors;
+        if own {
+            prove! {
+                specs.ObservedExact tx true value.now
+            };
+        } else {
+            prove! {
+                specs.ObservedExact tx false value.now
+            };
+        }
+        Some((own, clone_opt_bytes(value)))
     }
 
-    /// Provenance transition to Uncommitted(tx, present)
-    /// after `tx`'s write to `key` has been applied through
-    /// the tree (design/09 section 6.2: put/delete apply Ok).
-    /// Transitions only if `tx` is the sole Exclusive holder
-    /// (the runtime check that discharges the transition
-    /// requires); false is unreachable on that path and the
-    /// caller ignores it — the entry invariant, hence every
-    /// later validation, holds either way. The ensures'
-    /// provenance is the entry's actual decoded count after
-    /// the transition, whose version the transition
-    /// incremented, hence version ≥ 1 (likewise
-    /// mark_committed / mark_committed_keep below); the
-    /// sole-Exclusive-holder fact itself is
-    /// proofs/Pinned.antt mark_guard_sole over the holder
-    /// list, which the stripe Mutex model cannot name here.
-    pub(crate) fn mark_uncommitted_runtime(
+    /// Mark-before-put as a bundle operation
+    /// (design/10 section 3.1): sequenced by the caller
+    /// after the WAL append and before the tree
+    /// put/erase. First write joins bundle + stripe +
+    /// master from committed(before); a duplicate write
+    /// joins the same set from
+    /// uncommitted(tx, before, prev_before). The
+    /// TxView write set gains (key, before) in the
+    /// exchange; the caller appends the runtime
+    /// write-set entry. Agreement mismatch drops the
+    /// bundle and marks at runtime.
+    pub(crate) fn mark_write_bundle(
         &self,
         tx: TxId,
         key: &str,
-        value: &Option<Vec<u8>>,
+        new_value: &Option<Vec<u8>>,
         before: &Option<Vec<u8>>,
-        present: bool,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
     ) -> Option<Option<Vec<u8>>>
-        requires { present ≡ specs.present_of value.now }
+        requires {
+            tx ≥ 1
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.old)
+              ≡ true
+            × (bundle.old ≡ None
+               ⊎ (f : _) × bundle.old ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.old
+                         ws.old))
+        }
+        ensures {
+            specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.new)
+              ≡ true
+            × (bundle.new ≡ None
+               ⊎ (f : _) × bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.new
+                         ws.new))
+            × (bundle.old ≡ None → bundle.new ≡ None)
+        }
         ensures {
             (prov : _) → result ≡ Some prov
-            → prov ≡ value.now
-              × (p : specs.Prov) × p.status ≡ 1 × p.tx ≡ tx
-              × p.present ≡ specs.present_of value.now
-              × p.version ≥ 1
+            → prov ≡ new_value.now
+              × (p : specs.Prov) × p.status ≡ 1
+                × p.tx ≡ tx
+                × p.present
+                  ≡ specs.present_of new_value.now
+                × p.version ≥ 1
+              × mirrors.new
+                ≡ specs.set_pin_mirror mirrors.old
+                    key.now true (Some new_value.now)
+              × ws.new
+                ≡ ws.old ++ [(key.now, before.now)]
         }
-        ensures actor {
-            (prov : _) → result ≡ Some prov → tx ≥ 1
+        ensures {
+            result ≡ None
+            → mirrors.new ≡ mirrors.old
+              × ws.new ≡ ws.old
+              × bundle.new ≡ bundle.old
         }
     {
-        if tx == 0 {
+        let key_bytes = clone_bytes(key.as_bytes());
+        let mut stripe =
+            self.stripes[stripe_index(key)].lock();
+        let mut holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut entry_present = false;
+        let mut prov_value: Option<Vec<u8>> = None;
+        let mut prov_before: Option<Vec<u8>> = None;
+        let mut prov_known = false;
+        let mut prov_tx: u64 = 0;
+        let mut entry_owned = stripe.table.remove(key);
+        match &entry_owned {
+            Some(entry) => {
+                entry_present = true;
+                holders = entry.holders.clone();
+                prov_value = clone_opt_bytes(&entry.prov_value);
+                prov_before =
+                    clone_opt_bytes(&entry.prov_before);
+                prov_known = entry.prov_known;
+                prov_tx = entry.prov_tx;
+            }
+            None => {}
+        }
+        prove! {
+            (e : _) → entry_owned ≡ Some e
+            → holders ≡ (e).holders
+        };
+        if !entry_present
+            || holder_mode(&holders[..], tx)
+                != Some(LockMode::Exclusive)
+        {
+            if let Some(entry) = entry_owned {
+                stripe.table.insert(String::from(key), entry);
+            }
             return None;
         }
-        let mut stripe = self.stripes[stripe_index(key)].lock();
-        match stripe.table.get_mut(key) {
-            Some(entry) => {
-                match holder_mode(&entry.holders[..], tx) {
-                    Some(LockMode::Exclusive) => {
-                        entry.prov_value = value.clone();
-                        entry.prov_before = before.clone();
-                        entry.prov_known = true;
-                        entry.prov_tx = tx;
-                        Some(entry.prov_value.clone())
-                    }
-                    _ => None,
-                }
+        let deposit = find_deposit(&stripe.deposits[..], key);
+        let pin_lookup =
+            lookup_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+        let auth_lookup = lookup_auth_mirror_rt(
+            &stripe.mirrors[..],
+            &key_bytes[..],
+        );
+        let obs_saved: Option<Option<Vec<u8>>> =
+            Some(clone_opt_bytes(before));
+        let mut agree = false;
+        match (&pin_lookup, &auth_lookup) {
+            (Some((pin_excl, obs)), Some(auth)) => {
+                agree = stripe.present
+                    && key_eq_vec(
+                        &auth.0[..],
+                        &key_bytes[..],
+                    )
+                            && *pin_excl
+                    && *obs == obs_saved
+                    && holders.len() == 1
+                    && deposit.is_none()
+                    && auth.5 == 2 && auth.6 == 1
+                    && prov_matches(
+                        auth,
+                        prov_known,
+                        prov_tx,
+                        &prov_value,
+                        &prov_before,
+                    )
+                    && ((auth.1 == 1
+                         && auth.3 == *before)
+                        || (auth.1 == 2 && auth.2 == tx
+                            && auth.3 == *before
+                            && lookup_last_ws_rt(
+                                &ws[..],
+                                &key_bytes[..],
+                            ) == Some(
+                                clone_opt_bytes(&auth.4),
+                            )))
+                    && obs_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        true,
+                        obs,
+                        2,
+                    )
+                    && view_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        &mirrors[..],
+                        &ws[..],
+                        true,
+                        obs,
+                    );
             }
-            None => None,
+            _ => {}
         }
+        if bundle.is_some() && agree {
+            let auth = match &auth_lookup {
+                Some(auth) => clone_auth_entry(auth),
+                None => (
+                    clone_bytes(&key_bytes[..]),
+                    0u8,
+                    0u64,
+                    None,
+                    None,
+                    0u8,
+                    0u64,
+                ),
+            };
+            let tail =
+                remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+            let mirrors_old_auth =
+                clone_auth_mirrors(&stripe.mirrors[..]);
+            prove! {
+                auth.0 ≡ key.now
+                × specs.lookup_auth_mirror
+                      mirrors_old_auth auth.0
+                  ≡ Some auth
+                × auth.3 ≡ before.now
+                × auth.5 ≡ 2 × auth.6 ≡ 1
+                × (auth.1 ≡ 1
+                   ⊎ (auth.1 ≡ 2 × auth.2 ≡ tx))
+            };
+            match take_bundle_pin::<B>(
+                bundle,
+                tx,
+                &mirrors[..],
+                &key_bytes[..],
+                true,
+                &obs_saved,
+                &ws[..],
+            ) {
+                Some((mut head, rest)) => {
+                    let (mut stripe_head, stripe_rest) =
+                        take_stripe_head::<B>(&mut stripe, &auth);
+                    prove! {
+                        specs.auth_pin_ok key.now
+                            (specs.prov_of_mirror auth.1
+                                auth.2 auth.3 auth.4)
+                            (specs.class_of_kind auth.5)
+                            tx key.now
+                            (specs.mode_of_bool true)
+                            (specs.obs_of_opt obs_saved)
+                          ≡ true
+                        × specs.auth_view_ok key.now
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              tx
+                              (specs.pinned_of_mirrors
+                                  mirrors.old)
+                              ws.old ≡ true
+                        × specs.prov_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                          ≡ true
+                        × specs.class_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              (specs.class_of_kind auth.5)
+                              auth.6 ≡ true
+                    };
+                    exchange_reorder::<B>(
+                        &mut head,
+                        &mut stripe_head,
+                        tx,
+                        clone_pin_mirrors(&mirrors[..]),
+                        clone_bytes(&key_bytes[..]),
+                        true,
+                        clone_obs(&obs_saved),
+                        clone_ws(&ws[..]),
+                        auth.1,
+                        auth.2,
+                        clone_opt_bytes(&auth.3),
+                        clone_opt_bytes(&auth.4),
+                        auth.5,
+                        auth.6,
+                    );
+                    prove! {
+                        specs.no_dup_keys
+                            (specs.pin_mirror_keys
+                                ([(key.now, true,
+                                   obs_saved)]
+                                 ++ tail)) ≡ true
+                        × specs.no_dup_keys
+                              (specs.pin_mirror_keys
+                                  ([(key.now, true,
+                                     Some new_value.now)]
+                                   ++ tail)) ≡ true
+                    };
+                    let mirrors_full = set_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                        true,
+                        &obs_saved,
+                    );
+                    let marked = if auth.1 == 1 {
+                        MasterState::mark_first(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            before,
+                            new_value,
+                        )
+                    } else {
+                        MasterState::mark_dup(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            &auth.4,
+                            before,
+                            new_value,
+                        )
+                    };
+                    if marked {
+                        let mut ws_new = clone_ws(&ws[..]);
+                        ws_new.push((
+                            clone_bytes(&key_bytes[..]),
+                            clone_opt_bytes(before),
+                        ));
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            true,
+                            &Some(clone_opt_bytes(new_value)),
+                            &tail[..],
+                            &ws_new[..],
+                        );
+                        let new_auth = (
+                            clone_bytes(&key_bytes[..]),
+                            2u8,
+                            tx,
+                            clone_opt_bytes(new_value),
+                            clone_opt_bytes(before),
+                            2u8,
+                            1u64,
+                        );
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                new_auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &new_auth,
+                            &mirrors_old_auth[..],
+                        );
+                    } else {
+                        prove! {
+                            head.name
+                              ≡ B-DbBrand.element_name
+                            × head.part
+                                ≡ specs.encode_part
+                                    [ specs.tx_view tx
+                                          (specs.pinned_of_mirrors
+                                              ([(key.now,
+                                                 true,
+                                                 obs_saved)]
+                                               ++ tail))
+                                          ws.old,
+                                      specs.pin tx key.now
+                                          specs.mode_exclusive
+                                          (specs.obs_of_opt
+                                              obs_saved) ]
+                            × stripe_head.part
+                                ≡ specs.encode_part
+                                    [ specs.auth_assert_of
+                                          auth ]
+                        };
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            true,
+                            &obs_saved,
+                            &tail[..],
+                            &ws[..],
+                        );
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &auth,
+                            &mirrors_old_auth[..],
+                        );
+                        *bundle = None;
+                    }
+                }
+                None => {}
+            }
+        } else if bundle.is_some() {
+            *bundle = None;
+        }
+        match entry_owned {
+            Some(mut entry) => {
+                entry.prov_value =
+                    clone_opt_bytes(new_value);
+                entry.prov_before = clone_opt_bytes(before);
+                entry.prov_known = true;
+                entry.prov_tx = tx;
+                stripe.table.insert(String::from(key), entry);
+            }
+            None => {}
+        }
+        *mirrors = set_pin_mirror_rt(
+            &mirrors[..],
+            &key_bytes[..],
+            true,
+            &Some(clone_opt_bytes(new_value)),
+        );
+        ws.push((
+            clone_bytes(&key_bytes[..]),
+            clone_opt_bytes(before),
+        ));
+        Some(clone_opt_bytes(new_value))
     }
 
-    /// Provenance transition to Committed(present) for a key
-    /// `tx` holds Exclusive: abort undo step Ok
-    /// (present = before-image existed), design/09
-    /// section 6.2. False is unreachable on that path, as
-    /// for mark_uncommitted.
-    pub(crate) fn mark_committed_runtime(
+    /// Commit / poisoned-commit / duplicate commit
+    /// mark as a bundle operation: uncommitted ->
+    /// committed(new), or the idempotent duplicate
+    /// identity exchange from committed(new). Both
+    /// join bundle + stripe + master. The precondition
+    /// is committed-or-uncommitted, never
+    /// must-be-uncommitted, so duplicate write-set
+    /// entries mark idempotently.
+    pub(crate) fn mark_commit_bundle(
         &self,
         tx: TxId,
         key: &str,
-        value: &Option<Vec<u8>>,
-        present: bool,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
     ) -> Option<Option<Vec<u8>>>
-        requires { present ≡ specs.present_of value.now }
+        requires {
+            tx ≥ 1
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.old)
+              ≡ true
+            × (bundle.old ≡ None
+               ⊎ (f : _) × bundle.old ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.old
+                         ws.old))
+        }
         ensures {
-            (prov : _) → result ≡ Some prov
-            → prov ≡ value.now
-              × (p : specs.Prov) × p.status ≡ 0
-              × p.present ≡ specs.present_of value.now
-              × p.version ≥ 1
+            ws.new ≡ ws.old
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.new)
+              ≡ true
+            × (bundle.new ≡ None
+               ⊎ (f : _) × bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.new
+                         ws.new))
+            × (bundle.old ≡ None → bundle.new ≡ None)
         }
-    {
-        let mut stripe = self.stripes[stripe_index(key)].lock();
-        match stripe.table.get_mut(key) {
-            Some(entry) => {
-                match holder_mode(&entry.holders[..], tx) {
-                    Some(LockMode::Exclusive) => {
-                        entry.prov_value = value.clone();
-                        entry.prov_before = None;
-                        entry.prov_known = true;
-                        entry.prov_tx = 0;
-                        Some(entry.prov_value.clone())
-                    }
-                    _ => None,
-                }
-            }
-            None => None,
-        }
-    }
-
-    /// Provenance transition to Committed with present
-    /// preserved, for a key `tx` holds Exclusive: commit
-    /// after the WAL flush, and the poisoned-commit path
-    /// before release (design/09 section 6.2 option (a):
-    /// the class after a poisoned commit is
-    /// committed-or-poisoned, and poisoned-Db observations
-    /// are excluded from the claim scope by check_usable).
-    /// False is unreachable on those paths, as above.
-    pub(crate) fn mark_committed_keep_runtime(
-        &self,
-        tx: TxId,
-        key: &str,
-    ) -> Option<Option<Vec<u8>>>
         ensures {
             (prov : _) → result ≡ Some prov
             → (p : specs.Prov) × p.status ≡ 0
               × p.present ≡ specs.present_of prov
               × p.version ≥ 1
+              × mirrors.new
+                ≡ specs.set_pin_mirror mirrors.old
+                    key.now true (Some prov)
+        }
+        ensures {
+            result ≡ None
+            → mirrors.new ≡ mirrors.old
+              × bundle.new ≡ bundle.old
         }
     {
-        let mut stripe = self.stripes[stripe_index(key)].lock();
+        let key_bytes = clone_bytes(key.as_bytes());
+        let mut stripe =
+            self.stripes[stripe_index(key)].lock();
+        let mut holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut entry_present = false;
+        let mut prov_value: Option<Vec<u8>> = None;
+        let mut prov_before: Option<Vec<u8>> = None;
+        let mut prov_known = false;
+        let mut prov_tx: u64 = 0;
+        match stripe.table.get(key) {
+            Some(entry) => {
+                entry_present = true;
+                holders = entry.holders.clone();
+                prov_value = clone_opt_bytes(&entry.prov_value);
+                prov_before =
+                    clone_opt_bytes(&entry.prov_before);
+                prov_known = entry.prov_known;
+                prov_tx = entry.prov_tx;
+            }
+            None => {}
+        }
+        if !entry_present || !prov_known
+            || holder_mode(&holders[..], tx)
+                != Some(LockMode::Exclusive)
+        {
+            return None;
+        }
+        let deposit = find_deposit(&stripe.deposits[..], key);
+        let pin_lookup =
+            lookup_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+        let auth_lookup = lookup_auth_mirror_rt(
+            &stripe.mirrors[..],
+            &key_bytes[..],
+        );
+        let obs_saved: Option<Option<Vec<u8>>> =
+            Some(clone_opt_bytes(&prov_value));
+        let mut agree = false;
+        match (&pin_lookup, &auth_lookup) {
+            (Some((pin_excl, obs)), Some(auth)) => {
+                agree = stripe.present
+                    && key_eq_vec(
+                        &auth.0[..],
+                        &key_bytes[..],
+                    )
+                            && *pin_excl
+                    && *obs == obs_saved
+                    && holders.len() == 1
+                    && deposit.is_none()
+                    && auth.5 == 2 && auth.6 == 1
+                    && prov_matches(
+                        auth,
+                        prov_known,
+                        prov_tx,
+                        &prov_value,
+                        &prov_before,
+                    )
+                    && ((auth.1 == 2 && auth.2 == tx
+                         && auth.3 == prov_value
+                         && lookup_last_ws_rt(
+                             &ws[..],
+                             &key_bytes[..],
+                         ) == Some(
+                             clone_opt_bytes(&auth.4),
+                         ))
+                        || (auth.1 == 1
+                            && auth.3 == prov_value))
+                    && obs_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        true,
+                        obs,
+                        2,
+                    )
+                    && view_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        &mirrors[..],
+                        &ws[..],
+                        true,
+                        obs,
+                    );
+            }
+            _ => {}
+        }
+        if bundle.is_some() && agree {
+            let auth = match &auth_lookup {
+                Some(auth) => clone_auth_entry(auth),
+                None => return None,
+            };
+            let tail =
+                remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+            let mirrors_old_auth =
+                clone_auth_mirrors(&stripe.mirrors[..]);
+            match take_bundle_pin::<B>(
+                bundle,
+                tx,
+                &mirrors[..],
+                &key_bytes[..],
+                true,
+                &obs_saved,
+                &ws[..],
+            ) {
+                Some((mut head, rest)) => {
+                    let (mut stripe_head, stripe_rest) =
+                        take_stripe_head::<B>(&mut stripe, &auth);
+                    prove! {
+                        specs.auth_pin_ok key.now
+                            (specs.prov_of_mirror auth.1
+                                auth.2 auth.3 auth.4)
+                            (specs.class_of_kind auth.5)
+                            tx key.now
+                            (specs.mode_of_bool true)
+                            (specs.obs_of_opt obs_saved)
+                          ≡ true
+                        × specs.auth_view_ok key.now
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              tx
+                              (specs.pinned_of_mirrors
+                                  mirrors.old)
+                              ws.old ≡ true
+                        × specs.prov_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                          ≡ true
+                        × specs.class_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              (specs.class_of_kind auth.5)
+                              auth.6 ≡ true
+                    };
+                    exchange_reorder::<B>(
+                        &mut head,
+                        &mut stripe_head,
+                        tx,
+                        clone_pin_mirrors(&mirrors[..]),
+                        clone_bytes(&key_bytes[..]),
+                        true,
+                        clone_obs(&obs_saved),
+                        clone_ws(&ws[..]),
+                        auth.1,
+                        auth.2,
+                        clone_opt_bytes(&auth.3),
+                        clone_opt_bytes(&auth.4),
+                        auth.5,
+                        auth.6,
+                    );
+                    prove! {
+                        specs.no_dup_keys
+                            (specs.pin_mirror_keys
+                                ([(key.now, true,
+                                   obs_saved)]
+                                 ++ tail)) ≡ true
+                    };
+                    let mirrors_full = set_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                        true,
+                        &obs_saved,
+                    );
+                    let marked = if auth.1 == 2 {
+                        MasterState::mark_commit(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            &auth.4,
+                            &prov_value,
+                        )
+                    } else {
+                        MasterState::mark_dup_commit(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            &prov_value,
+                        )
+                    };
+                    if marked {
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            true,
+                            &obs_saved,
+                            &tail[..],
+                            &ws[..],
+                        );
+                        let new_auth = (
+                            clone_bytes(&key_bytes[..]),
+                            1u8,
+                            0u64,
+                            clone_opt_bytes(&prov_value),
+                            None,
+                            2u8,
+                            1u64,
+                        );
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                new_auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &new_auth,
+                            &mirrors_old_auth[..],
+                        );
+                    } else {
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            true,
+                            &obs_saved,
+                            &tail[..],
+                            &ws[..],
+                        );
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &auth,
+                            &mirrors_old_auth[..],
+                        );
+                        *bundle = None;
+                    }
+                }
+                None => {}
+            }
+        } else if bundle.is_some() {
+            *bundle = None;
+        }
         match stripe.table.get_mut(key) {
             Some(entry) => {
-                match holder_mode(&entry.holders[..], tx) {
-                    Some(LockMode::Exclusive) => {
-                        if !entry.prov_known {
-                            return None;
-                        }
-                        entry.prov_before = None;
-                        entry.prov_tx = 0;
-                        Some(entry.prov_value.clone())
-                    }
-                    _ => None,
-                }
+                entry.prov_before = None;
+                entry.prov_tx = 0;
             }
-            None => None,
+            None => {}
         }
+        *mirrors = set_pin_mirror_rt(
+            &mirrors[..],
+            &key_bytes[..],
+            true,
+            &obs_saved,
+        );
+        Some(clone_opt_bytes(&prov_value))
     }
 
-    /// Releases `tx`'s locks on `keys` (the transaction's locked
-    /// key set, at commit/rollback completion — strict 2PL, so
-    /// this is the only release path). Keys the transaction does
-    /// not hold, and duplicate keys, are no-ops. Entries left
-    /// with no holders are removed. One stripe mutex is held at
-    /// a time: each key's stripe is locked, updated and released
-    /// before the next key is touched, so release cannot
-    /// deadlock against a concurrent `try_acquire` or another
-    /// `release_all` regardless of key order.
-    // The per-key transition is proved in `without_holder`
-    // (tx removed, others preserved, invariant maintained,
-    // empty remainder removes the entry); the table-level
-    // statement has no contract (Mutex model is Unit —
-    // design/08 section 3). A surviving entry is mutated in
-    // place so its provenance halves survive the release;
-    // removal on empty is safe for the provenance class
-    // because empty holders force it committed (design/09
-    // section 6.1). Every caller transitions written keys to
-    // committed before release (commit, poisoned commit,
-    // abort undo), except read-only release, where the
-    // provenance is already committed, and pending-undo /
-    // writing-drop, which do not release at all
-    // (design/09 section 6.2).
-    pub(crate) fn release_all_runtime(&self, tx: TxId, keys: &[String]) {
-        let mut i = 0usize;
-        while i < keys.len() {
-            let key: &str = &keys[i][..];
+    /// Abort undo mark as a bundle operation, after
+    /// the caller restored the before-image through
+    /// the tree: uncommitted -> committed(before), or
+    /// the duplicate-chain committed(prev) ->
+    /// committed(before), joining bundle + stripe +
+    /// master and popping the TxView write-set entry.
+    /// Agreement mismatch drops the bundle and marks
+    /// at runtime (the write-set mirror still pops
+    /// when its last entry is this undo entry).
+    pub(crate) fn mark_undo_bundle(
+        &self,
+        tx: TxId,
+        key: &str,
+        before: &Option<Vec<u8>>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    ) -> Option<Option<Vec<u8>>>
+        requires {
+            tx ≥ 1
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.old)
+              ≡ true
+            × (bundle.old ≡ None
+               ⊎ (f : _) × bundle.old ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.old
+                         ws.old))
+        }
+        ensures {
+            specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.new)
+              ≡ true
+            × (bundle.new ≡ None
+               ⊎ (f : _) × bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.new
+                         ws.new))
+            × (bundle.old ≡ None → bundle.new ≡ None)
+        }
+        ensures {
+            (prov : _) → result ≡ Some prov
+            → prov ≡ before.now
+              × (p : specs.Prov) × p.status ≡ 0
+                × p.present
+                  ≡ specs.present_of before.now
+                × p.version ≥ 1
+              × mirrors.new
+                ≡ specs.set_pin_mirror mirrors.old
+                    key.now true (Some before.now)
+              × (ws.new ≡ ws.old
+                 ⊎ ws.new ++ [(key.now, before.now)]
+                   ≡ ws.old)
+              × ((prefix : _)
+                 → ws.old
+                     ≡ prefix ++ [(key.now, before.now)]
+                 → ws.new ≡ prefix)
+        }
+        ensures {
+            result ≡ None
+            → mirrors.new ≡ mirrors.old
+              × ws.new ≡ ws.old
+              × bundle.new ≡ bundle.old
+        }
+    {
+        let key_bytes = clone_bytes(key.as_bytes());
+        let mut stripe =
+            self.stripes[stripe_index(key)].lock();
+        let mut holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut entry_present = false;
+        let mut prov_value: Option<Vec<u8>> = None;
+        let mut prov_before: Option<Vec<u8>> = None;
+        let mut prov_known = false;
+        let mut prov_tx: u64 = 0;
+        match stripe.table.get(key) {
+            Some(entry) => {
+                entry_present = true;
+                holders = entry.holders.clone();
+                prov_value = clone_opt_bytes(&entry.prov_value);
+                prov_before =
+                    clone_opt_bytes(&entry.prov_before);
+                prov_known = entry.prov_known;
+                prov_tx = entry.prov_tx;
+            }
+            None => {}
+        }
+        if !entry_present
+            || holder_mode(&holders[..], tx)
+                != Some(LockMode::Exclusive)
+        {
+            return None;
+        }
+        // Write-set prefix before this undo entry.
+        let mut ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+            Vec::new();
+        let mut ws_last_matches = false;
+        if ws.len() > 0 {
+            let last = ws.len() - 1;
+            if key_eq_vec(&ws[last].0[..], &key_bytes[..])
+                && opt_bytes_eq(&ws[last].1, before)
             {
-                let mut stripe = self.stripes[stripe_index(key)].lock();
-                // Take the entry out, release in place on the
-                // owned value (provenance halves preserved),
-                // and put it back iff holders remain.
+                ws_last_matches = true;
+                ws_prefix = clone_ws_prefix(&ws[..], last);
+                prove! {
+                    ws.old
+                      ≡ ws_prefix
+                        ++ [(key.now, before.now)]
+                };
+                prove! {
+                    specs.lookup_last ws.old key.now
+                      ≡ Some before.now
+                };
+            }
+        }
+        prove! {
+            ws_last_matches ≡ true
+            → ws.old
+              ≡ ws_prefix ++ [(key.now, before.now)]
+        };
+        prove! {
+            (prefix : _)
+            → ws.old
+                ≡ prefix ++ [(key.now, before.now)]
+            → ws_last_matches ≡ true
+        };
+        let deposit = find_deposit(&stripe.deposits[..], key);
+        let pin_lookup =
+            lookup_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+        let auth_lookup = lookup_auth_mirror_rt(
+            &stripe.mirrors[..],
+            &key_bytes[..],
+        );
+        let mut agree = false;
+        let mut obs_saved: Option<Option<Vec<u8>>> = None;
+        match (&pin_lookup, &auth_lookup) {
+            (Some((pin_excl, obs)), Some(auth)) => {
+                obs_saved = clone_obs(obs);
+                agree = stripe.present
+                    && key_eq_vec(
+                        &auth.0[..],
+                        &key_bytes[..],
+                    )
+                            && *pin_excl
+                    && *obs == Some(clone_opt_bytes(&auth.3))
+                    && holders.len() == 1
+                    && deposit.is_none()
+                    && auth.5 == 2 && auth.6 == 1
+                    && ws_last_matches
+                    && prov_matches(
+                        auth,
+                        prov_known,
+                        prov_tx,
+                        &prov_value,
+                        &prov_before,
+                    )
+                    && ((auth.1 == 2 && auth.2 == tx
+                         && auth.4 == *before
+                         && lookup_last_ws_rt(
+                             &ws[..],
+                             &key_bytes[..],
+                         ) == Some(clone_opt_bytes(before)))
+                        || auth.1 == 1)
+                    && obs_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        true,
+                        obs,
+                        2,
+                    )
+                    && view_matches(
+                        auth,
+                        tx,
+                        &key_bytes[..],
+                        &mirrors[..],
+                        &ws[..],
+                        true,
+                        obs,
+                    );
+            }
+            _ => {}
+        }
+        if bundle.is_some() && agree {
+            let auth = match &auth_lookup {
+                Some(auth) => clone_auth_entry(auth),
+                None => return None,
+            };
+            let tail =
+                remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
+            let mirrors_old_auth =
+                clone_auth_mirrors(&stripe.mirrors[..]);
+            prove! {
+                obs_saved ≡ Some auth.3
+                × auth.5 ≡ 2 × auth.6 ≡ 1
+                × (auth.1 ≡ 1
+                   ⊎ (auth.1 ≡ 2 × auth.2 ≡ tx
+                      × auth.4 ≡ before.now))
+            };
+            match take_bundle_pin::<B>(
+                bundle,
+                tx,
+                &mirrors[..],
+                &key_bytes[..],
+                true,
+                &obs_saved,
+                &ws[..],
+            ) {
+                Some((mut head, rest)) => {
+                    let (mut stripe_head, stripe_rest) =
+                        take_stripe_head::<B>(&mut stripe, &auth);
+                    prove! {
+                        specs.auth_pin_ok key.now
+                            (specs.prov_of_mirror auth.1
+                                auth.2 auth.3 auth.4)
+                            (specs.class_of_kind auth.5)
+                            tx key.now
+                            (specs.mode_of_bool true)
+                            (specs.obs_of_opt obs_saved)
+                          ≡ true
+                        × specs.auth_view_ok key.now
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              tx
+                              (specs.pinned_of_mirrors
+                                  mirrors.old)
+                              ws.old ≡ true
+                        × specs.prov_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                          ≡ true
+                        × specs.class_ok
+                              (specs.prov_of_mirror auth.1
+                                  auth.2 auth.3 auth.4)
+                              (specs.class_of_kind auth.5)
+                              auth.6 ≡ true
+                        × ws.old
+                          ≡ ws_prefix
+                            ++ [(key.now, before.now)]
+                    };
+                    exchange_reorder::<B>(
+                        &mut head,
+                        &mut stripe_head,
+                        tx,
+                        clone_pin_mirrors(&mirrors[..]),
+                        clone_bytes(&key_bytes[..]),
+                        true,
+                        clone_obs(&obs_saved),
+                        clone_ws(&ws[..]),
+                        auth.1,
+                        auth.2,
+                        clone_opt_bytes(&auth.3),
+                        clone_opt_bytes(&auth.4),
+                        auth.5,
+                        auth.6,
+                    );
+                    prove! {
+                        specs.no_dup_keys
+                            (specs.pin_mirror_keys
+                                ([(key.now, true,
+                                   obs_saved)]
+                                 ++ tail)) ≡ true
+                        × specs.no_dup_keys
+                              (specs.pin_mirror_keys
+                                  ([(key.now, true,
+                                     Some before.now)]
+                                   ++ tail)) ≡ true
+                    };
+                    let mirrors_full = set_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                        true,
+                        &obs_saved,
+                    );
+                    let marked = if auth.1 == 2 {
+                        MasterState::mark_undo(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            &ws_prefix[..],
+                            before,
+                            &auth.3,
+                        )
+                    } else {
+                        MasterState::mark_undo_committed(
+                            &self.master,
+                            &mut head,
+                            &mut stripe_head,
+                            tx,
+                            &key_bytes[..],
+                            &mirrors_full[..],
+                            &tail[..],
+                            &ws[..],
+                            &ws_prefix[..],
+                            before,
+                            &auth.3,
+                        )
+                    };
+                    if marked {
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            true,
+                            &Some(clone_opt_bytes(before)),
+                            &tail[..],
+                            &ws_prefix[..],
+                        );
+                        let new_auth = (
+                            clone_bytes(&key_bytes[..]),
+                            1u8,
+                            0u64,
+                            clone_opt_bytes(before),
+                            None,
+                            2u8,
+                            1u64,
+                        );
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                new_auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &new_auth,
+                            &mirrors_old_auth[..],
+                        );
+                    } else {
+                        put_bundle_pin::<B>(
+                            bundle,
+                            head,
+                            rest,
+                            tx,
+                            &key_bytes[..],
+                            true,
+                            &obs_saved,
+                            &tail[..],
+                            &ws[..],
+                        );
+                        prove! {
+                            specs.auth_mirror_self_ok
+                                auth ≡ true
+                            × specs.no_dup_keys
+                                  (specs.auth_mirror_keys
+                                      mirrors_old_auth)
+                              ≡ true
+                            × specs.allb
+                                  specs.auth_mirror_self_ok
+                                  mirrors_old_auth
+                              ≡ true
+                        };
+                        put_stripe_head::<B>(
+                            &mut stripe,
+                            stripe_head,
+                            stripe_rest,
+                            &auth,
+                            &mirrors_old_auth[..],
+                        );
+                        *bundle = None;
+                    }
+                }
+                None => {}
+            }
+        } else if bundle.is_some() {
+            *bundle = None;
+        }
+        match stripe.table.get_mut(key) {
+            Some(entry) => {
+                entry.prov_value = clone_opt_bytes(before);
+                entry.prov_before = None;
+                entry.prov_known = true;
+                entry.prov_tx = 0;
+            }
+            None => {}
+        }
+        *mirrors = set_pin_mirror_rt(
+            &mirrors[..],
+            &key_bytes[..],
+            true,
+            &Some(clone_opt_bytes(before)),
+        );
+        if ws_last_matches {
+            ws.pop();
+            prove! { args.ws.new ≡ ws_prefix };
+        }
+        Some(clone_opt_bytes(before))
+    }
+
+    /// Release one key as a bundle operation
+    /// (design/10 section 3.1 release rows): one
+    /// shared holder while others remain (including
+    /// two -> one), or the last holder, whose AuthKey
+    /// assertion stays in the stripe fragment as the
+    /// deposit (class None, count 0) while the runtime
+    /// holder entry is removed and the deposit key
+    /// recorded. Agreement mismatch drops the bundle
+    /// and releases at runtime. Releasing a key this
+    /// transaction does not hold removes only its pin
+    /// mirror (duplicate release is a no-op at
+    /// runtime).
+    pub(crate) fn release_one_bundle(
+        &self,
+        tx: TxId,
+        key: &str,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    )
+        requires {
+            tx ≥ 1
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.old)
+              ≡ true
+            × (bundle.old ≡ None
+               ⊎ (f : _) × bundle.old ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.old
+                         ws.old))
+        }
+        ensures {
+            ws.new ≡ ws.old
+            × mirrors.new
+              ≡ specs.remove_pin_mirror key.now
+                  mirrors.old
+            × specs.no_dup_keys
+                (specs.pin_mirror_keys mirrors.new)
+              ≡ true
+            × (bundle.new ≡ None
+               ⊎ (f : _) × bundle.new ≡ Some f
+                 × f.name ≡ B-DbBrand.element_name
+                 × f.part ≡ specs.encode_part
+                     (specs.bundle_part tx mirrors.new
+                         ws.new))
+            × (bundle.old ≡ None → bundle.new ≡ None)
+        }
+    {
+        let key_bytes = clone_bytes(key.as_bytes());
+        let mut stripe =
+            self.stripes[stripe_index(key)].lock();
+        let mut holders: Vec<(TxId, LockMode)> = Vec::new();
+        let mut entry_present = false;
+        let mut prov_value: Option<Vec<u8>> = None;
+        let mut prov_before: Option<Vec<u8>> = None;
+        let mut prov_known = false;
+        let mut prov_tx: u64 = 0;
+        match stripe.table.get(key) {
+            Some(entry) => {
+                entry_present = true;
+                holders = entry.holders.clone();
+                prov_value = clone_opt_bytes(&entry.prov_value);
+                prov_before =
+                    clone_opt_bytes(&entry.prov_before);
+                prov_known = entry.prov_known;
+                prov_tx = entry.prov_tx;
+            }
+            None => {}
+        }
+        let held = if entry_present {
+            holder_mode(&holders[..], tx)
+        } else {
+            None
+        };
+        match held {
+            None => {
+                // Not a holder: a pin mirror without a
+                // holder is a divergence; fall back.
+                if bundle.is_some()
+                    && lookup_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                    )
+                    .is_some()
+                {
+                    *bundle = None;
+                }
+                *mirrors = remove_pin_mirror_rt(
+                    &mirrors[..],
+                    &key_bytes[..],
+                );
+            }
+            Some(held_mode) => {
+                let held_exclusive = match held_mode {
+                    LockMode::Exclusive => true,
+                    LockMode::Shared => false,
+                };
+                let deposit =
+                    find_deposit(&stripe.deposits[..], key);
+                let pin_lookup = lookup_pin_mirror_rt(
+                    &mirrors[..],
+                    &key_bytes[..],
+                );
+                let auth_lookup = lookup_auth_mirror_rt(
+                    &stripe.mirrors[..],
+                    &key_bytes[..],
+                );
+                let mut agree = false;
+                let mut obs_saved: Option<Option<Vec<u8>>> =
+                    None;
+                match (&pin_lookup, &auth_lookup) {
+                    (Some((pin_excl, obs)), Some(auth)) => {
+                        obs_saved = clone_obs(obs);
+                        agree = stripe.present
+                            && key_eq_vec(
+                                &auth.0[..],
+                                &key_bytes[..],
+                            )
+                            && *pin_excl == held_exclusive
+                            && deposit.is_none()
+                            && auth.5
+                                == if held_exclusive {
+                                    2
+                                } else {
+                                    1
+                                }
+                            && auth.6
+                                == holders.len() as u64
+                            && auth.1 != 2
+                            && prov_matches(
+                                auth,
+                                prov_known,
+                                prov_tx,
+                                &prov_value,
+                                &prov_before,
+                            )
+                            && obs_matches(
+                                auth,
+                                tx,
+                                &key_bytes[..],
+                                held_exclusive,
+                                obs,
+                                if held_exclusive {
+                                    2
+                                } else {
+                                    1
+                                },
+                            )
+                            && view_matches(
+                                auth,
+                                tx,
+                                &key_bytes[..],
+                                &mirrors[..],
+                                &ws[..],
+                                held_exclusive,
+                                obs,
+                            );
+                    }
+                    _ => {}
+                }
+                if bundle.is_some() && agree {
+                    let auth = match &auth_lookup {
+                        Some(auth) => clone_auth_entry(auth),
+                        None => {
+                            *mirrors =
+                                remove_pin_mirror_rt(
+                                    &mirrors[..],
+                                    &key_bytes[..],
+                                );
+                            return;
+                        }
+                    };
+                    let tail = remove_pin_mirror_rt(
+                        &mirrors[..],
+                        &key_bytes[..],
+                    );
+                    let mirrors_old_auth =
+                        clone_auth_mirrors(
+                            &stripe.mirrors[..],
+                        );
+                    match take_bundle_pin::<B>(
+                        bundle,
+                        tx,
+                        &mirrors[..],
+                        &key_bytes[..],
+                        held_exclusive,
+                        &obs_saved,
+                        &ws[..],
+                    ) {
+                        Some((mut head, rest)) => {
+                            let (
+                                mut stripe_head,
+                                stripe_rest,
+                            ) = take_stripe_head::<B>(
+                                &mut stripe,
+                                &auth,
+                            );
+                            prove! {
+                                specs.auth_pin_ok key.now
+                                    (specs.prov_of_mirror
+                                        auth.1 auth.2
+                                        auth.3 auth.4)
+                                    (specs.class_of_kind
+                                        auth.5)
+                                    tx key.now
+                                    (specs.mode_of_bool
+                                        held_exclusive)
+                                    (specs.obs_of_opt
+                                        obs_saved)
+                                  ≡ true
+                                × specs.auth_view_ok
+                                      key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      tx
+                                      (specs.pinned_of_mirrors
+                                          mirrors.old)
+                                      ws.old ≡ true
+                                × specs.prov_ok
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                  ≡ true
+                                × specs.class_ok
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      (specs.class_of_kind
+                                          auth.5)
+                                      auth.6 ≡ true
+                            };
+                            exchange_reorder::<B>(
+                                &mut head,
+                                &mut stripe_head,
+                                tx,
+                                clone_pin_mirrors(
+                                    &mirrors[..],
+                                ),
+                                clone_bytes(&key_bytes[..]),
+                                held_exclusive,
+                                clone_obs(&obs_saved),
+                                clone_ws(&ws[..]),
+                                auth.1,
+                                auth.2,
+                                clone_opt_bytes(&auth.3),
+                                clone_opt_bytes(&auth.4),
+                                auth.5,
+                                auth.6,
+                            );
+                            prove! {
+                                specs.no_dup_keys
+                                    (specs.pin_mirror_keys
+                                        ([(key.now,
+                                           held_exclusive,
+                                           obs_saved)]
+                                         ++ tail)) ≡ true
+                                × specs.no_dup_keys
+                                      (specs.pin_mirror_keys
+                                          tail) ≡ true
+                                × specs.prov_not_uncommitted
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                  ≡ true
+                                × specs.auth_pin_ok
+                                      key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      (specs.class_of_mode
+                                          (specs.mode_of_bool
+                                              held_exclusive))
+                                      tx key.now
+                                      (specs.mode_of_bool
+                                          held_exclusive)
+                                      (specs.obs_of_opt
+                                          obs_saved)
+                                  ≡ true
+                                × specs.auth_view_ok
+                                      key.now
+                                      (specs.prov_of_mirror
+                                          auth.1 auth.2
+                                          auth.3 auth.4)
+                                      tx
+                                      (specs.pinned_of_mirrors
+                                          ([(key.now,
+                                             held_exclusive,
+                                             obs_saved)]
+                                           ++ tail))
+                                      ws.old ≡ true
+                            };
+                            if holders.len() == 1 {
+                                prove! {
+                                    specs.class_ok
+                                        (specs.prov_of_mirror
+                                            auth.1 auth.2
+                                            auth.3 auth.4)
+                                        specs.class_none 0
+                                      ≡ true
+                                };
+                                exchange_release_last::<B>(
+                                    &mut head,
+                                    &mut stripe_head,
+                                    tx,
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    held_exclusive,
+                                    clone_obs(&obs_saved),
+                                    clone_pin_mirrors(
+                                        &tail[..],
+                                    ),
+                                    clone_ws(&ws[..]),
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                );
+                                put_bundle_view::<B>(
+                                    bundle,
+                                    head,
+                                    rest,
+                                    tx,
+                                    &tail[..],
+                                    &ws[..],
+                                );
+                                let new_auth = (
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                    0u8,
+                                    0u64,
+                                );
+                                prove! {
+                                    specs.auth_mirror_self_ok
+                                        new_auth ≡ true
+                                    × specs.no_dup_keys
+                                          (specs.auth_mirror_keys
+                                              mirrors_old_auth)
+                                      ≡ true
+                                    × specs.allb
+                                          specs.auth_mirror_self_ok
+                                          mirrors_old_auth
+                                      ≡ true
+                                };
+                                put_stripe_head::<B>(
+                                    &mut stripe,
+                                    stripe_head,
+                                    stripe_rest,
+                                    &new_auth,
+                                    &mirrors_old_auth[..],
+                                );
+                            } else {
+                                prove! {
+                                    specs.class_ok
+                                        (specs.prov_of_mirror
+                                            auth.1 auth.2
+                                            auth.3 auth.4)
+                                        specs.class_shared
+                                        (auth.6 - 1) ≡ true
+                                };
+                                exchange_release_shared::<B>(
+                                    &mut head,
+                                    &mut stripe_head,
+                                    tx,
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    clone_obs(&obs_saved),
+                                    clone_pin_mirrors(
+                                        &tail[..],
+                                    ),
+                                    clone_ws(&ws[..]),
+                                    auth.6 - 1,
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                );
+                                put_bundle_view::<B>(
+                                    bundle,
+                                    head,
+                                    rest,
+                                    tx,
+                                    &tail[..],
+                                    &ws[..],
+                                );
+                                let new_auth = (
+                                    clone_bytes(
+                                        &key_bytes[..],
+                                    ),
+                                    auth.1,
+                                    auth.2,
+                                    clone_opt_bytes(&auth.3),
+                                    clone_opt_bytes(&auth.4),
+                                    1u8,
+                                    auth.6 - 1,
+                                );
+                                prove! {
+                                    specs.auth_mirror_self_ok
+                                        new_auth ≡ true
+                                    × specs.no_dup_keys
+                                          (specs.auth_mirror_keys
+                                              mirrors_old_auth)
+                                      ≡ true
+                                    × specs.allb
+                                          specs.auth_mirror_self_ok
+                                          mirrors_old_auth
+                                      ≡ true
+                                };
+                                put_stripe_head::<B>(
+                                    &mut stripe,
+                                    stripe_head,
+                                    stripe_rest,
+                                    &new_auth,
+                                    &mirrors_old_auth[..],
+                                );
+                            }
+                        }
+                        None => {}
+                    }
+                } else if bundle.is_some() {
+                    *bundle = None;
+                }
+                // Runtime release: entry removed, put
+                // back iff holders remain, else the
+                // deposit records learned provenance.
                 match stripe.table.remove(key) {
                     Some(mut entry) => {
                         let remaining = without_holder(
@@ -815,22 +4399,35 @@ impl<B: DbBrand> LockManager<B> {
                             tx,
                         );
                         if remaining.len() > 0 {
+                            prove! {
+                                (entry).prov_tx ≥ 1
+                                → specs.Elem
+                                      ((entry).prov_tx,
+                                       types.lock_manager-LockMode.Exclusive)
+                                      remaining
+                            };
                             entry.holders = remaining;
-                            stripe.table.insert(String::from(key), entry);
+                            stripe.table.insert(
+                                String::from(key),
+                                entry,
+                            );
                         } else {
                             stripe.deposits.push((
                                 String::from(key),
-                                entry.prov_value.clone(),
+                                clone_opt_bytes(
+                                    &entry.prov_value,
+                                ),
                                 entry.prov_known,
                             ));
                         }
                     }
                     None => {}
                 }
-                // Stripe guard dropped here, before the next key.
+                *mirrors = remove_pin_mirror_rt(
+                    &mirrors[..],
+                    &key_bytes[..],
+                );
             }
-            i += 1;
         }
     }
 }
-

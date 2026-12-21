@@ -976,3 +976,21 @@ holders_ok_elem_x_length_one x (a ∷ b ∷ rest) h ok elem =
           (inl eq) (inr (inl refl)), eq)
       | inr elem2 ↦ grind (ok.0.0 x, ok.1 h a.0 a.1
           (inr elem2) (inl refl), elem2) ]
+
+pub without_elem_x_general : {M : Type 0} (s x : M)
+    (holders result : List (ℕ × M)) (tx prov : ℕ)
+    → HoldersOk x holders
+    → Elem (prov, x) holders
+    → length result ≥ 1
+    → length result ≤ length holders
+    → ((m : M) → ¬ Elem (tx, m) result)
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) result → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) result))
+    → Elem (prov, x) result
+without_elem_x_general s x holders result tx prov ok
+        elem ge le absent others =
+    without_elem_x x holders result tx prov elem
+        (holders_ok_elem_x_length_one x holders prov ok
+            elem)
+        ge le absent others

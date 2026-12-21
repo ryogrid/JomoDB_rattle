@@ -362,3 +362,16 @@ scan_exact_snoc value_of me (o ∷ owns) (e ∷ entries) own entry
        ok.1 observed)
 scan_exact_snoc _ _ [] (_ ∷ _) _ _ ok _ = absurd ok
 scan_exact_snoc _ _ (_ ∷ _) [] _ _ ok _ = absurd ok
+
+pub observed_exact_witness : (tx : ℕ) (own : Bool)
+    (v : Option (List ℕ))
+    → ObservedExact tx own v
+observed_exact_witness tx own v =
+    (record {
+       status = 0;
+       tx = 0;
+       present = present_of v;
+       version = 1;
+       value = v;
+     },
+     refl, inl refl, λ _. refl, refl, grind)

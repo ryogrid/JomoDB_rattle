@@ -136,7 +136,17 @@ fn open_db_options<B: DbBrand>(
 
 fn make_master<B: DbBrand>(
 ) -> StdArc<std::sync::KeyedMutex<MasterState<B>>> {
-    MasterState::<B>::new(Element::new(), 1, 2).0
+    // Active ids cover the lock-test transactions (1..=10)
+    // so bundle-present first-grant / learn / mark master
+    // checks pass in the unproved harness.
+    MasterState::<B>::new(
+        Element::new(),
+        Some(100),
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        Vec::new(),
+        2,
+    )
+    .0
 }
 
 fn make_pool<B: DbBrand>(
@@ -1425,95 +1435,227 @@ fn test_log(c: &mut Checks) {
 }
 
 fn test_lock(c: &mut Checks) {
+    use crate::brand::{Fragment, PinMirrorRt};
     use crate::lock_manager::{stripe_index, LockManager, LockMode};
     let locks = make_locks::<LockBrand>();
     c.check("lock stripe in range", stripe_index("anything") < 64);
     c.check("lock stripe deterministic",
         stripe_index("key") == stripe_index("key"));
-    // S/S compatible.
-    c.check("lock S grant", locks.try_acquire_runtime(1, "a", LockMode::Shared));
-    c.check("lock S/S grant", locks.try_acquire_runtime(2, "a", LockMode::Shared));
+    // Bundle operations with no bundle: runtime
+    // transitions and mirror shadows only.
+    let mut b1: Option<Fragment> = None;
+    let mut m1: Vec<PinMirrorRt> = Vec::new();
+    let mut w1: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut b2: Option<Fragment> = None;
+    let mut m2: Vec<PinMirrorRt> = Vec::new();
+    let mut w2: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut b3: Option<Fragment> = None;
+    let mut m3: Vec<PinMirrorRt> = Vec::new();
+    let mut w3: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    // S/S compatible (two shared holders).
+    c.check("lock S grant", locks.try_acquire_bundle(1, "a", LockMode::Shared, &mut b1, &mut m1, &mut w1));
+    c.check("lock S/S grant", locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
     // X conflicts with other S holders; upgrade denied (not sole).
     c.check("lock upgrade denied with other reader",
-        !locks.try_acquire_runtime(1, "a", LockMode::Exclusive));
+        !locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1));
     c.check("lock X denied vs S",
-        !locks.try_acquire_runtime(3, "a", LockMode::Exclusive));
+        !locks.try_acquire_bundle(3, "a", LockMode::Exclusive, &mut b3, &mut m3, &mut w3));
     // Denied request left table unchanged: tx2 can still re-request S.
-    c.check("lock re-request S", locks.try_acquire_runtime(2, "a", LockMode::Shared));
-    locks.release_all_runtime(2, &vec![String::from("a")][..]);
+    c.check("lock re-request S", locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
+    locks.release_one_bundle(2, "a", &mut b2, &mut m2, &mut w2);
     // Now tx1 is sole holder: upgrade granted.
     c.check("lock upgrade sole holder",
-        locks.try_acquire_runtime(1, "a", LockMode::Exclusive));
+        locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1));
     c.check("lock S denied vs X",
-        !locks.try_acquire_runtime(2, "a", LockMode::Shared));
+        !locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
     c.check("lock X re-request own",
-        locks.try_acquire_runtime(1, "a", LockMode::Exclusive));
+        locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1));
     c.check("lock S re-request own X (no downgrade issue)",
-        locks.try_acquire_runtime(1, "a", LockMode::Shared));
+        locks.try_acquire_bundle(1, "a", LockMode::Shared, &mut b1, &mut m1, &mut w1));
     c.check("lock still X after S re-request",
-        !locks.try_acquire_runtime(2, "a", LockMode::Shared));
-    locks.release_all_runtime(1, &vec![String::from("a")][..]);
+        !locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
+    locks.release_one_bundle(1, "a", &mut b1, &mut m1, &mut w1);
     c.check("lock grant after release",
-        locks.try_acquire_runtime(2, "a", LockMode::Exclusive));
+        locks.try_acquire_bundle(2, "a", LockMode::Exclusive, &mut b2, &mut m2, &mut w2));
     // Disjoint keys do not conflict.
     c.check("lock disjoint X",
-        locks.try_acquire_runtime(3, "b", LockMode::Exclusive));
-    locks.release_all_runtime(2, &vec![String::from("a")][..]);
-    locks.release_all_runtime(3, &vec![String::from("b")][..]);
+        locks.try_acquire_bundle(3, "b", LockMode::Exclusive, &mut b3, &mut m3, &mut w3));
+    locks.release_one_bundle(2, "a", &mut b2, &mut m2, &mut w2);
+    locks.release_one_bundle(3, "b", &mut b3, &mut m3, &mut w3);
     // Exact provenance (design/10 Tier A): first validate
     // learns, mismatch under a live entry is refused, mark
     // returns the exact value; learned provenance is
     // retained in the deposit after release (Tier B
     // Phase 4 runtime deposit), so relearn is retired.
     let locks2 = make_locks::<LockBrand>();
-    c.check("prov acquire", locks2.try_acquire_runtime(1, "k", LockMode::Shared));
+    let mut bp: Option<Fragment> = None;
+    let mut mp: Vec<PinMirrorRt> = Vec::new();
+    let mut wp: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut bq: Option<Fragment> = None;
+    let mut mq: Vec<PinMirrorRt> = Vec::new();
+    let mut wq: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    c.check("prov acquire", locks2.try_acquire_bundle(1, "k", LockMode::Shared, &mut bp, &mut mp, &mut wp));
     let v1: Option<Vec<u8>> = Some(b"one".to_vec());
-    match locks2.validate_runtime(1, "k", &v1, true) {
+    match locks2.validate_bundle(1, "k", &v1, true, &mut bp, &mut mp, &mut wp) {
         Some((own, prov)) => c.check("prov learn exact",
             !own && prov == v1),
         None => c.check("prov learn exact", false),
     }
     let v2: Option<Vec<u8>> = Some(b"two".to_vec());
     c.check("prov mismatch refused",
-        locks2.validate_runtime(1, "k", &v2, true).is_none());
+        locks2.validate_bundle(1, "k", &v2, true, &mut bp, &mut mp, &mut wp).is_none());
     c.check("prov absent mismatch refused",
-        locks2.validate_runtime(1, "k", &None, false).is_none());
-    locks2.release_all_runtime(1, &vec![String::from("k")][..]);
-    c.check("prov reacquire", locks2.try_acquire_runtime(2, "k", LockMode::Exclusive));
+        locks2.validate_bundle(1, "k", &None, false, &mut bp, &mut mp, &mut wp).is_none());
+    locks2.release_one_bundle(1, "k", &mut bp, &mut mp, &mut wp);
+    c.check("prov reacquire", locks2.try_acquire_bundle(2, "k", LockMode::Exclusive, &mut bq, &mut mq, &mut wq));
     c.check("prov relearn after release retired",
-        locks2.validate_runtime(2, "k", &v2, true).is_none());
-    match locks2.validate_runtime(2, "k", &v1, true) {
+        locks2.validate_bundle(2, "k", &v2, true, &mut bq, &mut mq, &mut wq).is_none());
+    match locks2.validate_bundle(2, "k", &v1, true, &mut bq, &mut mq, &mut wq) {
         Some((own, prov)) => c.check("prov deposit retained",
             own && prov == v1),
         None => c.check("prov deposit retained", false),
     }
     let v3: Option<Vec<u8>> = Some(b"three".to_vec());
-    match locks2.mark_uncommitted_runtime(2, "k", &v3, &v1, true) {
+    match locks2.mark_write_bundle(2, "k", &v3, &v1, &mut bq, &mut mq, &mut wq) {
         Some(prov) => c.check("prov mark exact", prov == v3),
         None => c.check("prov mark exact", false),
     }
     c.check("prov stale cell refused after mark",
-        locks2.validate_runtime(2, "k", &v2, true).is_none());
-    match locks2.mark_committed_runtime(2, "k", &v1, true) {
+        locks2.validate_bundle(2, "k", &v2, true, &mut bq, &mut mq, &mut wq).is_none());
+    match locks2.mark_undo_bundle(2, "k", &v1, &mut bq, &mut mq, &mut wq) {
         Some(prov) => c.check("prov undo mark exact", prov == v1),
         None => c.check("prov undo mark exact", false),
     }
-    match locks2.validate_runtime(2, "k", &v1, true) {
+    match locks2.validate_bundle(2, "k", &v1, true, &mut bq, &mut mq, &mut wq) {
         Some((_, prov)) => c.check("prov validate after undo",
             prov == v1),
         None => c.check("prov validate after undo", false),
     }
-    match locks2.mark_committed_keep_runtime(2, "k") {
+    match locks2.mark_commit_bundle(2, "k", &mut bq, &mut mq, &mut wq) {
         Some(prov) => c.check("prov duplicate keep exact",
             prov == v1),
         None => c.check("prov duplicate keep exact", false),
     }
-    match locks2.mark_committed_keep_runtime(2, "k") {
+    match locks2.mark_commit_bundle(2, "k", &mut bq, &mut mq, &mut wq) {
         Some(prov) => c.check("prov duplicate keep idempotent",
             prov == v1),
         None => c.check("prov duplicate keep idempotent", false),
     }
-    locks2.release_all_runtime(2, &vec![String::from("k")][..]);
+    locks2.release_one_bundle(2, "k", &mut bq, &mut mq, &mut wq);
+
+    // Bundle-present agreement (Tier B phase 4): every
+    // operation below must keep the bundle, i.e. the
+    // runtime mirrors agree with the stripe entry/deposit,
+    // the AuthKey mirror and the master checks, so the
+    // section 3.1 exchange runs instead of the
+    // agreement-mismatch fallback. A dropped bundle here
+    // is a plumbing bug, not a pass.
+    let locks3 = make_locks::<LockBrand>();
+    let mut bb1: Option<Fragment> = Some(Element::new());
+    let mut mm1: Vec<PinMirrorRt> = Vec::new();
+    let mut ww1: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut bb2: Option<Fragment> = Some(Element::new());
+    let mut mm2: Vec<PinMirrorRt> = Vec::new();
+    let mut ww2: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut bb3: Option<Fragment> = Some(Element::new());
+    let mut mm3: Vec<PinMirrorRt> = Vec::new();
+    let mut ww3: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    c.check("bundle first grant S",
+        locks3.try_acquire_bundle(1, "a", LockMode::Shared, &mut bb1, &mut mm1, &mut ww1)
+        && bb1.is_some() && mm1.len() == 1);
+    c.check("bundle second shared holder",
+        locks3.try_acquire_bundle(2, "a", LockMode::Shared, &mut bb2, &mut mm2, &mut ww2)
+        && bb2.is_some() && mm2.len() == 1);
+    match locks3.validate_bundle(1, "a", &v1, true, &mut bb1, &mut mm1, &mut ww1) {
+        Some((own, prov)) => c.check("bundle learn joins master",
+            !own && prov == v1 && bb1.is_some()),
+        None => c.check("bundle learn joins master", false),
+    }
+    match locks3.validate_bundle(2, "a", &v1, true, &mut bb2, &mut mm2, &mut ww2) {
+        Some((own, prov)) => c.check("bundle validate compare",
+            !own && prov == v1 && bb2.is_some()),
+        None => c.check("bundle validate compare", false),
+    }
+    c.check("bundle denial no exchange",
+        !locks3.try_acquire_bundle(3, "a", LockMode::Exclusive, &mut bb3, &mut mm3, &mut ww3)
+        && bb3.is_some() && mm3.len() == 0);
+    c.check("bundle re-lock no exchange",
+        locks3.try_acquire_bundle(2, "a", LockMode::Shared, &mut bb2, &mut mm2, &mut ww2)
+        && bb2.is_some());
+    locks3.release_one_bundle(2, "a", &mut bb2, &mut mm2, &mut ww2);
+    c.check("bundle release shared 2 to 1",
+        bb2.is_some() && mm2.len() == 0);
+    c.check("bundle upgrade sole holder",
+        locks3.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut bb1, &mut mm1, &mut ww1)
+        && bb1.is_some());
+    match locks3.mark_write_bundle(1, "a", &v3, &v1, &mut bb1, &mut mm1, &mut ww1) {
+        Some(prov) => c.check("bundle mark first write",
+            prov == v3 && bb1.is_some() && ww1.len() == 1),
+        None => c.check("bundle mark first write", false),
+    }
+    let v4: Option<Vec<u8>> = Some(b"four".to_vec());
+    match locks3.mark_write_bundle(1, "a", &v4, &v3, &mut bb1, &mut mm1, &mut ww1) {
+        Some(prov) => c.check("bundle mark duplicate write",
+            prov == v4 && bb1.is_some() && ww1.len() == 2),
+        None => c.check("bundle mark duplicate write", false),
+    }
+    match locks3.validate_bundle(1, "a", &v4, true, &mut bb1, &mut mm1, &mut ww1) {
+        Some((own, prov)) => c.check("bundle validate own write",
+            own && prov == v4 && bb1.is_some()),
+        None => c.check("bundle validate own write", false),
+    }
+    match locks3.mark_commit_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1) {
+        Some(prov) => c.check("bundle mark commit",
+            prov == v4 && bb1.is_some()),
+        None => c.check("bundle mark commit", false),
+    }
+    match locks3.mark_commit_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1) {
+        Some(prov) => c.check("bundle mark commit duplicate",
+            prov == v4 && bb1.is_some()),
+        None => c.check("bundle mark commit duplicate", false),
+    }
+    locks3.release_one_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1);
+    c.check("bundle release last holder deposit",
+        bb1.is_some() && mm1.len() == 0);
+    c.check("bundle grant against deposit",
+        locks3.try_acquire_bundle(2, "a", LockMode::Exclusive, &mut bb2, &mut mm2, &mut ww2)
+        && bb2.is_some());
+    c.check("bundle deposit relearn retired",
+        locks3.validate_bundle(2, "a", &v1, true, &mut bb2, &mut mm2, &mut ww2).is_none()
+        && bb2.is_some());
+    match locks3.validate_bundle(2, "a", &v4, true, &mut bb2, &mut mm2, &mut ww2) {
+        Some((own, prov)) => c.check("bundle deposit compare",
+            own && prov == v4 && bb2.is_some()),
+        None => c.check("bundle deposit compare", false),
+    }
+    let v5: Option<Vec<u8>> = Some(b"five".to_vec());
+    let v6: Option<Vec<u8>> = Some(b"six".to_vec());
+    match locks3.mark_write_bundle(2, "a", &v5, &v4, &mut bb2, &mut mm2, &mut ww2) {
+        Some(prov) => c.check("bundle mark after deposit",
+            prov == v5 && bb2.is_some() && ww2.len() == 1),
+        None => c.check("bundle mark after deposit", false),
+    }
+    match locks3.mark_write_bundle(2, "a", &v6, &v5, &mut bb2, &mut mm2, &mut ww2) {
+        Some(prov) => c.check("bundle mark duplicate chain",
+            prov == v6 && bb2.is_some() && ww2.len() == 2),
+        None => c.check("bundle mark duplicate chain", false),
+    }
+    match locks3.mark_undo_bundle(2, "a", &v5, &mut bb2, &mut mm2, &mut ww2) {
+        Some(prov) => c.check("bundle undo duplicate last",
+            prov == v5 && bb2.is_some() && ww2.len() == 1),
+        None => c.check("bundle undo duplicate last", false),
+    }
+    match locks3.mark_undo_bundle(2, "a", &v4, &mut bb2, &mut mm2, &mut ww2) {
+        Some(prov) => c.check("bundle undo duplicate first",
+            prov == v4 && bb2.is_some() && ww2.len() == 0),
+        None => c.check("bundle undo duplicate first", false),
+    }
+    locks3.release_one_bundle(2, "a", &mut bb2, &mut mm2, &mut ww2);
+    c.check("bundle release after undo",
+        bb2.is_some() && mm2.len() == 0);
+    locks3.release_one_bundle(3, "a", &mut bb3, &mut mm3, &mut ww3);
+    c.check("bundle release non-holder no-op",
+        bb3.is_some() && mm3.len() == 0);
 }
 
 fn test_tx(c: &mut Checks) {

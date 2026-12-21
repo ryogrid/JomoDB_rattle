@@ -13822,6 +13822,72 @@ pinned_entry_eq_lookup pinned k mode_exclusive
         (obs_known v) lookup =
     grind only (lookup, val_eq_refl v)
 
+pub obs_agrees_prov_pending : (kind tx holder : ℕ)
+    (value before : AlgVal) (mode : Mode)
+    → kind ≤ 1
+    → obs_agrees_prov
+        (prov_of_mirror kind tx value before)
+        holder mode obs_pending ≡ true
+unfolding obs_agrees_prov prov_of_mirror
+obs_agrees_prov_pending kind tx holder value before mode
+    kind_le = grind only (kind_le)
+
+pub obs_agrees_prov_committed : (holder : ℕ)
+    (value : AlgVal) (mode : Mode)
+    → obs_agrees_prov
+        (prov_of_mirror 1 0 value None)
+        holder mode (obs_known value) ≡ true
+unfolding obs_agrees_prov prov_of_mirror
+obs_agrees_prov_committed holder value mode =
+    grind only (val_eq_refl value)
+
+pub obs_agrees_prov_uncommitted : (tx : ℕ)
+    (value before : AlgVal)
+    → obs_agrees_prov
+        (prov_of_mirror 2 tx value before)
+        tx mode_exclusive (obs_known value) ≡ true
+unfolding obs_agrees_prov prov_of_mirror
+obs_agrees_prov_uncommitted tx value before =
+    grind only (val_eq_refl value)
+
+pub prov_ok_of_kind : (kind tx : ℕ)
+    (value before : AlgVal)
+    → kind ≤ 1 ⊎ (kind ≡ 2 × tx ≥ 1)
+    → prov_ok (prov_of_mirror kind tx value before)
+      ≡ true
+unfolding prov_ok prov_of_mirror
+prov_ok_of_kind kind tx value before cases =
+    grind only (cases)
+
+pub auth_view_ok_of_kind : (k : AlgKey) (kind tx holder : ℕ)
+    (value before : AlgVal)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal))
+    → kind ≤ 1
+    → auth_view_ok k
+        (prov_of_mirror kind tx value before)
+        holder pinned write_set ≡ true
+unfolding auth_view_ok prov_of_mirror
+auth_view_ok_of_kind k kind tx holder value before pinned
+    write_set kind_le = grind only (kind_le)
+
+pub auth_view_ok_uncommitted : (k : AlgKey) (tx : ℕ)
+    (value before : AlgVal)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal))
+    → lookup_pinned pinned k
+        ≡ Some (mode_exclusive, obs_known value)
+    → lookup_last write_set k ≡ Some before
+    → auth_view_ok k
+        (prov_of_mirror 2 tx value before)
+        tx pinned write_set ≡ true
+unfolding auth_view_ok prov_of_mirror pinned_entry_eq
+    opt_val_eq
+auth_view_ok_uncommitted k tx value before pinned
+    write_set lookup last =
+    grind (lookup, last, val_eq_refl value,
+        val_eq_refl before)
+
 pub mem_key_filter_elim : (key k : AlgKey)
     (xs : List AlgKey)
     → mem_key key
@@ -13851,6 +13917,73 @@ pub no_dup_pin_mirror_keys_set
     → no_dup_keys (pin_mirror_keys
         (set_pin_mirror mirrors k exclusive obs)) ≡ true
 no_dup_pin_mirror_keys_set mirrors k exclusive obs ok =
+    grind only (ok, pin_mirror_keys_remove k mirrors,
+        no_dup_filter_keys (λ key. not (key_eq key k))
+            (pin_mirror_keys mirrors) ok,
+        allb_intro (λ other. not (key_eq k other))
+            (filter_list (λ key. not (key_eq key k))
+                (pin_mirror_keys mirrors))
+            (λ key elem_key. grind only
+                (mem_key_filter_elim key k
+                    (pin_mirror_keys mirrors)
+                    (mem_key_of_elem key
+                        (filter_list
+                            (λ key2. not (key_eq key2 k))
+                            (pin_mirror_keys mirrors))
+                        elem_key),
+                 key_eq_sym key k)))
+
+pub no_dup_pin_mirror_keys_cons_remove
+    : (mirrors : List PinMirror) (k : AlgKey)
+      (exclusive : Bool) (obs : Option AlgVal)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → no_dup_keys (pin_mirror_keys
+        ((k, exclusive, obs)
+          ∷ remove_pin_mirror k mirrors)) ≡ true
+no_dup_pin_mirror_keys_cons_remove mirrors k exclusive obs ok =
+    no_dup_pin_mirror_keys_set mirrors k exclusive obs ok
+
+pub lookup_auth_mirror_key_eq
+    : (mirrors : List AuthMirror) (k1 k2 : AlgKey)
+    → key_eq k1 k2 ≡ true
+    → lookup_auth_mirror mirrors k1
+      ≡ lookup_auth_mirror mirrors k2
+lookup_auth_mirror_key_eq mirrors k1 k2 eq =
+    grind only (key_eq_true k1 k2 eq)
+
+pub lookup_pin_mirror_key_eq
+    : (mirrors : List PinMirror) (k1 k2 : AlgKey)
+    → key_eq k1 k2 ≡ true
+    → lookup_pin_mirror mirrors k1
+      ≡ lookup_pin_mirror mirrors k2
+lookup_pin_mirror_key_eq mirrors k1 k2 eq =
+    grind only (key_eq_true k1 k2 eq)
+
+pub remove_auth_mirror_key_eq
+    : (mirrors : List AuthMirror) (k1 k2 : AlgKey)
+    → key_eq k1 k2 ≡ true
+    → remove_auth_mirror k1 mirrors
+      ≡ remove_auth_mirror k2 mirrors
+remove_auth_mirror_key_eq mirrors k1 k2 eq =
+    grind only (key_eq_true k1 k2 eq)
+
+pub remove_pin_mirror_key_eq
+    : (mirrors : List PinMirror) (k1 k2 : AlgKey)
+    → key_eq k1 k2 ≡ true
+    → remove_pin_mirror k1 mirrors
+      ≡ remove_pin_mirror k2 mirrors
+remove_pin_mirror_key_eq mirrors k1 k2 eq =
+    grind only (key_eq_true k1 k2 eq)
+
+pub no_dup_remove_pin_mirror_keys
+    : (mirrors : List PinMirror) (k : AlgKey)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → allb (λ x. not (key_eq k x))
+          (pin_mirror_keys (remove_pin_mirror k mirrors))
+        && no_dup_keys
+            (pin_mirror_keys
+              (remove_pin_mirror k mirrors)) ≡ true
+no_dup_remove_pin_mirror_keys mirrors k ok =
     grind only (ok, pin_mirror_keys_remove k mirrors,
         no_dup_filter_keys (λ key. not (key_eq key k))
             (pin_mirror_keys mirrors) ok,
@@ -15455,6 +15588,32 @@ auth_mirror_keys_remove [] k = refl
 auth_mirror_keys_remove (entry ∷ rest) k =
     grind only (auth_mirror_keys_remove rest k)
 
+pub no_dup_remove_auth_mirror_keys
+    : (mirrors : List AuthMirror) (k : AlgKey)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → allb (λ x. not (key_eq k x))
+          (auth_mirror_keys
+            (remove_auth_mirror k mirrors))
+        && no_dup_keys
+            (auth_mirror_keys
+              (remove_auth_mirror k mirrors)) ≡ true
+no_dup_remove_auth_mirror_keys mirrors k ok =
+    grind only (ok, auth_mirror_keys_remove mirrors k,
+        no_dup_filter_keys (λ key. not (key_eq key k))
+            (auth_mirror_keys mirrors) ok,
+        allb_intro (λ other. not (key_eq k other))
+            (filter_list (λ key. not (key_eq key k))
+                (auth_mirror_keys mirrors))
+            (λ key elem_key. grind only
+                (mem_key_filter_elim key k
+                    (auth_mirror_keys mirrors)
+                    (mem_key_of_elem key
+                        (filter_list
+                            (λ key2. not (key_eq key2 k))
+                            (auth_mirror_keys mirrors))
+                        elem_key),
+                 key_eq_sym key k)))
+
 pub no_dup_auth_mirror_keys_set
     : (mirrors : List AuthMirror) (entry : AuthMirror)
     → no_dup_keys (auth_mirror_keys mirrors) ≡ true
@@ -15488,6 +15647,27 @@ allb_auth_mirror_self_ok_remove (entry ∷ rest) k ok =
         allb_auth_mirror_self_ok_remove rest k
             (grind only (ok)))
 
+pub no_dup_auth_mirror_keys_cons_remove
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → no_dup_keys (auth_mirror_keys
+        (entry ∷ remove_auth_mirror entry.0 mirrors))
+      ≡ true
+no_dup_auth_mirror_keys_cons_remove mirrors entry ok =
+    no_dup_auth_mirror_keys_set mirrors entry ok
+
+pub allb_auth_mirror_self_ok_cons_remove
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    → allb auth_mirror_self_ok mirrors ≡ true
+    → auth_mirror_self_ok entry ≡ true
+    → allb auth_mirror_self_ok
+        (entry ∷ remove_auth_mirror entry.0 mirrors)
+      ≡ true
+allb_auth_mirror_self_ok_cons_remove mirrors entry ok
+    entry_ok =
+    grind only (entry_ok,
+        allb_auth_mirror_self_ok_remove mirrors entry.0 ok)
+
 pub auth_mirror_self_ok_of_lookup
     : (mirrors : List AuthMirror) (entry : AuthMirror)
     → allb auth_mirror_self_ok mirrors ≡ true
@@ -15500,3 +15680,30 @@ auth_mirror_self_ok_of_lookup (head ∷ rest) entry ok
     grind (ok, lookup,
         auth_mirror_self_ok_of_lookup rest entry
             (grind only (ok)))
+
+pub take_append_last_elem : {A : Type 0} (xs : List A)
+    (n : ℕ) (entry : A)
+    → length xs ≡ n + 1
+    → get_elem? xs n ≡ Some entry
+    → xs ≡ take n xs ++ [ entry ]
+take_append_last_elem [] n entry len get = grind only (len)
+take_append_last_elem (head ∷ rest) zero entry len get =
+    grind only (len, get)
+take_append_last_elem (head ∷ rest) (suc n) entry len get =
+    grind only (take_append_last_elem rest n entry
+        (grind only (len)) get)
+
+pub set_pin_mirror_set_pin_mirror
+    : (mirrors : List PinMirror) (k : AlgKey)
+      (exclusive : Bool) (obs : Option AlgVal)
+    → set_pin_mirror
+        (set_pin_mirror mirrors k exclusive obs)
+        k exclusive obs
+      ≡ set_pin_mirror mirrors k exclusive obs
+set_pin_mirror_set_pin_mirror [] k exclusive obs =
+    grind only (key_eq_refl k)
+set_pin_mirror_set_pin_mirror (head ∷ rest) k exclusive
+        obs =
+    grind only (key_eq_refl k,
+        set_pin_mirror_set_pin_mirror rest k exclusive
+            obs)

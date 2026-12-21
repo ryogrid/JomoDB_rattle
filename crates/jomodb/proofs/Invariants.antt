@@ -18,7 +18,6 @@ from Rattle.jomodb.crate.given use
     tree-internal_half_fits-given, tree-choose_internal_split-given,
     lock_manager-impl-LockManager-B-new-given,
     lock_manager-impl-LockManager-B-take_stripes-given,
-    lock_manager-impl-LockManager-B-try_acquire_runtime-given,
     disk-read_exact_at_logged-given, disk-write_all_at_logged-given,
     log_manager-impl-LogManager-B-append-given,
     log_manager-impl-LogManager-B-flush_up_to-given,
@@ -32,10 +31,14 @@ from Rattle.jomodb.crate.given use
     tree-impl-Tree-B-split_internal-given,
     tree-impl-Tree-B-split_internal_chain-given,
     lock_manager-grantable-given, lock_manager-merged_holders-given,
+    lock_manager-take_stripe_head-given,
+    lock_manager-put_stripe_first-given,
     lock_manager-without_holder-given, tx-acquire_lock-given, tx-lookup_pinned-given,
     tx-update_pinned-given,
     lock_manager-holder_mode-given,
     tx-mark_write_set_committed-given,
+    tx-release_locks-given,
+    tx-impl-Tx-B-scan_range-closure-1-FnMut-call_mut-given, tx-remove_lock_key-given,
     page-encode_meta_page-given, page-decode_meta_page-given,
     page-impl-TreePage-init-given, page-copy_span-given
 from Rattle.jomodb.crate.given use
@@ -58,14 +61,12 @@ from Rattle.jomodb.crate.given use
     brand-split_agree_fragment-given,
     brand-exchange_master_begin-given,
     brand-exchange_master_end-given,
-    brand-exchange_master_write-given,
     brand-remove_nat_vec-given,
     brand-add_key_vec-given,
     brand-key_eq_vec-given,
     brand-clone_auth_keys-given,
     brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-given,
     brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-given,
-    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-given,
     brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-given,
     disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-given,
     disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-given,
@@ -88,6 +89,7 @@ from Rattle.jomodb.crate.given use
     brand-clone_bytes-given,
     brand-clone_pin_mirrors-given,
     brand-clone_ws-given,
+    brand-clone_ws_prefix-given,
     brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-given,
     brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-given,
     brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-given,
@@ -140,7 +142,8 @@ from Rattle.jomodb.specs.Algebra use
     remove_pin_mirror, remove_auth_mirror,
     lookup_pin_mirror, lookup_auth_mirror, lookup_last,
     reverse_list,
-    shape_root_of, tree_shape
+    shape_root_of, tree_shape, no_dup_keys,
+    bundle_part
 from Rattle.std.contracts use string-String-read-Hidden,
     sync-keyed_mutex-KeyedMutex-read-Hidden,
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
@@ -639,57 +642,43 @@ tree-impl-Tree-B-split_internal_chain generics = record {
 abbrev pub tx-abort_transaction {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-abort_transaction-given {𝓁, _} generics
 tx-abort_transaction generics = record {
   loop-state = λ now.
-    (now.state.old.bundle_state
-       ≡ tx-BundleState.AbsentEnded
-     ⊎ now.state.old.bundle_state
-       ≡ tx-BundleState.PresentFinishing
-     ⊎ now.state.old.bundle_state
-       ≡ tx-BundleState.AbsentFinishing)
-    × (now.state.old.bundle_state
-         ≡ tx-BundleState.AbsentEnded
-       ⊎ now.state.old.bundle_state
-         ≡ tx-BundleState.AbsentFinishing
-       → now.state.old.bundle ≡ None)
-    × now.state.old.view_write
-        ≡ map_list (λ e. (e.key, e.before))
-              now.state.old.write_set
-          ++ now.state.old.view_suffix
+    NoDup now.state.old.lock_keys
+    × no_dup_keys (pin_mirror_keys now.state.old.pin_mirrors) ≡ true
+    × ((k : _) → Elem k (pin_mirror_keys now.state.old.pin_mirrors) → Elem k now.state.old.lock_keys)
+    × ((k : _) → Elem k now.state.old.lock_keys → Elem k (pin_mirror_keys now.state.old.pin_mirrors))
+    × now.state.old.view_write ≡ map_list (λ e. (e.key, e.before)) now.state.old.write_set
+    × now.state.old.view_suffix ≡ []
+    × (now.state.old.phase ≡ tx-TxPhase.Active ⊎ now.state.old.phase ≡ tx-TxPhase.Aborting → (e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys)
     × now.state.old.id ≥ 1
-    × NoDup now.state.old.lock_keys
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentActive → now.state.old.phase ≡ tx-TxPhase.Active × (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing → (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.Exchanging → (now.state.old.bundle ≡ None ⊎ (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write)))
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing → now.state.old.bundle ≡ None)
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded → now.state.old.bundle ≡ None)
+    × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
     × now.state.old.phase ≡ tx-TxPhase.Aborted;
   loop-applied = λ now. now.backoff_us ≤ 2000;
-  loop-state-2 = λ now. NoDup now.state.old.lock_keys
-    × ((now.state.old.bundle_state
-          ≡ tx-BundleState.PresentActive
-        ⊎ now.state.old.bundle_state
-          ≡ tx-BundleState.Exchanging
-        ⊎ now.state.old.bundle_state
-          ≡ tx-BundleState.PresentFinishing)
-       → (e : _) → Elem e now.state.old.write_set
-       → Elem e.key now.state.old.lock_keys)
+  loop-state-2 = λ now.
+    NoDup now.state.old.lock_keys
+    × no_dup_keys (pin_mirror_keys now.state.old.pin_mirrors) ≡ true
+    × ((k : _) → Elem k (pin_mirror_keys now.state.old.pin_mirrors) → Elem k now.state.old.lock_keys)
+    × ((k : _) → Elem k now.state.old.lock_keys → Elem k (pin_mirror_keys now.state.old.pin_mirrors))
+    × now.state.old.view_write ≡ map_list (λ e. (e.key, e.before)) now.state.old.write_set
+    × now.state.old.view_suffix ≡ []
+    × (now.state.old.phase ≡ tx-TxPhase.Active ⊎ now.state.old.phase ≡ tx-TxPhase.Aborting → (e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys)
     × now.state.old.id ≥ 1
-    × now.state.old.generation
-      ≡ now.args.state.old.generation
-    × (now.state.old.bundle_state
-           ≡ tx-BundleState.PresentFinishing
-       ⊎ now.state.old.bundle_state
-           ≡ tx-BundleState.AbsentFinishing
-       ⊎ now.state.old.bundle_state
-           ≡ tx-BundleState.AbsentEnded)
-    × (now.state.old.bundle_state
-           ≡ tx-BundleState.PresentFinishing
-       → (f : _) × now.state.old.bundle ≡ Some f
-           × f.name ≡ generics.B-DbBrand.element_name
-           × f.part ≡ encode_part
-               [ tx_view now.state.old.id []
-                   now.state.old.view_write ])
-    × (now.state.old.bundle_state
-           ≡ tx-BundleState.AbsentFinishing
-       → now.state.old.bundle ≡ None)
-    × now.state.old.view_write
-        ≡ map_list (λ e. (e.key, e.before))
-              now.state.old.write_set
-          ++ now.state.old.view_suffix;
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentActive → now.state.old.phase ≡ tx-TxPhase.Active × (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing → (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.Exchanging → (now.state.old.bundle ≡ None ⊎ (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write)))
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing → now.state.old.bundle ≡ None)
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded → now.state.old.bundle ≡ None)
+    × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
+    × now.state.old.phase ≡ tx-TxPhase.Aborting × now.state.old.generation ≡ now.args.state.old.generation;
+
 }
 
 abbrev pub db-impl-DbInner-B-active_tx_count {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-active_tx_count-given {𝓁, _} generics
@@ -915,11 +904,60 @@ lock_manager-holder_mode = record {
 abbrev pub tx-mark_write_set_committed {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-mark_write_set_committed-given {𝓁, _} generics
 tx-mark_write_set_committed generics = record {
-  loop-i = λ now. now.i ≤ length now.state.old.write_set
-    × now.state.old.write_set ≡ now.args.state.old.write_set
-    × now.state.old.lock_keys ≡ now.args.state.old.lock_keys
-    × now.state.old.phase ≡ now.args.state.old.phase
-    × now.state.old.id ≡ now.args.state.old.id;
+  loop-i = λ now.
+    NoDup now.state.old.lock_keys
+    × no_dup_keys (pin_mirror_keys now.state.old.pin_mirrors) ≡ true
+    × ((k : _) → Elem k (pin_mirror_keys now.state.old.pin_mirrors) → Elem k now.state.old.lock_keys)
+    × ((k : _) → Elem k now.state.old.lock_keys → Elem k (pin_mirror_keys now.state.old.pin_mirrors))
+    × now.state.old.view_write ≡ map_list (λ e. (e.key, e.before)) now.state.old.write_set
+    × now.state.old.view_suffix ≡ []
+    × (now.state.old.phase ≡ tx-TxPhase.Active ⊎ now.state.old.phase ≡ tx-TxPhase.Aborting → (e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys)
+    × now.state.old.id ≥ 1
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentActive → now.state.old.phase ≡ tx-TxPhase.Active × (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing → (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.Exchanging → (now.state.old.bundle ≡ None ⊎ (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write)))
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing → now.state.old.bundle ≡ None)
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded → now.state.old.bundle ≡ None)
+    × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
+    × now.i ≤ length now.state.old.write_set × now.state.old.write_set ≡ now.args.state.old.write_set × now.state.old.lock_keys ≡ now.args.state.old.lock_keys × now.state.old.phase ≡ now.args.state.old.phase × now.state.old.id ≡ now.args.state.old.id × now.state.old.view_write ≡ now.args.state.old.view_write × (now.state.old.bundle_state ≡ now.args.state.old.bundle_state ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × ((e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys);
+
+}
+
+abbrev pub tx-release_locks {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-release_locks-given {𝓁, _} generics
+tx-release_locks generics = record {
+  loop-i = λ now.
+    NoDup now.state.old.lock_keys
+    × no_dup_keys (pin_mirror_keys now.state.old.pin_mirrors) ≡ true
+    × ((k : _) → Elem k (pin_mirror_keys now.state.old.pin_mirrors) → Elem k now.state.old.lock_keys)
+    × ((k : _) → Elem k now.state.old.lock_keys → Elem k (pin_mirror_keys now.state.old.pin_mirrors))
+    × now.state.old.view_write ≡ map_list (λ e. (e.key, e.before)) now.state.old.write_set
+    × now.state.old.view_suffix ≡ []
+    × (now.state.old.phase ≡ tx-TxPhase.Active ⊎ now.state.old.phase ≡ tx-TxPhase.Aborting → (e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys)
+    × now.state.old.id ≥ 1
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentActive → now.state.old.phase ≡ tx-TxPhase.Active × (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing → (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write))
+    × (now.state.old.bundle_state ≡ tx-BundleState.Exchanging → (now.state.old.bundle ≡ None ⊎ (f : _) × now.state.old.bundle ≡ Some f × f.name ≡ generics.B-DbBrand.element_name × f.part ≡ encode_part (bundle_part now.state.old.id now.state.old.pin_mirrors now.state.old.view_write)))
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing → now.state.old.bundle ≡ None)
+    × (now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded → now.state.old.bundle ≡ None)
+    × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
+    × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
+    × now.i ≤ length now.keys × now.keys ≡ now.args.state.old.lock_keys × ((k : _) → Elem k now.state.old.lock_keys → Elem k (drop now.i now.keys)) × now.state.old.phase ≡ now.args.state.old.phase × now.state.old.write_set ≡ now.args.state.old.write_set × now.state.old.id ≡ now.args.state.old.id × now.state.old.generation ≡ now.args.state.old.generation × now.state.old.pinned ≡ now.args.state.old.pinned × now.state.old.restored ≡ now.args.state.old.restored × now.state.old.view_write ≡ now.args.state.old.view_write × (now.state.old.bundle_state ≡ now.args.state.old.bundle_state ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing);
+}
+
+abbrev pub tx-remove_lock_key {𝓁} :
+    tx-remove_lock_key-given {𝓁, _}
+tx-remove_lock_key = record {
+  loop-i = λ now. now.i ≤ length now.args.entries.now
+    × ((k : _) → Elem k now.out
+       → Elem k (take now.i now.args.entries.now)
+         × k ≢ now.args.key.now)
+    × ((k : _) → Elem k (take now.i now.args.entries.now)
+       → k ≢ now.args.key.now → Elem k now.out)
+    × (NoDup now.args.entries.now → NoDup now.out);
 }
 
 -- ===== codec section (page/log round-trips) =====
@@ -1314,26 +1352,6 @@ brand-exchange_master_end generics = record {
        encode_part []) };
 }
 
-abbrev pub brand-exchange_master_write {𝓁} :
-    (generics : _) →
-    brand-exchange_master_write-given {𝓁} generics
-brand-exchange_master_write generics = record {
-  new-ghosts = λ args. record { part = encode_part [] };
-  new-2-ghosts = λ args. record { part = encode_part [] };
-  split-master_new-ghosts = λ args. record {
-    parts = λ part.
-      (encode_part [ auth_master
-          (master_next args.next_tx)
-          (master_active_of (part_of_model part))
-          (add_key args.key
-              (master_auth_keys_of (part_of_model part)))
-          (master_known_of (part_of_model part))
-          args.bound ],
-       encode_part [ tx_view args.tx []
-          (view_ws_of (part_of_model part)
-           ++ [ (args.key, args.before) ]) ]) };
-}
-
 abbrev pub brand-remove_nat_vec {𝓁} :
     brand-remove_nat_vec-given {𝓁, _}
 brand-remove_nat_vec = record {
@@ -1381,13 +1399,6 @@ abbrev pub brand-impl-MasterState-B-end-closure-1-FnOnce-call_once {𝓁} :
     (generics : _) →
     brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-given {𝓁} generics
 brand-impl-MasterState-B-end-closure-1-FnOnce-call_once generics = record {
-  new-fragment-ghosts = record { part = encode_part [] };
-}
-
-abbrev pub brand-impl-MasterState-B-write-closure-1-FnOnce-call_once {𝓁} :
-    (generics : _) →
-    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-given {𝓁} generics
-brand-impl-MasterState-B-write-closure-1-FnOnce-call_once generics = record {
   new-fragment-ghosts = record { part = encode_part [] };
 }
 
@@ -1558,7 +1569,7 @@ brand-exchange_release_shared generics = record {
   split-bundle_new-ghosts = λ args. record {
     parts = λ part.
       (encode_part [ tx_view args.tx (pinned_of_mirrors args.tail) args.ws ],
-       encode_part [ auth_assert_of (args.key, args.prov_kind, args.prov_tx, args.prov_value, args.prov_before, 1, args.count + 1) ]) };
+       encode_part [ auth_assert_of (args.key, args.prov_kind, args.prov_tx, args.prov_value, args.prov_before, 1, args.count) ]) };
 }
 
 abbrev pub brand-exchange_validate_compare {𝓁} :
@@ -1842,6 +1853,14 @@ brand-clone_ws = record {
 }
 
 
+abbrev pub brand-clone_ws_prefix {𝓁} :
+    brand-clone_ws_prefix-given {𝓁, _}
+brand-clone_ws_prefix = record {
+  clone_ws_prefix = λ now.
+    now.out ≡ take now.i (now.args.ws.now)
+    × now.i ≤ now.args.n;
+}
+
 abbrev pub brand-split_bundle_pin_general {𝓁} :
     (generics : _) →
     brand-split_bundle_pin_general-given {𝓁} generics
@@ -1923,26 +1942,32 @@ lock_manager-impl-LockManager-B-take_stripes generics = record {
          × f.part ≡ encode_part []);
 }
 
-abbrev pub lock_manager-impl-LockManager-B-try_acquire_runtime {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    ⦃the-collections-hash_map-map-HashMap-read :
-      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    (generics : _) →
-    lock_manager-impl-LockManager-B-try_acquire_runtime-given {𝓁, _} generics
-lock_manager-impl-LockManager-B-try_acquire_runtime generics = record {
-  loop-i = λ now. now.i ≤ length now.stripe.value.deposits
-    × (now.prov_known ≡ false → now.prov_value ≡ None);
-}
-
 abbrev pub brand-clone_auth_mirrors {𝓁} :
     brand-clone_auth_mirrors-given {𝓁, _}
 brand-clone_auth_mirrors = record {
   clone_auth = λ now.
     now.out ≡ take now.i (now.args.mirrors.now)
     × now.i ≤ length (now.args.mirrors.now);
+}
+
+
+abbrev pub lock_manager-take_stripe_head {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-take_stripe_head-given {𝓁} generics
+lock_manager-take_stripe_head generics = record {
+  new-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub lock_manager-put_stripe_first {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-put_stripe_first-given {𝓁} generics
+lock_manager-put_stripe_first generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
 }
 

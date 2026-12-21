@@ -507,18 +507,25 @@ pin したトランザクションを決して解放しない有限トレース�
   主張だけです。残りの組み込み——pin 断片と `TxView` の pinned
   ミラー、交換（exchange）形式のロック表遷移、実コードに
   未実装であり、実行系に対するそれ以上の Tier B の主張は
-  なされていません。フェーズ4の部分作業として、この作業ツリーでは
+  なされていません。フェーズ4はこの作業ツリーに実装済みです。
   stripe 断片と AuthKey ミラーを各 stripe mutex 内で所有し、entry の
   half を除去し、学習済み provenance を entry 削除後も runtime deposit
-  に保持して学習済みキーに対する削除後再学習を廃止し、grant／upgrade／
-  release／validate learn・compare／全 mark（初回・重複 write、commit、
-  重複・poisoned commit、undo と重複チェーン undo）に対する
-  bundle+stripe および bundle+stripe+master の operated exchange
-  helper を `brand.rt` で証明しています（`known_pages` は空、page
-  表明なし。registry join はフェーズ5であり主張しません）。
-  それらを実行経路で実際に交換し、`TxView` pinned ミラーを埋め、
-  mark-before-put を交換へ移す lock-manager／transaction 組み込みは
-  未実装であり、実行系は交換形式のロック表遷移をまだ証明しません。設計は
+  に保持して学習済みキーに対する削除後再学習を廃止し、grant／denial／
+  re-lock／upgrade／release-one／2つの shared holder／validate
+  learn・compare／全 mark（初回・重複 write、commit、重複・poisoned
+  commit、undo と重複チェーン undo）に対する bundle+stripe および
+  bundle+stripe+master の operated exchange を実行経路で実際に交換し、
+  `TxView` pinned ミラーを埋め、mark-before-put を交換へ移しています。
+  正確な条件付きフォールバックは次のとおりです。bundle の一致が
+  失敗した場合（bundle が無い、またはその断片が stripe の AuthKey
+  ミラー、pin ミラー、holder、deposit、write set のいずれかと一致
+  しない場合）、その操作は bundle 断片を破棄し、該当する場合は
+  bundle state を `AbsentFinishing` へ移し、正確な runtime 経路を
+  続行します。その操作については交換の主張はせず、runtime 結果は
+  契約に stated された正確な条件付き結果です（例えば denial や
+  validate-None では pin ミラーは不変で、bundle state は不変または
+  `AbsentFinishing` です）。`known_pages` は空のままで page 表明は
+  ありません。registry join はフェーズ5であり主張しません。設計は
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
   なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
