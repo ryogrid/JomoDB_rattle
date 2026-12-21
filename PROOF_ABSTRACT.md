@@ -15,12 +15,12 @@ detailed inventory in
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md). Where this
 document and those disagree, they win.
 
-**Status note.** This file describes the state of `master` as
-of commit `7256f61` (2026-12-21). Proof work is ongoing:
-the "Tier B" brand redesign (section 7) has a proved
-standalone algebra gate and a revised design awaiting a
-further re-review; its plumbing into the running system
-has not landed. This file is updated as that work lands,
+**Status note.** This file describes the state of `master`
+including the Tier B phase-0 specs delta (2026-12-21).
+Proof work is ongoing: the "Tier B" brand redesign
+(section 7) has a proved standalone algebra with the
+phase-0 delta and its transition helpers; its plumbing
+into the running system (phases 1-7) has not landed. This file is updated as that work lands,
 so some statements below will strengthen over time. Two
 terms used early: a *pinning access* is an operation that
 locks a key and observes or sets its value (section 4.4),
@@ -470,7 +470,7 @@ Tier B is for.
 | Pages, split, search | [`specs/Page.antt`](crates/jomodb/specs/Page.antt), [`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | Page invariant, exact surgery effects, split partitions, search is lower bound |
 | Log analysis | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt), [`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | Longest valid prefix, committed/loser classification, true max tx id |
 | Scan/tree/recovery/rollback model | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt), [`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt), [`design/11-abstract-model.md`](design/11-abstract-model.md) | Model-level correctness; bridge to code informal |
-| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra proved standalone; plumbing not yet landed (design awaiting re-review) |
+| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra with phase-0 specs delta proved standalone; plumbing (phases 1-7) not yet landed |
 
 ## 6. Things found while formalising
 
@@ -509,20 +509,20 @@ design documents:
 
 - **Tier B / literal brand claims are not landed.** On
   this master, Tier B consists of the standalone counted
-  assertion algebra gate (proved; specs and proofs only,
-  no runtime change) and a revised design awaiting a
-  further re-review; several review rounds found earlier
-  revisions not ready for phase 0, and under the current
-  gate the plumbing does not start until that re-review
-  passes. The plumbing — a public branded API (`Db<B>`),
+  assertion algebra with the phase-0 specs delta proved
+  (pin mode/obs, AuthKey mode class, tied page assertions,
+  AuthMaster, agree fragments, absence rule,
+  `initial_part`, and the transition helpers of
+  `design/10` section 4, with scratch mutation checks;
+  specs and proofs only, no runtime change). The
+  plumbing — a public branded API (`Db<B>`),
   dynamic counted algebra in the running system, the
   lock-table transition in exchange form, literal
   same-session WAL identity, whole-tree abstract map and
   recovery fold connected to real code — has not landed,
   and no Tier B claim is made for the running system. A
-  session/brand prototype has been proved in scratch, and
-  the revised design requires a phase-0 specs delta to the
-  algebra before plumbing. Design:
+  session/brand prototype has been proved in scratch.
+  Design:
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md).
   Note that the status passages in
   [`design/08-repeatable-read.md`](design/08-repeatable-read.md)

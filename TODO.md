@@ -613,14 +613,29 @@ semantics stay compatible; verified build green at each commit.
       per-downgraded-key log factors, reservoir
       reverse-index clear/rebuild cost stated as the
       open-path exception.
-      Phase 0 does not start until a further re-review of
-      the amended design passes. Plumbing phases 0-7 with
-      gates in design/10 section 9; phase-0 specs delta
-      (Pin mode/obs, AuthKey mode class, Leaf/Internal/
-      Orphan tied assertions, AuthMaster, AgreeSession,
-      absence rule, initial_part) in design/10 section 4.
-      Open owner decisions before their phases: further
-      re-review verdict; load re-entry confirmation
+      Phase 0 specs delta landed (specs/proofs only, no
+      runtime plumbing, no Tier B claim for the running
+      system): design/10 section 4 assertion set (Pin
+      mode/obs, AuthKey mode class, Leaf/Internal/Orphan
+      tied assertions, AuthMaster, AgreeSession/
+      AgreeDbWritten, absence rule, initial_part/
+      base_part), IsAlgebra re-proved, transition helpers
+      for agree/auth-db advance, begin/end/base exchange,
+      grant/upgrade/release/validate, learn and all marks
+      (bundle+stripe+registry+master), separator tie,
+      load/claim-reset, page creation, writer/recovery
+      tie, root publication, leaf activation
+      (transactional bundle+stripe+registry+master;
+      recovery registry+master under auth_keys empty),
+      internal activation, and reservoir shape adjustment,
+      with the section 4 mutation checks run in scratch
+      and reverted (one correction: the exclusive-pin
+      pairwise rule is redundant given pin-by-class plus
+      pin budget, retained as defense in depth; design/10
+      section 4 gate text amended accordingly).
+      Plumbing phases 1-7 with gates in design/10
+      section 9 remain. Open owner decisions before
+      their phases: load re-entry confirmation
       (per-key tied + validate compare vs runtime image
       comparison); recovery open scan vs lazy learn
       boundary (before phase 6); brand lifetime (incl.

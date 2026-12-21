@@ -14,11 +14,12 @@ JomoDB_rattle について、形式手法の前提知識がない読者にも分
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) にあります。
 食い違う場合はそちらが正です。
 
-**現状について。** この文書は `master` のコミット `7256f61`
-（2026-12-21）時点の状態を述べています。証明作業は継続中で、
-「Tier B」と呼ぶブランド再設計（第7節）は、単体で証明済みの
-代数ゲートと、再レビュー待ちの改訂済み設計まではありますが、
-実行系への組み込みはまだ入っていません。作業が進むにつれて
+**現状について。** この文書は Tier B フェーズ0の specs 変更を
+含む `master`（2026-12-21）の状態を述べています。証明作業は
+継続中で、「Tier B」と呼ぶブランド再設計（第7節）は、
+フェーズ0の変更と遷移 helper 群を含む単体で証明済みの代数
+まではありますが、実行系への組み込み（フェーズ1–7）はまだ
+入っていません。作業が進むにつれて
 この文書も更新し、主張は少しずつ強くなっていきます。
 早い段階で出てくる用語を二つだけ先に説明します。
 *pinning access* とは、キーにロックを取ってその値を観測または
@@ -446,7 +447,7 @@ pin したトランザクションを決して解放しない有限トレース�
 | ページ、分割、探索 | [`specs/Page.antt`](crates/jomodb/specs/Page.antt)、[`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | ページ不変条件、正確な手術効果、分割はキー列をちょうど二つに分ける、探索は lower bound |
 | ログ解析 | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt)、[`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | 最長の有効な接頭辞、コミット済み／敗者の分類、実際の最大トランザクション ID |
 | スキャン／木／復旧／ロールバックのモデル | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt)、[`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt)、[`design/11-abstract-model.md`](design/11-abstract-model.md) | モデルレベルの正しさ。コードへの橋渡しは非形式 |
-| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | 数え上げ付き表明代数は単体で証明済み。組み込みは未実装（設計は再レビュー待ち） |
+| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | フェーズ0 specs 変更を含む数え上げ付き表明代数は単体で証明済み。組み込み（フェーズ1–7）は未実装 |
 
 ## 6. 形式化の過程で見つかったこと
 
@@ -482,18 +483,17 @@ pin したトランザクションを決して解放しない有限トレース�
 
 - **Tier B／文字通りのブランド主張は未実装です。**
   この master では、Tier B は単体のカウント付き表明代数（counted assertion algebra）
-  ゲート（証明済み。specs と proofs のみで、実行時の変更なし）と、
-  再レビュー待ちの改訂済み設計からなります。複数回の
-  レビューで、以前の改訂はフェーズ0の準備ができていないと
-  判明し、現在のゲートでは、その再レビューが通るまで
-  組み込みは始まりません。組み込み——公開ブランド API
+  にフェーズ0の specs 変更（pin の mode/obs、AuthKey の
+  mode class、tied なページ表明、AuthMaster、agree
+  断片、absence rule、`initial_part`、`design/10` 第4節の
+  遷移 helper 群。scratch での mutation check 付き）を
+  証明したものからなります（specs と proofs のみで、
+  実行時の変更なし）。組み込み——公開ブランド API
   （`Db<B>`）、実行系における動的な数え上げ代数、
   交換（exchange）形式のロック表遷移、同一セッションであることの文字通りの保証、実コードに接続された木全体の抽象マップと
   復旧の畳み込み（recovery fold）——は未実装であり、実行系に対する
   Tier B の主張はなされていません。セッション／ブランドの
-  プロトタイプは試作コードで証明済みであり、改訂済み設計では
-  組み込みの前に、代数に対するフェーズ0の specs 変更が必要です。
-  設計は
+  プロトタイプは試作コードで証明済みです。設計は
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
   なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)

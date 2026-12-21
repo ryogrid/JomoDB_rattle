@@ -412,8 +412,10 @@ parity with the C++ REPL is otherwise tested, not proved.
   finite abstract traces of one key's grant/deny/mark/
   release steps (`design/08` section 2.2). What is not
   proved is the lock-table transition in exchange /
-  algebra form (Tier B), latch ordering, and deadlock
-  freedom. The temporal statement now proved is the
+  algebra form plumbed into the code (Tier B phases
+  1-7; the phase-0 specs delta and its transition helpers
+  are proved standalone in the algebra specs/proofs),
+  latch ordering, and deadlock freedom. The temporal statement now proved is the
   handle-shadow form (section 3): successive operations
   on one `Tx` handle compose through its pinned shadow,
   with correspondence mismatches aborting; it is not a

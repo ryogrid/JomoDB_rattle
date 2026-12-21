@@ -25,9 +25,10 @@ minors, also dispositioned in section 0. This
 revision is the response to the latest re-review. It
 is not a patch list over the old text; where a finding showed a mechanism unsound or
 unprovable as placed, the mechanism is redesigned below and
-the old form is withdrawn. Phase 0 starts only after a
-further re-review of this revision passes. Do not implement
-from any pre-review text.
+the old form is withdrawn. Phase 0 (the section 4 specs
+delta, specs/proofs only, no runtime plumbing) has landed
+against this revision; phases 1-7 of section 9 have not.
+Do not implement from any pre-review text.
 
 The question is what redesign would let contracts state, and
 the verified build prove, the statements that
@@ -1127,8 +1128,11 @@ assertion is self-consistent and every pair agrees:
   under the write latch, and no Major-B-style own-target
   header normalization is needed or performed. Header
   exactness for an internal page comes only from
-  construction/activation or load-time validation of
-  the image header, never from posting.
+  construction/activation (for a leaf, also the
+  writer/recovery tie copying the header), never from
+  posting or from load: the load transition clears
+  `header_tied` (and `range_known`), so a loaded image
+  header is never thereby tied.
 - Master ties and session agree rules: above and
   section 3.2.
 
@@ -1873,9 +1877,14 @@ Phase-0 gate: helpers proved; mutation checks — drop the
 active-set tie (begin helper unprovable), drop the
 `auth_keys` tie (first-grant creation unprovable), drop
 the `known_pages` tie (page creation unprovable), drop
-the exclusive-pin pairwise rule (writer update with a
-reader pin outstanding becomes provable in scratch,
-demonstrating the rule is load-bearing, then restore),
+the exclusive-pin pairwise rule (phase-0 scratch
+result: a writer update with a reader pin outstanding
+stays refused even without it, because pin-by-class
+agreement and the pin budget already exclude a shared
+reader pin against an exclusive writer class; the
+pairwise rule is retained as defense in depth, not as a
+load-bearing rule, and this check now records that
+redundancy rather than demonstrating load-bearingness),
 drop tied-only agreement back to present-cells (load
 transition helper or absence lemma must fail), drop the
 absence rule (erase/get-absence lemma must fail), issue a

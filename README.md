@@ -184,12 +184,20 @@ invariant, Theorem B recovery, redo idempotence and
 rollback correctness are proved over an abstract model
 (`design/11-abstract-model.md`); in both cases the
 model-to-program correspondence is informal, not
-machine-checked. Not proved (Tier B / literal brand,
-`design/10`): the dynamic counted pin-fragment algebra,
-the lock-table transition in exchange form, the whole-tree
-abstract map and recovery content fold on real code, and
-literal same-session WAL identity above the disk layer;
-there is no public brand API. The full inventory and
+machine-checked. The Tier B phase-0 specs delta
+(`design/10` section 4: pin mode/obs, AuthKey mode class,
+tied leaf/internal/orphan assertions, AuthMaster, agree
+fragments, absence rule, `initial_part`) is proved
+standalone in `specs/Algebra.antt` + `proofs/Algebra.antt`
+with its transition helpers and scratch mutation checks.
+Not proved for the running system (Tier B / literal
+brand, `design/10` phases 1-7): the dynamic counted
+pin-fragment algebra plumbed into the code, the lock-table
+transition in exchange form, the whole-tree abstract map
+and recovery content fold on real code, and literal
+same-session WAL identity above the disk layer; there is
+no public brand API and no Tier B claim is made for the
+running system. The full inventory and
 boundaries are in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 Remaining stronger functional claims are marked
 `TODO(proof)` in the sources.
@@ -378,8 +386,9 @@ a minute.
   — brand/token redesign connecting the abstract map to
   the code: Tier A stages (a)–(c) landed (exact flush
   bound, exact provenance, pinned-shadow temporal
-  ensures); Tier B algebra, public brand API and literal
-  same-session identity not landed (section 6.1 vs 6.2)
+  ensures); Tier B phase-0 specs delta proved standalone,
+  public brand API, plumbing and literal same-session
+  identity not landed (section 6.1 vs 6.2)
 - [`design/11-abstract-model.md`](design/11-abstract-model.md)
   — abstract-model theorems (scan, whole-tree invariant,
   Theorem B recovery, redo idempotence, rollback
