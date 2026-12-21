@@ -238,6 +238,23 @@ mirror in `TxView`, the
 dynamic counted pin-fragment algebra plumbed into the
 code beyond phase 3, the lock-table transition in
 exchange form, and the whole-tree abstract map and
+Phase-4 partial work in this working tree: stripe
+fragments and AuthKey mirrors are owned inside each stripe
+mutex, entry halves are removed, learned provenance is
+retained in a runtime deposit after entry removal (so
+relearn-after-removal is retired for learned keys in the
+runtime lock path), and the operated bundle+stripe and
+bundle+stripe+master exchange helpers for grant, upgrade,
+release, validate learn/compare, and every mark
+(first/duplicate write, commit, duplicate/poisoned commit,
+undo and duplicate-chain undo) are proved in `brand.rt`
+with `known_pages` empty and no page assertions (registry
+join is phase 5 and is not claimed). The lock-manager /
+transaction plumbing that would perform those exchanges
+on the running paths, populate the `TxView` pinned mirror,
+and move mark-before-put sequencing into the exchange is
+not landed; the running system therefore does not yet
+prove the lock-table transition in exchange form.
 recovery content fold on real code; byte contents and
 physical durability are also not proved. The full
 inventory and boundaries are in

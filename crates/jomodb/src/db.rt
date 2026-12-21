@@ -465,6 +465,8 @@ fn build_inner<B: DbBrand>(
           × inner.master.first.seed_next
             ≡ reservoir.new.next_tx
           × inner.master.first.bound ≡ reservoir.new.bound
+          × inner.master.first.seed_active ≡ []
+          × inner.master.first.seed_auth_keys ≡ []
           × inner.tree.shape.first.root ≡ reservoir.new.root
           × inner.tree.shape.first.level ≡ reservoir.new.level
           × inner.tree.shape.first.epoch ≡ reservoir.new.epoch
@@ -740,6 +742,8 @@ fn reclaim_inner<B: DbBrand>(
         × inner.old.master.first.seed_next
           ≡ reservoir.old.next_tx
         × inner.old.master.first.bound ≡ reservoir.old.bound
+        × inner.old.master.first.seed_active ≡ []
+        × inner.old.master.first.seed_auth_keys ≡ []
         × inner.old.tree.shape.first.root ≡ reservoir.old.root
         × inner.old.tree.shape.first.level
           ≡ reservoir.old.level
@@ -860,6 +864,8 @@ fn fail_after_recovery<B: DbBrand>(
         × inner.master.first.seed_next
           ≡ reservoir.old.next_tx
         × inner.master.first.bound ≡ reservoir.old.bound
+        × inner.master.first.seed_active ≡ []
+        × inner.master.first.seed_auth_keys ≡ []
         × inner.tree.shape.first.root ≡ reservoir.old.root
         × inner.tree.shape.first.level
           ≡ reservoir.old.level

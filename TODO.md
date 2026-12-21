@@ -701,6 +701,20 @@ semantics stay compatible; verified build green at each commit.
       mirrors across open attempts (reset deferred to
       phase 5) and its next id is at least the recovery
       seed, closing the phase-1 build_inner gap.
+      Phase 4 partial (working tree, uncommitted): stripe
+      fragments/AuthKey mirrors owned in stripe mutexes,
+      entry halves removed, runtime deposit retains learned
+      provenance (relearn-after-removal retired for learned
+      keys in runtime lock path), operated bundle+stripe
+      and bundle+stripe+master exchange helpers proved in
+      brand.rt for grant/upgrade/release/validate/marks
+      with known_pages empty, no page assertions, registry
+      join deferred phase 5. Remaining Phase 4 gate:
+      lock-manager/tx plumbing performing exchanges on
+      running paths, TxView pinned mirror populated,
+      mark-before-put in exchange, denial/re-lock/upgrade/
+      release-one/two-shared-holder exchange wiring,
+      mutations, run-all gate wording as landed.
       Phases 4-7 with gates in design/10 section 9
       remain; reservoir tied/deposit reset retest is
       the phase 5 gate. Open owner decisions before

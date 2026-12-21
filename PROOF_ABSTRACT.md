@@ -538,6 +538,23 @@ design documents:
   transition in
   exchange form, whole-tree abstract map and recovery
   fold connected to real code — has not landed, and no
+Phase-4 partial work in this working tree: stripe
+fragments and AuthKey mirrors are owned inside each stripe
+mutex, entry halves are removed, learned provenance is
+retained in a runtime deposit after entry removal (so
+relearn-after-removal is retired for learned keys in the
+runtime lock path), and the operated bundle+stripe and
+bundle+stripe+master exchange helpers for grant, upgrade,
+release, validate learn/compare, and every mark
+(first/duplicate write, commit, duplicate/poisoned commit,
+undo and duplicate-chain undo) are proved in `brand.rt`
+with `known_pages` empty and no page assertions (registry
+join is phase 5 and is not claimed). The lock-manager /
+transaction plumbing that would perform those exchanges
+on the running paths, populate the `TxView` pinned mirror,
+and move mark-before-put sequencing into the exchange is
+not landed; the running system therefore does not yet
+prove the lock-table transition in exchange form.
   further Tier B claim is made for the running system.
   Design:
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md).

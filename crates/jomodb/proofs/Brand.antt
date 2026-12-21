@@ -10,6 +10,283 @@ mod Brand ⦃this_target : ThisTarget⦄ where
 -- ghost parts are instantiated in proofs/Invariants.antt.
 
 from Rattle.jomodb.crate.needs use
+    brand-split_bundle_pin_general-split-head-requires-clause-laws-goal,
+    brand-split_bundle_pin_general-split-head-requires-clause-fits-goal,
+    brand-split_bundle_pin_general-returns-goal,
+    brand-exchange_reorder-join-whole-requires-goal,
+    brand-exchange_reorder-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_reorder-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_reorder-returns-goal,
+    brand-lookup_pin_mirror_rt-lookup_pin-preserved-goal,
+    brand-lookup_pin_mirror_rt-overflow_add-i-goal,
+    brand-lookup_pin_mirror_rt-returns-then-i-len-goal,
+    brand-lookup_pin_mirror_rt-returns-then-key_eq_vec-goal,
+    brand-lookup_auth_mirror_rt-lookup_auth-preserved-goal,
+    brand-lookup_auth_mirror_rt-overflow_add-i-goal,
+    brand-lookup_auth_mirror_rt-returns-then-i-len-goal,
+    brand-lookup_auth_mirror_rt-returns-then-key_eq_vec-goal,
+    brand-remove_pin_mirror_rt-remove_pin-preserved-goal,
+    brand-remove_pin_mirror_rt-overflow_add-i-goal,
+    brand-clone_auth_mirrors-returns-goal,
+    brand-clone_auth_mirrors-overflow_add-i-goal,
+    brand-clone_auth_mirrors-clone_auth-preserved-goal,
+    brand-remove_pin_mirror_rt-returns-goal,
+    brand-remove_auth_mirror_rt-remove_auth-preserved-goal,
+    brand-remove_auth_mirror_rt-overflow_add-i-goal,
+    brand-remove_auth_mirror_rt-returns-goal,
+    brand-lookup_last_ws_rt-lookup_last-preserved-goal,
+    brand-lookup_last_ws_rt-overflow_add-i-goal,
+    brand-lookup_last_ws_rt-returns-goal,
+    brand-set_pin_mirror_rt-returns-goal,
+    brand-set_auth_mirror_rt-returns-goal,
+    brand-clone_bytes-clone_bytes-preserved-goal,
+    brand-clone_bytes-overflow_add-i-goal,
+    brand-clone_bytes-returns-goal,
+    brand-clone_pin_mirrors-clone_mirrors-preserved-goal,
+    brand-clone_pin_mirrors-overflow_add-i-goal,
+    brand-clone_pin_mirrors-returns-goal,
+    brand-clone_ws-clone_ws-preserved-goal,
+    brand-clone_ws-overflow_add-i-goal,
+    brand-clone_ws-returns-goal,
+    brand-clone_opt_bytes-returns-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-mem_key_vec-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-exchange_first_grant-stripe_new-requires-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-5-requires-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-2-first_grant-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-2-first_grant-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-2-first_grant-returns-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-exchange_learn-requires-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-2-learn-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-2-learn-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-2-learn-returns-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-exchange_mark_first-requires-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-3-mark_first-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-3-mark_first-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-3-mark_first-returns-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-exchange_mark_dup-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-3-mark_dup-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-3-mark_dup-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-3-mark_dup-returns-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-exchange_mark_commit-requires-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-3-mark_commit-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-3-mark_commit-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-3-mark_commit-returns-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-exchange_mark_dup_commit-requires-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-3-mark_dup_commit-returns-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-exchange_mark_undo-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-3-mark_undo-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-3-mark_undo-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-3-mark_undo-returns-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-present-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-2-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-3-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-4-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-exchange_mark_undo_committed-requires-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-3-mark_undo_committed-returns-goal,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires-goal,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-begin-returns-goal,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-exchange_master_end-requires-goal,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-mirrors-returns-goal,
+    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns-goal,
+    brand-impl-MasterState-B-take-returns-goal,
+    brand-impl-MasterState-B-take-with-taken-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-take-with-taken-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-exchange_master_write-requires-goal,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns-goal,
+    brand-mem_key_vec-mem-preserved-goal,
+    brand-mem_key_vec-overflow_add-i-goal,
+    brand-all_mirrors_mem-all_mirrors-preserved-goal,
+    brand-all_mirrors_mem-overflow_add-i-goal,
+    brand-all_ws_mem-all_ws-preserved-goal,
+    brand-all_ws_mem-overflow_add-i-goal,
+    brand-mem_nat_vec-mem_nat-preserved-goal,
+    brand-mem_nat_vec-overflow_add-i-goal,
+    brand-clone_nat_vec-clone_nat-preserved-goal,
+    brand-clone_nat_vec-overflow_add-i-goal,
+    brand-split_bundle_view-split-head-requires-clause-laws-goal,
+    brand-split_bundle_view-split-head-requires-clause-fits-goal,
+    brand-split_bundle_view-returns-goal,
+    brand-split_bundle_pin-split-head-requires-clause-laws-goal,
+    brand-split_bundle_pin-split-head-requires-clause-fits-goal,
+    brand-split_bundle_pin-returns-goal,
+    brand-split_stripe_head-split-head-requires-clause-laws-goal,
+    brand-split_stripe_head-split-head-requires-clause-fits-goal,
+    brand-split_stripe_head-returns-goal,
+    brand-join_bundle_view-returns-goal,
+    brand-join_bundle_pin-returns-goal,
+    brand-join_stripe_head-returns-goal,
+    brand-join_bundle_grant-returns-goal,
+    brand-exchange_grant_none-join-whole-requires-goal,
+    brand-exchange_grant_none-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_grant_none-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_grant_none-returns-goal,
+    brand-exchange_grant_shared-join-whole-requires-goal,
+    brand-exchange_grant_shared-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_grant_shared-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_grant_shared-returns-goal,
+    brand-exchange_upgrade-join-whole-requires-goal,
+    brand-exchange_upgrade-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_upgrade-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_upgrade-returns-goal,
+    brand-exchange_release_last-join-whole-requires-goal,
+    brand-exchange_release_last-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_release_last-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_release_last-returns-goal,
+    brand-exchange_release_shared-join-whole-requires-goal,
+    brand-exchange_release_shared-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_release_shared-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_release_shared-returns-goal,
+    brand-exchange_validate_compare-join-whole-requires-goal,
+    brand-exchange_validate_compare-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_validate_compare-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_validate_compare-returns-goal,
+    brand-exchange_first_grant-join-whole-requires-goal,
+    brand-exchange_first_grant-split-master_new-requires-clause-laws-goal,
+    brand-exchange_first_grant-split-master_new-requires-clause-fits-goal,
+    brand-exchange_first_grant-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_first_grant-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_first_grant-returns-goal,
+    brand-exchange_learn-join-whole-requires-goal,
+    brand-exchange_learn-split-rest-requires-clause-laws-goal,
+    brand-exchange_learn-split-rest-requires-clause-fits-goal,
+    brand-exchange_learn-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_learn-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_learn-returns-goal,
+    brand-exchange_mark_first-join-whole-requires-goal,
+    brand-exchange_mark_first-split-rest-requires-clause-laws-goal,
+    brand-exchange_mark_first-split-rest-requires-clause-fits-goal,
+    brand-exchange_mark_first-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_mark_first-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_mark_first-returns-goal,
+    brand-exchange_mark_dup-join-whole-requires-goal,
+    brand-exchange_mark_dup-split-rest-requires-clause-laws-goal,
+    brand-exchange_mark_dup-split-rest-requires-clause-fits-goal,
+    brand-exchange_mark_dup-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_mark_dup-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_mark_dup-returns-goal,
+    brand-exchange_mark_commit-join-whole-requires-goal,
+    brand-exchange_mark_commit-split-rest-requires-clause-laws-goal,
+    brand-exchange_mark_commit-split-rest-requires-clause-fits-goal,
+    brand-exchange_mark_commit-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_mark_commit-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_mark_commit-returns-goal,
+    brand-exchange_mark_dup_commit-join-whole-requires-goal,
+    brand-exchange_mark_dup_commit-split-rest-requires-clause-laws-goal,
+    brand-exchange_mark_dup_commit-split-rest-requires-clause-fits-goal,
+    brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_mark_dup_commit-returns-goal,
+    brand-exchange_mark_undo-join-whole-requires-goal,
+    brand-exchange_mark_undo-split-rest-requires-clause-laws-goal,
+    brand-exchange_mark_undo-split-rest-requires-clause-fits-goal,
+    brand-exchange_mark_undo-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_mark_undo-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_mark_undo-returns-goal,
+    brand-exchange_mark_undo_committed-join-whole-requires-goal,
+    brand-exchange_mark_undo_committed-split-rest-requires-clause-laws-goal,
+    brand-exchange_mark_undo_committed-split-rest-requires-clause-fits-goal,
+    brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-laws-goal,
+    brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-fits-goal,
+    brand-exchange_mark_undo_committed-returns-goal,
+    brand-mem_key_vec-returns-goal,
+    brand-all_mirrors_mem-returns-goal,
+    brand-all_ws_mem-returns-goal,
+    brand-mem_nat_vec-returns-goal,
+    brand-clone_nat_vec-returns-goal,
     db-open_existing-open_existing_once-in-Err-requires-goal,
     db-open_existing_once-returns-in_err-disk-goal,
     db-open_existing_once-returns-in-Err-goal,
@@ -44,9 +321,6 @@ from Rattle.jomodb.crate.needs use
     db-build_inner-split_pieces-pieces-requires-goal,
     db-build_inner-new-master-requires-goal,
     db-build_inner-returns-in-Err-clause-failed-goal,
-    brand-impl-MasterState-B-take-with-taken-requires-clause-allowed-goal,
-    brand-impl-MasterState-B-take-with-taken-requires-clause-keeps_key-goal,
-    brand-impl-MasterState-B-take-returns-goal,
     brand-impl-ShapeState-B-take-with-requires-clause-allowed-goal,
     brand-impl-ShapeState-B-take-with-requires-clause-keeps_key-goal,
     brand-impl-ShapeState-B-take-returns-goal,
@@ -168,19 +442,6 @@ from Rattle.jomodb.crate.needs use
     brand-key_eq_vec-overflow_add-i-goal,
     brand-key_eq_vec-returns-then-len-len-goal,
     brand-key_eq_vec-returns-then-a-b-goal,
-    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state-goal,
-    brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns-goal,
-    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-exchange_master_end-requires-goal,
-    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-exchange_master_write-requires-goal,
-    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires-goal,
-    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state-goal,
-    brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-returns-goal,
-    brand-impl-MasterState-B-begin-returns-goal,
-    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-invariant_of-state-goal,
-    brand-impl-MasterState-B-end-closure-1-FnOnce-call_once-returns-goal,
-    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state-goal,
-    brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns-goal,
-    brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns-goal,
     brand-impl-MasterState-B-mirrors-returns-goal
 from Rattle.std.contracts use
     collections-hash_map-map-HashMap-read-Hidden,
@@ -200,6 +461,21 @@ from Rattle.jomodb.crate.proofs.Algebra use
     is_algebra, length_append_single,
     may_split_prepare,
     may_split_prepare_initial, may_split_split,
+    may_split_bundle_pin_general, transition_reorder_pin,
+    pinned_of_set_pin_mirror, lookup_pinned_of_mirrors_some,
+    pin_mirror_keys_remove, no_dup_assoc_pinned_set_mirror,
+    lookup_pin_mirror_append_single,
+    lookup_auth_mirror_append_single,
+    remove_pin_mirror_append_single,
+    remove_auth_mirror_append_single,
+    lookup_last_append_single, key_eq_true_of_eq,
+    key_eq_false_of_ne, remove_pin_mirror_take_suc,
+    remove_auth_mirror_take_suc,
+    remove_pin_mirror_drop_suc,
+    remove_auth_mirror_drop_suc,
+    reverse_list_append_single,
+    lookup_pin_mirror_of_take_none_elem,
+    lookup_auth_mirror_of_take_none_elem,
     may_split_transition, transition_base_reservoir,
     is_valid_composed_encode_parts,
     may_split_prepare_mirrors, valid_reservoir_part_mirrors,
@@ -207,6 +483,34 @@ from Rattle.jomodb.crate.proofs.Algebra use
     transition_begin_tx, transition_end_tx,
     transition_master_write, valid_begin_new,
     valid_end_new, valid_master_write_new,
+    valid_bundle_part, valid_stripe_part, compose_encode,
+    valid_view_auth, valid_view_pin_auth,
+    valid_master_view, valid_master_view_pin_auth,
+    valid_master_view_pin_auth_new,
+    transition_grant_none, transition_grant_shared,
+    transition_first_grant, transition_upgrade,
+    transition_release_last, transition_release_shared,
+    transition_validate_compare,
+    transition_validate_learn,
+    transition_mark_first_write,
+    transition_mark_duplicate_write,
+    transition_mark_commit,
+    transition_mark_duplicate_commit,
+    transition_mark_undo,
+    transition_mark_undo_committed,
+    encode_part_append_comm,
+    bundle_part_set_pin_mirror_none,
+    assoc_keys_pinned_of_mirrors, no_dup_set_pinned,
+    lookup_pinned_set, lookup_pinned_of_mirrors_none,
+    set_pinned_cons_not_mem, remove_pinned_cons_not_mem,
+    no_dup_pin_mirror_keys_set, mem_key_false_of_allb_not,
+    allb_mem_assoc_keys_append_single, lookup_last_append,
+    assoc_keys_map_list, allb_mem_map_prefix,
+    mem_key_append_single, mem_nat_append_single, key_eq_sym,
+    allb_append_single, take_pin_mirror_keys_suc,
+    take_map_ws_keys_suc, length_pin_mirror_keys,
+    length_map_ws_keys,
+    val_eq_refl,
     master_view_of_valid, valid_master_view_pair,
     valid_tx_agree_tail, valid_of_compose_encode,
     no_dup_add_nat, no_dup_filter_nat, mem_nat_remove,
@@ -231,11 +535,21 @@ from Rattle.jomodb.crate.proofs.Algebra use
     remove_nat_take_suc
 from Rattle.jomodb.specs.Algebra use
     add_key, add_nat, agree_db_written, agree_session,
+    auth_assert_of, auth_asserts_of,
     auth_db_session, auth_master,
     auth_session, encode_part, initial_part,
-    master_next, remove_key, remove_nat,
+    add_key, auth_key, auth_master, bundle_part,
+    class_exclusive, class_none,
+    class_of_mode, class_shared,
+    mode_exclusive, mode_of_bool, mode_shared,
+    master_next, obs_known, obs_of_opt, obs_pending,
+    prov_of_mirror,
+    remove_pinned, set_pin_mirror, set_pinned,
+    class_of_kind, remove_pin_mirror,
+    map_list, mem_key, pin, pin_mirror_keys, pinned_of_mirrors, pins_of_mirrors,
+    remove_key, remove_nat,
     reservoir_part, reservoir_part_mirrors, tree_shape,
-    tx_view, key_eq
+    tx_view, key_eq, unknown
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -1647,9 +1961,9 @@ brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires generics 
 pub brand-impl-Reservoir-B-join_pieces-invariant_of-self {𝓁} :
     brand-impl-Reservoir-B-join_pieces-invariant_of-self-goal {𝓁}
 brand-impl-Reservoir-B-join_pieces-invariant_of-self generics known =
-  record { invariant = (grind (known),
+  record { invariant = (grind (known), grind (known),
    grind (known), grind (known), grind (known),
-   grind (known),
+   grind (known), grind (known),
    λ eq. grind (known, eq),
    grind (known), grind (known), grind (known),
    λ eq. (known.join_empty_fragments-whole.result,
@@ -1876,7 +2190,7 @@ brand-exchange_master_write-returns generics known =
 pub brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires {𝓁} :
     brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires-goal {𝓁}
 brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-exchange_master_begin-bundle-requires generics known =
-  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+  grind (known, equal_clones)
 
 pub brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
     brand-impl-MasterState-B-begin-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
@@ -1918,7 +2232,7 @@ brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-invariant_of-state gen
 pub brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns {𝓁} :
     brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns-goal {𝓁}
 brand-impl-MasterState-B-write-closure-1-FnOnce-call_once-returns generics known =
-  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+  grind (known, equal_clones)
 
 pub brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns {𝓁} :
     brand-impl-MasterState-B-mirrors-closure-1-FnOnce-call_once-returns-goal {𝓁}
@@ -2001,6 +2315,7 @@ brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-invariant_of-state gene
     grind (known), grind (known), grind (known),
     grind (known), grind (known),
     λ eq. grind (known, eq),
+    λ eq. grind (known, eq),
     λ eq. grind (known, eq)) }
 
 pub brand-impl-MasterState-B-take-closure-1-FnOnce-call_once-returns {𝓁} :
@@ -2046,7 +2361,7 @@ pub db-build_inner-prepare-requires {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
     → db-build_inner-prepare-requires-goal {𝓁}
 db-build_inner-prepare-requires generics known =
-  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+  grind (known, equal_clones)
 
 pub db-build_inner-split_pieces-pieces-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
@@ -2058,7 +2373,7 @@ pub db-build_inner-split_pieces-pieces-requires {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
     → db-build_inner-split_pieces-pieces-requires-goal {𝓁}
 db-build_inner-split_pieces-pieces-requires generics known =
-  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+  grind (known, equal_clones)
 
 pub db-build_inner-new-master-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
@@ -2070,7 +2385,7 @@ pub db-build_inner-new-master-requires {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
     → db-build_inner-new-master-requires-goal {𝓁}
 db-build_inner-new-master-requires generics known =
-  grind (known, equal_clones, dec_list_enc, dec_bytes_enc)
+  grind (known, equal_clones)
 
 pub brand-clone_auth_keys-copy-preserved {𝓁} : brand-clone_auth_keys-copy-preserved-goal {𝓁}
 brand-clone_auth_keys-copy-preserved known =
@@ -2084,3 +2399,2664 @@ pub brand-clone_auth_keys-returns {𝓁} : brand-clone_auth_keys-returns-goal {�
 brand-clone_auth_keys-returns known =
   grind (known, known.copy.invariant,
     take_length_self known.args.auth_keys.now)
+
+
+pub brand-split_bundle_view-split-head-requires-clause-laws {𝓁} :
+    brand-split_bundle_view-split-head-requires-clause-laws-goal {𝓁}
+brand-split_bundle_view-split-head-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-split_bundle_view-split-head-requires-clause-fits {𝓁} :
+    brand-split_bundle_view-split-head-requires-clause-fits-goal {𝓁}
+brand-split_bundle_view-split-head-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx
+          (pinned_of_mirrors known.args.mirrors)
+          known.args.ws ]
+       ++ pins_of_mirrors known.args.tx
+          known.args.mirrors)
+      [ tx_view known.args.tx
+          (pinned_of_mirrors known.args.mirrors)
+          known.args.ws ]
+      (pins_of_mirrors known.args.tx
+          known.args.mirrors)
+      refl
+      (valid_bundle_part known.args.tx
+          known.args.mirrors known.args.ws
+          (grind only (known))
+          (grind only (known))))
+
+pub brand-split_bundle_view-returns {𝓁} :
+    brand-split_bundle_view-returns-goal {𝓁}
+brand-split_bundle_view-returns generics known =
+  grind (known)
+
+pub brand-split_bundle_pin-split-head-requires-clause-laws {𝓁} :
+    brand-split_bundle_pin-split-head-requires-clause-laws-goal {𝓁}
+brand-split_bundle_pin-split-head-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-split_bundle_pin-split-head-requires-clause-fits {𝓁} :
+    brand-split_bundle_pin-split-head-requires-clause-fits-goal {𝓁}
+brand-split_bundle_pin-split-head-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      (bundle_part known.args.tx
+          ((known.args.key, known.args.exclusive,
+              known.args.obs) ∷ known.args.tail)
+          known.args.ws)
+      [ tx_view known.args.tx
+          (pinned_of_mirrors
+              ((known.args.key, known.args.exclusive,
+                  known.args.obs) ∷ known.args.tail))
+          known.args.ws,
+        pin known.args.tx known.args.key
+          (mode_of_bool known.args.exclusive)
+          (obs_of_opt known.args.obs) ]
+      (pins_of_mirrors known.args.tx known.args.tail)
+      refl
+      (valid_bundle_part known.args.tx
+          ((known.args.key, known.args.exclusive,
+              known.args.obs) ∷ known.args.tail)
+          known.args.ws
+          (grind only (known))
+          (grind only (known))))
+
+pub brand-split_bundle_pin-returns {𝓁} :
+    brand-split_bundle_pin-returns-goal {𝓁}
+brand-split_bundle_pin-returns generics known =
+  grind (known)
+
+pub brand-split_stripe_head-split-head-requires-clause-laws {𝓁} :
+    brand-split_stripe_head-split-head-requires-clause-laws-goal {𝓁}
+brand-split_stripe_head-split-head-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-split_stripe_head-split-head-requires-clause-fits {𝓁} :
+    brand-split_stripe_head-split-head-requires-clause-fits-goal {𝓁}
+brand-split_stripe_head-split-head-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      (auth_asserts_of
+          (known.args.entry ∷ known.args.tail))
+      [ auth_assert_of known.args.entry ]
+      (auth_asserts_of known.args.tail)
+      refl
+      (valid_stripe_part
+          (known.args.entry ∷ known.args.tail)
+          (grind only (known))
+          (grind only (known))))
+
+pub brand-split_stripe_head-returns {𝓁} :
+    brand-split_stripe_head-returns-goal {𝓁}
+brand-split_stripe_head-returns generics known =
+  grind (known)
+
+pub brand-join_bundle_view-returns {𝓁} :
+    brand-join_bundle_view-returns-goal {𝓁}
+brand-join_bundle_view-returns generics known =
+  grind (known, decode_encode_part,
+    compose_encode
+      [ tx_view known.args.tx
+          (pinned_of_mirrors known.args.mirrors)
+          known.args.ws ]
+      (pins_of_mirrors known.args.tx
+          known.args.mirrors)
+      (valid_bundle_part known.args.tx
+          known.args.mirrors known.args.ws
+          (grind only (known))
+          (grind only (known))))
+
+pub brand-join_bundle_pin-returns {𝓁} :
+    brand-join_bundle_pin-returns-goal {𝓁}
+brand-join_bundle_pin-returns generics known =
+  grind (known, decode_encode_part,
+    compose_encode
+      [ tx_view known.args.tx
+          (pinned_of_mirrors
+              ((known.args.key, known.args.exclusive,
+                  known.args.obs) ∷ known.args.tail))
+          known.args.ws,
+        pin known.args.tx known.args.key
+          (mode_of_bool known.args.exclusive)
+          (obs_of_opt known.args.obs) ]
+      (pins_of_mirrors known.args.tx known.args.tail)
+      (valid_bundle_part known.args.tx
+          ((known.args.key, known.args.exclusive,
+              known.args.obs) ∷ known.args.tail)
+          known.args.ws
+          (grind only (known))
+          (grind only (known))))
+
+pub brand-join_stripe_head-returns {𝓁} :
+    brand-join_stripe_head-returns-goal {𝓁}
+brand-join_stripe_head-returns generics known =
+  grind (known, decode_encode_part,
+    compose_encode
+      [ auth_assert_of known.args.entry ]
+      (auth_asserts_of known.args.tail)
+      (valid_stripe_part
+          (known.args.entry ∷ known.args.tail)
+          (grind only (known))
+          (grind only (known))))
+
+pub brand-join_bundle_grant-returns {𝓁} :
+    brand-join_bundle_grant-returns-goal {𝓁}
+brand-join_bundle_grant-returns generics known =
+  grind (known, decode_encode_part,
+    bundle_part_set_pin_mirror_none known.args.tx known.args.mirrors
+        known.args.key known.args.exclusive known.args.ws (grind only (known)),
+    compose_encode
+      [ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws,
+        pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending ]
+      (pins_of_mirrors known.args.tx known.args.mirrors)
+      (grind only (known,
+          bundle_part_set_pin_mirror_none known.args.tx
+              known.args.mirrors known.args.key known.args.exclusive
+              known.args.ws (grind only (known)),
+          valid_bundle_part known.args.tx
+              (set_pin_mirror known.args.mirrors known.args.key
+                  known.args.exclusive None)
+              known.args.ws
+              (grind only (known))
+              (no_dup_pin_mirror_keys_set known.args.mirrors
+                  known.args.key known.args.exclusive None
+                  (grind only (known))))))
+
+pub brand-exchange_grant_none-join-whole-requires {𝓁} :
+    brand-exchange_grant_none-join-whole-requires-goal {𝓁}
+brand-exchange_grant_none-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_grant_none-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_grant_none-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_grant_none-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_grant_none-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_grant_none-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_grant_none-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws, auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_none 0 ]
+      [ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending, auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (class_of_mode (mode_of_bool known.args.exclusive)) 1 ]
+      [ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending ]
+      [ auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (class_of_mode (mode_of_bool known.args.exclusive)) 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx
+          (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending))
+          known.args.ws known.args.key (mode_of_bool known.args.exclusive) obs_pending (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before)
+          (class_of_mode (mode_of_bool known.args.exclusive)) 1
+          (grind only (known))
+          (no_dup_set_pinned (pinned_of_mirrors known.args.mirrors)
+              known.args.key
+              ((mode_of_bool known.args.exclusive), obs_pending)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors)))
+          (lookup_pinned_set (pinned_of_mirrors known.args.mirrors) known.args.key
+              ((mode_of_bool known.args.exclusive), obs_pending))
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known)))
+      (λ o ok. transition_grant_none known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws
+          known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (mode_of_bool known.args.exclusive) o
+          (lookup_pinned_of_mirrors_none known.args.mirrors
+              known.args.key (grind only (known)))
+          ok))
+
+pub brand-exchange_grant_none-returns {𝓁} :
+    brand-exchange_grant_none-returns-goal {𝓁}
+brand-exchange_grant_none-returns generics known =
+  grind (known)
+
+pub brand-exchange_grant_shared-join-whole-requires {𝓁} :
+    brand-exchange_grant_shared-join-whole-requires-goal {𝓁}
+brand-exchange_grant_shared-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_grant_shared-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_grant_shared-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_grant_shared-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_grant_shared-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_grant_shared-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_grant_shared-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws, auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1) ]
+      [ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key (mode_shared, obs_pending)) known.args.ws, pin known.args.tx known.args.key mode_shared obs_pending, auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1 + 1) ]
+      [ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key (mode_shared, obs_pending)) known.args.ws, pin known.args.tx known.args.key mode_shared obs_pending ]
+      [ auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1 + 1) ]
+      refl
+      (valid_view_pin_auth known.args.tx
+          (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key
+              (mode_shared, obs_pending))
+          known.args.ws known.args.key mode_shared obs_pending (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before)
+          class_shared (known.args.count + 1 + 1)
+          (grind only (known))
+          (no_dup_set_pinned (pinned_of_mirrors known.args.mirrors)
+              known.args.key (mode_shared, obs_pending)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors)))
+          (lookup_pinned_set (pinned_of_mirrors known.args.mirrors) known.args.key
+              (mode_shared, obs_pending))
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known)))
+      (λ o ok. transition_grant_shared known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws
+          known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (known.args.count + 1) o
+          (lookup_pinned_of_mirrors_none known.args.mirrors
+              known.args.key (grind only (known)))
+          ok))
+
+pub brand-exchange_grant_shared-returns {𝓁} :
+    brand-exchange_grant_shared-returns-goal {𝓁}
+brand-exchange_grant_shared-returns generics known =
+  grind (known)
+
+pub brand-exchange_upgrade-join-whole-requires {𝓁} :
+    brand-exchange_upgrade-join-whole-requires-goal {𝓁}
+brand-exchange_upgrade-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_upgrade-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_upgrade-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_upgrade-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_upgrade-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_upgrade-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_upgrade-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, false, known.args.obs) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_shared (obs_of_opt known.args.obs), auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared 1 ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, known.args.obs) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_of_opt known.args.obs), auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_exclusive 1 ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, known.args.obs) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_of_opt known.args.obs) ]
+      [ auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, known.args.obs) ∷ known.args.tail))
+          known.args.ws known.args.key mode_exclusive (obs_of_opt known.args.obs) (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before)
+          class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known)))
+      (λ o ok. (grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              (mode_shared, (obs_of_opt known.args.obs))
+              (mode_exclusive, (obs_of_opt known.args.obs))
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_upgrade known.args.tx (pinned_of_mirrors ((known.args.key, false, known.args.obs) ∷ known.args.tail))
+              known.args.ws known.args.key (obs_of_opt known.args.obs) (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) o ok))))
+
+pub brand-exchange_upgrade-returns {𝓁} :
+    brand-exchange_upgrade-returns-goal {𝓁}
+brand-exchange_upgrade-returns generics known =
+  grind (known)
+
+pub brand-exchange_release_last-join-whole-requires {𝓁} :
+    brand-exchange_release_last-join-whole-requires-goal {𝓁}
+brand-exchange_release_last-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_release_last-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_release_last-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_release_last-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_release_last-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_release_last-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_release_last-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, known.args.obs) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_of_opt known.args.obs), auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (class_of_mode (mode_of_bool known.args.exclusive)) 1 ]
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.tail) known.args.ws, auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_none 0 ]
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.tail) known.args.ws ]
+      [ auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_none 0 ]
+      refl
+      (valid_view_auth known.args.tx
+          (pinned_of_mirrors known.args.tail) known.args.ws known.args.key
+          (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_none 0
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)) (grind only (known))
+          (grind only (known)))
+      (λ o ok. (grind only (known,
+          remove_pinned_cons_not_mem known.args.key
+              ((mode_of_bool known.args.exclusive), (obs_of_opt known.args.obs))
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_release_last known.args.tx
+              (pinned_of_mirrors ((known.args.key, known.args.exclusive, known.args.obs) ∷ known.args.tail)) known.args.ws known.args.key
+              (mode_of_bool known.args.exclusive) (obs_of_opt known.args.obs) (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) o (grind only (known)) ok))))
+
+pub brand-exchange_release_last-returns {𝓁} :
+    brand-exchange_release_last-returns-goal {𝓁}
+brand-exchange_release_last-returns generics known =
+  grind (known)
+
+pub brand-exchange_release_shared-join-whole-requires {𝓁} :
+    brand-exchange_release_shared-join-whole-requires-goal {𝓁}
+brand-exchange_release_shared-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_release_shared-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_release_shared-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_release_shared-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_release_shared-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_release_shared-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_release_shared-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, false, known.args.obs) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_shared (obs_of_opt known.args.obs), auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1 + 1) ]
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.tail) known.args.ws, auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1) ]
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.tail) known.args.ws ]
+      [ auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1) ]
+      refl
+      (valid_view_auth known.args.tx
+          (pinned_of_mirrors known.args.tail) known.args.ws known.args.key
+          (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) class_shared (known.args.count + 1)
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)) (grind only (known))
+          (grind only (known)))
+      (λ o ok. (grind only (known,
+          remove_pinned_cons_not_mem known.args.key
+              (mode_shared, (obs_of_opt known.args.obs))
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_release_shared known.args.tx
+              (pinned_of_mirrors ((known.args.key, false, known.args.obs) ∷ known.args.tail)) known.args.ws known.args.key (obs_of_opt known.args.obs)
+              (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (known.args.count + 1) o (grind only (known)) (grind only (known)) ok))))
+
+pub brand-exchange_release_shared-returns {𝓁} :
+    brand-exchange_release_shared-returns-goal {𝓁}
+brand-exchange_release_shared-returns generics known =
+  grind (known)
+
+pub brand-exchange_validate_compare-join-whole-requires {𝓁} :
+    brand-exchange_validate_compare-join-whole-requires-goal {𝓁}
+brand-exchange_validate_compare-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_validate_compare-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_validate_compare-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_validate_compare-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_validate_compare-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_validate_compare-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_validate_compare-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, None) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending, auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value), auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value) ]
+      [ auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count ]
+      refl
+      (valid_view_pin_auth known.args.tx
+          (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail))
+          known.args.ws known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value)
+          (prov_of_mirror 1 0 known.args.value None)
+          (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.value))
+          (grind only (known)))
+      (λ o ok. (grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              ((mode_of_bool known.args.exclusive), obs_pending)
+              ((mode_of_bool known.args.exclusive), obs_known known.args.value)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_validate_compare known.args.tx
+              (pinned_of_mirrors ((known.args.key, known.args.exclusive, None) ∷ known.args.tail)) known.args.ws known.args.key
+              (mode_of_bool known.args.exclusive) known.args.value known.args.count o ok))))
+
+pub brand-exchange_validate_compare-returns {𝓁} :
+    brand-exchange_validate_compare-returns-goal {𝓁}
+brand-exchange_validate_compare-returns generics known =
+  grind (known)
+
+pub brand-exchange_first_grant-join-whole-requires {𝓁} :
+    brand-exchange_first_grant-join-whole-requires-goal {𝓁}
+brand-exchange_first_grant-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_first_grant-split-master_new-requires-clause-laws {𝓁} :
+    brand-exchange_first_grant-split-master_new-requires-clause-laws-goal {𝓁}
+brand-exchange_first_grant-split-master_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_first_grant-split-master_new-requires-clause-fits {𝓁} :
+    brand-exchange_first_grant-split-master_new-requires-clause-fits-goal {𝓁}
+brand-exchange_first_grant-split-master_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound, tx_view known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws ]
+      [ auth_master (master_next known.args.next_tx) known.args.active (add_key known.args.key known.args.auth_keys) known.args.known_pages known.args.bound, tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending, auth_key known.args.key unknown (class_of_mode (mode_of_bool known.args.exclusive)) 1 ]
+      [ auth_master (master_next known.args.next_tx) known.args.active (add_key known.args.key known.args.auth_keys) known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending ] ++ [ auth_key known.args.key unknown (class_of_mode (mode_of_bool known.args.exclusive)) 1 ])
+      refl
+      (valid_master_view_pin_auth_new (master_next known.args.next_tx) known.args.tx
+          known.args.active known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors known.args.mirrors)
+          known.args.ws known.args.key (mode_of_bool known.args.exclusive)
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (lookup_pinned_of_mirrors_none known.args.mirrors
+              known.args.key (grind only (known)))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known))
+          (grind only (known)))
+      (λ o ok. transition_first_grant (master_next known.args.next_tx) known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws
+          known.args.key (mode_of_bool known.args.exclusive) o (grind only (known))
+          (lookup_pinned_of_mirrors_none known.args.mirrors
+              known.args.key (grind only (known)))
+          ok))
+
+pub brand-exchange_first_grant-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_first_grant-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_first_grant-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_first_grant-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_first_grant-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_first_grant-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending ]
+       ++ [ auth_key known.args.key unknown (class_of_mode (mode_of_bool known.args.exclusive)) 1 ])
+      [ tx_view known.args.tx (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending ]
+      [ auth_key known.args.key unknown (class_of_mode (mode_of_bool known.args.exclusive)) 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx
+          (set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key ((mode_of_bool known.args.exclusive), obs_pending))
+          known.args.ws known.args.key (mode_of_bool known.args.exclusive) obs_pending unknown
+          (class_of_mode (mode_of_bool known.args.exclusive)) 1
+          (grind only (known))
+          (no_dup_set_pinned (pinned_of_mirrors known.args.mirrors) known.args.key
+              ((mode_of_bool known.args.exclusive), obs_pending)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors)))
+          (lookup_pinned_set (pinned_of_mirrors known.args.mirrors) known.args.key
+              ((mode_of_bool known.args.exclusive), obs_pending))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key))
+          (grind only (known))))
+
+pub brand-exchange_first_grant-returns {𝓁} :
+    brand-exchange_first_grant-returns-goal {𝓁}
+brand-exchange_first_grant-returns generics known =
+  grind (known)
+
+pub brand-exchange_learn-join-whole-requires {𝓁} :
+    brand-exchange_learn-join-whole-requires-goal {𝓁}
+brand-exchange_learn-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_learn-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_learn-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_learn-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_learn-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_learn-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_learn-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, None) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) obs_pending, auth_key known.args.key unknown (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value), auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws
+          known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value) (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.value))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)))
+      (λ o ok. grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              ((mode_of_bool known.args.exclusive), obs_pending) ((mode_of_bool known.args.exclusive), obs_known known.args.value)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors
+                      known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_validate_learn [] (master_next known.args.next_tx) known.args.active known.args.auth_keys
+              known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, None) ∷ known.args.tail)) known.args.ws
+              known.args.key (mode_of_bool known.args.exclusive) known.args.value known.args.count o
+              (grind only (known))
+              (grind only (known))
+              (λ a elem_a. grind only (elem_a))
+              ok)))
+
+pub brand-exchange_learn-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_learn-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_learn-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_learn-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_learn-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_learn-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_known known.args.value) ]
+      [ auth_key known.args.key (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, Some known.args.value) ∷ known.args.tail)) known.args.ws known.args.key
+          (mode_of_bool known.args.exclusive) (obs_known known.args.value) (prov_of_mirror 1 0 known.args.value None) (class_of_mode (mode_of_bool known.args.exclusive)) known.args.count
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.value))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))))
+
+pub brand-exchange_learn-returns {𝓁} :
+    brand-exchange_learn-returns-goal {𝓁}
+brand-exchange_learn-returns generics known =
+  grind (known)
+
+pub brand-exchange_mark_first-join-whole-requires {𝓁} :
+    brand-exchange_mark_first-join-whole-requires-goal {𝓁}
+brand-exchange_mark_first-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_mark_first-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_mark_first-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_first-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_first-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_mark_first-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_first-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before), auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.before)])
+          known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (allb_mem_assoc_keys_append_single known.args.ws
+              known.args.key known.args.before
+              known.args.auth_keys
+              (grind only (known))
+              (grind only (known)))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known, key_eq_refl known.args.key,
+              lookup_last_append known.args.ws
+                  known.args.key known.args.key
+                  known.args.before,
+              val_eq_refl known.args.new,
+              val_eq_refl known.args.before))
+          (grind only (known)))
+      (λ o ok. grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              (mode_exclusive, obs_known known.args.before) (mode_exclusive, obs_known known.args.new)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors
+                      known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_mark_first_write [] (master_next known.args.next_tx) known.args.active known.args.auth_keys
+              known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws
+              known.args.key known.args.before known.args.new o
+              (grind only (known))
+              (grind only (known))
+              
+              ok)))
+
+pub brand-exchange_mark_first-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_mark_first-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_first-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_first-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_mark_first-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_first-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]
+      [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.before)]) known.args.key
+          mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known, key_eq_refl known.args.key,
+              lookup_last_append known.args.ws
+                  known.args.key known.args.key
+                  known.args.before,
+              val_eq_refl known.args.new,
+              val_eq_refl known.args.before))))
+
+pub brand-exchange_mark_first-returns {𝓁} :
+    brand-exchange_mark_first-returns-goal {𝓁}
+brand-exchange_mark_first-returns generics known =
+  grind (known)
+
+pub brand-exchange_mark_dup-join-whole-requires {𝓁} :
+    brand-exchange_mark_dup-join-whole-requires-goal {𝓁}
+brand-exchange_mark_dup-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_mark_dup-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_mark_dup-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_dup-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_dup-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_mark_dup-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_dup-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.prev) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.prev), auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.prev known.args.prev_before) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.prev)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.prev) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.prev)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.prev) class_exclusive 1 ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.prev)])
+          known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.prev) class_exclusive 1
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (allb_mem_assoc_keys_append_single known.args.ws
+              known.args.key known.args.prev
+              known.args.auth_keys
+              (grind only (known))
+              (grind only (known)))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known, key_eq_refl known.args.key,
+              lookup_last_append known.args.ws
+                  known.args.key known.args.key
+                  known.args.prev,
+              val_eq_refl known.args.new,
+              val_eq_refl known.args.prev))
+          (grind only (known)))
+      (λ o ok. grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              (mode_exclusive, obs_known known.args.prev) (mode_exclusive, obs_known known.args.new)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors
+                      known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_mark_duplicate_write [] (master_next known.args.next_tx) known.args.active known.args.auth_keys
+              known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.prev) ∷ known.args.tail)) known.args.ws
+              known.args.key known.args.prev_before known.args.prev known.args.new o
+              (grind only (known))
+              (grind only (known))
+              (λ a elem_a. grind only (elem_a))
+              ok)))
+
+pub brand-exchange_mark_dup-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_mark_dup-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_dup-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_dup-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_mark_dup-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_dup-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.prev)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.prev) class_exclusive 1 ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.prev)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]
+      [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.prev) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws ++ [(known.args.key, known.args.prev)]) known.args.key
+          mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.prev) class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known, key_eq_refl known.args.key,
+              lookup_last_append known.args.ws
+                  known.args.key known.args.key
+                  known.args.prev,
+              val_eq_refl known.args.new,
+              val_eq_refl known.args.prev))))
+
+pub brand-exchange_mark_dup-returns {𝓁} :
+    brand-exchange_mark_dup-returns-goal {𝓁}
+brand-exchange_mark_dup-returns generics known =
+  grind (known)
+
+pub brand-exchange_mark_commit-join-whole-requires {𝓁} :
+    brand-exchange_mark_commit-join-whole-requires-goal {𝓁}
+brand-exchange_mark_commit-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_mark_commit-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_mark_commit-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_commit-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_commit-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_mark_commit-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_commit-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1 ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws
+          known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 1 0 known.args.new None) class_exclusive 1
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)))
+      (λ o ok. grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              (mode_exclusive, obs_known known.args.new) (mode_exclusive, obs_known known.args.new)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors
+                      known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_mark_commit [] (master_next known.args.next_tx) known.args.active known.args.auth_keys
+              known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws
+              known.args.key known.args.before known.args.new o
+              (grind only (known))
+              (grind only (known))
+              (λ a elem_a. grind only (elem_a))
+              ok)))
+
+pub brand-exchange_mark_commit-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_mark_commit-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_commit-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_commit-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_mark_commit-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_commit-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1 ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]
+      [ auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.key
+          mode_exclusive (obs_known known.args.new) (prov_of_mirror 1 0 known.args.new None) class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))))
+
+pub brand-exchange_mark_commit-returns {𝓁} :
+    brand-exchange_mark_commit-returns-goal {𝓁}
+brand-exchange_mark_commit-returns generics known =
+  grind (known)
+
+pub brand-exchange_mark_dup_commit-join-whole-requires {𝓁} :
+    brand-exchange_mark_dup_commit-join-whole-requires-goal {𝓁}
+brand-exchange_mark_dup_commit-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_mark_dup_commit-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_mark_dup_commit-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_dup_commit-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_dup_commit-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_mark_dup_commit-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_dup_commit-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1 ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws
+          known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 1 0 known.args.new None) class_exclusive 1
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)))
+      (λ o ok. transition_mark_duplicate_commit []
+          (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound
+          known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.key
+          known.args.new o ok))
+
+pub brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_dup_commit-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1 ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]
+      [ auth_key known.args.key (prov_of_mirror 1 0 known.args.new None) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.key
+          mode_exclusive (obs_known known.args.new) (prov_of_mirror 1 0 known.args.new None) class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.new))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))))
+
+pub brand-exchange_mark_dup_commit-returns {𝓁} :
+    brand-exchange_mark_dup_commit-returns-goal {𝓁}
+brand-exchange_mark_dup_commit-returns generics known =
+  grind (known)
+
+pub brand-exchange_mark_undo-join-whole-requires {𝓁} :
+    brand-exchange_mark_undo-join-whole-requires-goal {𝓁}
+brand-exchange_mark_undo-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_mark_undo-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_mark_undo-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_undo-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_undo-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_mark_undo-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_undo-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new), auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before), auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix
+          known.args.key mode_exclusive (obs_known known.args.before) (prov_of_mirror 1 0 known.args.before None) class_exclusive 1
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (allb_mem_map_prefix known.args.ws_prefix
+              known.args.key known.args.before
+              known.args.auth_keys
+              (grind only (known)))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.before))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)))
+      (λ o ok. grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              (mode_exclusive, obs_known known.args.new) (mode_exclusive, obs_known known.args.before)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors
+                      known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_mark_undo [] (master_next known.args.next_tx) known.args.active known.args.auth_keys
+              known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws_prefix
+              known.args.key known.args.before known.args.new o
+              (grind only (known))
+              (grind only (known))
+              (λ a elem_a. grind only (elem_a))
+              ok)))
+
+pub brand-exchange_mark_undo-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_mark_undo-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_undo-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_undo-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_mark_undo-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_undo-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ]
+      [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix known.args.key
+          mode_exclusive (obs_known known.args.before) (prov_of_mirror 1 0 known.args.before None) class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.before))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))))
+
+pub brand-exchange_mark_undo-returns {𝓁} :
+    brand-exchange_mark_undo-returns-goal {𝓁}
+brand-exchange_mark_undo-returns generics known =
+  grind (known)
+
+pub brand-exchange_mark_undo_committed-join-whole-requires {𝓁} :
+    brand-exchange_mark_undo_committed-join-whole-requires-goal {𝓁}
+brand-exchange_mark_undo_committed-join-whole-requires generics known =
+  grind (known)
+
+
+pub brand-exchange_mark_undo_committed-split-rest-requires-clause-laws {𝓁} :
+    brand-exchange_mark_undo_committed-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_undo_committed-split-rest-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_undo_committed-split-rest-requires-clause-fits {𝓁} :
+    brand-exchange_mark_undo_committed-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_undo_committed-split-rest-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.prev) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.prev), auth_key known.args.key (prov_of_mirror 1 0 known.args.prev None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before), auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1, auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])
+      [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known_pages known.args.bound ]
+      refl
+      (valid_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active
+          known.args.auth_keys known.args.known_pages known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix
+          known.args.key mode_exclusive (obs_known known.args.before) (prov_of_mirror 1 0 known.args.before None) class_exclusive 1
+          (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (allb_mem_map_prefix known.args.ws_prefix
+              known.args.key known.args.before
+              known.args.auth_keys
+              (grind only (known)))
+          (grind only (known))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.before))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (known)))
+      (λ o ok. grind only (known,
+          set_pinned_cons_not_mem known.args.key
+              (mode_exclusive, obs_known known.args.prev) (mode_exclusive, obs_known known.args.before)
+              (pinned_of_mirrors known.args.tail)
+              (grind only (known,
+                  assoc_keys_pinned_of_mirrors
+                      known.args.tail,
+                  mem_key_false_of_allb_not known.args.key
+                      (pin_mirror_keys known.args.tail)
+                      (grind only (known)))),
+          transition_mark_undo_committed [] (master_next known.args.next_tx) known.args.active known.args.auth_keys
+              known.args.known_pages known.args.bound known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.prev) ∷ known.args.tail)) known.args.ws_prefix
+              known.args.key known.args.before known.args.prev o
+              (grind only (known))
+              (grind only (known))
+              (λ a elem_a. grind only (elem_a))
+              ok)))
+
+pub brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_mark_undo_committed-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split
+      ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ]
+      [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ]
+      refl
+      (valid_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix known.args.key
+          mode_exclusive (obs_known known.args.before) (prov_of_mirror 1 0 known.args.before None) class_exclusive 1
+          (grind only (known))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known))
+          (grind only (known, key_eq_refl known.args.key,
+              val_eq_refl known.args.before))
+          (grind only (known,
+              assoc_keys_pinned_of_mirrors))))
+
+pub brand-exchange_mark_undo_committed-returns {𝓁} :
+    brand-exchange_mark_undo_committed-returns-goal {𝓁}
+brand-exchange_mark_undo_committed-returns generics known =
+  grind (known)
+
+pub brand-mem_key_vec-returns {𝓁} :
+    brand-mem_key_vec-returns-goal {𝓁}
+brand-mem_key_vec-returns known =
+  grind (known, known.mem.invariant,
+    take_of_length-le known.args.keys.now
+      {i = length known.args.keys.now} (omega))
+
+pub brand-all_mirrors_mem-returns {𝓁} :
+    brand-all_mirrors_mem-returns-goal {𝓁}
+brand-all_mirrors_mem-returns known =
+  grind (known, known.all_mirrors.invariant,
+    length_pin_mirror_keys known.args.mirrors.now,
+    take_of_length-le
+      (pin_mirror_keys known.args.mirrors.now)
+      {i = length (pin_mirror_keys
+          known.args.mirrors.now)} (omega))
+
+pub brand-all_ws_mem-returns {𝓁} :
+    brand-all_ws_mem-returns-goal {𝓁}
+brand-all_ws_mem-returns known =
+  grind (known, known.all_ws.invariant,
+    length_map_ws_keys known.args.ws.now,
+    take_of_length-le
+      (map_list (λ e. e.0) known.args.ws.now)
+      {i = length (map_list (λ e. e.0)
+          known.args.ws.now)} (omega))
+
+pub brand-mem_nat_vec-returns {𝓁} :
+    brand-mem_nat_vec-returns-goal {𝓁}
+brand-mem_nat_vec-returns known =
+  grind (known, known.mem_nat.invariant,
+    take_of_length-le known.args.active.now
+      {i = length known.args.active.now} (omega))
+
+pub brand-clone_nat_vec-returns {𝓁} :
+    brand-clone_nat_vec-returns-goal {𝓁}
+brand-clone_nat_vec-returns known =
+  grind (known, known.clone_nat.invariant,
+    take_of_length-le known.args.active.now
+      {i = length known.args.active.now} (omega))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+pub brand-mem_key_vec-mem-preserved {𝓁} :
+    brand-mem_key_vec-mem-preserved-goal {𝓁}
+brand-mem_key_vec-mem-preserved known =
+  grind (known, known.mem.invariant,
+    take_suc_append_elem known.args.keys.now
+      known.mem.i known.element-keys.value
+      known.element-keys.is,
+    mem_key_append_single known.args.key.now
+      (take known.mem.i known.args.keys.now)
+      known.element-keys.value,
+    key_eq_lib known.deref.result.now
+      known.args.key.now,
+    key_eq_sym known.args.key.now
+      known.element-keys.value)
+
+pub brand-mem_key_vec-overflow_add-i {𝓁} :
+    brand-mem_key_vec-overflow_add-i-goal {𝓁}
+brand-mem_key_vec-overflow_add-i known =
+  grind (known, take_suc_append_elem, key_eq_lib)
+
+pub brand-all_mirrors_mem-all_mirrors-preserved {𝓁} :
+    brand-all_mirrors_mem-all_mirrors-preserved-goal {𝓁}
+brand-all_mirrors_mem-all_mirrors-preserved known =
+  grind (known, known.all_mirrors.invariant,
+    take_pin_mirror_keys_suc known.args.mirrors.now
+      known.all_mirrors.i
+      known.element-mirrors.value
+      known.element-mirrors.is,
+    allb_append_single
+      (λ k. mem_key k known.args.auth_keys.now)
+      (take known.all_mirrors.i
+          (pin_mirror_keys known.args.mirrors.now))
+      known.element-mirrors.value.0)
+
+pub brand-all_mirrors_mem-overflow_add-i {𝓁} :
+    brand-all_mirrors_mem-overflow_add-i-goal {𝓁}
+brand-all_mirrors_mem-overflow_add-i known =
+  grind (known, take_suc_append_elem, key_eq_lib)
+
+pub brand-all_ws_mem-all_ws-preserved {𝓁} :
+    brand-all_ws_mem-all_ws-preserved-goal {𝓁}
+brand-all_ws_mem-all_ws-preserved known =
+  grind (known, known.all_ws.invariant,
+    take_map_ws_keys_suc known.args.ws.now
+      known.all_ws.i known.element-ws.value
+      known.element-ws.is,
+    allb_append_single
+      (λ k. mem_key k known.args.auth_keys.now)
+      (take known.all_ws.i
+          (map_list (λ e. e.0) known.args.ws.now))
+      known.element-ws.value.0)
+
+pub brand-all_ws_mem-overflow_add-i {𝓁} :
+    brand-all_ws_mem-overflow_add-i-goal {𝓁}
+brand-all_ws_mem-overflow_add-i known =
+  grind (known, take_suc_append_elem, key_eq_lib)
+
+pub brand-mem_nat_vec-mem_nat-preserved {𝓁} :
+    brand-mem_nat_vec-mem_nat-preserved-goal {𝓁}
+brand-mem_nat_vec-mem_nat-preserved known =
+  grind (known, known.mem_nat.invariant,
+    take_suc_append_elem known.args.active.now
+      known.mem_nat.i known.element-active.value
+      known.element-active.is,
+    mem_nat_append_single known.args.tx
+      (take known.mem_nat.i known.args.active.now)
+      known.element-active.value)
+
+pub brand-mem_nat_vec-overflow_add-i {𝓁} :
+    brand-mem_nat_vec-overflow_add-i-goal {𝓁}
+brand-mem_nat_vec-overflow_add-i known =
+  grind (known, take_suc_append_elem, key_eq_lib)
+
+pub brand-clone_nat_vec-clone_nat-preserved {𝓁} :
+    brand-clone_nat_vec-clone_nat-preserved-goal {𝓁}
+brand-clone_nat_vec-clone_nat-preserved known =
+  grind (known, known.clone_nat.invariant,
+    take_suc_append_elem known.args.active.now
+      known.clone_nat.i known.element-active.value
+      known.element-active.is)
+
+pub brand-clone_nat_vec-overflow_add-i {𝓁} :
+    brand-clone_nat_vec-overflow_add-i-goal {𝓁}
+brand-clone_nat_vec-overflow_add-i known =
+  grind (known, take_suc_append_elem, key_eq_lib)
+
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-exchange_first_grant-stripe_new-requires {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-exchange_first_grant-stripe_new-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-exchange_first_grant-stripe_new-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-5-requires {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-5-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-index-5-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, no_dup_add_key),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_first_grant.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-2-first_grant-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-2-first_grant-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-2-first_grant-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-2-first_grant-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-2-first_grant-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-first_grant-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-2-first_grant-returns-goal {𝓁}
+brand-impl-MasterState-B-2-first_grant-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-exchange_learn-requires {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-exchange_learn-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-exchange_learn-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_learn.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-2-learn-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-2-learn-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-2-learn-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-2-learn-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-2-learn-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-2-learn-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-2-learn-returns-goal {𝓁}
+brand-impl-MasterState-B-2-learn-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-exchange_mark_first-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-exchange_mark_first-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-exchange_mark_first-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_mark_first.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_first-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_first-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-3-mark_first-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_first-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-3-mark_first-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_first-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_first-returns-goal {𝓁}
+brand-impl-MasterState-B-3-mark_first-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-exchange_mark_dup-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-exchange_mark_dup-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-exchange_mark_dup-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_mark_dup.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_dup-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-3-mark_dup-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_dup-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-3-mark_dup-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_dup-returns-goal {𝓁}
+brand-impl-MasterState-B-3-mark_dup-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-exchange_mark_commit-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-exchange_mark_commit-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-exchange_mark_commit-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_mark_commit.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_commit-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_commit-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-3-mark_commit-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_commit-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-3-mark_commit-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_commit-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_commit-returns-goal {𝓁}
+brand-impl-MasterState-B-3-mark_commit-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-exchange_mark_dup_commit-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-exchange_mark_dup_commit-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-exchange_mark_dup_commit-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_mark_dup_commit.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_dup_commit-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_dup_commit-returns-goal {𝓁}
+brand-impl-MasterState-B-3-mark_dup_commit-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-exchange_mark_undo-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-exchange_mark_undo-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-exchange_mark_undo-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_mark_undo.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_undo-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-3-mark_undo-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_undo-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-3-mark_undo-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_undo-returns-goal {𝓁}
+brand-impl-MasterState-B-3-mark_undo-returns generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-present-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-present generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_nat_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-2-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-2-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-2-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-mem_key_vec generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-3-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-3-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-3-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_mirrors_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-4-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-4-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-index-4-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-then-not-all_ws_mem generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-exchange_mark_undo_committed-requires {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-exchange_mark_undo_committed-requires-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-exchange_mark_undo_committed-requires generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-invariant_of-state-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-invariant_of-state generics
+        known =
+  record { invariant = (grind (known), grind (known),
+    grind (known), grind (known, equal_clones),
+    grind (known),
+    grind (known), grind (known),
+    λ eq. (grind (known, eq), known.borrow-exchange_mark_undo_committed.new, grind (known, eq),
+      grind (known, eq), grind (known, eq)),
+    λ eq. grind (known, eq),
+    λ eq. grind (known, eq)) }
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns-goal
+        {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-closure-1-FnOnce-call_once-returns generics
+        known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-allowed generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-with-requires-clause-keeps_key generics known =
+  grind (known, equal_clones)
+
+pub brand-impl-MasterState-B-3-mark_undo_committed-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+        {𝓁}⦄ →
+    brand-impl-MasterState-B-3-mark_undo_committed-returns-goal {𝓁}
+brand-impl-MasterState-B-3-mark_undo_committed-returns generics known =
+  grind (known, equal_clones)
+
+
+pub brand-clone_bytes-clone_bytes-preserved {𝓁} :
+    brand-clone_bytes-clone_bytes-preserved-goal {𝓁}
+brand-clone_bytes-clone_bytes-preserved known =
+  grind (known, known.clone_bytes.invariant,
+    take_suc_append_elem known.args.key.now known.clone_bytes.i
+      known.element-key.value
+      known.element-key.is)
+
+pub brand-clone_bytes-overflow_add-i {𝓁} :
+    brand-clone_bytes-overflow_add-i-goal {𝓁}
+brand-clone_bytes-overflow_add-i known =
+  grind (known)
+
+pub brand-clone_bytes-returns {𝓁} :
+    brand-clone_bytes-returns-goal {𝓁}
+brand-clone_bytes-returns known =
+  grind (known, known.clone_bytes.invariant,
+    take_of_length-le known.args.key.now
+      {i = length known.args.key.now} (omega))
+
+pub brand-clone_pin_mirrors-clone_mirrors-preserved {𝓁} :
+    brand-clone_pin_mirrors-clone_mirrors-preserved-goal {𝓁}
+brand-clone_pin_mirrors-clone_mirrors-preserved known =
+  grind (known, known.clone_mirrors.invariant,
+    take_suc_append_elem known.args.mirrors.now known.clone_mirrors.i
+      known.element-mirrors.value
+      known.element-mirrors.is, append_assoc)
+
+pub brand-clone_pin_mirrors-overflow_add-i {𝓁} :
+    brand-clone_pin_mirrors-overflow_add-i-goal {𝓁}
+brand-clone_pin_mirrors-overflow_add-i known =
+  grind (known)
+
+pub brand-clone_pin_mirrors-returns {𝓁} :
+    brand-clone_pin_mirrors-returns-goal {𝓁}
+brand-clone_pin_mirrors-returns known =
+  grind (known, known.clone_mirrors.invariant,
+    take_of_length-le known.args.mirrors.now
+      {i = length known.args.mirrors.now} (omega))
+
+pub brand-clone_ws-clone_ws-preserved {𝓁} :
+    brand-clone_ws-clone_ws-preserved-goal {𝓁}
+brand-clone_ws-clone_ws-preserved known =
+  grind (known, known.clone_ws.invariant,
+    take_suc_append_elem known.args.ws.now known.clone_ws.i
+      known.element-ws.value
+      known.element-ws.is)
+
+pub brand-clone_ws-overflow_add-i {𝓁} :
+    brand-clone_ws-overflow_add-i-goal {𝓁}
+brand-clone_ws-overflow_add-i known =
+  grind (known)
+
+pub brand-clone_ws-returns {𝓁} :
+    brand-clone_ws-returns-goal {𝓁}
+brand-clone_ws-returns known =
+  grind (known, known.clone_ws.invariant,
+    take_of_length-le known.args.ws.now
+      {i = length known.args.ws.now} (omega))
+
+pub brand-clone_opt_bytes-returns {𝓁} :
+    brand-clone_opt_bytes-returns-goal {𝓁}
+brand-clone_opt_bytes-returns known =
+  grind (known)
+
+
+pub brand-split_bundle_pin_general-split-head-requires-clause-laws {𝓁} :
+    brand-split_bundle_pin_general-split-head-requires-clause-laws-goal {𝓁}
+brand-split_bundle_pin_general-split-head-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-split_bundle_pin_general-split-head-requires-clause-fits {𝓁} :
+    brand-split_bundle_pin_general-split-head-requires-clause-fits-goal {𝓁}
+brand-split_bundle_pin_general-split-head-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_bundle_pin_general known.args.tx
+      known.args.mirrors known.args.key
+      known.args.exclusive known.args.obs known.args.ws
+      (grind only (known)) (grind only (known))
+      (grind only (known)))
+
+pub brand-split_bundle_pin_general-returns {𝓁} :
+    brand-split_bundle_pin_general-returns-goal {𝓁}
+brand-split_bundle_pin_general-returns generics known =
+  grind (known)
+
+pub brand-exchange_reorder-join-whole-requires {𝓁} :
+    brand-exchange_reorder-join-whole-requires-goal {𝓁}
+brand-exchange_reorder-join-whole-requires generics known =
+  grind (known)
+
+pub brand-exchange_reorder-split-bundle_new-requires-clause-laws {𝓁} :
+    brand-exchange_reorder-split-bundle_new-requires-clause-laws-goal {𝓁}
+brand-exchange_reorder-split-bundle_new-requires-clause-laws generics known =
+  grind (known, is_algebra)
+
+pub brand-exchange_reorder-split-bundle_new-requires-clause-fits {𝓁} :
+    brand-exchange_reorder-split-bundle_new-requires-clause-fits-goal {𝓁}
+brand-exchange_reorder-split-bundle_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_transition
+      [ tx_view known.args.tx (pinned_of_mirrors known.args.mirrors) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_of_opt known.args.obs), auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (class_of_kind known.args.class_kind) known.args.count ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, known.args.obs) ∷ remove_pin_mirror known.args.key known.args.mirrors)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_of_opt known.args.obs), auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (class_of_kind known.args.class_kind) known.args.count ]
+      [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, known.args.exclusive, known.args.obs) ∷ remove_pin_mirror known.args.key known.args.mirrors)) known.args.ws, pin known.args.tx known.args.key (mode_of_bool known.args.exclusive) (obs_of_opt known.args.obs) ]
+      [ auth_key known.args.key (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before) (class_of_kind known.args.class_kind) known.args.count ]
+      refl
+      (valid_view_pin_auth known.args.tx
+          (pinned_of_mirrors ((known.args.key, known.args.exclusive, known.args.obs) ∷ remove_pin_mirror known.args.key known.args.mirrors))
+          known.args.ws known.args.key (mode_of_bool known.args.exclusive) (obs_of_opt known.args.obs)
+          (prov_of_mirror known.args.prov_kind known.args.prov_tx known.args.prov_value known.args.prov_before)
+          (class_of_kind known.args.class_kind) known.args.count
+          (grind only (known))
+          (no_dup_assoc_pinned_set_mirror known.args.mirrors
+              known.args.key known.args.exclusive
+              known.args.obs (grind only (known)))
+          (grind only (key_eq_refl known.args.key))
+          (grind only (known)) (grind only (known)) (grind only (known))
+          (grind only (known))
+          (grind only (known, lookup_pinned_of_mirrors_some,
+              key_eq_refl known.args.key)))
+      (λ o ok. (grind only (known,
+          pinned_of_set_pin_mirror known.args.mirrors
+              known.args.key known.args.exclusive
+              known.args.obs,
+          transition_reorder_pin known.args.tx
+              (pinned_of_mirrors known.args.mirrors)
+              known.args.ws known.args.key
+              (mode_of_bool known.args.exclusive)
+              (obs_of_opt known.args.obs)
+              (prov_of_mirror known.args.prov_kind
+                  known.args.prov_tx known.args.prov_value
+                  known.args.prov_before)
+              (class_of_kind known.args.class_kind)
+              known.args.count o
+              (grind only (known,
+                  lookup_pinned_of_mirrors_some))
+              ok))))
+
+pub brand-exchange_reorder-returns {𝓁} :
+    brand-exchange_reorder-returns-goal {𝓁}
+brand-exchange_reorder-returns generics known =
+  grind (known)
+
+pub brand-lookup_pin_mirror_rt-lookup_pin-preserved {𝓁} :
+    brand-lookup_pin_mirror_rt-lookup_pin-preserved-goal {𝓁}
+brand-lookup_pin_mirror_rt-lookup_pin-preserved known =
+  grind (known, known.lookup_pin.invariant,
+    take_suc_append_elem known.args.mirrors.now
+      known.lookup_pin.i known.element-mirrors.value
+      known.element-mirrors.is, lookup_pin_mirror_append_single,
+    key_eq_refl, key_eq_lib, key_eq_true_of_eq,
+    key_eq_false_of_ne)
+
+pub brand-lookup_pin_mirror_rt-overflow_add-i {𝓁} :
+    brand-lookup_pin_mirror_rt-overflow_add-i-goal {𝓁}
+brand-lookup_pin_mirror_rt-overflow_add-i known =
+  grind (known, key_eq_refl, take_suc_append_elem,
+    take_of_length-le)
+
+pub brand-lookup_pin_mirror_rt-returns-then-i-len {𝓁} :
+    brand-lookup_pin_mirror_rt-returns-then-i-len-goal {𝓁}
+brand-lookup_pin_mirror_rt-returns-then-i-len known =
+  grind (known, known.lookup_pin.invariant,
+    take_of_length-le known.args.mirrors.now
+      {i = length known.args.mirrors.now} (omega))
+
+pub brand-lookup_auth_mirror_rt-lookup_auth-preserved {𝓁} :
+    brand-lookup_auth_mirror_rt-lookup_auth-preserved-goal {𝓁}
+brand-lookup_auth_mirror_rt-lookup_auth-preserved known =
+  grind (known, known.lookup_auth.invariant,
+    take_suc_append_elem known.args.mirrors.now
+      known.lookup_auth.i known.element-mirrors.value
+      known.element-mirrors.is, lookup_auth_mirror_append_single,
+    key_eq_refl, key_eq_lib, key_eq_true_of_eq,
+    key_eq_false_of_ne)
+
+pub brand-lookup_auth_mirror_rt-overflow_add-i {𝓁} :
+    brand-lookup_auth_mirror_rt-overflow_add-i-goal {𝓁}
+brand-lookup_auth_mirror_rt-overflow_add-i known =
+  grind (known, key_eq_refl, take_suc_append_elem,
+    take_of_length-le)
+
+pub brand-lookup_auth_mirror_rt-returns-then-i-len {𝓁} :
+    brand-lookup_auth_mirror_rt-returns-then-i-len-goal {𝓁}
+brand-lookup_auth_mirror_rt-returns-then-i-len known =
+  grind (known, known.lookup_auth.invariant,
+    take_of_length-le known.args.mirrors.now
+      {i = length known.args.mirrors.now} (omega))
+
+pub brand-remove_pin_mirror_rt-remove_pin-preserved {𝓁} :
+    brand-remove_pin_mirror_rt-remove_pin-preserved-goal {𝓁}
+brand-remove_pin_mirror_rt-remove_pin-preserved known =
+  grind (known, known.remove_pin.invariant,
+    take_suc_append_elem known.args.mirrors.now
+      known.remove_pin.i known.element-mirrors.value
+      known.element-mirrors.is,
+    remove_pin_mirror_append_single (take known.remove_pin.i
+        known.args.mirrors.now)
+      known.element-mirrors.value known.args.key.now,
+    equal_clones, key_eq_lib, append-nil)
+
+pub brand-remove_pin_mirror_rt-overflow_add-i {𝓁} :
+    brand-remove_pin_mirror_rt-overflow_add-i-goal {𝓁}
+brand-remove_pin_mirror_rt-overflow_add-i known =
+  grind (known, key_eq_refl, take_suc_append_elem,
+    take_of_length-le)
+
+pub brand-remove_pin_mirror_rt-returns {𝓁} :
+    brand-remove_pin_mirror_rt-returns-goal {𝓁}
+brand-remove_pin_mirror_rt-returns known =
+  grind (known, known.remove_pin.invariant,
+    take_of_length-le known.args.mirrors.now
+      {i = length known.args.mirrors.now} (omega))
+
+pub brand-remove_auth_mirror_rt-remove_auth-preserved {𝓁} :
+    brand-remove_auth_mirror_rt-remove_auth-preserved-goal {𝓁}
+brand-remove_auth_mirror_rt-remove_auth-preserved known =
+  grind (known, known.remove_auth.invariant,
+    take_suc_append_elem known.args.mirrors.now
+      known.remove_auth.i known.element-mirrors.value
+      known.element-mirrors.is,
+    remove_auth_mirror_append_single (take known.remove_auth.i
+        known.args.mirrors.now)
+      known.element-mirrors.value known.args.key.now,
+    equal_clones, key_eq_lib, append-nil)
+
+pub brand-remove_auth_mirror_rt-overflow_add-i {𝓁} :
+    brand-remove_auth_mirror_rt-overflow_add-i-goal {𝓁}
+brand-remove_auth_mirror_rt-overflow_add-i known =
+  grind (known, key_eq_refl, take_suc_append_elem,
+    take_of_length-le)
+
+pub brand-remove_auth_mirror_rt-returns {𝓁} :
+    brand-remove_auth_mirror_rt-returns-goal {𝓁}
+brand-remove_auth_mirror_rt-returns known =
+  grind (known, known.remove_auth.invariant,
+    take_of_length-le known.args.mirrors.now
+      {i = length known.args.mirrors.now} (omega))
+
+pub brand-lookup_last_ws_rt-lookup_last-preserved {𝓁} :
+    brand-lookup_last_ws_rt-lookup_last-preserved-goal {𝓁}
+brand-lookup_last_ws_rt-lookup_last-preserved known =
+  grind (known, known.lookup_last.invariant,
+    take_suc_append_elem known.args.ws.now
+      known.lookup_last.i known.element-ws.value
+      known.element-ws.is,
+    lookup_last_append_single (take known.lookup_last.i
+        known.args.ws.now)
+      known.element-ws.value known.args.key.now,
+    key_eq_refl, key_eq_lib, key_eq_true_of_eq,
+    key_eq_false_of_ne)
+
+pub brand-lookup_last_ws_rt-overflow_add-i {𝓁} :
+    brand-lookup_last_ws_rt-overflow_add-i-goal {𝓁}
+brand-lookup_last_ws_rt-overflow_add-i known =
+  grind (known, key_eq_refl, take_suc_append_elem,
+    take_of_length-le)
+
+pub brand-lookup_last_ws_rt-returns {𝓁} :
+    brand-lookup_last_ws_rt-returns-goal {𝓁}
+brand-lookup_last_ws_rt-returns known =
+  grind (known, known.lookup_last.invariant,
+    take_of_length-le known.args.ws.now
+      {i = length known.args.ws.now} (omega))
+
+pub brand-set_pin_mirror_rt-returns {𝓁} :
+    brand-set_pin_mirror_rt-returns-goal {𝓁}
+brand-set_pin_mirror_rt-returns known =
+  grind (known)
+
+pub brand-set_auth_mirror_rt-returns {𝓁} :
+    brand-set_auth_mirror_rt-returns-goal {𝓁}
+brand-set_auth_mirror_rt-returns known =
+  grind (known)
+
+pub brand-lookup_pin_mirror_rt-returns-then-key_eq_vec {𝓁} :
+    brand-lookup_pin_mirror_rt-returns-then-key_eq_vec-goal {𝓁}
+brand-lookup_pin_mirror_rt-returns-then-key_eq_vec known =
+  grind (known, known.lookup_pin.invariant,
+    lookup_pin_mirror_of_take_none_elem known.args.mirrors.now known.lookup_pin.i
+      known.element-mirrors.value known.args.key.now
+      (grind only (known, known.lookup_pin.invariant))
+      known.element-mirrors.is
+      (grind only (known)))
+
+pub brand-lookup_auth_mirror_rt-returns-then-key_eq_vec {𝓁} :
+    brand-lookup_auth_mirror_rt-returns-then-key_eq_vec-goal {𝓁}
+brand-lookup_auth_mirror_rt-returns-then-key_eq_vec known =
+  grind (known, known.lookup_auth.invariant,
+    lookup_auth_mirror_of_take_none_elem known.args.mirrors.now known.lookup_auth.i
+      known.element-mirrors.value known.args.key.now
+      (grind only (known, known.lookup_auth.invariant))
+      known.element-mirrors.is
+      (grind only (known)))
+
+
+pub brand-clone_auth_mirrors-clone_auth-preserved {𝓁} :
+    brand-clone_auth_mirrors-clone_auth-preserved-goal {𝓁}
+brand-clone_auth_mirrors-clone_auth-preserved known =
+  grind (known, known.clone_auth.invariant,
+    take_suc_append_elem known.args.mirrors.now
+      known.clone_auth.i known.element-mirrors.value
+      known.element-mirrors.is)
+
+pub brand-clone_auth_mirrors-overflow_add-i {𝓁} :
+    brand-clone_auth_mirrors-overflow_add-i-goal {𝓁}
+brand-clone_auth_mirrors-overflow_add-i known =
+  grind (known)
+
+pub brand-clone_auth_mirrors-returns {𝓁} :
+    brand-clone_auth_mirrors-returns-goal {𝓁}
+brand-clone_auth_mirrors-returns known =
+  grind (known, known.clone_auth.invariant,
+    take_of_length-le known.args.mirrors.now
+      {i = length known.args.mirrors.now} (omega))
+

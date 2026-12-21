@@ -882,3 +882,97 @@ without_final {M = M} x holders tx i new ok inv at-end =
     , (inv.2, xsole_of_without x holders new tx ok.1 others
         inv.3)
     , grind (inv.1, inv.0))
+
+pub xsole_length_one : {M : Type 0} (x : M)
+    (holders : List (ℕ × M)) (h : ℕ)
+    → HoldersOk x holders
+    → Elem (h, x) holders
+    → length holders ≥ 1
+    → length holders ≤ 2
+    → length holders ≡ 1
+xsole_length_one x [] h ok elem ge le = grind only (elem)
+xsole_length_one x [ only ] h ok elem ge le = refl
+xsole_length_one x (a ∷ b ∷ rest) h ok elem ge le =
+    elim elem
+      [ inl eq ↦ grind (ok.0.0 b.1, ok.1 h b.0 b.1
+          (inl eq) (inr (inl refl)), eq, le)
+      | inr elem2 ↦ grind (ok.0.0 x, ok.1 h a.0 a.1
+          (inr elem2) (inl refl), elem2, le) ]
+
+pub merged_elem_x : {M : Type 0} (s x : M)
+    (holders result : List (ℕ × M)) (tx prov : ℕ)
+    (mode : M)
+    → Elem (prov, x) holders
+    → NoConflict s holders tx mode
+    → x ≢ s
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) result → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) result))
+    → (mode ≡ x ⊎ Elem (tx, x) holders
+       → Elem (tx, x) result)
+    → Elem (prov, x) result
+merged_elem_x s x holders result tx prov mode elem
+        conflict distinct others tx_x =
+    grind (elem, conflict prov x elem, distinct,
+        others prov x, tx_x)
+
+pub without_elem_x : {M : Type 0} (x : M)
+    (holders result : List (ℕ × M)) (tx prov : ℕ)
+    → Elem (prov, x) holders
+    → length holders ≡ 1
+    → length result ≥ 1
+    → length result ≤ length holders
+    → ((m : M) → ¬ Elem (tx, m) result)
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) result → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) result))
+    → Elem (prov, x) result
+without_elem_x x [] result tx prov elem len ge le
+        absent others = grind only (elem)
+without_elem_x x [ only ] [] tx prov elem len ge le
+        absent others = grind only (ge)
+without_elem_x x [ only ] (head ∷ rest) tx prov elem
+        len ge le absent others =
+    grind (elem, len, ge, le, absent head.1, others prov x,
+        others head.0 head.1)
+without_elem_x x (only ∷ (next ∷ rest)) result tx prov
+        elem len ge le absent others =
+    grind only (len)
+
+pub elem_append_single_inv : {A : Type 0}
+    (xs : List A) (x y : A)
+    → Elem y (xs ++ [ x ])
+    → Elem y xs ⊎ y ≡ x
+elem_append_single_inv [] x y elem = grind only (elem)
+elem_append_single_inv (z ∷ xs) x y elem =
+    elim elem
+      [ inl eq ↦ inl (inl eq)
+      | inr elem2 ↦ elim (elem_append_single_inv xs x y
+            elem2)
+          [ inl elem3 ↦ inl (inr elem3)
+          | inr eq ↦ inr eq ] ]
+
+pub elem_take_inv : {A : Type 0}
+    (xs : List A) (n : ℕ) (y : A)
+    → Elem y (take n xs) → Elem y xs
+elem_take_inv [] n y elem = grind only (elem)
+elem_take_inv (z ∷ xs) zero y elem = grind only (elem)
+elem_take_inv (z ∷ xs) (suc n) y elem =
+    elim elem
+      [ inl eq ↦ inl eq
+      | inr elem2 ↦ inr (elem_take_inv xs n y elem2) ]
+
+pub holders_ok_elem_x_length_one : {M : Type 0}
+    (x : M) (holders : List (ℕ × M)) (h : ℕ)
+    → HoldersOk x holders
+    → Elem (h, x) holders
+    → length holders ≡ 1
+holders_ok_elem_x_length_one x [] h ok elem =
+    grind only (elem)
+holders_ok_elem_x_length_one x [ only ] h ok elem = refl
+holders_ok_elem_x_length_one x (a ∷ b ∷ rest) h ok elem =
+    elim elem
+      [ inl eq ↦ grind (ok.0.0 b.1, ok.1 h b.0 b.1
+          (inl eq) (inr (inl refl)), eq)
+      | inr elem2 ↦ grind (ok.0.0 x, ok.1 h a.0 a.1
+          (inr elem2) (inl refl), elem2) ]

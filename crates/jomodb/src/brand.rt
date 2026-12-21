@@ -59,7 +59,7 @@
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        add_key, add_nat, agree_db_written, agree_session, allb, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, master_next, mem_nat, next_after_seed, no_dup_keys, no_dup_nat, remove_nat, reservoir_part, reservoir_part_mirrors, tree_shape, tx_view
+        add_key, add_nat, agree_db_written, agree_session, allb, auth_assert_of, auth_asserts_of, auth_db_session, auth_key, auth_master, auth_pin_ok, auth_session, class_exclusive, class_ok, prov_ok, auth_view_ok, bundle_part, class_none, class_of_kind, class_of_mode, class_shared, committed, composition, encode_part, initial_part, lookup_auth_mirror, lookup_last, lookup_pin_mirror, remove_auth_mirror, remove_pin_mirror, set_auth_mirror, set_pin_mirror, reverse_list, map_list, master_next, mem_key, mem_nat, mode_of_bool, next_after_seed, no_dup_keys, no_dup_nat, obs_known, obs_of_opt, obs_pending, pin, pin_mirror_keys, pinned_of_mirrors, pins_of_mirrors, prov_not_uncommitted, prov_of_mirror, remove_pinned, remove_nat, reservoir_part, reservoir_part_mirrors, set_pinned, tree_shape, tx_view, uncommitted, unknown
 };
 
 use std::algebra::{Algebra, Element, Half};
@@ -149,6 +149,9 @@ pub(crate) struct MasterState<B: DbBrand> {
     fragment: Option<Fragment>,
     pub(crate) present: bool,
     pub(crate) seed_next: Option<u64>,
+    pub(crate) seed_active: Vec<u64>,
+    pub(crate) seed_auth_keys: Vec<Vec<u8>>,
+    pub(crate) pristine: bool,
     pub(crate) next_tx: Option<u64>,
     pub(crate) active: Vec<u64>,
     pub(crate) auth_keys: Vec<Vec<u8>>,
@@ -176,14 +179,19 @@ pub(crate) struct MasterState<B: DbBrand> {
                       bound ])
         × (present ≡ false → count half ≡ 1
             × fragment ≡ None)
+        × (pristine ≡ true → active ≡ seed_active
+            × auth_keys ≡ seed_auth_keys)
     },
 }
 
 impl<B: DbBrand> HasKey for MasterState<B> {
-    ghost Key = { ℕ × ℕ × ℕ };
+    ghost Key = {
+        ℕ × ℕ × ℕ × List ℕ × List (List ℕ)
+    };
     ghost key = {
         λ state. (specs.master_next state.seed_next,
-            state.bound, state.half.name)
+            state.bound, state.half.name,
+            state.seed_active, state.seed_auth_keys)
     };
 }
 
@@ -226,6 +234,10 @@ impl<B: DbBrand> MasterState<B> {
             × result.0.first.active ≡ active
             × result.0.first.auth_keys ≡ auth_keys
             × result.0.first.bound ≡ bound
+            × result.0.first.pristine ≡ true
+            × result.0.first.seed_active ≡ active
+            × result.0.first.seed_auth_keys ≡ auth_keys
+            × result.0.first.present ≡ true
         }
     {
         let (half, token) = Half::pair();
@@ -233,6 +245,11 @@ impl<B: DbBrand> MasterState<B> {
             fragment: Some(fragment),
             present: true,
             seed_next: next_tx,
+            seed_active: clone_nat_vec(&active[..]),
+            seed_auth_keys: clone_auth_keys(
+                &auth_keys[..],
+            ),
+            pristine: true,
             next_tx: next_tx,
             active: active,
             auth_keys: auth_keys,
@@ -260,9 +277,12 @@ impl<B: DbBrand> MasterState<B> {
             × token.old.name ≡ state.now.first.half.name
             × state.now.first.seed_next ≡ seed_opt
             × state.now.first.bound ≡ bound
+            × state.now.first.seed_active ≡ []
+            × state.now.first.seed_auth_keys ≡ []
         }
         ensures {
-            result.0.name ≡ B-DbBrand.element_name
+            result.2 ≡ [] × result.3 ≡ []
+            × result.0.name ≡ B-DbBrand.element_name
             × result.0.part ≡ specs.encode_part
                 [ specs.auth_master
                     (specs.master_next result.1)
@@ -284,12 +304,18 @@ impl<B: DbBrand> MasterState<B> {
                 × specs.master_next state.old.seed_next
                   ≡ specs.master_next seed_opt
                 × state.old.bound ≡ bound
+                × state.old.seed_active ≡ []
+                × state.old.seed_auth_keys ≡ []
             }
             ensures key {
                 specs.master_next state.new.seed_next
                   ≡ specs.master_next state.old.seed_next
                 × state.new.bound ≡ state.old.bound
                 × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
             }
             ensures own {
                 count token.new ≡ 1
@@ -304,6 +330,7 @@ impl<B: DbBrand> MasterState<B> {
                   × result.1 ≡ state.old.next_tx
                   × result.2 ≡ state.old.active
                   × result.3 ≡ state.old.auth_keys
+                  × result.2 ≡ [] × result.3 ≡ []
                   × specs.master_next state.old.next_tx
                     ≥ specs.master_next seed_opt
                   × specs.no_dup_nat state.old.active
@@ -318,6 +345,12 @@ impl<B: DbBrand> MasterState<B> {
         {
             let _seed_check = seed_opt;
             let _bound_check = bound;
+            if !state.pristine {
+                // Reclaim is pre-publication only: no
+                // begin/write/grant exchange can have run
+                // on this attempt (design/10 5.3/5.7).
+                panic!("master reclaim after use");
+            }
             token.advance(&mut state.half);
             state.present = false;
             (
@@ -370,6 +403,10 @@ impl<B: DbBrand> MasterState<B> {
                   ≡ specs.master_next state.old.seed_next
                 × state.new.bound ≡ state.old.bound
                 × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
             }
             ensures own {
                 ((id : _) (bundle : _) (agree : _)
@@ -419,6 +456,7 @@ impl<B: DbBrand> MasterState<B> {
                 Some(id) => id,
                 None => return MasterBegin::Exhausted,
             };
+            state.pristine = false;
             let mut fragment = match state.fragment.take() {
                 Some(fragment) => fragment,
                 None => Element::new(),
@@ -473,6 +511,10 @@ impl<B: DbBrand> MasterState<B> {
                   ≡ specs.master_next state.old.seed_next
                 × state.new.bound ≡ state.old.bound
                 × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
             }
             ensures own {
                 (result ≡ true
@@ -499,6 +541,7 @@ impl<B: DbBrand> MasterState<B> {
             if !state.present {
                 return false;
             }
+            state.pristine = false;
             let mut fragment = match state.fragment.take() {
                 Some(fragment) => fragment,
                 None => Element::new(),
@@ -562,6 +605,10 @@ impl<B: DbBrand> MasterState<B> {
                   ≡ specs.master_next state.old.seed_next
                 × state.new.bound ≡ state.old.bound
                 × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
             }
             ensures own {
                 ((f : _) → result ≡ Some f
@@ -590,6 +637,7 @@ impl<B: DbBrand> MasterState<B> {
             if !state.present {
                 return None;
             }
+            state.pristine = false;
             let mut fragment = match state.fragment.take() {
                 Some(fragment) => fragment,
                 None => Element::new(),
@@ -631,6 +679,10 @@ impl<B: DbBrand> MasterState<B> {
                   ≡ specs.master_next state.old.seed_next
                 × state.new.bound ≡ state.old.bound
                 × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
             }
             ensures own {
                 result.0 ≡ state.old.next_tx
@@ -722,6 +774,24 @@ pub(crate) fn add_key_vec(
 
 /// Deep clone of the auth-key mirror with an equality
 /// contract (nested clone equality is not automatic).
+/// Exact clone of a nat list mirror.
+pub(crate) fn clone_nat_vec(active: &[u64]) -> Vec<u64>
+    ensures {
+        result ≡ active.now
+    }
+{
+    let mut out: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'clone_nat: loop {
+        if i >= active.len() {
+            break;
+        }
+        out.push(active[i]);
+        i += 1;
+    }
+    out
+}
+
 pub(crate) fn clone_auth_keys(
     auth_keys: &[Vec<u8>],
 ) -> Vec<Vec<u8>>
@@ -1753,6 +1823,7 @@ pub(crate) struct Reservoir<B: DbBrand> {
     _brand: PhantomData<fn() -> B>,
     ghost invariant: {
         epoch ≤ 2
+        × active ≡ [] × auth_keys ≡ []
         × specs.master_next next_tx ≥ 1
         × specs.no_dup_nat active ≡ true
         × specs.no_dup_keys auth_keys ≡ true
@@ -2240,6 +2311,7 @@ impl<B: DbBrand> Reservoir<B> {
             × specs.no_dup_keys auth_keys ≡ true
             × specs.allb (λ t. leb (t + 1)
                 (specs.master_next next_tx)) active ≡ true
+            × active ≡ [] × auth_keys ≡ []
         }
         ensures {
             self.new.state
@@ -2320,3 +2392,2234 @@ fn join_empty_fragments(
     }
     whole
 }
+
+// Phase 4 (design/10 sections 3.1, 3.4, 5.1, 5.2, 9):
+// operated-head lock exchanges. The bundle fragment part
+// is bundle_part tx mirrors ws (TxView with the pinned
+// mirror populated, then one Pin per mirror entry) and a
+// stripe fragment part is auth_asserts_of its AuthMirror
+// list. Exchanges split off only the operated assertions
+// (TxView, the operated Pin, the operated AuthKey, and
+// AuthMaster for first grant / learn / marks), join those
+// heads, exchange, and split back; the rest pins/authkeys
+// never leave their owner fragment, so standalone
+// validity of the operated list is the only validity the
+// exchange needs. Registry join is phase 5: learn/mark
+// helpers below join bundle + stripe + master under the
+// interim invariant known_pages = [] with no page
+// assertions, and no claim here includes the registry.
+
+/// Runtime PinMirror: (key, exclusive, obs) with obs None
+/// Pending, Some v Known(v).
+pub(crate) type PinMirrorRt =
+    (Vec<u8>, bool, Option<Option<Vec<u8>>>);
+/// Runtime AuthMirror: (key, prov_kind, prov_tx, value,
+/// before, class_kind, count); prov_kind 0 Unknown,
+/// 1 Committed(value), 2 Uncommitted(prov_tx, value,
+/// before); class_kind 0 None, 1 Shared, 2 Exclusive.
+pub(crate) type AuthMirrorRt = (Vec<u8>, u8, u64,
+    Option<Vec<u8>>, Option<Vec<u8>>, u8, u64);
+
+/// Exact membership of a key in a key list.
+pub(crate) fn mem_key_vec(keys: &[Vec<u8>], key: &[u8])
+    -> bool
+    ensures {
+        result ≡ specs.mem_key key.now keys.now
+    }
+{
+    let mut found = false;
+    let mut i: usize = 0;
+    'mem: loop {
+        if i >= keys.len() {
+            break;
+        }
+        if key_eq_vec(&keys[i], key) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Every pinned mirror key is in auth_keys.
+pub(crate) fn all_mirrors_mem(
+    mirrors: &[PinMirrorRt], auth_keys: &[Vec<u8>],
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ k. specs.mem_key k auth_keys.now)
+            (specs.pin_mirror_keys mirrors.now)
+    }
+{
+    let mut ok = true;
+    let mut i: usize = 0;
+    'all_mirrors: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        if !mem_key_vec(auth_keys, &mirrors[i].0) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// Every write-set key is in auth_keys.
+pub(crate) fn all_ws_mem(
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+    auth_keys: &[Vec<u8>],
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ k. specs.mem_key k auth_keys.now)
+            (specs.map_list (λ e. e.0) ws.now)
+    }
+{
+    let mut ok = true;
+    let mut i: usize = 0;
+    'all_ws: loop {
+        if i >= ws.len() {
+            break;
+        }
+        if !mem_key_vec(auth_keys, &ws[i].0) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+
+/// Split the TxView head off a bundle fragment; the rest
+/// pins stay in the bundle rest fragment.
+pub(crate) fn split_bundle_view<B: DbBrand>(
+    bundle: Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> (Fragment, Fragment)
+    requires {
+        bundle.name ≡ B-DbBrand.element_name × bundle.part ≡ specs.encode_part ([ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws ] ++ specs.pins_of_mirrors tx mirrors)
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+    }
+    ensures {
+        result.0.name ≡ B-DbBrand.element_name × result.0.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws ]
+        × result.1.name ≡ B-DbBrand.element_name × result.1.part ≡ specs.encode_part (specs.pins_of_mirrors tx mirrors)
+    }
+{
+    let (head, rest) = bundle.split();
+    (head, rest)
+}
+
+/// Split TxView + operated Pin (mirror head) off a bundle.
+pub(crate) fn split_bundle_pin<B: DbBrand>(
+    bundle: Fragment, tx: u64, key: Vec<u8>,
+    exclusive: bool, obs: Option<Option<Vec<u8>>>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> (Fragment, Fragment)
+    requires {
+        bundle.name ≡ B-DbBrand.element_name × bundle.part ≡ specs.encode_part (specs.bundle_part tx ([(key, exclusive, obs)] ++ tail) ws)
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, exclusive, obs)]
+             ++ tail)) ≡ true
+    }
+    ensures {
+        result.0.name ≡ B-DbBrand.element_name × result.0.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, obs)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ]
+        × result.1.name ≡ B-DbBrand.element_name × result.1.part ≡ specs.encode_part (specs.pins_of_mirrors tx tail)
+    }
+{
+    let (head, rest) = bundle.split();
+    (head, rest)
+}
+
+/// Join a TxView-only head back onto the rest pins.
+pub(crate) fn join_bundle_view<B: DbBrand>(
+    head: Fragment, rest: Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> Fragment
+    requires {
+        head.name ≡ B-DbBrand.element_name × head.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws ]
+        × rest.name ≡ B-DbBrand.element_name × rest.part ≡ specs.encode_part (specs.pins_of_mirrors tx mirrors)
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+    }
+    ensures {
+        result.name ≡ B-DbBrand.element_name × result.part ≡ specs.encode_part (specs.bundle_part tx mirrors ws)
+    }
+{
+    head.join(rest)
+}
+
+/// Join a TxView + new Pin head (grant / first grant)
+/// onto the rest pins of the pre-grant mirrors.
+pub(crate) fn join_bundle_grant<B: DbBrand>(
+    head: Fragment, rest: Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>, key: Vec<u8>,
+    exclusive: bool,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> Fragment
+    requires {
+        head.name ≡ B-DbBrand.element_name × head.part ≡ specs.encode_part [ specs.tx_view tx (specs.set_pinned (specs.pinned_of_mirrors mirrors) key (specs.mode_of_bool exclusive, specs.obs_pending)) ws, specs.pin tx key (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × rest.name ≡ B-DbBrand.element_name × rest.part ≡ specs.encode_part (specs.pins_of_mirrors tx mirrors)
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.lookup_pin_mirror mirrors key
+          ≡ None
+    }
+    ensures {
+        result.name ≡ B-DbBrand.element_name × result.part ≡ specs.encode_part (specs.bundle_part tx (specs.set_pin_mirror mirrors key exclusive None) ws)
+    }
+{
+    head.join(rest)
+}
+
+/// Join a TxView + operated Pin head back onto the tail
+/// pins; the operated mirror entry is the new head.
+pub(crate) fn join_bundle_pin<B: DbBrand>(
+    head: Fragment, rest: Fragment, tx: u64,
+    key: Vec<u8>, exclusive: bool,
+    obs: Option<Option<Vec<u8>>>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> Fragment
+    requires {
+        head.name ≡ B-DbBrand.element_name × head.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, obs)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ]
+        × rest.name ≡ B-DbBrand.element_name × rest.part ≡ specs.encode_part (specs.pins_of_mirrors tx tail)
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, exclusive, obs)]
+             ++ tail)) ≡ true
+    }
+    ensures {
+        result.name ≡ B-DbBrand.element_name × result.part ≡ specs.encode_part (specs.bundle_part tx ([(key, exclusive, obs)] ++ tail) ws)
+    }
+{
+    head.join(rest)
+}
+
+/// Split the operated AuthKey (mirror head) off a stripe.
+pub(crate) fn split_stripe_head<B: DbBrand>(
+    stripe: Fragment, entry: AuthMirrorRt,
+    tail: Vec<AuthMirrorRt>,
+) -> (Fragment, Fragment)
+    requires {
+        stripe.name ≡ B-DbBrand.element_name × stripe.part ≡ specs.encode_part (specs.auth_asserts_of ([(entry)] ++ tail))
+        × specs.no_dup_keys (specs.auth_mirror_keys
+            ([(entry)] ++ tail)) ≡ true
+        × specs.auth_mirror_self_ok (entry) ≡ true
+        × specs.allb specs.auth_mirror_self_ok tail
+          ≡ true
+    }
+    ensures {
+        result.0.name ≡ B-DbBrand.element_name × result.0.part ≡ specs.encode_part [ specs.auth_assert_of (entry) ]
+        × result.1.name ≡ B-DbBrand.element_name × result.1.part ≡ specs.encode_part (specs.auth_asserts_of tail)
+    }
+{
+    let (head, rest) = stripe.split();
+    (head, rest)
+}
+
+/// Join an operated AuthKey head back onto stripe tail.
+pub(crate) fn join_stripe_head<B: DbBrand>(
+    head: Fragment, rest: Fragment,
+    entry: AuthMirrorRt, tail: Vec<AuthMirrorRt>,
+) -> Fragment
+    requires {
+        head.name ≡ B-DbBrand.element_name × head.part ≡ specs.encode_part [ specs.auth_assert_of (entry) ]
+        × rest.name ≡ B-DbBrand.element_name × rest.part ≡ specs.encode_part (specs.auth_asserts_of tail)
+        × specs.no_dup_keys (specs.auth_mirror_keys
+            ([(entry)] ++ tail)) ≡ true
+        × specs.auth_mirror_self_ok (entry) ≡ true
+        × specs.allb specs.auth_mirror_self_ok tail
+          ≡ true
+    }
+    ensures {
+        result.name ≡ B-DbBrand.element_name × result.part ≡ specs.encode_part (specs.auth_asserts_of ([(entry)] ++ tail))
+    }
+{
+    head.join(rest)
+}
+
+
+/// Grant against a class-None deposit (section 3.1):
+/// bundle head [TxView] + stripe head [AuthKey None 0]
+/// exchange to [TxView', Pin Pending] + [AuthKey class 1].
+pub(crate) fn exchange_grant_none<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>, key: Vec<u8>,
+    exclusive: bool, prov_kind: u8, prov_tx: u64,
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 0, 0) ]
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.lookup_pin_mirror mirrors key
+          ≡ None
+        × specs.prov_not_uncommitted (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_of_mode (specs.mode_of_bool exclusive)) (1) ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_of_mode (specs.mode_of_bool exclusive)) tx key (specs.mode_of_bool exclusive)
+            specs.obs_pending ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx (specs.pinned_of_mirrors mirrors) ws
+          ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.set_pinned (specs.pinned_of_mirrors mirrors) key (specs.mode_of_bool exclusive, specs.obs_pending)) ws, specs.pin tx key (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, cond exclusive 2 1, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Grant a further shared pin against class Shared count.
+pub(crate) fn exchange_grant_shared<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>, key: Vec<u8>,
+    count: u64, prov_kind: u8, prov_tx: u64,
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.lookup_pin_mirror mirrors key
+          ≡ None
+        × specs.prov_not_uncommitted (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_shared) (count + 1 + 1) ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) specs.class_shared tx key
+            specs.mode_shared specs.obs_pending ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx (specs.pinned_of_mirrors mirrors)
+            ws ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.set_pinned (specs.pinned_of_mirrors mirrors) key (specs.mode_shared, specs.obs_pending)) ws, specs.pin tx key specs.mode_shared specs.obs_pending ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1 + 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Upgrade a sole shared pin to exclusive (obs unchanged).
+pub(crate) fn exchange_upgrade<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    obs: Option<Option<Vec<u8>>>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    prov_kind: u8, prov_tx: u64,
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, false, obs)] ++ tail)) ws, specs.pin tx key specs.mode_shared (specs.obs_of_opt obs) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, false, obs)] ++ tail))
+          ≡ true
+        × specs.prov_not_uncommitted (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_exclusive) (1) ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) specs.class_shared tx key specs.mode_shared
+            (specs.obs_of_opt obs) ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) specs.class_exclusive tx key
+            specs.mode_exclusive (specs.obs_of_opt obs) ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx
+            (specs.pinned_of_mirrors ([(key, false, obs)] ++ tail))
+            ws ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, obs)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_of_opt obs) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Release the last pin: class to None, deposit stays.
+pub(crate) fn exchange_release_last<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    exclusive: bool, obs: Option<Option<Vec<u8>>>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    prov_kind: u8, prov_tx: u64,
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, obs)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, cond exclusive 2 1, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, exclusive, obs)]
+             ++ tail)) ≡ true
+        × specs.prov_not_uncommitted (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before)
+          ≡ true
+        × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_none) (0) ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_of_mode (specs.mode_of_bool exclusive)) tx key
+            (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx
+            (specs.pinned_of_mirrors ([(key, exclusive, obs)] ++ tail)) ws ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx ((specs.pinned_of_mirrors tail)) ws ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 0, 0) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Release one shared pin while holders remain.
+pub(crate) fn exchange_release_shared<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    obs: Option<Option<Vec<u8>>>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>, count: u64,
+    prov_kind: u8, prov_tx: u64,
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, false, obs)] ++ tail)) ws, specs.pin tx key specs.mode_shared (specs.obs_of_opt obs) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1 + 1) ]
+        × tx ≥ 1 × count ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, false, obs)] ++ tail))
+          ≡ true
+        × specs.prov_not_uncommitted (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_shared) (count + 1) ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) specs.class_shared tx key
+            specs.mode_shared (specs.obs_of_opt obs) ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx
+            (specs.pinned_of_mirrors ([(key, false, obs)] ++ tail))
+            ws ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx ((specs.pinned_of_mirrors tail)) ws ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, 1, count + 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Validate compare: Pending pin against committed value.
+pub(crate) fn exchange_validate_compare<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    exclusive: bool, tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    value: Option<Vec<u8>>, class_kind: u8,
+    count: u64,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, None)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, value, None, class_kind, count) ]
+        × tx ≥ 1 × count ≥ 1
+        × class_kind ≡ cond exclusive 2 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, exclusive, None)] ++ tail))
+          ≡ true
+        × specs.class_ok (specs.prov_of_mirror 1 0 value None) (specs.class_of_kind class_kind) count ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror 1 0 value None)
+            tx (specs.pinned_of_mirrors ([(key, exclusive, None)] ++ tail))
+            ws ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, Some value)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_known value) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, value, None, class_kind, count) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+
+/// First grant of a never-locked key (section 3.1):
+/// bundle head + master exchange, creating the AuthKey
+/// deposit Unknown / class / 1 and adding the key to
+/// auth_keys. Returns the stripe head.
+pub(crate) fn exchange_first_grant<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>, key: Vec<u8>,
+    exclusive: bool,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+) -> Fragment
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws ]
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.lookup_pin_mirror mirrors key
+          ≡ None
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ false
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active (specs.add_key key auth_keys) known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.set_pinned (specs.pinned_of_mirrors mirrors) key (specs.mode_of_bool exclusive, specs.obs_pending)) ws, specs.pin tx key (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × result.name ≡ B-DbBrand.element_name × result.part ≡ specs.encode_part [ specs.auth_assert_of (key, 0, 0, None, None, cond exclusive 2 1, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = master_old.join(bundle_old);
+    let (master_new, rest) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    stripe_new
+}
+
+/// Validate learn (phase 4 join bundle + stripe +
+/// master; registry join is phase 5): Unknown provenance
+/// learns the observed committed value exactly once.
+pub(crate) fn exchange_learn<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    exclusive: bool, tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    value: Option<Vec<u8>>, count: u64,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, None)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 0, 0, None, None, cond exclusive 2 1, count) ]
+        × tx ≥ 1 × count ≥ 1
+        × cond exclusive (count ≡ 1) (count ≥ 1)
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, exclusive, None)] ++ tail))
+          ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, exclusive, None)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, Some value)] ++ tail)) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_known value) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, value, None, cond exclusive 2 1, count) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// First-write mark (section 3.1): committed before ->
+/// uncommitted, write set appends, pin Known(new).
+/// Sequenced after the WAL append, before the tree put.
+pub(crate) fn exchange_mark_first<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    before: Option<Vec<u8>>, new: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some before)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_known before) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, before, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some before)]
+             ++ tail)) ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, true, Some before)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) (ws ++ [(key, before)]) , specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 2, tx, new, before, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Duplicate-write mark: uncommitted prev -> new, write
+/// set appends (key, prev).
+pub(crate) fn exchange_mark_dup<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    prev_before: Option<Vec<u8>>,
+    prev: Option<Vec<u8>>, new: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some prev)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_known prev) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 2, tx, prev, prev_before, 2, 1) ]
+        × tx ≥ 1
+        × specs.lookup_last ws key
+          ≡ Some prev_before
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some prev)]
+             ++ tail)) ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, true, Some prev)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) (ws ++ [(key, prev)]) , specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 2, tx, new, prev, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Commit mark: uncommitted -> committed(new), pin kept.
+pub(crate) fn exchange_mark_commit<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    before: Option<Vec<u8>>, new: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 2, tx, new, before, 2, 1) ]
+        × tx ≥ 1
+        × specs.lookup_last ws key
+          ≡ Some before
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some new)]
+             ++ tail)) ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, true, Some new)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, new, None, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Duplicate / poisoned commit mark: provenance already
+/// committed(new); identity exchange, same ensures. The
+/// precondition is committed-or-uncommitted, never
+/// must-be-uncommitted, so duplicate write-set entries
+/// are idempotent.
+pub(crate) fn exchange_mark_dup_commit<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    new: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, new, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some new)]
+             ++ tail)) ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, true, Some new)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) ws, specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, new, None, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Abort undo mark: uncommitted -> committed(before),
+/// pin Known(before), write set pops the entry.
+pub(crate) fn exchange_mark_undo<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    before: Option<Vec<u8>>, new: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some new)] ++ tail)) (ws_prefix ++ [(key, before)]) , specs.pin tx key specs.mode_exclusive (specs.obs_known new) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 2, tx, new, before, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some new)]
+             ++ tail)) ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, true, Some new)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) (ws_prefix ++ [(key, before)])) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some before)] ++ tail)) ws_prefix, specs.pin tx key specs.mode_exclusive (specs.obs_known before) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, before, None, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Duplicate-chain undo mark: provenance already
+/// committed(prev) by the later entry's undo; this
+/// entry restores committed(before), pin Known(before).
+pub(crate) fn exchange_mark_undo_committed<B: DbBrand>(
+    master: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    before: Option<Vec<u8>>, prev: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known_pages: Vec<u64>,
+    bound: u64,
+)
+    requires {
+        master.old.name ≡ B-DbBrand.element_name × master.old.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some prev)] ++ tail)) (ws_prefix ++ [(key, before)]) , specs.pin tx key specs.mode_exclusive (specs.obs_known prev) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, prev, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some prev)]
+             ++ tail)) ≡ true
+        × known_pages ≡ []
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known_pages ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active
+          ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys ([(key, true, Some prev)] ++ tail)) ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) (ws_prefix ++ [(key, before)])) ≡ true
+    }
+    ensures {
+        master.new.name ≡ B-DbBrand.element_name × master.new.part ≡ specs.encode_part [ specs.auth_master (specs.master_next next_tx) active auth_keys known_pages bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, true, Some before)] ++ tail)) ws_prefix, specs.pin tx key specs.mode_exclusive (specs.obs_known before) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, 1, 0, before, None, 2, 1) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = bundle_old.join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (bundle_new, stripe_new) = rest.split();
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Exact membership of a tx id in the active list.
+pub(crate) fn mem_nat_vec(active: &[u64], tx: u64) -> bool
+    ensures {
+        result ≡ specs.mem_nat tx active.now
+    }
+{
+    let mut found = false;
+    let mut i: usize = 0;
+    'mem_nat: loop {
+        if i >= active.len() {
+            break;
+        }
+        if active[i] == tx {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+impl<B: DbBrand> MasterState<B> {
+
+    pub(crate) fn first_grant(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        tx: u64, mirrors: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        key: &[u8], exclusive: bool,
+    ) -> Option<Fragment>
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ]
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors.now) ≡ true
+        × specs.lookup_pin_mirror mirrors.now key.now
+          ≡ None
+        }
+        ensures {
+            ((f : _) × result ≡ Some f → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.set_pinned (specs.pinned_of_mirrors mirrors.now) key.now (specs.mode_of_bool exclusive, specs.obs_pending)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
+              × (f : _) × result ≡ Some f × f.name ≡ B-DbBrand.element_name × f.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, 1) ])
+            × (result ≡ None → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ]
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors.now) ≡ true
+        × specs.lookup_pin_mirror mirrors.now key.now
+          ≡ None
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                ((f : _) × result ≡ Some f → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.set_pinned (specs.pinned_of_mirrors mirrors.now) key.now (specs.mode_of_bool exclusive, specs.obs_pending)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
+                  × (f : _) × result ≡ Some f × f.name ≡ B-DbBrand.element_name × f.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ specs.add_key key.now state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ None → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return None;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return None;
+            }
+            if mem_key_vec(&state.auth_keys[..], key) {
+                return None;
+            }
+            if !all_mirrors_mem(mirrors,
+                &state.auth_keys[..]) {
+                return None;
+            }
+            if !all_ws_mem(ws,
+                &state.auth_keys[..]) {
+                return None;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            let stripe_new = exchange_first_grant::<B>(
+                &mut fragment, bundle_head, tx, clone_pin_mirrors(mirrors),
+                clone_ws(ws), clone_bytes(key), exclusive,
+                state.next_tx, clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]), state.bound);
+            state.auth_keys = add_key_vec(
+                &state.auth_keys[..], key);
+            state.fragment = Some(fragment);
+            Some(stripe_new)
+        })
+    }
+
+    pub(crate) fn learn(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8], exclusive: bool,
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        value: &Option<Vec<u8>>, count: u64,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ]
+        × tx ≥ 1 × count ≥ 1
+        × cond exclusive (count ≡ 1) (count ≥ 1)
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, exclusive, None)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, exclusive, None)] ++ tail.now
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, Some value.now)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) (specs.obs_known value.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, value.now, None, cond exclusive 2 1, count) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ]
+        × tx ≥ 1 × count ≥ 1
+        × cond exclusive (count ≡ 1) (count ≥ 1)
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, exclusive, None)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, exclusive, None)] ++ tail.now
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, Some value.now)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) (specs.obs_known value.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, value.now, None, cond exclusive 2 1, count) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_learn::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), exclusive, clone_pin_mirrors(tail),
+                clone_ws(ws), clone_opt_bytes(value), count,
+                state.next_tx, clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+}
+
+impl<B: DbBrand> MasterState<B> {
+
+    pub(crate) fn mark_first(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        before: &Option<Vec<u8>>,
+        new: &Option<Vec<u8>>,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some before.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some before.now)] ++ tail.now
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some before.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some before.now)] ++ tail.now
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_mark_first::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), clone_pin_mirrors(tail), clone_ws(ws),
+                clone_opt_bytes(before), clone_opt_bytes(new),
+                state.next_tx, clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+
+    pub(crate) fn mark_dup(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        prev_before: &Option<Vec<u8>>,
+        prev: &Option<Vec<u8>>,
+        new: &Option<Vec<u8>>,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some prev.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some prev.now)] ++ tail.now
+        × specs.lookup_last ws.now key.now
+          ≡ Some prev_before.now
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws.now ++ [(key.now, prev.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, prev.now, 2, 1) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some prev.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some prev.now)] ++ tail.now
+        × specs.lookup_last ws.now key.now
+          ≡ Some prev_before.now
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws.now ++ [(key.now, prev.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, prev.now, 2, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_mark_dup::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), clone_pin_mirrors(tail), clone_ws(ws),
+                clone_opt_bytes(prev_before), clone_opt_bytes(prev),
+                clone_opt_bytes(new), state.next_tx,
+                clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+
+    pub(crate) fn mark_commit(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        before: &Option<Vec<u8>>,
+        new: &Option<Vec<u8>>,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some new.now)] ++ tail.now
+        × specs.lookup_last ws.now key.now
+          ≡ Some before.now
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some new.now)] ++ tail.now
+        × specs.lookup_last ws.now key.now
+          ≡ Some before.now
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_mark_commit::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), clone_pin_mirrors(tail), clone_ws(ws),
+                clone_opt_bytes(before), clone_opt_bytes(new),
+                state.next_tx, clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+
+    pub(crate) fn mark_dup_commit(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        new: &Option<Vec<u8>>,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some new.now)] ++ tail.now
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some new.now)] ++ tail.now
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_mark_dup_commit::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), clone_pin_mirrors(tail), clone_ws(ws),
+                clone_opt_bytes(new), state.next_tx,
+                clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+
+    pub(crate) fn mark_undo(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws_full: &[(Vec<u8>, Option<Vec<u8>>)],
+        ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
+        before: &Option<Vec<u8>>,
+        new: &Option<Vec<u8>>,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some new.now)] ++ tail.now
+        × ws_full.now
+          ≡ ws_prefix.now ++ [(key.now, before.now)]
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some new.now)] ++ tail.now
+        × ws_full.now
+          ≡ ws_prefix.now ++ [(key.now, before.now)]
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_mark_undo::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), clone_pin_mirrors(tail),
+                clone_ws(ws_prefix), clone_opt_bytes(before),
+                clone_opt_bytes(new), state.next_tx,
+                clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+
+    pub(crate) fn mark_undo_committed(
+        state: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        mirrors_full: &[PinMirrorRt],
+        tail: &[PinMirrorRt],
+        ws_full: &[(Vec<u8>, Option<Vec<u8>>)],
+        ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
+        before: &Option<Vec<u8>>,
+        prev: &Option<Vec<u8>>,
+    ) -> bool
+        requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some prev.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some prev.now)] ++ tail.now
+        × ws_full.now
+          ≡ ws_prefix.now ++ [(key.now, before.now)]
+        }
+        ensures {
+            (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
+            × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+              × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
+        }
+    {
+        state.with(move |state|
+            requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some prev.now)] ++ tail.now))
+          ≡ true
+        × mirrors_full.now
+          ≡ [(key.now, true, Some prev.now)] ++ tail.now
+        × ws_full.now
+          ≡ ws_prefix.now ++ [(key.now, before.now)]
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
+                  × state.new.present ≡ true
+                  × state.new.pristine ≡ false
+                  × state.new.auth_keys ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+                  × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
+                  × state.new.present ≡ state.old.present
+                  × state.new.pristine ≡ state.old.pristine
+                  × state.new.auth_keys
+                    ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx ≡ state.old.next_tx
+                  × state.new.known_pages
+                    ≡ state.old.known_pages)
+            }
+        {
+            if !state.present {
+                return false;
+            }
+            if !mem_nat_vec(&state.active[..], tx) {
+                return false;
+            }
+            if !mem_key_vec(&state.auth_keys[..], key) {
+                return false;
+            }
+            if !all_mirrors_mem(mirrors_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            if !all_ws_mem(ws_full,
+                &state.auth_keys[..]) {
+                return false;
+            }
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            state.pristine = false;
+            exchange_mark_undo_committed::<B>(
+                &mut fragment, bundle_head, stripe_head,
+                tx, clone_bytes(key), clone_pin_mirrors(tail),
+                clone_ws(ws_prefix), clone_opt_bytes(before),
+                clone_opt_bytes(prev), state.next_tx,
+                clone_nat_vec(&state.active[..]),
+                clone_auth_keys(&state.auth_keys[..]),
+                clone_nat_vec(&state.known_pages[..]),
+                state.bound);
+            state.fragment = Some(fragment);
+            true
+        })
+    }
+}
+
+/// Exact clone of a key byte list.
+pub(crate) fn clone_bytes(key: &[u8]) -> Vec<u8>
+    ensures {
+        result ≡ key.now
+    }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    'clone_bytes: loop {
+        if i >= key.len() {
+            break;
+        }
+        out.push(key[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Exact clone of an optional value.
+pub(crate) fn clone_opt_bytes(
+    value: &Option<Vec<u8>>,
+) -> Option<Vec<u8>>
+    ensures {
+        result ≡ value.now
+    }
+{
+    match value {
+        Some(bytes) => Some(clone_bytes(&bytes[..])),
+        None => None,
+    }
+}
+
+/// Exact clone of pin mirrors.
+pub(crate) fn clone_pin_mirrors(
+    mirrors: &[PinMirrorRt],
+) -> Vec<PinMirrorRt>
+    ensures {
+        result ≡ mirrors.now
+    }
+{
+    let mut out: Vec<PinMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'clone_mirrors: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        out.push((
+            clone_bytes(&mirrors[i].0[..]),
+            mirrors[i].1,
+            match &mirrors[i].2 {
+                Some(value) =>
+                    Some(clone_opt_bytes(value)),
+                None => None,
+            },
+        ));
+        i += 1;
+    }
+    out
+}
+
+/// Exact clone of a write set.
+pub(crate) fn clone_ws(
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+) -> Vec<(Vec<u8>, Option<Vec<u8>>)>
+    ensures {
+        result ≡ ws.now
+    }
+{
+    let mut out: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+        Vec::new();
+    let mut i: usize = 0;
+    'clone_ws: loop {
+        if i >= ws.len() {
+            break;
+        }
+        out.push((
+            clone_bytes(&ws[i].0[..]),
+            clone_opt_bytes(&ws[i].1),
+        ));
+        i += 1;
+    }
+    out
+}
+
+/// Split TxView + operated Pin off a bundle whose mirror
+/// list is in arbitrary order; rest is the other pins.
+pub(crate) fn split_bundle_pin_general<B: DbBrand>(
+    bundle: Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>, key: Vec<u8>,
+    exclusive: bool, obs: Option<Option<Vec<u8>>>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+) -> (Fragment, Fragment)
+    requires {
+        bundle.name ≡ B-DbBrand.element_name × bundle.part ≡ specs.encode_part (specs.bundle_part tx mirrors ws)
+        × tx ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.lookup_pin_mirror mirrors key
+          ≡ Some (exclusive, obs)
+    }
+    ensures {
+        result.0.name ≡ B-DbBrand.element_name × result.0.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ]
+        × result.1.name ≡ B-DbBrand.element_name × result.1.part ≡ specs.encode_part (specs.pins_of_mirrors tx (specs.remove_pin_mirror key mirrors))
+    }
+{
+    let (head, rest) = bundle.split();
+    (head, rest)
+}
+
+/// Reorder exchange: operated pin to the front of the
+/// TxView pinned assoc list, joining bundle head with
+/// the stripe head (pin/AuthKey unchanged).
+pub(crate) fn exchange_reorder<B: DbBrand>(
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment, tx: u64,
+    mirrors: Vec<PinMirrorRt>, key: Vec<u8>,
+    exclusive: bool, obs: Option<Option<Vec<u8>>>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    prov_kind: u8, prov_tx: u64,
+    prov_value: Option<Vec<u8>>,
+    prov_before: Option<Vec<u8>>, class_kind: u8,
+    count: u64,
+)
+    requires {
+        bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, class_kind, count) ]
+        × tx ≥ 1 × count ≥ 1
+        × specs.no_dup_keys
+            (specs.pin_mirror_keys mirrors) ≡ true
+        × specs.lookup_pin_mirror mirrors key
+          ≡ Some (exclusive, obs)
+        × specs.prov_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) ≡ true
+        × specs.class_ok (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_of_kind class_kind) count ≡ true
+        × specs.auth_pin_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) (specs.class_of_kind class_kind) tx key
+            (specs.mode_of_bool exclusive)
+            (specs.obs_of_opt obs) ≡ true
+        × specs.auth_view_ok key (specs.prov_of_mirror prov_kind prov_tx prov_value prov_before) tx
+            (specs.pinned_of_mirrors mirrors) ws ≡ true
+    }
+    ensures {
+        bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key, exclusive, obs)] ++ specs.remove_pin_mirror key mirrors)) ws, specs.pin tx key (specs.mode_of_bool exclusive) (specs.obs_of_opt obs) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key, prov_kind, prov_tx, prov_value, prov_before, class_kind, count) ]
+    }
+{
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let whole = bundle_old.join(stripe_old);
+    let (bundle_new, stripe_new) = whole.split();
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Exact pin-mirror lookup.
+pub(crate) fn lookup_pin_mirror_rt(
+    mirrors: &[PinMirrorRt], key: &[u8],
+) -> Option<(bool, Option<Option<Vec<u8>>>)>
+    ensures {
+        result ≡ specs.lookup_pin_mirror mirrors.now key.now
+    }
+{
+    let mut i: usize = 0;
+    'lookup_pin: loop {
+        if i >= mirrors.len() {
+            return None;
+        }
+        if key_eq_vec(&mirrors[i].0[..], key) {
+            return Some((
+                mirrors[i].1,
+                match &mirrors[i].2 {
+                    Some(value) =>
+                        Some(clone_opt_bytes(value)),
+                    None => None,
+                },
+            ));
+        }
+        i += 1;
+    }
+}
+
+/// Exact auth-mirror lookup.
+pub(crate) fn lookup_auth_mirror_rt(
+    mirrors: &[AuthMirrorRt], key: &[u8],
+) -> Option<AuthMirrorRt>
+    ensures {
+        result ≡ specs.lookup_auth_mirror mirrors.now key.now
+    }
+{
+    let mut i: usize = 0;
+    'lookup_auth: loop {
+        if i >= mirrors.len() {
+            return None;
+        }
+        if key_eq_vec(&mirrors[i].0[..], key) {
+            return Some((
+                clone_bytes(&mirrors[i].0[..]),
+                mirrors[i].1,
+                mirrors[i].2,
+                clone_opt_bytes(&mirrors[i].3),
+                clone_opt_bytes(&mirrors[i].4),
+                mirrors[i].5,
+                mirrors[i].6,
+            ));
+        }
+        i += 1;
+    }
+}
+
+/// Exact pin-mirror removal.
+pub(crate) fn remove_pin_mirror_rt(
+    mirrors: &[PinMirrorRt], key: &[u8],
+) -> Vec<PinMirrorRt>
+    ensures {
+        result ≡ specs.remove_pin_mirror key.now mirrors.now
+    }
+{
+    let mut out: Vec<PinMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'remove_pin: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        if !key_eq_vec(&mirrors[i].0[..], key) {
+            out.push((
+                clone_bytes(&mirrors[i].0[..]),
+                mirrors[i].1,
+                match &mirrors[i].2 {
+                    Some(value) =>
+                        Some(clone_opt_bytes(value)),
+                    None => None,
+                },
+            ));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Exact pin-mirror set (operated entry to the front).
+pub(crate) fn set_pin_mirror_rt(
+    mirrors: &[PinMirrorRt], key: &[u8],
+    exclusive: bool, obs: &Option<Option<Vec<u8>>>,
+) -> Vec<PinMirrorRt>
+    ensures {
+        result ≡ specs.set_pin_mirror mirrors.now key.now exclusive obs.now
+    }
+{
+    let mut out: Vec<PinMirrorRt> = Vec::new();
+    out.push((
+        clone_bytes(key),
+        exclusive,
+        match obs {
+            Some(value) => Some(clone_opt_bytes(value)),
+            None => None,
+        },
+    ));
+    let mut rest = remove_pin_mirror_rt(mirrors, key);
+    out.append(&mut rest);
+    out
+}
+
+/// Exact auth-mirror removal.
+pub(crate) fn remove_auth_mirror_rt(
+    mirrors: &[AuthMirrorRt], key: &[u8],
+) -> Vec<AuthMirrorRt>
+    ensures {
+        result ≡ specs.remove_auth_mirror key.now mirrors.now
+    }
+{
+    let mut out: Vec<AuthMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'remove_auth: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        if !key_eq_vec(&mirrors[i].0[..], key) {
+            out.push((
+                clone_bytes(&mirrors[i].0[..]),
+                mirrors[i].1,
+                mirrors[i].2,
+                clone_opt_bytes(&mirrors[i].3),
+                clone_opt_bytes(&mirrors[i].4),
+                mirrors[i].5,
+                mirrors[i].6,
+            ));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Exact auth-mirror set (operated entry to the front).
+pub(crate) fn set_auth_mirror_rt(
+    mirrors: &[AuthMirrorRt], entry: &AuthMirrorRt,
+) -> Vec<AuthMirrorRt>
+    ensures {
+        result ≡ specs.set_auth_mirror mirrors.now entry.now
+    }
+{
+    let mut out: Vec<AuthMirrorRt> = Vec::new();
+    out.push((
+        clone_bytes(&entry.0[..]),
+        entry.1,
+        entry.2,
+        clone_opt_bytes(&entry.3),
+        clone_opt_bytes(&entry.4),
+        entry.5,
+        entry.6,
+    ));
+    let mut rest =
+        remove_auth_mirror_rt(mirrors, &entry.0[..]);
+    out.append(&mut rest);
+    out
+}
+
+/// Exact last write-set entry lookup for a key.
+pub(crate) fn lookup_last_ws_rt(
+    ws: &[(Vec<u8>, Option<Vec<u8>>)], key: &[u8],
+) -> Option<Option<Vec<u8>>>
+    ensures {
+        result ≡ specs.lookup_last ws.now key.now
+    }
+{
+    let mut found: Option<Option<Vec<u8>>> = None;
+    let mut i: usize = 0;
+    'lookup_last: loop {
+        if i >= ws.len() {
+            break;
+        }
+        if key_eq_vec(&ws[i].0[..], key) {
+            found = Some(clone_opt_bytes(&ws[i].1));
+        }
+        i += 1;
+    }
+    found
+}
+
+
+/// Exact auth-mirror list clone.
+pub(crate) fn clone_auth_mirrors(
+    mirrors: &[AuthMirrorRt],
+) -> Vec<AuthMirrorRt>
+    ensures { result ≡ mirrors.now }
+{
+    let mut out: Vec<AuthMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'clone_auth: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        out.push((
+            clone_bytes(&mirrors[i].0[..]),
+            mirrors[i].1,
+            mirrors[i].2,
+            clone_opt_bytes(&mirrors[i].3),
+            clone_opt_bytes(&mirrors[i].4),
+            mirrors[i].5,
+            mirrors[i].6,
+        ));
+        i += 1;
+    }
+    out
+}
+
+

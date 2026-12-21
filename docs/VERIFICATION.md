@@ -452,6 +452,23 @@ parity with the C++ REPL is otherwise tested, not proved.
   algebra form plumbed into the code (Tier B phases
   4-7; the phase-0 specs delta and its transition helpers
   are proved standalone in the algebra specs/proofs),
+Phase-4 partial work in this working tree: stripe
+fragments and AuthKey mirrors are owned inside each stripe
+mutex, entry halves are removed, learned provenance is
+retained in a runtime deposit after entry removal (so
+relearn-after-removal is retired for learned keys in the
+runtime lock path), and the operated bundle+stripe and
+bundle+stripe+master exchange helpers for grant, upgrade,
+release, validate learn/compare, and every mark
+(first/duplicate write, commit, duplicate/poisoned commit,
+undo and duplicate-chain undo) are proved in `brand.rt`
+with `known_pages` empty and no page assertions (registry
+join is phase 5 and is not claimed). The lock-manager /
+transaction plumbing that would perform those exchanges
+on the running paths, populate the `TxView` pinned mirror,
+and move mark-before-put sequencing into the exchange is
+not landed; the running system therefore does not yet
+prove the lock-table transition in exchange form.
   latch ordering, and deadlock freedom. The temporal statement now proved is the
   handle-shadow form (section 3): successive operations
   on one `Tx` handle compose through its pinned shadow,

@@ -506,9 +506,19 @@ pin したトランザクションを決して解放しない有限トレース�
   書き戻しの agree 断片の主張と、フェーズ3の begin／end スロットの
   主張だけです。残りの組み込み——pin 断片と `TxView` の pinned
   ミラー、交換（exchange）形式のロック表遷移、実コードに
-  接続された木全体の抽象マップと復旧の畳み込み（recovery fold）——は
   未実装であり、実行系に対するそれ以上の Tier B の主張は
-  なされていません。設計は
+  なされていません。フェーズ4の部分作業として、この作業ツリーでは
+  stripe 断片と AuthKey ミラーを各 stripe mutex 内で所有し、entry の
+  half を除去し、学習済み provenance を entry 削除後も runtime deposit
+  に保持して学習済みキーに対する削除後再学習を廃止し、grant／upgrade／
+  release／validate learn・compare／全 mark（初回・重複 write、commit、
+  重複・poisoned commit、undo と重複チェーン undo）に対する
+  bundle+stripe および bundle+stripe+master の operated exchange
+  helper を `brand.rt` で証明しています（`known_pages` は空、page
+  表明なし。registry join はフェーズ5であり主張しません）。
+  それらを実行経路で実際に交換し、`TxView` pinned ミラーを埋め、
+  mark-before-put を交換へ移す lock-manager／transaction 組み込みは
+  未実装であり、実行系は交換形式のロック表遷移をまだ証明しません。設計は
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
   なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)

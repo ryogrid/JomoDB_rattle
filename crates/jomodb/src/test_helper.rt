@@ -1431,75 +1431,89 @@ fn test_lock(c: &mut Checks) {
     c.check("lock stripe deterministic",
         stripe_index("key") == stripe_index("key"));
     // S/S compatible.
-    c.check("lock S grant", locks.try_acquire(1, "a", LockMode::Shared));
-    c.check("lock S/S grant", locks.try_acquire(2, "a", LockMode::Shared));
+    c.check("lock S grant", locks.try_acquire_runtime(1, "a", LockMode::Shared));
+    c.check("lock S/S grant", locks.try_acquire_runtime(2, "a", LockMode::Shared));
     // X conflicts with other S holders; upgrade denied (not sole).
     c.check("lock upgrade denied with other reader",
-        !locks.try_acquire(1, "a", LockMode::Exclusive));
+        !locks.try_acquire_runtime(1, "a", LockMode::Exclusive));
     c.check("lock X denied vs S",
-        !locks.try_acquire(3, "a", LockMode::Exclusive));
+        !locks.try_acquire_runtime(3, "a", LockMode::Exclusive));
     // Denied request left table unchanged: tx2 can still re-request S.
-    c.check("lock re-request S", locks.try_acquire(2, "a", LockMode::Shared));
-    locks.release_all(2, &vec![String::from("a")][..]);
+    c.check("lock re-request S", locks.try_acquire_runtime(2, "a", LockMode::Shared));
+    locks.release_all_runtime(2, &vec![String::from("a")][..]);
     // Now tx1 is sole holder: upgrade granted.
     c.check("lock upgrade sole holder",
-        locks.try_acquire(1, "a", LockMode::Exclusive));
+        locks.try_acquire_runtime(1, "a", LockMode::Exclusive));
     c.check("lock S denied vs X",
-        !locks.try_acquire(2, "a", LockMode::Shared));
+        !locks.try_acquire_runtime(2, "a", LockMode::Shared));
     c.check("lock X re-request own",
-        locks.try_acquire(1, "a", LockMode::Exclusive));
+        locks.try_acquire_runtime(1, "a", LockMode::Exclusive));
     c.check("lock S re-request own X (no downgrade issue)",
-        locks.try_acquire(1, "a", LockMode::Shared));
+        locks.try_acquire_runtime(1, "a", LockMode::Shared));
     c.check("lock still X after S re-request",
-        !locks.try_acquire(2, "a", LockMode::Shared));
-    locks.release_all(1, &vec![String::from("a")][..]);
+        !locks.try_acquire_runtime(2, "a", LockMode::Shared));
+    locks.release_all_runtime(1, &vec![String::from("a")][..]);
     c.check("lock grant after release",
-        locks.try_acquire(2, "a", LockMode::Exclusive));
+        locks.try_acquire_runtime(2, "a", LockMode::Exclusive));
     // Disjoint keys do not conflict.
     c.check("lock disjoint X",
-        locks.try_acquire(3, "b", LockMode::Exclusive));
-    locks.release_all(2, &vec![String::from("a")][..]);
-    locks.release_all(3, &vec![String::from("b")][..]);
+        locks.try_acquire_runtime(3, "b", LockMode::Exclusive));
+    locks.release_all_runtime(2, &vec![String::from("a")][..]);
+    locks.release_all_runtime(3, &vec![String::from("b")][..]);
     // Exact provenance (design/10 Tier A): first validate
     // learns, mismatch under a live entry is refused, mark
-    // returns the exact value, release/recreate relearns.
+    // returns the exact value; learned provenance is
+    // retained in the deposit after release (Tier B
+    // Phase 4 runtime deposit), so relearn is retired.
     let locks2 = make_locks::<LockBrand>();
-    c.check("prov acquire", locks2.try_acquire(1, "k", LockMode::Shared));
+    c.check("prov acquire", locks2.try_acquire_runtime(1, "k", LockMode::Shared));
     let v1: Option<Vec<u8>> = Some(b"one".to_vec());
-    match locks2.validate(1, "k", &v1, true) {
+    match locks2.validate_runtime(1, "k", &v1, true) {
         Some((own, prov)) => c.check("prov learn exact",
             !own && prov == v1),
         None => c.check("prov learn exact", false),
     }
     let v2: Option<Vec<u8>> = Some(b"two".to_vec());
     c.check("prov mismatch refused",
-        locks2.validate(1, "k", &v2, true).is_none());
+        locks2.validate_runtime(1, "k", &v2, true).is_none());
     c.check("prov absent mismatch refused",
-        locks2.validate(1, "k", &None, false).is_none());
-    locks2.release_all(1, &vec![String::from("k")][..]);
-    c.check("prov reacquire", locks2.try_acquire(2, "k", LockMode::Exclusive));
-    match locks2.validate(2, "k", &v2, true) {
-        Some((own, prov)) => c.check("prov relearn after release",
-            own && prov == v2),
-        None => c.check("prov relearn after release", false),
+        locks2.validate_runtime(1, "k", &None, false).is_none());
+    locks2.release_all_runtime(1, &vec![String::from("k")][..]);
+    c.check("prov reacquire", locks2.try_acquire_runtime(2, "k", LockMode::Exclusive));
+    c.check("prov relearn after release retired",
+        locks2.validate_runtime(2, "k", &v2, true).is_none());
+    match locks2.validate_runtime(2, "k", &v1, true) {
+        Some((own, prov)) => c.check("prov deposit retained",
+            own && prov == v1),
+        None => c.check("prov deposit retained", false),
     }
     let v3: Option<Vec<u8>> = Some(b"three".to_vec());
-    match locks2.mark_uncommitted(2, "k", &v3, &v2, true) {
+    match locks2.mark_uncommitted_runtime(2, "k", &v3, &v1, true) {
         Some(prov) => c.check("prov mark exact", prov == v3),
         None => c.check("prov mark exact", false),
     }
     c.check("prov stale cell refused after mark",
-        locks2.validate(2, "k", &v2, true).is_none());
-    match locks2.mark_committed(2, "k", &v2, true) {
-        Some(prov) => c.check("prov undo mark exact", prov == v2),
+        locks2.validate_runtime(2, "k", &v2, true).is_none());
+    match locks2.mark_committed_runtime(2, "k", &v1, true) {
+        Some(prov) => c.check("prov undo mark exact", prov == v1),
         None => c.check("prov undo mark exact", false),
     }
-    match locks2.validate(2, "k", &v2, true) {
+    match locks2.validate_runtime(2, "k", &v1, true) {
         Some((_, prov)) => c.check("prov validate after undo",
-            prov == v2),
+            prov == v1),
         None => c.check("prov validate after undo", false),
     }
-    locks2.release_all(2, &vec![String::from("k")][..]);
+    match locks2.mark_committed_keep_runtime(2, "k") {
+        Some(prov) => c.check("prov duplicate keep exact",
+            prov == v1),
+        None => c.check("prov duplicate keep exact", false),
+    }
+    match locks2.mark_committed_keep_runtime(2, "k") {
+        Some(prov) => c.check("prov duplicate keep idempotent",
+            prov == v1),
+        None => c.check("prov duplicate keep idempotent", false),
+    }
+    locks2.release_all_runtime(2, &vec![String::from("k")][..]);
 }
 
 fn test_tx(c: &mut Checks) {

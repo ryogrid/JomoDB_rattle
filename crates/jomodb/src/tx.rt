@@ -326,7 +326,7 @@ fn acquire_lock<B: DbBrand>(
         × state.new.view_write ≡ state.old.view_write
     }
 {
-    if !inner.locks.try_acquire(state.id, key, mode) {
+    if !inner.locks.try_acquire_runtime(state.id, key, mode) {
         return false;
     }
     let mut i = 0usize;
@@ -361,7 +361,7 @@ fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<
     let mut i = 0usize;
     while i < state.write_set.len() {
         let key = state.write_set[i].key.clone();
-        let _ = inner.locks.mark_committed_keep(state.id, &key[..]);
+        let _ = inner.locks.mark_committed_keep_runtime(state.id, &key[..]);
         i += 1;
     }
 }
@@ -389,7 +389,7 @@ fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
         × state.new.view_write ≡ state.old.view_write
     }
 {
-    inner.locks.release_all(state.id, &state.lock_keys[..]);
+    inner.locks.release_all_runtime(state.id, &state.lock_keys[..]);
     state.lock_keys.clear();
 }
 
@@ -957,7 +957,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
                     // below transitions nothing for the
                     // not-yet-undone keys: they stay
                     // Uncommitted(id) with holders retained.
-                    match inner.locks.mark_committed(
+                    match inner.locks.mark_committed_runtime(
                         state.id,
                         &key[..],
                         &before,
@@ -1317,7 +1317,7 @@ impl<B: DbBrand> Tx<B> {
         // lock (design/09 section 6.3): class committed-or-own
         // at validation. None is unreachable (the lock was
         // just granted to this tx) and aborts like a conflict.
-        match inner.locks.validate(
+        match inner.locks.validate_runtime(
             self.id_shadow,
             key,
             &lookup.value,
@@ -1400,7 +1400,7 @@ impl<B: DbBrand> Tx<B> {
                 // validation None is unreachable and aborts;
                 // undo covers the write.
                 let observed_mark = Some(value.to_vec());
-                let _ = inner.locks.mark_uncommitted(
+                let _ = inner.locks.mark_uncommitted_runtime(
                     self.id_shadow,
                     key,
                     &observed_mark,
@@ -1408,7 +1408,7 @@ impl<B: DbBrand> Tx<B> {
                     true,
                 );
                 let observed = Some(value.to_vec());
-                match inner.locks.validate(
+                match inner.locks.validate_runtime(
                     self.id_shadow,
                     key,
                     &observed,
@@ -1534,7 +1534,7 @@ impl<B: DbBrand> Tx<B> {
         match inner.tree.get(key) {
             Ok(v) => {
                 let observed = Some(v.clone());
-                match inner.locks.validate(
+                match inner.locks.validate_runtime(
                     self.id_shadow,
                     key,
                     &observed,
@@ -1596,7 +1596,7 @@ impl<B: DbBrand> Tx<B> {
             Err(e) => {
                 if e.error == Error::NotFound {
                     let observed: Option<Vec<u8>> = None;
-                    match inner.locks.validate(
+                    match inner.locks.validate_runtime(
                         self.id_shadow,
                         key,
                         &observed,
@@ -1724,7 +1724,7 @@ impl<B: DbBrand> Tx<B> {
         };
         // Pinning validation of the before-image under the X
         // lock, as in put (design/09 section 6.3).
-        match inner.locks.validate(
+        match inner.locks.validate_runtime(
             self.id_shadow,
             key,
             &lookup.value,
@@ -1798,7 +1798,7 @@ impl<B: DbBrand> Tx<B> {
                 // absent observation (design/09 sections
                 // 6.2, 6.3), as in put.
                 let absent_mark: Option<Vec<u8>> = None;
-                let _ = inner.locks.mark_uncommitted(
+                let _ = inner.locks.mark_uncommitted_runtime(
                     self.id_shadow,
                     key,
                     &absent_mark,
@@ -1806,7 +1806,7 @@ impl<B: DbBrand> Tx<B> {
                     false,
                 );
                 let observed: Option<Vec<u8>> = None;
-                match inner.locks.validate(
+                match inner.locks.validate_runtime(
                     self.id_shadow,
                     key,
                     &observed,
@@ -1945,7 +1945,7 @@ impl<B: DbBrand> Tx<B> {
                     acc.denied = true;
                     return Ok(false);
                 }
-                match inner_ref.locks.validate(acc.me, key, &observed, true) {
+                match inner_ref.locks.validate_runtime(acc.me, key, &observed, true) {
                     Some((own, _prov)) => {
                         state.pinned = update_pinned(
                             &state.pinned,

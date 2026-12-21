@@ -3,16 +3,16 @@ mod Algebra ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false,
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤,
     ◌++◌, ◌∷◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌, ◌&&◌, ◌||◌
 from std.Path use ap, subst, sym, ◌∙◌
 from std.List use append_assoc
-from native.List use get_elem?
+from native.List use get_elem?, set
 from Rattle.core.specs.Threads.Algebra.Parts use IsAlgebra, MaySplit
 from Rattle.jomodb.specs.Algebra use
     Model, composed, invalid, is_valid, AProv, AlgKey, AlgVal, Assert, Elem, Mode, ModeClass, Obs, Part, PinnedEntry, Tied, Valid, activate_normalize_internal, activate_normalize_leaf, activate_or_normalize_internal, activate_or_normalize_leaf, activate_registry_internal, activate_registry_leaf, activate_tied, add_key, add_nat, agree_db_written, agree_session,
-    auth_db_written_of, part_of_model, allb, and_then_option, anyb, assertion_ok, assoc_keys, auth_db_session, auth_key, auth_leaf_ok, auth_master, auth_pin_ok, auth_session, auth_view_ok, base_part, budget_ok, cap_ok, cell_agrees, cell_keys, class_eq, class_exclusive, class_none, class_of_mode, class_ok, class_shared, committed, compose_models, compose_of, composition, cons_option, cons_option_gen, count_if, dec_agree_db, dec_agree_session, dec_assert, dec_assoc, dec_auth_key, dec_bool, dec_bytes, dec_cell, dec_class, dec_db_session, dec_internal, dec_leaf, dec_list, dec_master, dec_mode, dec_nat, dec_obs, dec_opt_key, dec_opt_nat, dec_orphan, dec_pin, dec_pinned, dec_prov, dec_prov_uncommitted, dec_sep, dec_session, dec_tied, dec_tree, dec_val, dec_view, decode_part, downgrade_tied, empty_part, enc_assert, enc_assoc, enc_bool, enc_bytes, enc_cell, enc_class, enc_list, enc_mode, enc_obs, enc_opt_key, enc_opt_nat, enc_pinned, enc_prov, enc_sep, enc_tied, enc_val, encode_part, eq_model, filter_list, group_or, group_range_contains, group_ranges, group_ties_in_range, group_ties_key, high_le_low, in_range, initial_part, ins_all, insert_assert, insert_cell, internal_content, internal_internal_ok, internal_lookup_sep, internal_ties_sep, is_agree, is_exclusive, is_none_option, is_page_assertion, is_pin_for, key_eq, key_le, key_lt, keys_ascending, keys_in_range, le_model, leaf_content, leaf_leaf_ok, leaf_lookup, leaf_ties, loaded_internal, loaded_leaf, lookup_assoc, lookup_cells, lookup_group, lookup_last, lookup_pinned, lookup_sep, low_lt_high, map_list, master_next, master_vs, match_tied_remove, mem_key, mem_nat, merge, minus_keys, mode_eq, mode_exclusive, mode_shared, nat_or_zero, next_after_seed, no_dup_keys, no_dup_nat, obs_agrees_prov, obs_eq, obs_known, obs_pending, opt_key_eq, opt_nat_eq, opt_val_eq, orphan_page, overlaps_any, page_id_eq, page_id_of, page_id_or_zero, pair_ok, pair_option, pin, pin_pin_ok, pin_view_ok, pinned_entry_eq, prov_not_uncommitted, prov_ok, prov_tx_active, range_disjoint, range_disjoint_either, range_normalize_internal, range_overlap, registry_complete, registry_page_only, remove_cell, remove_key, remove_nat, remove_pinned, replace_page, replace_registry, reset_assertion, reset_registry, reservoir_part, reservoir_part_mirrors, retain_range, root_registry, same_id, self_ok, sep_keys, sep_tie_target, sep_tie_tied, set_cell, set_pinned, set_sep, some_key_option, some_option, sort_assert, tie_normalize_leaf, tie_registry, tie_target_leaf, tie_target_tied, tied_contains, tied_full, tied_key_list, tied_keys, tied_ok, total_pins, tree_shape, tx_view, uncommitted, unknown, val_eq, valid_bool
+    auth_db_written_of, part_of_model, allb, and_then_option, anyb, assertion_ok, assoc_keys, auth_db_session, auth_key, auth_leaf_ok, auth_master, auth_pin_ok, auth_session, auth_view_ok, base_part, budget_ok, cap_ok, cell_agrees, cell_keys, class_eq, class_exclusive, class_none, class_of_mode, class_ok, class_shared, committed, compose_models, compose_of, composition, cons_option, cons_option_gen, count_if, dec_agree_db, dec_agree_session, dec_assert, dec_assoc, dec_auth_key, dec_bool, dec_bytes, dec_cell, dec_class, dec_db_session, dec_internal, dec_leaf, dec_list, dec_master, dec_mode, dec_nat, dec_obs, dec_opt_key, dec_opt_nat, dec_orphan, dec_pin, dec_pinned, dec_prov, dec_prov_uncommitted, dec_sep, dec_session, dec_tied, dec_tree, dec_val, dec_view, decode_part, downgrade_tied, empty_part, enc_assert, enc_assoc, enc_bool, enc_bytes, enc_cell, enc_class, enc_list, enc_mode, enc_obs, enc_opt_key, enc_opt_nat, enc_pinned, enc_prov, enc_sep, enc_tied, enc_val, encode_part, eq_model, filter_list, group_or, group_range_contains, group_ranges, group_ties_in_range, group_ties_key, high_le_low, in_range, initial_part, ins_all, insert_assert, insert_cell, internal_content, internal_internal_ok, internal_lookup_sep, internal_ties_sep, is_agree, is_exclusive, is_none_option, is_page_assertion, is_pin_for, key_eq, key_le, key_lt, keys_ascending, keys_in_range, le_model, leaf_content, leaf_leaf_ok, leaf_lookup, leaf_ties, loaded_internal, loaded_leaf, lookup_assoc, lookup_cells, lookup_group, lookup_last, lookup_pinned, lookup_sep, low_lt_high, map_list, master_next, master_vs, match_tied_remove, mem_key, mem_nat, merge, minus_keys, mode_eq, mode_exclusive, mode_shared, nat_or_zero, next_after_seed, no_dup_keys, no_dup_nat, obs_agrees_prov, obs_eq, obs_known, obs_pending, opt_key_eq, opt_nat_eq, opt_val_eq, orphan_page, overlaps_any, page_id_eq, page_id_of, page_id_or_zero, pair_ok, pair_option, pin, pin_pin_ok, pin_view_ok, pinned_entry_eq, prov_not_uncommitted, prov_ok, prov_tx_active, range_disjoint, range_disjoint_either, range_normalize_internal, range_overlap, registry_complete, registry_page_only, remove_cell, remove_key, remove_nat, remove_pinned, replace_page, replace_registry, reset_assertion, reset_registry, reservoir_part, reservoir_part_mirrors, retain_range, root_registry, same_id, self_ok, sep_keys, sep_tie_target, sep_tie_tied, set_cell, set_pinned, set_sep, some_key_option, some_option, sort_assert, tie_normalize_leaf, tie_registry, tie_target_leaf, PinMirror, AuthMirror, mode_of_bool, obs_of_opt, pinned_of_mirrors, pins_of_mirrors, bundle_part, pin_mirror_keys, lookup_pin_mirror, remove_pin_mirror, set_pin_mirror, prov_of_mirror, class_of_kind, auth_assert_of, auth_asserts_of, auth_mirror_keys, auth_mirror_self_ok, lookup_auth_mirror, remove_auth_mirror, set_auth_mirror, stripe_fragments_ok, all_mirrors_empty, reverse_list, obs_pending, obs_known, mode_shared, mode_exclusive, class_none, class_shared, class_exclusive, unknown, committed, uncommitted, tie_target_tied, tied_contains, tied_full, tied_key_list, tied_keys, tied_ok, total_pins, tree_shape, tx_view, uncommitted, unknown, val_eq, valid_bool
 from RattleOwnership.Model use number, pair
 
 -- Tier B algebra phase-0 proofs (design/10 sections 3.1-3.3,
@@ -13709,3 +13709,1794 @@ snoc_eq_take_last [ x ] y h = grind only (h)
 snoc_eq_take_last (x ∷ z ∷ xs) y h =
   grind only (snoc_eq_take_last (z ∷ xs) y
       (grind only (h)))
+
+-- Phase 4 mirror lemmas (design/10 sections 3.1, 5.1,
+-- 5.2, 9 phase 4): the runtime pinned/auth mirrors map
+-- onto the TxView/Pin/AuthKey assertions exactly, the
+-- bundle and stripe parts are standalone-valid under
+-- their mirror invariants, and the operated assertion
+-- lists an exchange joins are standalone-valid under
+-- the runtime-checked agreement conditions.
+
+pub assoc_keys_pinned_of_mirrors : (mirrors : List PinMirror)
+    → assoc_keys (pinned_of_mirrors mirrors)
+      ≡ pin_mirror_keys mirrors
+assoc_keys_pinned_of_mirrors [] = refl
+assoc_keys_pinned_of_mirrors ((k, _, _) ∷ rest) =
+    grind only (assoc_keys_pinned_of_mirrors rest)
+
+pub pinned_of_remove_pin_mirror : (k : AlgKey)
+    (mirrors : List PinMirror)
+    → pinned_of_mirrors (remove_pin_mirror k mirrors)
+      ≡ remove_pinned k (pinned_of_mirrors mirrors)
+pinned_of_remove_pin_mirror _ [] = refl
+pinned_of_remove_pin_mirror k ((k2, e, o) ∷ rest) =
+    grind only (pinned_of_remove_pin_mirror k rest)
+
+pub pinned_of_set_pin_mirror : (mirrors : List PinMirror)
+    (k : AlgKey) (exclusive : Bool) (obs : Option AlgVal)
+    → pinned_of_mirrors
+        (set_pin_mirror mirrors k exclusive obs)
+      ≡ set_pinned (pinned_of_mirrors mirrors) k
+          (mode_of_bool exclusive, obs_of_opt obs)
+pinned_of_set_pin_mirror mirrors k exclusive obs =
+    grind only (pinned_of_remove_pin_mirror k mirrors)
+
+pub pins_of_remove_pin_mirror : (tx : ℕ) (k : AlgKey)
+    (mirrors : List PinMirror)
+    → pins_of_mirrors tx (remove_pin_mirror k mirrors)
+      ≡ pins_of_mirrors tx
+          (remove_pin_mirror k mirrors)
+pins_of_remove_pin_mirror _ _ _ = refl
+
+pub lookup_pinned_of_mirrors_none
+    : (mirrors : List PinMirror) (k : AlgKey)
+    → lookup_pin_mirror mirrors k ≡ None
+    → lookup_pinned (pinned_of_mirrors mirrors) k ≡ None
+lookup_pinned_of_mirrors_none [] _ _ = refl
+lookup_pinned_of_mirrors_none ((k2, e, o) ∷ rest) k h =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (h, eq)
+      | inr neq ↦ grind only (h, neq,
+            lookup_pinned_of_mirrors_none rest k
+                (grind only (h, neq))) ]
+
+pub lookup_pinned_of_mirrors_some
+    : (mirrors : List PinMirror) (k : AlgKey)
+      (exclusive : Bool) (obs : Option AlgVal)
+    → lookup_pin_mirror mirrors k ≡ Some (exclusive, obs)
+    → lookup_pinned (pinned_of_mirrors mirrors) k
+      ≡ Some (mode_of_bool exclusive, obs_of_opt obs)
+lookup_pinned_of_mirrors_some [] _ _ _ h = grind only (h)
+lookup_pinned_of_mirrors_some ((k2, e, o) ∷ rest) k
+        exclusive obs h =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (h, eq, key_eq_true k2 k eq)
+      | inr neq ↦ grind only (h, neq,
+            lookup_pinned_of_mirrors_some rest k
+                exclusive obs (grind only (h, neq))) ]
+
+pub lookup_pin_mirror_set : (mirrors : List PinMirror)
+    (k : AlgKey) (exclusive : Bool) (obs : Option AlgVal)
+    → lookup_pin_mirror
+        (set_pin_mirror mirrors k exclusive obs) k
+      ≡ Some (exclusive, obs)
+lookup_pin_mirror_set mirrors k exclusive obs =
+    grind only (key_eq_refl k)
+
+pub lookup_pin_mirror_remove : (mirrors : List PinMirror)
+    (k : AlgKey)
+    → lookup_pin_mirror (remove_pin_mirror k mirrors) k
+      ≡ None
+lookup_pin_mirror_remove [] _ = refl
+lookup_pin_mirror_remove ((k2, e, o) ∷ rest) k =
+    grind only (lookup_pin_mirror_remove rest k)
+
+pub pin_mirror_keys_remove : (k : AlgKey)
+    (mirrors : List PinMirror)
+    → pin_mirror_keys (remove_pin_mirror k mirrors)
+      ≡ filter_list (λ key. not (key_eq key k))
+          (pin_mirror_keys mirrors)
+pin_mirror_keys_remove _ [] = refl
+pin_mirror_keys_remove k ((k2, e, o) ∷ rest) =
+    grind only (pin_mirror_keys_remove k rest)
+
+pub pinned_entry_eq_lookup : (pinned
+        : List (AlgKey × PinnedEntry)) (k : AlgKey)
+    (mode : Mode) (obs : Obs)
+    → lookup_pinned pinned k ≡ Some (mode, obs)
+    → pinned_entry_eq (lookup_pinned pinned k)
+        (Some (mode, obs)) ≡ true
+pinned_entry_eq_lookup pinned k mode_shared
+        obs_pending lookup = grind only (lookup)
+pinned_entry_eq_lookup pinned k mode_shared
+        (obs_known v) lookup =
+    grind only (lookup, val_eq_refl v)
+pinned_entry_eq_lookup pinned k mode_exclusive
+        obs_pending lookup = grind only (lookup)
+pinned_entry_eq_lookup pinned k mode_exclusive
+        (obs_known v) lookup =
+    grind only (lookup, val_eq_refl v)
+
+pub mem_key_filter_elim : (key k : AlgKey)
+    (xs : List AlgKey)
+    → mem_key key
+        (filter_list (λ x. not (key_eq x k)) xs) ≡ true
+    → not (key_eq key k) ≡ true
+mem_key_filter_elim key k [] mem_h = grind only (mem_h)
+mem_key_filter_elim key k (x ∷ rest) mem_h =
+    let cases : key_eq x k ≡ true
+        ⊎ key_eq x k ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (mem_h, eq,
+            mem_key_filter_elim key k rest
+                (grind only (mem_h, eq)))
+      | inr neq ↦ let cases2 : key_eq key x ≡ true
+            ⊎ key_eq key x ≡ false = grind in
+        elim cases2
+          [ inl eq2 ↦ grind only (eq2, neq,
+                key_eq_true key x eq2)
+          | inr neq2 ↦ grind only (mem_h, neq, neq2,
+                mem_key_filter_elim key k rest
+                    (grind only (mem_h, neq, neq2))) ] ]
+
+pub no_dup_pin_mirror_keys_set
+    : (mirrors : List PinMirror) (k : AlgKey)
+      (exclusive : Bool) (obs : Option AlgVal)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → no_dup_keys (pin_mirror_keys
+        (set_pin_mirror mirrors k exclusive obs)) ≡ true
+no_dup_pin_mirror_keys_set mirrors k exclusive obs ok =
+    grind only (ok, pin_mirror_keys_remove k mirrors,
+        no_dup_filter_keys (λ key. not (key_eq key k))
+            (pin_mirror_keys mirrors) ok,
+        allb_intro (λ other. not (key_eq k other))
+            (filter_list (λ key. not (key_eq key k))
+                (pin_mirror_keys mirrors))
+            (λ key elem_key. grind only
+                (mem_key_filter_elim key k
+                    (pin_mirror_keys mirrors)
+                    (mem_key_of_elem key
+                        (filter_list
+                            (λ key2. not (key_eq key2 k))
+                            (pin_mirror_keys mirrors))
+                        elem_key),
+                 key_eq_sym key k)))
+
+pub auth_asserts_of_set_auth_mirror
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    → auth_asserts_of (set_auth_mirror mirrors entry)
+      ≡ auth_assert_of entry
+        ∷ auth_asserts_of
+            (remove_auth_mirror entry.0 mirrors)
+auth_asserts_of_set_auth_mirror _ _ = refl
+
+pub lookup_auth_mirror_set : (mirrors : List AuthMirror)
+    (entry : AuthMirror)
+    → lookup_auth_mirror
+        (set_auth_mirror mirrors entry) entry.0
+      ≡ Some entry
+lookup_auth_mirror_set mirrors entry =
+    grind only (key_eq_refl entry.0)
+
+pub encode_part_append_comm : (xs ys : Part)
+    → encode_part (xs ++ ys) ≡ encode_part (ys ++ xs)
+encode_part_append_comm xs ys =
+    grind only (sort_append_comm xs ys)
+
+-- Standalone validity of the operated lists. The
+-- hypotheses are exactly the agreement facts the
+-- runtime checks at the exchange site (holder mode,
+-- class, count, provenance, observation, master
+-- mirrors); grind unfolds assertion_ok over the short
+-- operated list.
+pub valid_view_auth : (tx : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal)) (k : AlgKey)
+    (prov : AProv) (class : ModeClass) (count : ℕ)
+    → 1 ≤ tx
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → prov_ok prov ≡ true
+    → class_ok prov class count ≡ true
+    → auth_view_ok k prov tx pinned write_set ≡ true
+    → Valid [ tx_view tx pinned write_set,
+        auth_key k prov class count ]
+valid_view_auth tx pinned write_set k prov class count
+        tx_pos no_dup prov_ok_h class_ok_h view_ok =
+    grind only (tx_pos, no_dup, prov_ok_h, class_ok_h,
+        view_ok)
+
+pub valid_view_pin_auth : (tx : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal)) (k : AlgKey)
+    (mode : Mode) (obs : Obs)
+    (prov : AProv) (class : ModeClass) (count : ℕ)
+    → 1 ≤ tx
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → lookup_pinned pinned k ≡ Some (mode, obs)
+    → prov_ok prov ≡ true
+    → class_ok prov class count ≡ true
+    → 1 ≤ count
+    → auth_pin_ok k prov class tx k mode obs ≡ true
+    → auth_view_ok k prov tx pinned write_set ≡ true
+    → Valid [ tx_view tx pinned write_set,
+        pin tx k mode obs, auth_key k prov class count ]
+valid_view_pin_auth tx pinned write_set k mode obs prov
+        class count tx_pos no_dup lookup prov_ok_h
+        class_ok_h count_pos pin_ok view_ok =
+    grind only (tx_pos, no_dup, lookup, prov_ok_h,
+        class_ok_h, count_pos, pin_ok, view_ok,
+        key_eq_refl k,
+        pinned_entry_eq_lookup pinned k mode obs lookup)
+
+pub valid_master_view : (next tx : ℕ)
+    (active : List ℕ) (auth_keys : List AlgKey)
+    (known : List ℕ) (bound : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal))
+    → 1 ≤ next → 1 ≤ tx
+    → no_dup_nat active ≡ true
+    → no_dup_keys auth_keys ≡ true
+    → no_dup_nat known ≡ true
+    → allb (λ pg. ltb pg bound) known ≡ true
+    → allb (λ t. ltb t next) active ≡ true
+    → mem_nat tx active ≡ true
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → allb (λ k. mem_key k auth_keys)
+        (assoc_keys pinned) ≡ true
+    → allb (λ k. mem_key k auth_keys)
+        (assoc_keys write_set) ≡ true
+    → Valid [ auth_master next active auth_keys known
+          bound, tx_view tx pinned write_set ]
+valid_master_view next tx active auth_keys known bound
+        pinned write_set next_pos tx_pos no_dup_active
+        no_dup_auth no_dup_known known_lt active_lt
+        tx_active no_dup_pinned pinned_mem ws_mem =
+    grind only (next_pos, tx_pos, no_dup_active,
+        no_dup_auth, no_dup_known, known_lt, active_lt,
+        tx_active, no_dup_pinned, pinned_mem, ws_mem)
+
+pub valid_master_view_pin_auth : (next tx : ℕ)
+    (active : List ℕ) (auth_keys : List AlgKey)
+    (known : List ℕ) (bound : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal)) (k : AlgKey)
+    (mode : Mode) (obs : Obs)
+    (prov : AProv) (class : ModeClass) (count : ℕ)
+    → 1 ≤ next → 1 ≤ tx
+    → no_dup_nat active ≡ true
+    → no_dup_keys auth_keys ≡ true
+    → no_dup_nat known ≡ true
+    → allb (λ pg. ltb pg bound) known ≡ true
+    → allb (λ t. ltb t next) active ≡ true
+    → mem_nat tx active ≡ true
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → allb (λ k2. mem_key k2 auth_keys)
+        (assoc_keys pinned) ≡ true
+    → allb (λ k2. mem_key k2 auth_keys)
+        (assoc_keys write_set) ≡ true
+    → mem_key k auth_keys ≡ true
+    → lookup_pinned pinned k ≡ Some (mode, obs)
+    → prov_ok prov ≡ true
+    → class_ok prov class count ≡ true
+    → 1 ≤ count
+    → auth_pin_ok k prov class tx k mode obs ≡ true
+    → auth_view_ok k prov tx pinned write_set ≡ true
+    → prov_tx_active prov active ≡ true
+    → Valid [ tx_view tx pinned write_set,
+        pin tx k mode obs, auth_key k prov class count,
+        auth_master next active auth_keys known bound ]
+valid_master_view_pin_auth next tx active auth_keys
+        known bound pinned write_set k mode obs prov
+        class count next_pos tx_pos no_dup_active
+        no_dup_auth no_dup_known known_lt active_lt
+        tx_active no_dup_pinned pinned_mem ws_mem k_mem
+        lookup prov_ok_h class_ok_h count_pos pin_ok
+        view_ok prov_active =
+    grind only (next_pos, tx_pos, no_dup_active,
+        no_dup_auth, no_dup_known, known_lt, active_lt,
+        tx_active, no_dup_pinned, pinned_mem, ws_mem,
+        k_mem, lookup, prov_ok_h, class_ok_h, count_pos,
+        pin_ok, view_ok, prov_active, key_eq_refl k,
+        pinned_entry_eq_lookup pinned k mode obs lookup)
+
+pub allb_not_key_eq_remove_key : (k : AlgKey)
+    (auth_keys : List AlgKey)
+    → allb (λ other. not (key_eq k other))
+        (remove_key k auth_keys) ≡ true
+allb_not_key_eq_remove_key k auth_keys =
+    allb_intro (λ other. not (key_eq k other))
+        (remove_key k auth_keys)
+        (λ key elem_key. grind only
+            (mem_key_filter_elim key k auth_keys
+                (mem_key_of_elem key
+                    (remove_key k auth_keys) elem_key),
+             key_eq_sym key k))
+
+pub valid_master_view_pin_auth_new : (next tx : ℕ)
+    (active : List ℕ) (auth_keys : List AlgKey)
+    (known : List ℕ) (bound : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal)) (k : AlgKey)
+    (mode : Mode)
+    → 1 ≤ next → 1 ≤ tx
+    → no_dup_nat active ≡ true
+    → no_dup_keys auth_keys ≡ true
+    → no_dup_nat known ≡ true
+    → allb (λ pg. ltb pg bound) known ≡ true
+    → allb (λ t. ltb t next) active ≡ true
+    → mem_nat tx active ≡ true
+    → no_dup_keys (assoc_keys pinned) ≡ true
+    → lookup_pinned pinned k ≡ None
+    → allb (λ k2. mem_key k2 auth_keys)
+        (assoc_keys pinned) ≡ true
+    → allb (λ k2. mem_key k2 auth_keys)
+        (assoc_keys write_set) ≡ true
+    → mem_key k auth_keys ≡ false
+    → Valid [ auth_master next active
+          (add_key k auth_keys) known bound,
+        tx_view tx (set_pinned pinned k
+            (mode, obs_pending)) write_set,
+        pin tx k mode obs_pending,
+        auth_key k unknown (class_of_mode mode) 1 ]
+valid_master_view_pin_auth_new next tx active auth_keys
+        known bound pinned write_set k mode next_pos
+        tx_pos no_dup_active no_dup_auth no_dup_known
+        known_lt active_lt tx_active no_dup_pinned
+        lookup pinned_mem ws_mem k_not_mem =
+    grind only (next_pos, tx_pos, no_dup_active,
+        no_dup_auth, no_dup_known, known_lt, active_lt,
+        tx_active, no_dup_pinned, lookup, pinned_mem,
+        ws_mem, k_not_mem, key_eq_refl k,
+        no_dup_add_key k auth_keys no_dup_auth,
+        allb_not_key_eq_remove_key k auth_keys,
+        lookup_pinned_set pinned k (mode, obs_pending),
+        no_dup_set_pinned pinned k (mode, obs_pending)
+            no_dup_pinned,
+        allb_mem_set_pinned pinned k (mode, obs_pending)
+            (add_key k auth_keys)
+            (grind only (key_eq_refl k))
+            (allb_mem_add_key (assoc_keys pinned) auth_keys k pinned_mem),
+        allb_mem_add_key (assoc_keys write_set) auth_keys
+            k ws_mem)
+
+-- Undo mark against already-committed provenance: the
+-- duplicate-write chain's second step (design/10
+-- section 3.1 table). Same K2 join as transition_mark_undo
+-- (registry empty in phase 4, master joined); prov moves
+-- Committed(prev) to Committed(before), the pin obs
+-- follows, and the write-set entry pops.
+pub transition_mark_undo_committed : (registry : Part)
+    (next : ℕ) (active : List ℕ) (auth_keys : List AlgKey)
+    (known : List ℕ) (bound : ℕ) (tx : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal)) (k : AlgKey)
+    (before prev : AlgVal) (o : Part)
+    → registry_page_only registry ≡ true
+    → registry_complete known registry ≡ true
+    → ((a : Assert) → Elem a registry
+       → leaf_ties a k ≡ true
+       → leaf_lookup a k ≡ before)
+    → Valid ((registry ++ [ tx_view tx pinned
+          (write_set ++ [ (k, before) ]),
+        pin tx k mode_exclusive (obs_known prev),
+        auth_key k (committed prev) class_exclusive 1,
+        auth_master next active auth_keys known bound ])
+        ++ o)
+    → Valid ((registry ++ [ tx_view tx
+          (set_pinned pinned k
+              (mode_exclusive, obs_known before))
+          write_set,
+        pin tx k mode_exclusive (obs_known before),
+        auth_key k (committed before) class_exclusive 1,
+        auth_master next active auth_keys known bound ])
+        ++ o)
+transition_mark_undo_committed registry next active auth_keys known
+        bound tx pinned write_set k before prev o page_only
+        complete tied ok =
+    grind only (map_id_part registry, transition_map_registry (λ a. a) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o ok
+        (λ a elem_a. assertion_ok_self a ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) (valid_elim ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok a (elem_append_left a (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_left a registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] elem_a))))
+        (λ a elem_a. (refl, is_agree_of_page a (allb_elim is_page_assertion registry a page_only elem_a), is_agree_of_page a (allb_elim is_page_assertion registry a page_only elem_a), (allb_elim is_page_assertion registry a page_only elem_a)))
+        (λ a b elem_a elem_b. pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok a b (elem_append_left a (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_left a registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] elem_a)) (elem_append_left b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_left b registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] elem_b)))
+        (λ a b elem_a elem_b. elim elem_b
+              [ inl eq ↦ grind only (eq, pair_page_tx_view a tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set (allb_elim is_page_assertion registry a page_only elem_a))
+              | inr rest ↦ elim rest
+                  [ inl eq ↦ grind only (eq, pair_page_pin a tx k mode_exclusive (obs_known before) (allb_elim is_page_assertion registry a page_only elem_a))
+                  | inr rest ↦ elim rest
+                      [ inl eq ↦ grind only (eq, pair_page_auth a k (committed before) class_exclusive 1 (allb_elim is_page_assertion registry a page_only elem_a) (λ ties. grind only (ties, tied a elem_a ties, val_eq_refl before)))
+                      | inr rest ↦ elim rest
+                          [ inl eq ↦ grind only (eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok a (auth_master next active auth_keys known bound) (elem_append_left a (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_left a registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] elem_a)) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))
+                          | inr rest ↦ elim rest [ ] ] ] ] ])
+        (λ a b elem_a elem_b. pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok a b (elem_append_left a (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_left a registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] elem_a)) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o elem_b))
+        (λ a b elem_a elem_b. elim elem_b
+              [ inl eq ↦ grind only (eq, same_id_page_nonpage a b (allb_elim is_page_assertion registry a page_only elem_a) (grind only (eq)))
+              | inr rest ↦ elim rest
+                  [ inl eq ↦ grind only (eq, same_id_page_nonpage a b (allb_elim is_page_assertion registry a page_only elem_a) (grind only (eq)))
+                  | inr rest ↦ elim rest
+                      [ inl eq ↦ grind only (eq, same_id_page_nonpage a b (allb_elim is_page_assertion registry a page_only elem_a) (grind only (eq)))
+                      | inr rest ↦ elim rest
+                          [ inl eq ↦ grind only (eq, same_id_page_nonpage a b (allb_elim is_page_assertion registry a page_only elem_a) (grind only (eq)))
+                          | inr rest ↦ elim rest [ ] ] ] ] ])
+        (λ a b elem_a elem_b. same_id_registry_others registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] o next active auth_keys known bound a b ok (inr (inr (inr (inl refl)))) complete elem_a elem_b (allb_elim is_page_assertion registry a page_only elem_a))
+        (λ a elem_a. elim elem_a
+          [ inl eq ↦ grind only (eq, append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, assertion_ok_split (tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set) (map_list (λ a. a) registry) ([ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] ++ o)
+                        (grind only (assertion_ok_self (tx_view tx pinned (write_set ++ [ (k, before) ])) ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) (valid_elim ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl)))), no_dup_set_pinned pinned k (mode_exclusive, obs_known before) (grind only (assertion_ok_self (tx_view tx pinned (write_set ++ [ (k, before) ])) ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) (valid_elim ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))))))))
+                        (grind only (append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, cap_ok_intro (tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o refl (grind only (count_append (same_id (tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set)) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], map_id_part registry, count_if_zero_of_all_false (same_id (tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set)) registry (λ x elem_x. grind only (same_id_sym (tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set) x, same_id_page_nonpage x (tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set) (allb_elim is_page_assertion registry x page_only elem_x) refl)), key_eq_refl k)) (λ b elem_b same. no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl)) elem_b refl (grind only (same)))))
+                        (grind only (eq))
+                        (λ b elem_b. let witness = elem_map_elim (λ a. a) registry b elem_b in grind only (witness.2, pair_tx_view_page tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set witness.0 (allb_elim is_page_assertion registry witness.0 page_only witness.1)))
+                        (λ b elem_b. elim (elem_append b [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o elem_b)
+                          [ inl in_rest ↦ elim in_rest
+                          [ inl eq ↦ grind only (eq, eq)
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq, lookup_pinned_set pinned k (mode_exclusive, obs_known before), val_eq_refl before)
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq)
+                                  | inr rest ↦ elim rest
+                                      [ inl eq ↦ grind only (eq, eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) (auth_master next active auth_keys known bound) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))), allb_mem_set_pinned pinned k (mode_exclusive, obs_known before) auth_keys (grind only (pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) (auth_master next active auth_keys known bound) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))) (grind only (pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))), allb_mem_write_prefix write_set k before auth_keys (grind only (pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))))
+                                      | inr rest ↦ elim rest [ ] ] ] ] ]
+                          | inr in_o ↦ pair_view_of tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set b (λ k2 prov2 class2 count2 eq_b. let cases : key_eq k2 k ≡ true ⊎ key_eq k2 k ≡ false = grind in elim cases [ inl eq_k ↦ elim (no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl)))) in_o refl (grind only (eq_b, eq_k, key_eq_sym k2 k))) [ ] | inr neq_k ↦ auth_view_set_pinned_other k2 k prov2 tx pinned (mode_exclusive, obs_known before) write_set neq_k (grind only (eq_b, neq_k, key_eq_sym k k2, lookup_last_append write_set k k2 before, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))) ]) (λ k2 mode2 obs2 eq_b. let cases : key_eq k2 k ≡ true ⊎ key_eq k2 k ≡ false = grind in elim cases [ inl eq_k ↦ elim (no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (pin tx k mode_exclusive (obs_known prev)) b (elem_append_right (pin tx k mode_exclusive (obs_known prev)) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inl refl))) in_o refl (grind only (eq_b, eq_k, key_eq_sym k2 k))) [ ] | inr neq_k ↦ grind only (eq_b, lookup_pinned_set_other pinned k k2 (mode_exclusive, obs_known before) neq_k, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o)) ]) (λ next2 active2 auth_keys2 known2 bound2 eq_b. grind only (eq_b, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o), allb_mem_set_pinned pinned k (mode_exclusive, obs_known before) auth_keys2 (grind only (eq_b, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))) (grind only (eq_b, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))), allb_mem_write_prefix write_set k before auth_keys2 (grind only (eq_b, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))))) ]))
+          | inr rest ↦ elim rest
+              [ inl eq ↦ grind only (eq, append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, assertion_ok_split (pin tx k mode_exclusive (obs_known before)) (map_list (λ a. a) registry) ([ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] ++ o)
+                        (grind only (assertion_ok_self (pin tx k mode_exclusive (obs_known prev)) ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) (valid_elim ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (pin tx k mode_exclusive (obs_known prev)) (elem_append_left (pin tx k mode_exclusive (obs_known prev)) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (pin tx k mode_exclusive (obs_known prev)) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inl refl)))))))
+                        (grind only (append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, cap_ok_intro (pin tx k mode_exclusive (obs_known before)) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o refl (grind only (count_append (same_id (pin tx k mode_exclusive (obs_known before))) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], map_id_part registry, count_if_zero_of_all_false (same_id (pin tx k mode_exclusive (obs_known before))) registry (λ x elem_x. grind only (same_id_sym (pin tx k mode_exclusive (obs_known before)) x, same_id_page_nonpage x (pin tx k mode_exclusive (obs_known before)) (allb_elim is_page_assertion registry x page_only elem_x) refl)), key_eq_refl k)) (λ b elem_b same. no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (pin tx k mode_exclusive (obs_known prev)) b (elem_append_right (pin tx k mode_exclusive (obs_known prev)) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inl refl))) elem_b refl (grind only (same)))))
+                        (grind only (eq))
+                        (λ b elem_b. let witness = elem_map_elim (λ a. a) registry b elem_b in grind only (witness.2, pair_pin_page tx k mode_exclusive (obs_known before) witness.0 (allb_elim is_page_assertion registry witness.0 page_only witness.1)))
+                        (λ b elem_b. elim (elem_append b [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o elem_b)
+                          [ inl in_rest ↦ elim in_rest
+                          [ inl eq ↦ grind only (eq, eq, lookup_pinned_set pinned k (mode_exclusive, obs_known before), val_eq_refl before)
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq)
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq, val_eq_refl before, key_eq_refl k)
+                                  | inr rest ↦ elim rest
+                                      [ inl eq ↦ grind only (eq, eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) (auth_master next active auth_keys known bound) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))
+                                      | inr rest ↦ elim rest [ ] ] ] ] ]
+                          | inr in_o ↦ pair_pin_of tx k mode_exclusive (obs_known before) b (λ prov2 class2 count2 eq_b. elim (no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl)))) in_o refl (grind only (eq_b, key_eq_refl k))) [ ]) (λ tx2 mode2 obs2 eq_b. grind only (eq_b, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (pin tx k mode_exclusive (obs_known prev)) b (elem_append_left (pin tx k mode_exclusive (obs_known prev)) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (pin tx k mode_exclusive (obs_known prev)) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inl refl)))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))) (λ pinned2 write_set2 eq_b. elim (no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl)) in_o refl (grind only (eq_b))) [ ]) (λ next2 active2 auth_keys2 known2 bound2 eq_b. grind only (eq_b, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))) ]))
+              | inr rest ↦ elim rest
+                  [ inl eq ↦ grind only (eq, append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, assertion_ok_split (auth_key k (committed before) class_exclusive 1) (map_list (λ a. a) registry) ([ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] ++ o)
+                        (grind only (assertion_ok_self (auth_key k (committed prev) class_exclusive 1) ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) (valid_elim ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl)))))), self_ok_auth_committed k before))
+                        (grind only (append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, cap_ok_intro (auth_key k (committed before) class_exclusive 1) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o refl (grind only (count_append (same_id (auth_key k (committed before) class_exclusive 1)) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], map_id_part registry, count_if_zero_of_all_false (same_id (auth_key k (committed before) class_exclusive 1)) registry (λ x elem_x. grind only (same_id_sym (auth_key k (committed before) class_exclusive 1) x, same_id_page_nonpage x (auth_key k (committed before) class_exclusive 1) (allb_elim is_page_assertion registry x page_only elem_x) refl)), key_eq_refl k)) (λ b elem_b same. no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl)))) elem_b refl (grind only (same)))))
+                        (grind only (append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, budget_ok_auth_counterpart (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o k (committed before) (committed prev) class_exclusive class_exclusive 1 1 ok (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl)))) (grind only (key_eq_refl k, map_id_part registry, count_append (is_pin_for k) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], count_append (is_pin_for k) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ], total_pins_map (λ a. a) registry k (λ x elem_x. refl)))))
+                        (λ b elem_b. let witness = elem_map_elim (λ a. a) registry b elem_b in grind only (witness.2, pair_auth_page k (committed before) class_exclusive 1 witness.0 (allb_elim is_page_assertion registry witness.0 page_only witness.1) (λ ties. grind only (ties, tied witness.0 witness.1 ties, val_eq_refl before))))
+                        (λ b elem_b. elim (elem_append b [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o elem_b)
+                          [ inl in_rest ↦ elim in_rest
+                          [ inl eq ↦ grind only (eq, eq)
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq, val_eq_refl before, key_eq_refl k)
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq)
+                                  | inr rest ↦ elim rest
+                                      [ inl eq ↦ grind only (eq, eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) (auth_master next active auth_keys known bound) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))
+                                      | inr rest ↦ elim rest [ ] ] ] ] ]
+                          | inr in_o ↦ pair_auth_of k (committed before) class_exclusive 1 b (λ tx2 mode2 obs2 eq_b. grind only (eq_b, key_eq_refl k, count_if_pos_of_elem (is_pin_for k) o b in_o (grind only (eq_b, key_eq_refl k)), budget_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok k (committed prev) class_exclusive 1 (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))), count_append (is_pin_for k) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o, count_append (is_pin_for k) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ], pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o))) (λ leaf eq_b ties. grind only (eq_b, ties, no_page_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) registry o next active auth_keys known bound ok (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl))))) (λ x elem_x. elem_append_left x registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] elem_x) complete leaf (grind only (eq_b, in_o)) (page_id_or_zero leaf) (grind only (eq_b, ties)))) (λ tx2 pinned2 write_set2 eq_b. let cases : eqb tx2 tx ≡ true ⊎ eqb tx2 tx ≡ false = grind in elim cases [ inl eq_tx ↦ elim (no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (tx_view tx pinned (write_set ++ [ (k, before) ])) b (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl)) in_o refl (grind only (eq_b, eq_tx))) [ ] | inr ne_tx ↦ grind only (eq_b, ne_tx, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) b (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o)) ]) (λ next2 active2 auth_keys2 known2 bound2 eq_b. elim (no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (auth_master next active auth_keys known bound) b (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl))))) in_o refl (grind only (eq_b))) [ ]) ]))
+                  | inr rest ↦ elim rest
+                      [ inl eq ↦ grind only (eq, append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, assertion_ok_split (auth_master next active auth_keys known bound) (map_list (λ a. a) registry) ([ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] ++ o)
+                        (assertion_ok_self (auth_master next active auth_keys known bound) ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) (valid_elim ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl))))))))
+                        (grind only (append_assoc (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o, cap_ok_intro (auth_master next active auth_keys known bound) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o refl (grind only (count_append (same_id (auth_master next active auth_keys known bound)) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], map_id_part registry, count_if_zero_of_all_false (same_id (auth_master next active auth_keys known bound)) registry (λ x elem_x. grind only (same_id_sym (auth_master next active auth_keys known bound) x, same_id_page_nonpage x (auth_master next active auth_keys known bound) (allb_elim is_page_assertion registry x page_only elem_x) refl)), key_eq_refl k)) (λ b elem_b same. no_same_id_in_others (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o ok (auth_master next active auth_keys known bound) b (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl))))) elem_b refl (grind only (same)))))
+                        (grind only (eq))
+                        (λ b elem_b. let witness = elem_map_elim (λ a. a) registry b elem_b in grind only (witness.2, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) witness.0 (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left witness.0 (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_left witness.0 registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] witness.1))))
+                        (λ b elem_b. elim (elem_append b [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ] o elem_b)
+                          [ inl in_rest ↦ elim in_rest
+                          [ inl eq ↦ grind only (eq, eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (tx_view tx pinned (write_set ++ [ (k, before) ])) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (auth_key k (committed prev) class_exclusive 1) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))), allb_mem_set_pinned pinned k (mode_exclusive, obs_known before) auth_keys (grind only (pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_key k (committed prev) class_exclusive 1) (auth_master next active auth_keys known bound) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))) (grind only (pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))), allb_mem_write_prefix write_set k before auth_keys (grind only (pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (tx_view tx pinned (write_set ++ [ (k, before) ])) (auth_master next active auth_keys known bound) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))))))
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (tx_view tx pinned (write_set ++ [ (k, before) ])) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (auth_key k (committed prev) class_exclusive 1) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))))
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq, pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (auth_key k (committed prev) class_exclusive 1) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left (auth_key k (committed prev) class_exclusive 1) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_key k (committed prev) class_exclusive 1) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inl refl))))), pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) (tx_view tx pinned (write_set ++ [ (k, before) ])) (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_left (tx_view tx pinned (write_set ++ [ (k, before) ])) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (tx_view tx pinned (write_set ++ [ (k, before) ])) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inl refl))))
+                                  | inr rest ↦ elim rest
+                                      [ inl eq ↦ grind only (eq, eq)
+                                      | inr rest ↦ elim rest [ ] ] ] ] ]
+                          | inr in_o ↦ pair_of_valid ((registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) ++ o) ok (auth_master next active auth_keys known bound) b (elem_append_left (auth_master next active auth_keys known bound) (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o (elem_append_right (auth_master next active auth_keys known bound) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ] (inr (inr (inr (inl refl)))))) (elem_append_right b (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) o in_o) ]))
+                      | inr rest ↦ elim rest [ ] ] ] ] ])
+        (λ a elem_a. cap_ok_frame (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o a ok elem_a (grind only (count_append (same_id a) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], count_append (same_id a) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ], count_same_id_map (λ a. a) registry a (λ x elem_x. grind only ((refl, is_agree_of_page x (allb_elim is_page_assertion registry x page_only elem_x), is_agree_of_page x (allb_elim is_page_assertion registry x page_only elem_x), (allb_elim is_page_assertion registry x page_only elem_x)))))))
+        (λ a elem_a. budget_ok_frame (registry ++ [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ]) (map_list (λ a. a) registry ++ [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ]) o a ok elem_a (λ key. grind only (count_append (is_pin_for key) (map_list (λ a. a) registry) [ tx_view tx (set_pinned pinned k (mode_exclusive, obs_known before)) write_set, pin tx k mode_exclusive (obs_known before), auth_key k (committed before) class_exclusive 1, auth_master next active auth_keys known bound ], count_append (is_pin_for key) registry [ tx_view tx pinned (write_set ++ [ (k, before) ]), pin tx k mode_exclusive (obs_known prev), auth_key k (committed prev) class_exclusive 1, auth_master next active auth_keys known bound ], total_pins_map (λ a. a) registry key (λ x elem_x. grind only (allb_elim is_page_assertion registry x page_only elem_x))))))
+
+
+pub lookup_pinned_of_mirrors_not_mem
+    : (mirrors : List PinMirror) (k : AlgKey)
+    → mem_key k (pin_mirror_keys mirrors) ≡ false
+    → lookup_pinned (pinned_of_mirrors mirrors) k ≡ None
+lookup_pinned_of_mirrors_not_mem [] _ _ = refl
+lookup_pinned_of_mirrors_not_mem ((k2, e, o) ∷ rest) k
+        not_mem =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (not_mem, eq,
+            key_eq_sym k2 k)
+      | inr neq ↦ grind only (not_mem, neq,
+            lookup_pinned_of_mirrors_not_mem rest k
+                (grind only (not_mem, neq,
+                    key_eq_sym k2 k))) ]
+
+pub mem_key_false_of_allb_not : (k : AlgKey)
+    (xs : List AlgKey)
+    → allb (λ x. not (key_eq k x)) xs ≡ true
+    → mem_key k xs ≡ false
+mem_key_false_of_allb_not _ [] _ = refl
+mem_key_false_of_allb_not k (x ∷ rest) allb_h =
+    grind only (allb_h,
+        mem_key_false_of_allb_not k rest
+            (grind only (allb_h)), key_eq_sym k x)
+
+pub count_same_id_auth_asserts_of_not_mem
+    : (k : AlgKey) (mirrors : List AuthMirror)
+      (prov : AProv) (class : ModeClass) (count : ℕ)
+    → mem_key k (auth_mirror_keys mirrors) ≡ false
+    → count_if (same_id (auth_key k prov class count))
+        (auth_asserts_of mirrors) ≡ 0
+count_same_id_auth_asserts_of_not_mem _ [] _ _ _ _ = refl
+count_same_id_auth_asserts_of_not_mem k
+        ((k2, pk, pt, v, b, ck, c) ∷ rest) prov class
+        count not_mem =
+    grind only (not_mem, key_eq_sym k k2,
+        count_same_id_auth_asserts_of_not_mem k rest prov
+            class count (grind only (not_mem)))
+
+pub allb_pair_view_pins : (tx : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal))
+    (mirrors : List PinMirror)
+    → ((k : AlgKey) (e : Bool) (o : Option AlgVal)
+       → Elem (k, e, o) mirrors
+       → lookup_pinned pinned k
+         ≡ Some (mode_of_bool e, obs_of_opt o))
+    → allb (pair_ok (tx_view tx pinned write_set))
+        (pins_of_mirrors tx mirrors) ≡ true
+allb_pair_view_pins _ _ _ [] _ = refl
+allb_pair_view_pins tx pinned write_set
+        ((k, e, o) ∷ rest) lookup_all =
+    grind only (lookup_all k e o (inl refl),
+        pinned_entry_eq_lookup pinned k
+            (mode_of_bool e) (obs_of_opt o)
+            (lookup_all k e o (inl refl)),
+        allb_pair_view_pins tx pinned write_set rest
+            (λ k2 e2 o2 elem. lookup_all k2 e2 o2
+                (inr elem)))
+
+pub allb_pair_pin_pins : (tx : ℕ) (k : AlgKey)
+    (mode : Mode) (obs : Obs) (mirrors : List PinMirror)
+    → allb (pair_ok (pin tx k mode obs))
+        (pins_of_mirrors tx mirrors) ≡ true
+allb_pair_pin_pins _ _ _ _ [] = refl
+allb_pair_pin_pins tx k mode obs ((k2, e, o) ∷ rest) =
+    grind only (allb_pair_pin_pins tx k mode obs rest)
+
+pub count_same_id_pin_pins_of_mirrors : (tx : ℕ)
+    (k : AlgKey) (mode : Mode) (obs : Obs)
+    (mirrors : List PinMirror)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → count_if (same_id (pin tx k mode obs))
+        (pins_of_mirrors tx mirrors)
+      ≡ cond (mem_key k (pin_mirror_keys mirrors)) 1 0
+count_same_id_pin_pins_of_mirrors _ _ _ _ [] _ = refl
+count_same_id_pin_pins_of_mirrors tx k mode obs
+        ((k2, e, o) ∷ rest) no_dup =
+    let cases : key_eq k k2 ≡ true
+        ⊎ key_eq k k2 ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (eq, no_dup,
+            count_same_id_pin_pins_of_mirrors tx k mode
+                obs rest (grind only (no_dup)),
+            mem_key_false_of_allb_not k2
+                (pin_mirror_keys rest)
+                (grind only (no_dup)),
+            key_eq_true k k2 eq, key_eq_sym k k2)
+      | inr neq ↦ grind only (neq, no_dup,
+            count_same_id_pin_pins_of_mirrors tx k mode
+                obs rest (grind only (no_dup)),
+            key_eq_sym k k2) ]
+
+pub elem_pin_mirror_keys : (mirrors : List PinMirror)
+    (k : AlgKey) (e : Bool) (o : Option AlgVal)
+    → Elem (k, e, o) mirrors
+    → Elem k (pin_mirror_keys mirrors)
+elem_pin_mirror_keys [] _ _ _ elem = elim elem [ ]
+elem_pin_mirror_keys ((k2, e2, o2) ∷ rest) k e o elem =
+    elim elem
+      [ inl eq ↦ grind only (eq)
+      | inr rest_elem ↦ inr (elem_pin_mirror_keys rest
+            k e o rest_elem) ]
+
+pub lookup_pin_mirror_of_elem : (mirrors : List PinMirror)
+    (k : AlgKey) (e : Bool) (o : Option AlgVal)
+    → Elem (k, e, o) mirrors
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → lookup_pin_mirror mirrors k ≡ Some (e, o)
+lookup_pin_mirror_of_elem [] _ _ _ elem _ =
+    elim elem [ ]
+lookup_pin_mirror_of_elem ((k2, e2, o2) ∷ rest) k e o
+        elem no_dup =
+    elim elem
+      [ inl eq ↦ grind only (eq, key_eq_refl k)
+      | inr rest_elem ↦ let cases : key_eq k2 k ≡ true
+            ⊎ key_eq k2 k ≡ false = grind in
+        elim cases
+          [ inl eq ↦ grind only (eq, no_dup,
+                key_eq_true k2 k eq,
+                mem_key_false_of_allb_not k2
+                    (pin_mirror_keys rest)
+                    (grind only (no_dup)),
+                mem_key_of_elem k (pin_mirror_keys rest)
+                    (elem_pin_mirror_keys rest k e o
+                        rest_elem))
+          | inr neq ↦ grind only (neq, no_dup,
+                lookup_pin_mirror_of_elem rest k e o
+                    rest_elem (grind only (no_dup))) ] ]
+
+pub elem_pins_of_mirrors_inv : (tx : ℕ)
+    (mirrors : List PinMirror) (a : Assert)
+    → Elem a (pins_of_mirrors tx mirrors)
+    → (k : AlgKey) × (e : Bool) × (o : Option AlgVal)
+      × Elem (k, e, o) mirrors
+      × a ≡ pin tx k (mode_of_bool e) (obs_of_opt o)
+elem_pins_of_mirrors_inv _ [] _ elem = elim elem [ ]
+elem_pins_of_mirrors_inv tx ((k, e, o) ∷ rest) a elem =
+    elim elem
+      [ inl eq ↦ (k, e, o, inl refl, eq)
+      | inr rest_elem ↦ let witness =
+            elem_pins_of_mirrors_inv tx rest a rest_elem in
+        (witness.0, witness.1, witness.2,
+         inr witness.3, witness.4) ]
+
+pub mem_key_neq_of_not_mem : (k k2 : AlgKey)
+    (xs : List AlgKey)
+    → mem_key k xs ≡ false
+    → mem_key k2 xs ≡ true
+    → key_eq k2 k ≡ false
+mem_key_neq_of_not_mem _ _ [] _ mem_h =
+    grind only (mem_h)
+mem_key_neq_of_not_mem k k2 (x ∷ rest) not_mem mem_h =
+    let cases : key_eq k2 x ≡ true
+        ⊎ key_eq k2 x ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (not_mem, eq,
+            key_eq_true k2 x eq, key_eq_sym k x)
+      | inr neq ↦ mem_key_neq_of_not_mem k k2 rest
+            (grind only (not_mem))
+            (grind only (mem_h, neq)) ]
+
+pub cap_ok_pin_cons : (tx : ℕ) (k : AlgKey)
+    (mode : Mode) (obs : Obs) (mirrors : List PinMirror)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal))
+    (a : Assert)
+    → Elem a (pins_of_mirrors tx mirrors)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → mem_key k (pin_mirror_keys mirrors) ≡ false
+    → cap_ok a ([ tx_view tx pinned write_set,
+          pin tx k mode obs ]
+        ++ pins_of_mirrors tx mirrors) ≡ true
+cap_ok_pin_cons tx k mode obs mirrors pinned write_set a
+        elem no_dup not_mem =
+    let witness = elem_pins_of_mirrors_inv tx mirrors a
+        elem in
+    grind only (witness.4, no_dup, not_mem,
+        count_same_id_pin_pins_of_mirrors tx witness.0
+            (mode_of_bool witness.1)
+            (obs_of_opt witness.2) mirrors no_dup,
+        mem_key_of_elem witness.0
+            (pin_mirror_keys mirrors)
+            (elem_pin_mirror_keys mirrors witness.0
+                witness.1 witness.2 witness.3),
+        key_eq_sym k witness.0,
+        mem_key_neq_of_not_mem k witness.0
+            (pin_mirror_keys mirrors) not_mem
+            (mem_key_of_elem witness.0
+                (pin_mirror_keys mirrors)
+                (elem_pin_mirror_keys mirrors witness.0
+                    witness.1 witness.2 witness.3)))
+
+pub budget_ok_pin_of_elem : (tx : ℕ)
+    (mirrors : List PinMirror) (a : Assert)
+    (whole : Part)
+    → Elem a (pins_of_mirrors tx mirrors)
+    → budget_ok a whole ≡ true
+budget_ok_pin_of_elem _ [] _ _ elem = elim elem [ ]
+budget_ok_pin_of_elem tx ((k, e, o) ∷ rest) a whole
+        elem =
+    elim elem
+      [ inl eq ↦ grind only (eq)
+      | inr rest_elem ↦ budget_ok_pin_of_elem tx rest a
+            whole rest_elem ]
+
+pub count_same_id_view_pins : (tx : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal))
+    (mirrors : List PinMirror)
+    → count_if (same_id (tx_view tx pinned write_set))
+        (pins_of_mirrors tx mirrors) ≡ 0
+count_same_id_view_pins _ _ _ [] = refl
+count_same_id_view_pins tx pinned write_set
+        ((k, e, o) ∷ rest) =
+    grind only (count_same_id_view_pins tx pinned
+        write_set rest)
+
+pub assertion_ok_view_head : (tx : ℕ) (k : AlgKey)
+    (e : Bool) (o : Option AlgVal) (rest : List PinMirror)
+    (write_set : List (AlgKey × AlgVal))
+    → 1 ≤ tx
+    → no_dup_keys (pin_mirror_keys ((k, e, o) ∷ rest))
+      ≡ true
+    → assertion_ok
+        (tx_view tx
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set)
+        ([ tx_view tx
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set,
+          pin tx k (mode_of_bool e) (obs_of_opt o) ]
+         ++ pins_of_mirrors tx rest) ≡ true
+assertion_ok_view_head tx k e o rest write_set tx_pos
+        no_dup =
+    grind only (tx_pos, no_dup,
+        assoc_keys_pinned_of_mirrors rest,
+        count_same_id_view_pins tx
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set rest,
+        pinned_entry_eq_lookup
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) k
+            (mode_of_bool e) (obs_of_opt o)
+            (grind only (key_eq_refl k)),
+        allb_pair_view_pins tx
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set rest
+            (λ k2 e2 o2 elem2. grind only
+                (lookup_pinned_of_mirrors_some rest k2 e2
+                    o2 (lookup_pin_mirror_of_elem rest k2
+                        e2 o2 elem2
+                        (grind only (no_dup))),
+                 mem_key_neq_of_not_mem k k2
+                    (pin_mirror_keys rest)
+                    (mem_key_false_of_allb_not k
+                        (pin_mirror_keys rest)
+                        (grind only (no_dup)))
+                    (mem_key_of_elem k2
+                        (pin_mirror_keys rest)
+                        (elem_pin_mirror_keys rest k2 e2
+                            o2 elem2)),
+                 key_eq_sym k k2)))
+
+pub assertion_ok_pin_head : (tx : ℕ) (k : AlgKey)
+    (e : Bool) (o : Option AlgVal) (rest : List PinMirror)
+    (write_set : List (AlgKey × AlgVal))
+    → 1 ≤ tx
+    → no_dup_keys (pin_mirror_keys ((k, e, o) ∷ rest))
+      ≡ true
+    → assertion_ok (pin tx k (mode_of_bool e)
+          (obs_of_opt o))
+        ([ tx_view tx
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set,
+          pin tx k (mode_of_bool e) (obs_of_opt o) ]
+         ++ pins_of_mirrors tx rest) ≡ true
+assertion_ok_pin_head tx k e o rest write_set tx_pos
+        no_dup =
+    grind only (tx_pos, no_dup, key_eq_refl k,
+        pinned_entry_eq_lookup
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) k
+            (mode_of_bool e) (obs_of_opt o)
+            (grind only (key_eq_refl k)),
+        count_same_id_pin_pins_of_mirrors tx k
+            (mode_of_bool e) (obs_of_opt o) rest
+            (grind only (no_dup)),
+        mem_key_false_of_allb_not k
+            (pin_mirror_keys rest) (grind only (no_dup)),
+        allb_pair_pin_pins tx k (mode_of_bool e)
+            (obs_of_opt o) rest)
+
+pub valid_bundle_part : (tx : ℕ)
+    (mirrors : List PinMirror)
+    (write_set : List (AlgKey × AlgVal))
+    → 1 ≤ tx
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → Valid (bundle_part tx mirrors write_set)
+valid_bundle_part tx [] write_set tx_pos _ =
+    grind only (tx_pos)
+valid_bundle_part tx ((k, e, o) ∷ rest) write_set tx_pos
+        no_dup =
+    transition_intro
+        [ tx_view tx (pinned_of_mirrors rest) write_set ]
+        [ tx_view tx
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set,
+          pin tx k (mode_of_bool e) (obs_of_opt o) ]
+        (pins_of_mirrors tx rest)
+        (valid_bundle_part tx rest write_set tx_pos
+            (grind only (no_dup)))
+        (λ a elem_a. elim elem_a
+          [ inl eq ↦ grind only (eq,
+                assertion_ok_view_head tx k e o rest
+                    write_set tx_pos no_dup)
+          | inr rest_elem ↦ elim rest_elem
+              [ inl eq ↦ grind only (eq,
+                    assertion_ok_pin_head tx k e o rest
+                        write_set tx_pos no_dup)
+              | inr empty ↦ elim empty [ ] ] ])
+        (λ a elem_a. cap_ok_pin_cons tx k
+            (mode_of_bool e) (obs_of_opt o) rest
+            ((k, (mode_of_bool e, obs_of_opt o))
+             ∷ pinned_of_mirrors rest) write_set a elem_a
+            (grind only (no_dup))
+            (mem_key_false_of_allb_not k
+                (pin_mirror_keys rest)
+                (grind only (no_dup))))
+        (λ a elem_a. grind only (elem_a,
+            budget_ok_pin_of_elem tx rest a _ elem_a))
+
+
+
+pub allb_pair_auth_auths : (entry : AuthMirror)
+    (mirrors : List AuthMirror)
+    → allb (pair_ok (auth_assert_of entry))
+        (auth_asserts_of mirrors) ≡ true
+allb_pair_auth_auths _ [] = refl
+allb_pair_auth_auths (k, pk, pt, v, b, ck, c)
+        ((k2, pk2, pt2, v2, b2, ck2, c2) ∷ rest) =
+    grind only (allb_pair_auth_auths
+        (k, pk, pt, v, b, ck, c) rest)
+
+pub elem_auth_asserts_inv : (mirrors : List AuthMirror)
+    (a : Assert)
+    → Elem a (auth_asserts_of mirrors)
+    → (entry : AuthMirror) × Elem entry mirrors
+      × a ≡ auth_assert_of entry
+elem_auth_asserts_inv [] _ elem = elim elem [ ]
+elem_auth_asserts_inv (entry ∷ rest) a elem =
+    elim elem
+      [ inl eq ↦ (entry, inl refl, eq)
+      | inr rest_elem ↦ let witness =
+            elem_auth_asserts_inv rest a rest_elem in
+        (witness.0, inr witness.1, witness.2) ]
+
+pub elem_auth_mirror_keys : (mirrors : List AuthMirror)
+    (entry : AuthMirror)
+    → Elem entry mirrors
+    → Elem entry.0 (auth_mirror_keys mirrors)
+elem_auth_mirror_keys [] _ elem = elim elem [ ]
+elem_auth_mirror_keys ((k, pk, pt, v, b, ck, c) ∷ rest)
+        entry elem =
+    elim elem
+      [ inl eq ↦ grind only (eq)
+      | inr rest_elem ↦ inr (elem_auth_mirror_keys rest
+            entry rest_elem) ]
+
+pub count_same_id_auth_asserts_of_mem : (k : AlgKey)
+    (mirrors : List AuthMirror)
+    (prov : AProv) (class : ModeClass) (count : ℕ)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → mem_key k (auth_mirror_keys mirrors) ≡ true
+    → count_if (same_id (auth_key k prov class count))
+        (auth_asserts_of mirrors) ≡ 1
+count_same_id_auth_asserts_of_mem _ [] _ _ _ _ mem_h =
+    grind only (mem_h)
+count_same_id_auth_asserts_of_mem k
+        ((k2, pk, pt, v, b, ck, c) ∷ rest) prov class
+        count no_dup mem_h =
+    let cases : key_eq k k2 ≡ true
+        ⊎ key_eq k k2 ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (eq, no_dup,
+            key_eq_true k k2 eq,
+            count_same_id_auth_asserts_of_not_mem k rest
+                prov class count
+                (grind only (eq, key_eq_true k k2 eq,
+                    mem_key_false_of_allb_not k2
+                        (auth_mirror_keys rest)
+                        (grind only (no_dup)))))
+      | inr neq ↦ grind only (neq, no_dup, mem_h,
+            count_same_id_auth_asserts_of_mem k rest prov
+                class count (grind only (no_dup))
+                (grind only (mem_h, neq,
+                    key_eq_sym k k2))) ]
+
+pub allb_pair_auth_head : (k : AlgKey) (prov : AProv)
+    (class : ModeClass) (count : ℕ)
+    (mirrors : List AuthMirror)
+    → allb (pair_ok (auth_key k prov class count))
+        (auth_asserts_of mirrors) ≡ true
+allb_pair_auth_head _ _ _ _ [] = refl
+allb_pair_auth_head k prov class count
+        ((k2, pk, pt, v, b, ck, c) ∷ rest) =
+    grind only (allb_pair_auth_head k prov class count
+        rest)
+
+pub cap_ok_auth_cons : (k : AlgKey) (prov : AProv)
+    (class : ModeClass) (count : ℕ)
+    (mirrors : List AuthMirror) (a : Assert)
+    → Elem a (auth_asserts_of mirrors)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → mem_key k (auth_mirror_keys mirrors) ≡ false
+    → cap_ok a (auth_key k prov class count
+        ∷ auth_asserts_of mirrors) ≡ true
+cap_ok_auth_cons k prov class count mirrors a elem
+        no_dup not_mem =
+    let witness = elem_auth_asserts_inv mirrors a elem in
+    grind only (witness.2, no_dup, not_mem,
+        count_same_id_auth_asserts_of_mem witness.0.0
+            mirrors
+            (prov_of_mirror witness.0.1 witness.0.2
+                witness.0.3 witness.0.4)
+            (class_of_kind witness.0.5) witness.0.6
+            no_dup
+            (mem_key_of_elem witness.0.0
+                (auth_mirror_keys mirrors)
+                (elem_auth_mirror_keys mirrors witness.0
+                    witness.1)),
+        key_eq_sym k witness.0.0,
+        mem_key_neq_of_not_mem k witness.0.0
+            (auth_mirror_keys mirrors) not_mem
+            (mem_key_of_elem witness.0.0
+                (auth_mirror_keys mirrors)
+                (elem_auth_mirror_keys mirrors witness.0
+                    witness.1)))
+
+pub total_pins_auth_asserts_of : (k : AlgKey)
+    (mirrors : List AuthMirror)
+    → total_pins k (auth_asserts_of mirrors) ≡ 0
+total_pins_auth_asserts_of _ [] = refl
+total_pins_auth_asserts_of k
+        ((k2, pk, pt, v, b, ck, c) ∷ rest) =
+    grind only (total_pins_auth_asserts_of k rest)
+
+pub budget_ok_auth_of_elem : (mirrors : List AuthMirror)
+    (a : Assert) (head : AuthMirror)
+    → Elem a (auth_asserts_of mirrors)
+    → budget_ok a (auth_assert_of head
+        ∷ auth_asserts_of mirrors) ≡ true
+budget_ok_auth_of_elem mirrors a head elem =
+    let witness = elem_auth_asserts_inv mirrors a elem in
+    grind only (witness.2,
+        total_pins_auth_asserts_of witness.0.0
+            (head ∷ mirrors))
+
+pub assertion_ok_auth_head : (k : AlgKey) (pk pt : ℕ)
+    (v b : AlgVal) (ck c : ℕ) (rest : List AuthMirror)
+    → no_dup_keys
+        (auth_mirror_keys ((k, pk, pt, v, b, ck, c)
+            ∷ rest)) ≡ true
+    → allb auth_mirror_self_ok
+        ((k, pk, pt, v, b, ck, c) ∷ rest) ≡ true
+    → assertion_ok
+        (auth_key k (prov_of_mirror pk pt v b)
+            (class_of_kind ck) c)
+        ([ auth_key k (prov_of_mirror pk pt v b)
+            (class_of_kind ck) c ]
+         ++ auth_asserts_of rest) ≡ true
+assertion_ok_auth_head k pk pt v b ck c rest no_dup
+        self_ok_all =
+    grind only (no_dup, self_ok_all, key_eq_refl k,
+        count_same_id_auth_asserts_of_not_mem k rest
+            (prov_of_mirror pk pt v b) (class_of_kind ck)
+            c (mem_key_false_of_allb_not k
+                (auth_mirror_keys rest)
+                (grind only (no_dup))),
+        allb_pair_auth_head k (prov_of_mirror pk pt v b)
+            (class_of_kind ck) c rest,
+        total_pins_auth_asserts_of k
+            ((k, pk, pt, v, b, ck, c) ∷ rest))
+
+pub valid_stripe_part : (mirrors : List AuthMirror)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → allb auth_mirror_self_ok mirrors ≡ true
+    → Valid (auth_asserts_of mirrors)
+valid_stripe_part [] _ _ = refl
+valid_stripe_part ((k, pk, pt, v, b, ck, c) ∷ rest)
+        no_dup self_ok_all =
+    transition_intro []
+        [ auth_key k (prov_of_mirror pk pt v b)
+            (class_of_kind ck) c ]
+        (auth_asserts_of rest)
+        (valid_stripe_part rest (grind only (no_dup))
+            (grind only (self_ok_all)))
+        (λ a elem_a. elim elem_a
+          [ inl eq ↦ grind only (eq,
+                assertion_ok_auth_head k pk pt v b ck c
+                    rest no_dup self_ok_all)
+          | inr empty ↦ elim empty [ ] ])
+        (λ a elem_a. cap_ok_auth_cons k
+            (prov_of_mirror pk pt v b) (class_of_kind ck)
+            c rest a elem_a (grind only (no_dup))
+            (mem_key_false_of_allb_not k
+                (auth_mirror_keys rest)
+                (grind only (no_dup))))
+        (λ a elem_a. grind only (elem_a,
+            budget_ok_auth_of_elem rest a
+                (k, pk, pt, v, b, ck, c) elem_a))
+
+pub remove_pinned_cons_not_mem : (k : AlgKey)
+    (entry : PinnedEntry)
+    (pinned : List (AlgKey × PinnedEntry))
+    → mem_key k (assoc_keys pinned) ≡ false
+    → remove_pinned k ((k, entry) ∷ pinned) ≡ pinned
+remove_pinned_cons_not_mem k entry [] _ =
+    grind only (key_eq_refl k)
+remove_pinned_cons_not_mem k entry ((k2, e2) ∷ rest)
+        not_mem =
+    grind only (key_eq_refl k, not_mem,
+        remove_pinned_cons_not_mem k entry rest
+            (grind only (not_mem)),
+        mem_key_neq_of_not_mem k k2
+            (assoc_keys ((k2, e2) ∷ rest)) not_mem
+            (grind only (key_eq_refl k2)),
+        key_eq_sym k k2)
+
+pub set_pinned_cons_not_mem : (k : AlgKey)
+    (old new : PinnedEntry)
+    (pinned : List (AlgKey × PinnedEntry))
+    → mem_key k (assoc_keys pinned) ≡ false
+    → set_pinned ((k, old) ∷ pinned) k new
+      ≡ (k, new) ∷ pinned
+set_pinned_cons_not_mem k old new pinned not_mem =
+    grind only (remove_pinned_cons_not_mem k old pinned
+        not_mem)
+
+pub stripe_fragments_ok_lengths : (element : ℕ)
+    (fragments : List (ℕ × Model))
+    (mirrors : List (List AuthMirror))
+    → stripe_fragments_ok element fragments mirrors
+      ≡ true
+    → length fragments ≡ length mirrors
+stripe_fragments_ok_lengths _ [] [] _ = refl
+stripe_fragments_ok_lengths element
+        ((name, part) ∷ fragments) (m ∷ mirrors) ok =
+    grind only (stripe_fragments_ok_lengths element
+        fragments mirrors (grind only (ok)))
+stripe_fragments_ok_lengths _ [] (_ ∷ _) ok =
+    grind only (ok)
+stripe_fragments_ok_lengths _ (_ ∷ _) [] ok =
+    grind only (ok)
+
+pub stripe_fragments_ok_get : (element : ℕ)
+    (fragments : List (ℕ × Model))
+    (mirrors : List (List AuthMirror)) (i : ℕ)
+    (name : ℕ) (part : Model)
+    (mirror : List AuthMirror)
+    → stripe_fragments_ok element fragments mirrors
+      ≡ true
+    → get_elem? fragments i ≡ Some (name, part)
+    → get_elem? mirrors i ≡ Some mirror
+    → name ≡ element
+      × part ≡ encode_part (auth_asserts_of mirror)
+stripe_fragments_ok_get _ [] _ _ _ _ _ ok get_f _ =
+    grind only (get_f)
+stripe_fragments_ok_get element ((name, part) ∷ fragments)
+        [] i name2 part2 mirror ok get_f get_m =
+    grind only (ok)
+stripe_fragments_ok_get element ((name, part) ∷ fragments)
+        (m ∷ mirrors) zero name2 part2 mirror ok get_f
+        get_m =
+    grind only (ok, get_f, get_m,
+        eq_model_eq part
+            (encode_part (auth_asserts_of m))
+            (grind only (ok)))
+stripe_fragments_ok_get element ((name, part) ∷ fragments)
+        (m ∷ mirrors) (suc i) name2 part2 mirror ok
+        get_f get_m =
+    stripe_fragments_ok_get element fragments mirrors i
+        name2 part2 mirror (grind only (ok)) get_f get_m
+
+pub stripe_fragments_ok_set : (element : ℕ)
+    (fragments : List (ℕ × Model))
+    (mirrors : List (List AuthMirror)) (i : ℕ)
+    (part : Model) (mirror : List AuthMirror)
+    → stripe_fragments_ok element fragments mirrors
+      ≡ true
+    → i < length fragments
+    → part ≡ encode_part (auth_asserts_of mirror)
+    → stripe_fragments_ok element
+        (set fragments i (element, part))
+        (set mirrors i mirror) ≡ true
+stripe_fragments_ok_set _ [] _ _ _ _ ok lt _ =
+    grind only (lt)
+stripe_fragments_ok_set element ((name, part) ∷ fragments)
+        [] i part2 mirror ok lt eq = grind only (ok)
+stripe_fragments_ok_set element ((name, part) ∷ fragments)
+        (m ∷ mirrors) zero part2 mirror ok lt eq =
+    grind only (ok, eq,
+        eq_model_refl (encode_part
+            (auth_asserts_of mirror)))
+stripe_fragments_ok_set element ((name, part) ∷ fragments)
+        (m ∷ mirrors) (suc i) part2 mirror ok lt eq =
+    grind only (ok,
+        stripe_fragments_ok_set element fragments mirrors
+            i part2 mirror (grind only (ok))
+            (grind only (lt)) eq)
+
+pub all_mirrors_empty_get : (mirrors
+        : List (List AuthMirror)) (i : ℕ)
+    (mirror : List AuthMirror)
+    → all_mirrors_empty mirrors ≡ true
+    → get_elem? mirrors i ≡ Some mirror
+    → mirror ≡ []
+all_mirrors_empty_get [] _ _ _ get_m = grind only (get_m)
+all_mirrors_empty_get (m ∷ mirrors) zero mirror ok
+        get_m = grind only (ok, get_m)
+all_mirrors_empty_get (m ∷ mirrors) (suc i) mirror ok
+        get_m =
+    all_mirrors_empty_get mirrors i mirror
+        (grind only (ok)) get_m
+
+pub remove_pin_mirror_of_lookup_none : (mirrors
+        : List PinMirror) (k : AlgKey)
+    → lookup_pin_mirror mirrors k ≡ None
+    → remove_pin_mirror k mirrors ≡ mirrors
+remove_pin_mirror_of_lookup_none [] _ _ = refl
+remove_pin_mirror_of_lookup_none ((k2, e, o) ∷ rest) k
+        lookup =
+    grind only (lookup,
+        remove_pin_mirror_of_lookup_none rest k
+            (grind only (lookup)))
+
+pub bundle_part_set_pin_mirror_none : (tx : ℕ)
+    (mirrors : List PinMirror) (k : AlgKey)
+    (exclusive : Bool)
+    (write_set : List (AlgKey × AlgVal))
+    → lookup_pin_mirror mirrors k ≡ None
+    → bundle_part tx
+        (set_pin_mirror mirrors k exclusive None)
+        write_set
+      ≡ tx_view tx
+          (set_pinned (pinned_of_mirrors mirrors) k
+              (mode_of_bool exclusive, obs_pending))
+          write_set
+        ∷ pin tx k (mode_of_bool exclusive) obs_pending
+        ∷ pins_of_mirrors tx mirrors
+bundle_part_set_pin_mirror_none tx mirrors k exclusive
+        write_set lookup =
+    grind only (pinned_of_set_pin_mirror mirrors k
+            exclusive None,
+        remove_pin_mirror_of_lookup_none mirrors k lookup)
+
+pub allb_mem_assoc_keys_append_single : (ws
+        : List (AlgKey × AlgVal)) (k : AlgKey)
+    (before : AlgVal) (auth_keys : List AlgKey)
+    → allb (λ k2. mem_key k2 auth_keys)
+        (map_list (λ e. e.0) ws) ≡ true
+    → mem_key k auth_keys ≡ true
+    → allb (λ k2. mem_key k2 auth_keys)
+        (assoc_keys (ws ++ [(k, before)])) ≡ true
+allb_mem_assoc_keys_append_single [] k before auth_keys
+        _ mem = grind only (mem)
+allb_mem_assoc_keys_append_single ((k2, v) ∷ rest) k
+        before auth_keys allb_ws mem =
+    grind only (allb_ws,
+        allb_mem_assoc_keys_append_single rest k before
+            auth_keys (grind only (allb_ws)) mem)
+
+pub assoc_keys_map_list : (ws : List (AlgKey × AlgVal))
+    → assoc_keys ws ≡ map_list (λ e. e.0) ws
+assoc_keys_map_list [] = refl
+assoc_keys_map_list ((k, v) ∷ rest) =
+    grind only (assoc_keys_map_list rest)
+
+pub allb_mem_map_prefix : (ws_prefix
+        : List (AlgKey × AlgVal)) (k : AlgKey)
+    (before : AlgVal) (auth_keys : List AlgKey)
+    → allb (λ k2. mem_key k2 auth_keys)
+        (map_list (λ e. e.0)
+            (ws_prefix ++ [(k, before)])) ≡ true
+    → allb (λ k2. mem_key k2 auth_keys)
+        (assoc_keys ws_prefix) ≡ true
+allb_mem_map_prefix [] _ _ _ _ = refl
+allb_mem_map_prefix ((k2, v) ∷ rest) k before auth_keys
+        allb_ws =
+    grind only (allb_ws,
+        allb_mem_map_prefix rest k before auth_keys
+            (grind only (allb_ws)))
+
+pub mem_key_append_single : (k : AlgKey)
+    (keys : List AlgKey) (k2 : AlgKey)
+    → mem_key k (keys ++ [ k2 ])
+      ≡ (mem_key k keys || key_eq k k2)
+mem_key_append_single _ [] _ = grind
+mem_key_append_single k (head ∷ rest) k2 =
+    grind only (mem_key_append_single k rest k2)
+
+pub mem_nat_append_single : (tx : ℕ)
+    (active : List ℕ) (x : ℕ)
+    → mem_nat tx (active ++ [ x ])
+      ≡ (mem_nat tx active || eqb x tx)
+mem_nat_append_single _ [] _ = grind
+mem_nat_append_single tx (head ∷ rest) x =
+    grind only (mem_nat_append_single tx rest x)
+
+pub allb_append_single : (p : AlgKey → Bool)
+    (keys : List AlgKey) (k : AlgKey)
+    → allb p (keys ++ [ k ]) ≡ (allb p keys && p k)
+allb_append_single _ [] _ = grind
+allb_append_single p (head ∷ rest) k =
+    grind only (allb_append_single p rest k)
+
+pub take_pin_mirror_keys_suc : (mirrors
+        : List PinMirror) (i : ℕ)
+    (entry : PinMirror)
+    → get_elem? mirrors i ≡ Some entry
+    → take (i + 1) (pin_mirror_keys mirrors)
+      ≡ take i (pin_mirror_keys mirrors)
+        ++ [ entry.0 ]
+take_pin_mirror_keys_suc [] i entry get =
+    grind only (get)
+take_pin_mirror_keys_suc (head ∷ rest) zero entry get =
+    grind only (get)
+take_pin_mirror_keys_suc (head ∷ rest) (suc i) entry
+        get =
+    grind only (take_pin_mirror_keys_suc rest i entry get)
+
+pub take_map_ws_keys_suc : (ws
+        : List (AlgKey × AlgVal)) (i : ℕ)
+    (entry : AlgKey × AlgVal)
+    → get_elem? ws i ≡ Some entry
+    → take (i + 1) (map_list (λ e. e.0) ws)
+      ≡ take i (map_list (λ e. e.0) ws) ++ [ entry.0 ]
+take_map_ws_keys_suc [] i entry get = grind only (get)
+take_map_ws_keys_suc (head ∷ rest) zero entry get =
+    grind only (get)
+take_map_ws_keys_suc (head ∷ rest) (suc i) entry get =
+    grind only (take_map_ws_keys_suc rest i entry get)
+
+pub length_pin_mirror_keys : (mirrors : List PinMirror)
+    → length (pin_mirror_keys mirrors)
+      ≡ length mirrors
+length_pin_mirror_keys [] = refl
+length_pin_mirror_keys (_ ∷ rest) =
+    grind only (length_pin_mirror_keys rest)
+
+pub length_map_ws_keys : (ws : List (AlgKey × AlgVal))
+    → length (map_list (λ e. e.0) ws) ≡ length ws
+length_map_ws_keys [] = refl
+length_map_ws_keys (_ ∷ rest) =
+    grind only (length_map_ws_keys rest)
+-- Phase 4 operated-key reorder: moving the operated pin
+-- to the front of the TxView pinned assoc list (same
+-- lookup, same no-dup) preserves validity against every
+-- others part; pin and AuthKey assertions are unchanged.
+-- Representation reorder, not a section 3.1 transition.
+pub transition_reorder_pin : (tx : ℕ)
+    (pinned : List (AlgKey × PinnedEntry))
+    (write_set : List (AlgKey × AlgVal)) (k : AlgKey)
+    (mode : Mode) (obs : Obs) (prov : AProv) (class : ModeClass) (count : ℕ) (o : Part)
+    → lookup_pinned pinned k ≡ Some (mode, obs)
+    → Valid ([ tx_view tx pinned write_set,
+        pin tx k mode obs,
+        auth_key k prov class
+            count ] ++ o)
+    → Valid ([ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] ++ o)
+transition_reorder_pin tx pinned write_set k mode obs prov
+        class count o lookup ok =
+    transition_intro [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o ok
+        (λ a elem_a. elim elem_a
+          [ inl eq ↦ grind only (eq, assertion_ok_split (tx_view tx (set_pinned pinned k (mode, obs)) write_set) [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o
+                        (grind only (self_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) (inl refl), no_dup_set_pinned pinned k (mode, obs) (grind only (self_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) (inl refl)))))
+                        (cap_ok_counterpart [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o (tx_view tx (set_pinned pinned k (mode, obs)) write_set) (tx_view tx pinned write_set) ok (inl refl) refl (grind) refl refl)
+                        (grind only (eq))
+                        (λ b elem_b. elim elem_b
+                          [ inl eq ↦ grind only (eq, eq)
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq, lookup_pinned_set pinned k (mode, obs), mode_eq_refl mode, obs_eq_refl obs)
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq, lookup, lookup_pinned_set pinned k (mode, obs), pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) (auth_key k prov class count) (inl refl) (inr (inr (inl refl))))
+                                  | inr rest ↦ elim rest [ ] ] ] ])
+                        (λ b elem_b. pair_view_of tx (set_pinned pinned k (mode, obs)) write_set b (λ k2 prov2 class2 count2 eq_b. let cases : key_eq k2 k ≡ true ⊎ key_eq k2 k ≡ false = grind in elim cases [ inl eq_k ↦ elim (no_same_id_in_others [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o ok (auth_key k prov class count) b (inr (inr (inl refl))) elem_b refl (grind only (eq_b, eq_k, key_eq_sym k2 k))) [ ] | inr neq_k ↦ auth_view_set_pinned_other k2 k prov2 tx pinned (mode, obs) write_set neq_k (grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) b (inl refl) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b))) ]) (λ k2 mode2 obs2 eq_b. let cases : key_eq k2 k ≡ true ⊎ key_eq k2 k ≡ false = grind in elim cases [ inl eq_k ↦ elim (no_same_id_in_others [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o ok (pin tx k mode obs) b (inr (inl refl)) elem_b refl (grind only (eq_b, eq_k, key_eq_sym k2 k))) [ ] | inr neq_k ↦ grind only (eq_b, lookup_pinned_set_other pinned k k2 (mode, obs) neq_k, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) b (inl refl) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b)) ]) (λ next active auth_keys known bound eq_b. grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) b (inl refl) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b), allb_mem_set_pinned pinned k (mode, obs) auth_keys (grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b))) (grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) b (inl refl) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b)))))))
+          | inr rest ↦ elim rest
+              [ inl eq ↦ grind only (eq, assertion_ok_split (pin tx k mode obs) [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o
+                        (grind only (self_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (pin tx k mode obs) (inr (inl refl))))
+                        (cap_ok_counterpart [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o (pin tx k mode obs) (pin tx k mode obs) ok (inr (inl refl)) refl (grind) refl refl)
+                        (grind only (eq))
+                        (λ b elem_b. elim elem_b
+                          [ inl eq ↦ grind only (eq, eq, lookup_pinned_set pinned k (mode, obs), mode_eq_refl mode, obs_eq_refl obs)
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq)
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq, obs_eq_refl obs, key_eq_refl k, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (pin tx k mode obs) (auth_key k prov class count) (inr (inl refl)) (inr (inr (inl refl))))
+                                  | inr rest ↦ elim rest [ ] ] ] ])
+                        (λ b elem_b. pair_pin_of tx k mode obs b (λ prov2 class2 count2 eq_b. elim (no_same_id_in_others [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o ok (auth_key k prov class count) b (inr (inr (inl refl))) elem_b refl (grind only (eq_b, key_eq_refl k))) [ ]) (λ tx2 mode2 obs2 eq_b. grind only (eq_b, key_eq_refl k, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (pin tx k mode obs) b (inr (inl refl)) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b), pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b))) (λ pinned2 write_set2 eq_b. elim (no_same_id_in_others [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o ok (tx_view tx pinned write_set) b (inl refl) elem_b refl (grind only (eq_b, key_eq_refl k))) [ ]) (λ next active auth_keys known bound eq_b. grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (tx_view tx pinned write_set) b (inl refl) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b), pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b)))))
+              | inr rest ↦ elim rest
+                  [ inl eq ↦ grind only (eq, assertion_ok_split (auth_key k prov class count) [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o
+                        (self_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) (inr (inr (inl refl))))
+                        (cap_ok_counterpart [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o (auth_key k prov class count) (auth_key k prov class count) ok (inr (inr (inl refl))) refl (grind) refl refl)
+                        (budget_ok_auth_counterpart [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o k prov prov class class count count ok (inr (inr (inl refl))) (grind only (key_eq_refl k)))
+                        (λ b elem_b. elim elem_b
+                          [ inl eq ↦ grind only (eq, eq, lookup, lookup_pinned_set pinned k (mode, obs), pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) (tx_view tx pinned write_set) (inr (inr (inl refl))) (inl refl))
+                          | inr rest ↦ elim rest
+                              [ inl eq ↦ grind only (eq, eq, obs_eq_refl obs, key_eq_refl k, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) (pin tx k mode obs) (inr (inr (inl refl))) (inr (inl refl)))
+                              | inr rest ↦ elim rest
+                                  [ inl eq ↦ grind only (eq, eq)
+                                  | inr rest ↦ elim rest [ ] ] ] ])
+                        (λ b elem_b. pair_auth_of k prov class count b (λ tx2 mode2 obs2 eq_b. grind only (eq_b, key_eq_refl k, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b))) (λ leaf eq_b ties. grind only (eq_b, ties, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b))) (λ tx2 pinned2 write_set2 eq_b. grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b))) (λ next active auth_keys known bound eq_b. grind only (eq_b, pair_of_valid ([ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] ++ o) ok (auth_key k prov class count) b (inr (inr (inl refl))) (elem_append_right b [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] o elem_b)))))
+                  | inr rest ↦ elim rest [ ] ] ] ])
+        (λ a elem_a. cap_frame_pointwise [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o a ok elem_a refl refl)
+        (λ a elem_a. budget_frame_pointwise [ tx_view tx pinned write_set, pin tx k mode obs, auth_key k prov class count ] [ tx_view tx (set_pinned pinned k (mode, obs)) write_set, pin tx k mode obs, auth_key k prov class count ] o a ok elem_a (λ k. refl))
+
+
+pub lookup_auth_mirror_remove
+    : (mirrors : List AuthMirror) (k : AlgKey)
+    → lookup_auth_mirror (remove_auth_mirror k mirrors) k
+      ≡ None
+lookup_auth_mirror_remove [] _ = refl
+lookup_auth_mirror_remove (head ∷ rest) k =
+    grind only (lookup_auth_mirror_remove rest k)
+
+pub remove_auth_mirror_of_lookup_none
+    : (mirrors : List AuthMirror) (k : AlgKey)
+    → lookup_auth_mirror mirrors k ≡ None
+    → remove_auth_mirror k mirrors ≡ mirrors
+remove_auth_mirror_of_lookup_none [] _ _ = refl
+remove_auth_mirror_of_lookup_none (head ∷ rest) k lookup =
+    grind only (lookup,
+        remove_auth_mirror_of_lookup_none rest k
+            (grind only (lookup)))
+
+pub lookup_pin_mirror_none_of_allb_not
+    : (mirrors : List PinMirror) (k : AlgKey)
+    → allb (λ x. not (key_eq k x))
+        (pin_mirror_keys mirrors) ≡ true
+    → lookup_pin_mirror mirrors k ≡ None
+lookup_pin_mirror_none_of_allb_not [] _ _ = refl
+lookup_pin_mirror_none_of_allb_not
+        ((k2, e, o) ∷ rest) k allb_h =
+    grind only (allb_h, key_eq_sym k2 k,
+        lookup_pin_mirror_none_of_allb_not rest k
+            (grind only (allb_h)))
+
+pub lookup_auth_mirror_none_of_allb_not
+    : (mirrors : List AuthMirror) (k : AlgKey)
+    → allb (λ x. not (key_eq k x))
+        (auth_mirror_keys mirrors) ≡ true
+    → lookup_auth_mirror mirrors k ≡ None
+lookup_auth_mirror_none_of_allb_not [] _ _ = refl
+lookup_auth_mirror_none_of_allb_not (head ∷ rest) k
+        allb_h =
+    grind only (allb_h, key_eq_sym head.0 k,
+        lookup_auth_mirror_none_of_allb_not rest k
+            (grind only (allb_h)))
+
+pub encode_part_cons_comm : (a b : Assert) (xs : Part)
+    → encode_part (a ∷ b ∷ xs)
+      ≡ encode_part (b ∷ a ∷ xs)
+encode_part_cons_comm a b xs =
+    grind only (insert_insert_comm a b (sort_assert xs))
+
+pub encode_pins_of_mirrors_split : (tx : ℕ)
+    (mirrors : List PinMirror) (k : AlgKey)
+    (exclusive : Bool) (obs : Option AlgVal)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → lookup_pin_mirror mirrors k
+      ≡ Some (exclusive, obs)
+    → sort_assert (pins_of_mirrors tx mirrors)
+      ≡ sort_assert
+          ([ pin tx k (mode_of_bool exclusive)
+              (obs_of_opt obs) ]
+           ++ pins_of_mirrors tx
+                (remove_pin_mirror k mirrors))
+encode_pins_of_mirrors_split tx [] k exclusive obs
+        no_dup lookup = grind only (lookup)
+encode_pins_of_mirrors_split tx
+        ((k2, exclusive2, obs2) ∷ rest) k exclusive obs
+        no_dup lookup =
+    let cases : key_eq k2 k ≡ true
+        ⊎ key_eq k2 k ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ grind only (eq_k, lookup,
+          key_eq_true k2 k eq_k,
+          remove_pin_mirror_of_lookup_none rest k
+            (lookup_pin_mirror_none_of_allb_not rest k (grind only (no_dup, eq_k, key_eq_true k2 k eq_k))))
+      | inr neq_k ↦ grind only (neq_k, lookup,
+          insert_insert_comm
+            (pin tx k2 (mode_of_bool exclusive2)
+              (obs_of_opt obs2))
+            (pin tx k (mode_of_bool exclusive)
+              (obs_of_opt obs))
+            (sort_assert (pins_of_mirrors tx
+              (remove_pin_mirror k rest))),
+          encode_pins_of_mirrors_split tx rest k
+            exclusive obs (grind only (no_dup))
+            (grind only (lookup, neq_k))) ]
+
+pub encode_auth_asserts_set_some
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → lookup_auth_mirror mirrors entry.0 ≡ Some entry
+    → sort_assert
+          (auth_asserts_of
+            (set_auth_mirror mirrors entry))
+      ≡ sort_assert (auth_asserts_of mirrors)
+encode_auth_asserts_set_some [] entry no_dup lookup =
+    grind only (lookup)
+encode_auth_asserts_set_some (head ∷ rest) entry
+        no_dup lookup =
+    let cases : key_eq head.0 entry.0 ≡ true
+        ⊎ key_eq head.0 entry.0 ≡ false = grind in
+    elim cases
+      [ inl eq_k ↦ grind only (eq_k, lookup,
+          key_eq_true head.0 entry.0 eq_k,
+          remove_auth_mirror_of_lookup_none rest entry.0
+            (lookup_auth_mirror_none_of_allb_not rest entry.0 (grind only (no_dup, eq_k, key_eq_true head.0 entry.0 eq_k))))
+      | inr neq_k ↦ grind only (neq_k, lookup,
+          insert_insert_comm
+            (auth_assert_of entry) (auth_assert_of head)
+            (sort_assert (auth_asserts_of
+              (remove_auth_mirror entry.0 rest))),
+          encode_auth_asserts_set_some rest entry
+            (grind only (no_dup))
+            (grind only (lookup, neq_k))) ]
+
+
+pub valid_of_sort_eq : (xs ys : Part)
+    → sort_assert xs ≡ sort_assert ys
+    → Valid xs → Valid ys
+valid_of_sort_eq xs ys sort_eq ok =
+    grind only (ok, sort_eq, valid_bool_sort xs,
+        valid_bool_sort ys)
+
+pub sort_append_congr : (xs ys o : Part)
+    → sort_assert xs ≡ sort_assert ys
+    → sort_assert (xs ++ o) ≡ sort_assert (ys ++ o)
+sort_append_congr xs ys o sort_eq =
+    grind only (sort_eq, sort_append_ins xs o,
+        sort_append_ins ys o, sort_append_ins o xs,
+        sort_append_ins o ys, ins_all_comm xs o [],
+        ins_all_comm ys o [], ins_all_sort xs,
+        ins_all_sort ys, ins_all_sort o)
+
+pub may_split_bundle_pin_general : (tx : ℕ)
+    (mirrors : List PinMirror) (k : AlgKey)
+    (exclusive : Bool) (obs : Option AlgVal)
+    (ws : List (AlgKey × AlgVal))
+    → 1 ≤ tx
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → lookup_pin_mirror mirrors k
+      ≡ Some (exclusive, obs)
+    → MaySplit composition
+        (encode_part (bundle_part tx mirrors ws))
+        (encode_part
+          [ tx_view tx (pinned_of_mirrors mirrors) ws,
+            pin tx k (mode_of_bool exclusive)
+              (obs_of_opt obs) ],
+         encode_part (pins_of_mirrors tx
+           (remove_pin_mirror k mirrors)))
+may_split_bundle_pin_general tx mirrors k exclusive obs ws
+        tx_pos no_dup lookup =
+    may_split_transition (bundle_part tx mirrors ws)
+        ([ tx_view tx (pinned_of_mirrors mirrors) ws,
+           pin tx k (mode_of_bool exclusive)
+             (obs_of_opt obs) ]
+         ++ pins_of_mirrors tx
+              (remove_pin_mirror k mirrors))
+        [ tx_view tx (pinned_of_mirrors mirrors) ws,
+          pin tx k (mode_of_bool exclusive)
+            (obs_of_opt obs) ]
+        (pins_of_mirrors tx (remove_pin_mirror k mirrors))
+        refl
+        (valid_of_sort_eq (bundle_part tx mirrors ws)
+          ([ tx_view tx (pinned_of_mirrors mirrors) ws,
+             pin tx k (mode_of_bool exclusive)
+               (obs_of_opt obs) ]
+           ++ pins_of_mirrors tx
+                (remove_pin_mirror k mirrors))
+          (grind only (sort_append_ins
+              [ tx_view tx (pinned_of_mirrors mirrors) ws ]
+              (pins_of_mirrors tx mirrors),
+            sort_append_ins
+              [ tx_view tx (pinned_of_mirrors mirrors) ws,
+                pin tx k (mode_of_bool exclusive)
+                  (obs_of_opt obs) ]
+              (pins_of_mirrors tx
+                (remove_pin_mirror k mirrors)),
+            encode_pins_of_mirrors_split tx mirrors k
+              exclusive obs no_dup lookup,
+            insert_insert_comm
+              (tx_view tx (pinned_of_mirrors mirrors) ws)
+              (pin tx k (mode_of_bool exclusive)
+                (obs_of_opt obs))
+              (sort_assert (pins_of_mirrors tx
+                (remove_pin_mirror k mirrors)))))
+          (valid_bundle_part tx mirrors ws tx_pos no_dup))
+        (λ o ok. valid_of_sort_eq
+          ((bundle_part tx mirrors ws) ++ o)
+          (([ tx_view tx (pinned_of_mirrors mirrors) ws,
+              pin tx k (mode_of_bool exclusive)
+                (obs_of_opt obs) ]
+            ++ pins_of_mirrors tx
+                 (remove_pin_mirror k mirrors)) ++ o)
+          (sort_append_congr (bundle_part tx mirrors ws)
+            ([ tx_view tx (pinned_of_mirrors mirrors) ws,
+               pin tx k (mode_of_bool exclusive)
+                 (obs_of_opt obs) ]
+             ++ pins_of_mirrors tx
+                  (remove_pin_mirror k mirrors)) o
+            (grind only (sort_append_ins
+                [ tx_view tx (pinned_of_mirrors mirrors)
+                    ws ]
+                (pins_of_mirrors tx mirrors),
+              sort_append_ins
+                [ tx_view tx (pinned_of_mirrors mirrors)
+                    ws,
+                  pin tx k (mode_of_bool exclusive)
+                    (obs_of_opt obs) ]
+                (pins_of_mirrors tx
+                  (remove_pin_mirror k mirrors)),
+              encode_pins_of_mirrors_split tx mirrors k
+                exclusive obs no_dup lookup,
+              insert_insert_comm
+                (tx_view tx (pinned_of_mirrors mirrors) ws)
+                (pin tx k (mode_of_bool exclusive)
+                  (obs_of_opt obs))
+                (sort_assert (pins_of_mirrors tx
+                  (remove_pin_mirror k mirrors))))))
+          ok)
+
+pub no_dup_assoc_pinned_set_mirror
+    : (mirrors : List PinMirror) (k : AlgKey)
+    (exclusive : Bool) (obs : Option AlgVal)
+    → no_dup_keys (pin_mirror_keys mirrors) ≡ true
+    → no_dup_keys (assoc_keys (pinned_of_mirrors
+        ((k, exclusive, obs)
+         ∷ remove_pin_mirror k mirrors))) ≡ true
+no_dup_assoc_pinned_set_mirror mirrors k exclusive obs
+        no_dup =
+    grind only (no_dup, assoc_keys_pinned_of_mirrors,
+        assoc_keys_pinned_of_mirrors
+            (remove_pin_mirror k mirrors),
+        pin_mirror_keys_remove k mirrors,
+        no_dup_filter_keys
+            (λ key. not (key_eq key k))
+            (pin_mirror_keys mirrors) no_dup,
+        lookup_pin_mirror_remove mirrors k,
+        allb_not_key_eq_remove_key k
+            (pin_mirror_keys mirrors),
+        mem_key_false_of_allb_not k
+            (pin_mirror_keys
+              (remove_pin_mirror k mirrors))
+            (grind only (pin_mirror_keys_remove k mirrors,
+                allb_not_key_eq_remove_key k
+                    (pin_mirror_keys mirrors))))
+
+pub lookup_pin_mirror_append_single
+    : (mirrors : List PinMirror) (entry : PinMirror)
+    (k : AlgKey)
+    → lookup_pin_mirror mirrors k ≡ None
+    → lookup_pin_mirror (mirrors ++ [ entry ]) k
+      ≡ cond (key_eq entry.0 k)
+          (Some (entry.1, entry.2)) None
+lookup_pin_mirror_append_single [] entry k lookup = refl
+lookup_pin_mirror_append_single
+        ((k2, e, o) ∷ rest) entry k lookup =
+    grind only (lookup,
+        lookup_pin_mirror_append_single rest entry k
+            (grind only (lookup)))
+
+pub lookup_auth_mirror_append_single
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    (k : AlgKey)
+    → lookup_auth_mirror mirrors k ≡ None
+    → lookup_auth_mirror (mirrors ++ [ entry ]) k
+      ≡ cond (key_eq entry.0 k) (Some entry) None
+lookup_auth_mirror_append_single [] entry k lookup = refl
+lookup_auth_mirror_append_single (head ∷ rest) entry k
+        lookup =
+    grind only (lookup,
+        lookup_auth_mirror_append_single rest entry k
+            (grind only (lookup)))
+
+pub remove_pin_mirror_append_single
+    : (mirrors : List PinMirror) (entry : PinMirror)
+    (k : AlgKey)
+    → remove_pin_mirror k (mirrors ++ [ entry ])
+      ≡ remove_pin_mirror k mirrors
+        ++ cond (key_eq entry.0 k) [] [ entry ]
+remove_pin_mirror_append_single [] entry k = grind only (key_eq_refl entry.0)
+remove_pin_mirror_append_single
+        ((k2, e, o) ∷ rest) entry k =
+    grind only (remove_pin_mirror_append_single rest
+        entry k)
+
+pub remove_auth_mirror_append_single
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    (k : AlgKey)
+    → remove_auth_mirror k (mirrors ++ [ entry ])
+      ≡ remove_auth_mirror k mirrors
+        ++ cond (key_eq entry.0 k) [] [ entry ]
+remove_auth_mirror_append_single [] entry k = grind only (key_eq_refl entry.0)
+remove_auth_mirror_append_single (head ∷ rest) entry k =
+    grind only (remove_auth_mirror_append_single rest
+        entry k)
+
+pub lookup_last_append_single
+    : (ws : List (AlgKey × AlgVal))
+    (entry : AlgKey × AlgVal) (k : AlgKey)
+    → lookup_last (ws ++ [ entry ]) k
+      ≡ cond (key_eq entry.0 k) (Some entry.1)
+          (lookup_last ws k)
+lookup_last_append_single [] entry k = refl
+lookup_last_append_single ((k2, v) ∷ rest) entry k =
+    grind only (lookup_last_append_single rest entry k)
+
+pub key_eq_true_of_eq : (a b : AlgKey)
+    → a ≡ b → key_eq a b ≡ true
+key_eq_true_of_eq a b eq = grind only (eq, key_eq_refl a)
+
+pub key_eq_false_of_ne : (a b : AlgKey)
+    → a ≢ b → key_eq a b ≡ false
+key_eq_false_of_ne [] [] ne = grind only (ne)
+key_eq_false_of_ne [] (_ ∷ _) _ = refl
+key_eq_false_of_ne (_ ∷ _) [] _ = refl
+key_eq_false_of_ne (x ∷ xs) (y ∷ ys) ne =
+    let cases : eqb x y ≡ true ⊎ eqb x y ≡ false = grind in
+    elim cases
+      [ inl eq_xy ↦ grind only (eq_xy,
+          key_eq_false_of_ne xs ys
+            (λ eq_xs. ne (grind only (eq_xy, eq_xs))))
+      | inr ne_xy ↦ grind only (ne_xy) ]
+
+pub remove_pin_mirror_take_suc
+    : (mirrors : List PinMirror) (i : ℕ)
+    (entry : PinMirror) (k : AlgKey)
+    → get_elem? mirrors i ≡ Some entry
+    → remove_pin_mirror k (take (suc i) mirrors)
+      ≡ remove_pin_mirror k (take i mirrors)
+        ++ cond (key_eq entry.0 k) [] [ entry ]
+remove_pin_mirror_take_suc mirrors i entry k elem =
+    grind only (take_suc_append_elem mirrors i entry elem,
+        remove_pin_mirror_append_single (take i mirrors)
+            entry k)
+
+pub remove_auth_mirror_take_suc
+    : (mirrors : List AuthMirror) (i : ℕ)
+    (entry : AuthMirror) (k : AlgKey)
+    → get_elem? mirrors i ≡ Some entry
+    → remove_auth_mirror k (take (suc i) mirrors)
+      ≡ remove_auth_mirror k (take i mirrors)
+        ++ cond (key_eq entry.0 k) [] [ entry ]
+remove_auth_mirror_take_suc mirrors i entry k elem =
+    grind only (take_suc_append_elem mirrors i entry elem,
+        remove_auth_mirror_append_single (take i mirrors)
+            entry k)
+
+pub lookup_pin_mirror_of_take_none_elem
+    : (mirrors : List PinMirror) (i : ℕ)
+    (entry : PinMirror) (k : AlgKey)
+    → lookup_pin_mirror (take i mirrors) k ≡ None
+    → get_elem? mirrors i ≡ Some entry
+    → key_eq entry.0 k ≡ true
+    → lookup_pin_mirror mirrors k
+      ≡ Some (entry.1, entry.2)
+lookup_pin_mirror_of_take_none_elem [] i entry k
+        lookup elem eq = grind only (elem)
+lookup_pin_mirror_of_take_none_elem
+        ((k2, e, o) ∷ rest) zero entry k lookup elem eq =
+    grind only (elem, eq, key_eq_true entry.0 k eq)
+lookup_pin_mirror_of_take_none_elem
+        ((k2, e, o) ∷ rest) (suc i) entry k lookup elem eq =
+    grind only (lookup,
+        lookup_pin_mirror_of_take_none_elem rest i entry k
+            (grind only (lookup)) elem eq)
+
+pub lookup_auth_mirror_of_take_none_elem
+    : (mirrors : List AuthMirror) (i : ℕ)
+    (entry : AuthMirror) (k : AlgKey)
+    → lookup_auth_mirror (take i mirrors) k ≡ None
+    → get_elem? mirrors i ≡ Some entry
+    → key_eq entry.0 k ≡ true
+    → lookup_auth_mirror mirrors k ≡ Some entry
+lookup_auth_mirror_of_take_none_elem [] i entry k
+        lookup elem eq = grind only (elem)
+lookup_auth_mirror_of_take_none_elem (head ∷ rest) zero
+        entry k lookup elem eq =
+    grind only (elem, eq, key_eq_true entry.0 k eq)
+lookup_auth_mirror_of_take_none_elem (head ∷ rest)
+        (suc i) entry k lookup elem eq =
+    grind only (lookup,
+        lookup_auth_mirror_of_take_none_elem rest i entry k
+            (grind only (lookup)) elem eq)
+
+pub remove_pin_mirror_drop_suc
+    : (mirrors : List PinMirror) (i : ℕ)
+    (entry : PinMirror) (k : AlgKey)
+    → get_elem? mirrors i ≡ Some entry
+    → remove_pin_mirror k (drop i mirrors)
+      ≡ cond (key_eq entry.0 k)
+          (remove_pin_mirror k (drop (suc i) mirrors))
+          (entry ∷ remove_pin_mirror k
+            (drop (suc i) mirrors))
+remove_pin_mirror_drop_suc [] i entry k elem =
+    grind only (elem)
+remove_pin_mirror_drop_suc (head ∷ rest) zero entry k
+        elem = grind only (elem)
+remove_pin_mirror_drop_suc (head ∷ rest) (suc i) entry k
+        elem =
+    remove_pin_mirror_drop_suc rest i entry k elem
+
+pub remove_auth_mirror_drop_suc
+    : (mirrors : List AuthMirror) (i : ℕ)
+    (entry : AuthMirror) (k : AlgKey)
+    → get_elem? mirrors i ≡ Some entry
+    → remove_auth_mirror k (drop i mirrors)
+      ≡ cond (key_eq entry.0 k)
+          (remove_auth_mirror k (drop (suc i) mirrors))
+          (entry ∷ remove_auth_mirror k
+            (drop (suc i) mirrors))
+remove_auth_mirror_drop_suc [] i entry k elem =
+    grind only (elem)
+remove_auth_mirror_drop_suc (head ∷ rest) zero entry k
+        elem = grind only (elem)
+remove_auth_mirror_drop_suc (head ∷ rest) (suc i) entry k
+        elem =
+    remove_auth_mirror_drop_suc rest i entry k elem
+
+pub reverse_list_append_single : {A : Type 0}
+    (xs : List A) (x : A)
+    → reverse_list (xs ++ [ x ])
+      ≡ x ∷ reverse_list xs
+reverse_list_append_single [] x = refl
+reverse_list_append_single (y ∷ xs) x =
+    grind only (reverse_list_append_single xs x,
+        append_assoc (reverse_list xs) [ y ] [ x ])
+
+pub reverse_list_reverse_list : {A : Type 0}
+    (xs : List A)
+    → reverse_list (reverse_list xs) ≡ xs
+reverse_list_reverse_list [] = refl
+reverse_list_reverse_list (x ∷ xs) =
+    grind only (reverse_list_append_single
+        (reverse_list xs) x,
+        reverse_list_reverse_list xs)
+
+pub auth_mirror_keys_remove
+    : (mirrors : List AuthMirror) (k : AlgKey)
+    → auth_mirror_keys (remove_auth_mirror k mirrors)
+      ≡ remove_key k (auth_mirror_keys mirrors)
+auth_mirror_keys_remove [] k = refl
+auth_mirror_keys_remove (entry ∷ rest) k =
+    grind only (auth_mirror_keys_remove rest k)
+
+pub no_dup_auth_mirror_keys_set
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    → no_dup_keys (auth_mirror_keys mirrors) ≡ true
+    → no_dup_keys (auth_mirror_keys
+        (set_auth_mirror mirrors entry)) ≡ true
+no_dup_auth_mirror_keys_set mirrors entry ok =
+    grind only (ok, auth_mirror_keys_remove mirrors entry.0,
+        no_dup_filter_keys (λ key. not (key_eq key entry.0))
+            (auth_mirror_keys mirrors) ok,
+        allb_intro (λ other. not (key_eq entry.0 other))
+            (filter_list (λ key. not (key_eq key entry.0))
+                (auth_mirror_keys mirrors))
+            (λ key elem_key. grind only
+                (mem_key_filter_elim key entry.0
+                    (auth_mirror_keys mirrors)
+                    (mem_key_of_elem key
+                        (filter_list
+                            (λ key2. not (key_eq key2 entry.0))
+                            (auth_mirror_keys mirrors))
+                        elem_key),
+                 key_eq_sym key entry.0)))
+
+pub allb_auth_mirror_self_ok_remove
+    : (mirrors : List AuthMirror) (k : AlgKey)
+    → allb auth_mirror_self_ok mirrors ≡ true
+    → allb auth_mirror_self_ok
+        (remove_auth_mirror k mirrors) ≡ true
+allb_auth_mirror_self_ok_remove [] k ok = refl
+allb_auth_mirror_self_ok_remove (entry ∷ rest) k ok =
+    grind only (ok,
+        allb_auth_mirror_self_ok_remove rest k
+            (grind only (ok)))
+
+pub auth_mirror_self_ok_of_lookup
+    : (mirrors : List AuthMirror) (entry : AuthMirror)
+    → allb auth_mirror_self_ok mirrors ≡ true
+    → lookup_auth_mirror mirrors entry.0 ≡ Some entry
+    → auth_mirror_self_ok entry ≡ true
+auth_mirror_self_ok_of_lookup [] entry ok lookup =
+    grind only (lookup)
+auth_mirror_self_ok_of_lookup (head ∷ rest) entry ok
+        lookup =
+    grind (ok, lookup,
+        auth_mirror_self_ok_of_lookup rest entry
+            (grind only (ok)))

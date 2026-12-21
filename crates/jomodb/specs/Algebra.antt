@@ -1681,3 +1681,149 @@ abbrev pub auth_db_written_of : Part → List ℕ
 auth_db_written_of [] = []
 auth_db_written_of (auth_db_session written ∷ _) = written
 auth_db_written_of (_ ∷ rest) = auth_db_written_of rest
+
+-- Phase 4 runtime mirrors (design/10 sections 3.1, 5.1,
+-- 5.2, 9 phase 4). The bundle fragment in TxState is
+-- bundle_part: the TxView assertion followed by one Pin
+-- assertion per pinned-mirror entry, in mirror order
+-- (operated key moved to the front before an exchange, so
+-- the operated pin is the head pin). A pinned-mirror entry
+-- is (key, exclusive, obs) with obs None = Pending and
+-- Some v = Known(v). The stripe fragment is
+-- auth_asserts_of its auth-mirror list, operated key at
+-- the front; an auth-mirror entry is (key, prov_kind,
+-- prov_tx, value, before, class_kind, count) with
+-- prov_kind 0 = Unknown, 1 = Committed(value),
+-- 2 = Uncommitted(prov_tx, value, before), and class_kind
+-- 0 = None, 1 = Shared, 2 = Exclusive. Plain tuples, so
+-- clauses over the runtime Vecs name these directly.
+abbrev pub PinMirror : Type 0
+PinMirror = AlgKey × Bool × Option AlgVal
+
+abbrev pub AuthMirror : Type 0
+AuthMirror = AlgKey × ℕ × ℕ × AlgVal × AlgVal × ℕ × ℕ
+
+abbrev pub mode_of_bool : Bool → Mode
+mode_of_bool true = mode_exclusive
+mode_of_bool false = mode_shared
+
+abbrev pub obs_of_opt : Option AlgVal → Obs
+obs_of_opt None = obs_pending
+obs_of_opt (Some v) = obs_known v
+
+abbrev pub pinned_of_mirrors
+    : List PinMirror → List (AlgKey × PinnedEntry)
+pinned_of_mirrors [] = []
+pinned_of_mirrors ((k, exclusive, obs) ∷ rest) =
+    (k, (mode_of_bool exclusive, obs_of_opt obs))
+    ∷ pinned_of_mirrors rest
+
+abbrev pub pins_of_mirrors : ℕ → List PinMirror → Part
+pins_of_mirrors _ [] = []
+pins_of_mirrors tx ((k, exclusive, obs) ∷ rest) =
+    pin tx k (mode_of_bool exclusive) (obs_of_opt obs)
+    ∷ pins_of_mirrors tx rest
+
+abbrev pub bundle_part : ℕ → List PinMirror
+    → List (AlgKey × AlgVal) → Part
+bundle_part tx mirrors write_set =
+    tx_view tx (pinned_of_mirrors mirrors) write_set
+    ∷ pins_of_mirrors tx mirrors
+
+abbrev pub pin_mirror_keys : List PinMirror → List AlgKey
+pin_mirror_keys [] = []
+pin_mirror_keys ((k, _, _) ∷ rest) =
+    k ∷ pin_mirror_keys rest
+
+abbrev pub lookup_pin_mirror : List PinMirror → AlgKey
+    → Option (Bool × Option AlgVal)
+lookup_pin_mirror [] _ = None
+lookup_pin_mirror ((k, exclusive, obs) ∷ rest) key =
+    cond (key_eq k key) (Some (exclusive, obs))
+        (lookup_pin_mirror rest key)
+
+abbrev pub remove_pin_mirror : AlgKey → List PinMirror
+    → List PinMirror
+remove_pin_mirror k mirrors =
+    filter_list (λ entry. not (key_eq entry.0 k)) mirrors
+
+abbrev pub set_pin_mirror : List PinMirror → AlgKey
+    → Bool → Option AlgVal → List PinMirror
+set_pin_mirror mirrors k exclusive obs =
+    (k, exclusive, obs) ∷ remove_pin_mirror k mirrors
+
+abbrev pub prov_of_mirror : ℕ → ℕ → AlgVal → AlgVal
+    → AProv
+prov_of_mirror kind tx value before =
+    cond (eqb kind 0) unknown
+        (cond (eqb kind 1) (committed value)
+            (uncommitted tx value before))
+
+abbrev pub class_of_kind : ℕ → ModeClass
+class_of_kind kind =
+    cond (eqb kind 0) class_none
+        (cond (eqb kind 1) class_shared class_exclusive)
+
+abbrev pub auth_assert_of : AuthMirror → Assert
+auth_assert_of (k, prov_kind, prov_tx, value, before,
+        class_kind, count) =
+    auth_key k
+        (prov_of_mirror prov_kind prov_tx value before)
+        (class_of_kind class_kind) count
+
+abbrev pub auth_asserts_of : List AuthMirror → Part
+auth_asserts_of [] = []
+auth_asserts_of (entry ∷ rest) =
+    auth_assert_of entry ∷ auth_asserts_of rest
+
+abbrev pub auth_mirror_keys : List AuthMirror
+    → List AlgKey
+auth_mirror_keys [] = []
+auth_mirror_keys ((k, _, _, _, _, _, _) ∷ rest) =
+    k ∷ auth_mirror_keys rest
+
+abbrev pub auth_mirror_self_ok : AuthMirror → Bool
+auth_mirror_self_ok entry =
+    self_ok (auth_assert_of entry)
+
+abbrev pub lookup_auth_mirror : List AuthMirror → AlgKey
+    → Option AuthMirror
+lookup_auth_mirror [] _ = None
+lookup_auth_mirror (entry ∷ rest) key =
+    cond (key_eq entry.0 key) (Some entry)
+        (lookup_auth_mirror rest key)
+
+abbrev pub remove_auth_mirror : AlgKey → List AuthMirror
+    → List AuthMirror
+remove_auth_mirror k mirrors =
+    filter_list (λ entry. not (key_eq entry.0 k)) mirrors
+
+abbrev pub set_auth_mirror : List AuthMirror → AuthMirror
+    → List AuthMirror
+set_auth_mirror mirrors entry =
+    entry ∷ remove_auth_mirror entry.0 mirrors
+
+-- Stripe fragment/mirror agreement over all stripes:
+-- fragment i (name, part) is exactly the AuthKey
+-- assertions of mirror list i, under the brand element.
+abbrev pub stripe_fragments_ok : ℕ
+    → List (ℕ × Model) → List (List AuthMirror) → Bool
+stripe_fragments_ok _ [] [] = true
+stripe_fragments_ok element
+        ((name, part) ∷ fragments) (mirrors ∷ rest) =
+    eqb name element
+    && eq_model part
+        (encode_part (auth_asserts_of mirrors))
+    && stripe_fragments_ok element fragments rest
+stripe_fragments_ok _ _ _ = false
+
+abbrev pub all_mirrors_empty : List (List AuthMirror)
+    → Bool
+all_mirrors_empty [] = true
+all_mirrors_empty (mirrors ∷ rest) =
+    eqb (length mirrors) 0
+    && all_mirrors_empty rest
+
+abbrev pub reverse_list : {A : Type 0} → List A → List A
+reverse_list [] = []
+reverse_list (x ∷ xs) = reverse_list xs ++ [ x ]

@@ -29,16 +29,32 @@
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+        agree_session, auth_db_session, auth_master, auth_session, bundle_part, composition, encode_part, initial_part, lookup_pin_mirror, mode_eq, mode_exclusive, no_dup_keys,
+        auth_asserts_of, auth_mirror_keys, auth_mirror_self_ok,
+        allb, pin_mirror_keys, pin_mirror_keys, reservoir_part, set_pin_mirror, tree_shape
 };
 
 use std::cell::HasKey;
-use std::algebra::Half;
+use std::algebra::Element;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, KeyedMutex, Mutex};
 
-use crate::brand::{DbBrand, Fragment, MasterState};
+use crate::brand::{
+    AuthMirrorRt, DbBrand, Fragment, MasterState, PinMirrorRt,
+    clone_auth_mirrors, clone_bytes, clone_opt_bytes,
+    clone_pin_mirrors, clone_ws,
+    exchange_grant_none, exchange_grant_shared,
+    exchange_release_last, exchange_release_shared,
+    exchange_reorder, exchange_upgrade,
+    exchange_validate_compare, join_bundle_grant,
+    join_bundle_pin, join_bundle_view, join_stripe_head,
+    lookup_auth_mirror_rt, lookup_last_ws_rt,
+    lookup_pin_mirror_rt, remove_auth_mirror_rt,
+    remove_pin_mirror_rt, set_auth_mirror_rt,
+    set_pin_mirror_rt, split_bundle_pin_general,
+    split_bundle_view, split_stripe_head,
+};
 use crate::page::TxId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,79 +110,30 @@ pub(crate) fn stripe_index(key: &str) -> usize
 #[derive(Drop)]
 struct LockEntry {
     holders: Vec<(TxId, LockMode)>,
-    half: Half,
-    other: Half,
-    // Exact provenance (design/10 Tier A): the current
-    // value bytes and the before-image of the in-flight
-    // write, stored in-entry. `prov_known` false = fresh /
-    // re-created entry whose value has not been learned
-    // yet (first pinning validate learns it from the cell;
-    // relearn after removal/reopen is the scoped load
-    // boundary). `prov_pending` is true only inside a
-    // mark/learn sequence under the stripe mutex, while
-    // the fields and the count are being brought into
-    // agreement; a stored entry never has it set.
+    // Exact provenance runtime shadow (design/10 3.1):
+    // prov_known false = Unknown; prov_tx > 0 =
+    // Uncommitted(prov_tx, prov_value, prov_before);
+    // otherwise Committed(prov_value). The AuthKey
+    // assertion in the stripe fragment is authoritative;
+    // these fields move in the same critical section.
     prov_value: Option<Vec<u8>>,
     prov_before: Option<Vec<u8>>,
     prov_known: bool,
-    prov_pending: bool,
+    prov_tx: u64,
     ghost ok: {
-        specs.ProvHoldersOk types.lock_manager-LockMode.Exclusive
-            holders (specs.decode (specs.count half))
-        × half.name ≡ other.name
-        × specs.count half ≡ specs.count other
+        specs.HoldersOk types.lock_manager-LockMode.Exclusive
+            holders
         × length holders ≥ 1
         × (prov_known ≡ false
-           → prov_value ≡ None × prov_before ≡ None)
-        × (prov_pending ≡ false → prov_known ≡ true
-           → (specs.decode (specs.count half)).present
-             ≡ specs.present_of prov_value
-             × (specs.decode (specs.count half)).version ≥ 1)
+           → prov_value ≡ None × prov_before ≡ None
+             × prov_tx ≡ 0)
+        × (prov_tx ≥ 1
+           → prov_known ≡ true
+             × specs.Elem (prov_tx,
+                 types.lock_manager-LockMode.Exclusive)
+                 holders)
+        × (prov_before ≡ None ⊎ prov_tx ≥ 1)
     },
-}
-
-impl LockEntry {
-    /// Provenance transition: meet the two halves and set the
-    /// count to `change` of the old count. The caller (a
-    /// stripe wrapper below) instantiates `change` in
-    /// proofs/Invariants.antt and discharges the requires —
-    /// the new provenance must satisfy the entry invariant
-    /// against the unchanged holder list — so a transition to
-    /// the wrong provenance is a failed goal, not a
-    /// convention (design/09 section 6.2).
-    fn transition(&mut self)
-        ghost change: { ℕ → ℕ }
-        requires {
-            specs.ProvHoldersOk
-                types.lock_manager-LockMode.Exclusive
-                self.old.holders
-                (specs.decode
-                    (change (specs.count self.old.half)))
-            × (self.old.prov_pending ≡ false
-               → self.old.prov_known ≡ true
-               → (specs.decode
-                      (change (specs.count self.old.half))).present
-                 ≡ specs.present_of self.old.prov_value
-                 × (specs.decode
-                        (change (specs.count self.old.half))).version
-                   ≥ 1)
-        }
-        ensures {
-            specs.count self.new.half
-            ≡ change (specs.count self.old.half)
-        }
-        ensures { self.new.holders ≡ self.old.holders }
-        ensures {
-            self.new.prov_value ≡ self.old.prov_value
-            × self.new.prov_before ≡ self.old.prov_before
-            × self.new.prov_known ≡ self.old.prov_known
-            × self.new.prov_pending ≡ self.old.prov_pending
-        }
-    {
-        let half = &mut self.half;
-        let other = &mut self.other;
-        half.update(other);
-    }
 }
 
 /// The mode `tx` holds in `holders`, if any: Some(m) iff
@@ -379,52 +346,51 @@ pub(crate) fn without_holder(
     remaining
 }
 
-/// One lock stripe: the holder table plus the AuthKey
-/// deposit mirror. Deposits are empty through phases 1-4
-/// (no AuthKey assertion is created; the stripe fragment
-/// is the empty part, parked in LockManager below), and
-/// the fragment-absent state of a stripe in phase 1 is
-/// exactly deposits empty.
+/// One lock stripe (design/10 5.1): holder table, AuthKey
+/// deposit key set, AuthKey mirrors, and the stripe
+/// fragment holding the AuthKey assertions (live entries
+/// and deposits; never dropped while the Db lives).
+/// present false is the fragment-absent state after
+/// reclaim; pristine true means no exchange has run on
+/// this stripe yet (mirrors empty), the pre-publication
+/// reclaim condition.
 #[derive(Drop)]
-struct StripeState {
+#[keyed_by(DbBrand)]
+struct StripeState<B: DbBrand> {
     table: HashMap<String, LockEntry>,
-    deposits: Vec<String>,
-    ghost deposits_empty: { length deposits ≡ 0 },
+    deposits: Vec<(String, Option<Vec<u8>>, bool)>,
+    mirrors: Vec<AuthMirrorRt>,
+    fragment: Fragment,
+    present: bool,
+    pristine: bool,
+    _brand: PhantomData<fn() -> B>,
+    ghost ok: {
+        (present ≡ true
+         → fragment.name ≡ B-DbBrand.element_name
+           × fragment.part ≡ specs.encode_part
+               (specs.auth_asserts_of mirrors)
+           × specs.no_dup_keys
+               (specs.auth_mirror_keys mirrors) ≡ true
+           × specs.allb specs.auth_mirror_self_ok mirrors
+               ≡ true)
+        × (pristine ≡ true → length mirrors ≡ 0)
+    },
 }
 
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 #[keyed_by(HasKey)]
 pub(crate) struct LockManager<B: DbBrand> {
-    stripes: Vec<Mutex<StripeState>>,
-    // The 64 empty stripe fragments split from the
-    // reservoir at wiring, parked plainly here (the lock
-    // manager is a plain DbInner field, so reclaim takes
-    // them by &mut with present-exactness from the
-    // invariant; phase 5 moves them into the stripe
-    // mutexes with the AuthKey deposits). stripes_present
-    // false is the fragment-absent state after reclaim.
-    pub(crate) stripe_fragments: Vec<Fragment>,
+    stripes: Vec<Mutex<StripeState<B>>>,
     pub(crate) stripes_present: bool,
     pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
     _brand: PhantomData<fn() -> B>,
-    // Type invariant: exactly LOCK_STRIPES stripes, so
-    // stripe_index (<= 63) always names a stripe.
     ghost stripes_len: { length stripes ≡ 64 },
-    ghost fragments_ok: {
-        (stripes_present ≡ true
-         → length stripe_fragments ≡ 64
-           × ((f : _) → specs.Elem f stripe_fragments
-             → f.name ≡ B-DbBrand.element_name
-               × f.part ≡ specs.encode_part []))
-        × (stripes_present ≡ false
-           → length stripe_fragments ≡ 0)
-    },
 }
 
 impl<B: DbBrand> LockManager<B> {
     pub(crate) fn new(
-        stripe_fragments: Vec<Fragment>,
+        mut stripe_fragments: Vec<Fragment>,
         master: Arc<KeyedMutex<MasterState<B>>>,
     ) -> LockManager<B>
         requires {
@@ -438,18 +404,30 @@ impl<B: DbBrand> LockManager<B> {
             × result.stripes_present ≡ true
         }
     {
-        let mut stripes: Vec<Mutex<StripeState>> = Vec::new();
+        let mut stripes: Vec<Mutex<StripeState<B>>> =
+            Vec::new();
         let mut i = 0usize;
-        while i < LOCK_STRIPES {
+        'stripes: loop {
+            if i >= LOCK_STRIPES {
+                break;
+            }
+            let fragment = match stripe_fragments.pop() {
+                Some(fragment) => fragment,
+                None => panic!("stripe fragment missing"),
+            };
             stripes.push(Mutex::new(StripeState {
                 table: HashMap::new(),
                 deposits: Vec::new(),
+                mirrors: Vec::new(),
+                fragment: fragment,
+                present: true,
+                pristine: true,
+                _brand: PhantomData,
             }));
             i += 1;
         }
         LockManager {
             stripes: stripes,
-            stripe_fragments: stripe_fragments,
             stripes_present: true,
             master: master,
             _brand: PhantomData,
@@ -457,7 +435,11 @@ impl<B: DbBrand> LockManager<B> {
     }
 
     /// Reclaim the stripe fragments into the reservoir on
-    /// a failed open attempt (present-exact by invariant).
+    /// a failed open attempt. Reclaim is pre-publication
+    /// only: every stripe must still be present and
+    /// pristine (no exchange has run), so each fragment
+    /// is the empty part; anything else is an invariant
+    /// violation and panics, as MasterState::take does.
     pub(crate) fn take_stripes(&mut self) -> Vec<Fragment>
         requires { self.old.stripes_present ≡ true }
         ensures {
@@ -469,7 +451,28 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         self.stripes_present = false;
-        std::mem::replace(&mut self.stripe_fragments, Vec::new())
+        let mut out: Vec<Fragment> = Vec::new();
+        let mut i = 0usize;
+        'take: loop {
+            if i >= self.stripes.len() {
+                break;
+            }
+            {
+                let mut stripe = self.stripes[i].lock();
+                if !stripe.present || !stripe.pristine {
+                    panic!("stripe reclaim after use");
+                }
+                stripe.present = false;
+                stripe.pristine = false;
+                let fragment = std::mem::replace(
+                    &mut stripe.fragment,
+                    Element::new(),
+                );
+                out.push(fragment);
+            }
+            i += 1;
+        }
+        out
     }
 
     /// No-Wait acquisition. Grants (returns true) iff no *other*
@@ -494,7 +497,7 @@ impl<B: DbBrand> LockManager<B> {
     // mutated in place so its provenance halves survive the
     // grant; a first acquire creates the pair at count 0
     // (Committed(absent) as a class).
-    pub(crate) fn try_acquire(&self, tx: TxId, key: &str, mode: LockMode) -> bool
+    pub(crate) fn try_acquire_runtime(&self, tx: TxId, key: &str, mode: LockMode) -> bool
         ensures {
             result ≡ true
             → (p : specs.Prov) × specs.CommittedOrOwn tx p
@@ -540,19 +543,34 @@ impl<B: DbBrand> LockManager<B> {
                 None => false,
             }
         } else {
-            // First acquire: create the provenance pair at
-            // count 0, Committed(absent) as a class.
-            let (half, other) = Half::pair();
+            // First acquire, or grant against a deposit:
+            // learned provenance survives entry removal in
+            // the deposit (design/10 3.1); relearn after
+            // removal does not exist for learned keys.
+            let mut prov_value: Option<Vec<u8>> = None;
+            let mut prov_known = false;
+            let mut i = 0usize;
+            while i < stripe.deposits.len() {
+                if stripe.deposits[i].0 == key {
+                    let deposit = stripe.deposits.remove(i);
+                    prov_known = deposit.2;
+                    prov_value = if prov_known {
+                        deposit.1
+                    } else {
+                        None
+                    };
+                    break;
+                }
+                i += 1;
+            }
             stripe.table.insert(
                 String::from(key),
                 LockEntry {
                     holders: merged_holders(&[], tx, mode),
-                    half: half,
-                    other: other,
-                    prov_value: None,
+                    prov_value: prov_value,
                     prov_before: None,
-                    prov_known: false,
-                    prov_pending: false,
+                    prov_known: prov_known,
+                    prov_tx: 0,
                 },
             );
             true
@@ -568,7 +586,7 @@ impl<B: DbBrand> LockManager<B> {
     /// no entry or not a holder — unreachable for a caller
     /// that acquired the key and has not released it, and
     /// mapped by callers to the existing abort path.
-    pub(crate) fn validate(
+    pub(crate) fn validate_runtime(
         &self,
         tx: TxId,
         key: &str,
@@ -585,9 +603,6 @@ impl<B: DbBrand> LockManager<B> {
         let mut stripe = self.stripes[stripe_index(key)].lock();
         match stripe.table.get_mut(key) {
             Some(entry) => {
-                if entry.prov_pending {
-                    return None;
-                }
                 let own = match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => true,
                     Some(LockMode::Shared) => false,
@@ -601,12 +616,10 @@ impl<B: DbBrand> LockManager<B> {
                     // retain this entry X-held). Record the
                     // exact bytes and transition the count
                     // to Committed(present_of value).
-                    entry.prov_pending = true;
                     entry.prov_value = value.clone();
                     entry.prov_before = None;
                     entry.prov_known = true;
-                    entry.transition();
-                    entry.prov_pending = false;
+                    entry.prov_tx = 0;
                 } else if entry.prov_value != *value {
                     // Cell bytes disagree with the exact
                     // provenance under a live entry (stale
@@ -644,7 +657,7 @@ impl<B: DbBrand> LockManager<B> {
     /// sole-Exclusive-holder fact itself is
     /// proofs/Pinned.antt mark_guard_sole over the holder
     /// list, which the stripe Mutex model cannot name here.
-    pub(crate) fn mark_uncommitted(
+    pub(crate) fn mark_uncommitted_runtime(
         &self,
         tx: TxId,
         key: &str,
@@ -672,15 +685,10 @@ impl<B: DbBrand> LockManager<B> {
             Some(entry) => {
                 match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => {
-                        if entry.prov_pending {
-                            return None;
-                        }
-                        entry.prov_pending = true;
                         entry.prov_value = value.clone();
                         entry.prov_before = before.clone();
                         entry.prov_known = true;
-                        entry.transition();
-                        entry.prov_pending = false;
+                        entry.prov_tx = tx;
                         Some(entry.prov_value.clone())
                     }
                     _ => None,
@@ -695,7 +703,7 @@ impl<B: DbBrand> LockManager<B> {
     /// (present = before-image existed), design/09
     /// section 6.2. False is unreachable on that path, as
     /// for mark_uncommitted.
-    pub(crate) fn mark_committed(
+    pub(crate) fn mark_committed_runtime(
         &self,
         tx: TxId,
         key: &str,
@@ -716,15 +724,10 @@ impl<B: DbBrand> LockManager<B> {
             Some(entry) => {
                 match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => {
-                        if entry.prov_pending {
-                            return None;
-                        }
-                        entry.prov_pending = true;
                         entry.prov_value = value.clone();
                         entry.prov_before = None;
                         entry.prov_known = true;
-                        entry.transition();
-                        entry.prov_pending = false;
+                        entry.prov_tx = 0;
                         Some(entry.prov_value.clone())
                     }
                     _ => None,
@@ -742,7 +745,7 @@ impl<B: DbBrand> LockManager<B> {
     /// committed-or-poisoned, and poisoned-Db observations
     /// are excluded from the claim scope by check_usable).
     /// False is unreachable on those paths, as above.
-    pub(crate) fn mark_committed_keep(
+    pub(crate) fn mark_committed_keep_runtime(
         &self,
         tx: TxId,
         key: &str,
@@ -759,15 +762,11 @@ impl<B: DbBrand> LockManager<B> {
             Some(entry) => {
                 match holder_mode(&entry.holders[..], tx) {
                     Some(LockMode::Exclusive) => {
-                        if entry.prov_pending || !entry.prov_known {
-                            // Unknown provenance (write never
-                            // validated/applied): still
-                            // transition the class, but there
-                            // is no exact value to return.
-                            entry.transition();
+                        if !entry.prov_known {
                             return None;
                         }
-                        entry.transition();
+                        entry.prov_before = None;
+                        entry.prov_tx = 0;
                         Some(entry.prov_value.clone())
                     }
                     _ => None,
@@ -800,7 +799,7 @@ impl<B: DbBrand> LockManager<B> {
     // provenance is already committed, and pending-undo /
     // writing-drop, which do not release at all
     // (design/09 section 6.2).
-    pub(crate) fn release_all(&self, tx: TxId, keys: &[String]) {
+    pub(crate) fn release_all_runtime(&self, tx: TxId, keys: &[String]) {
         let mut i = 0usize;
         while i < keys.len() {
             let key: &str = &keys[i][..];
@@ -818,6 +817,12 @@ impl<B: DbBrand> LockManager<B> {
                         if remaining.len() > 0 {
                             entry.holders = remaining;
                             stripe.table.insert(String::from(key), entry);
+                        } else {
+                            stripe.deposits.push((
+                                String::from(key),
+                                entry.prov_value.clone(),
+                                entry.prov_known,
+                            ));
                         }
                     }
                     None => {}
@@ -828,3 +833,4 @@ impl<B: DbBrand> LockManager<B> {
         }
     }
 }
+
