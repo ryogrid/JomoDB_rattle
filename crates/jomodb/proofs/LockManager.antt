@@ -21,13 +21,17 @@ from Rattle.jomodb.crate.needs use
     lock_manager-without_holder-returns-clause-unnamed-3-goal,
     lock_manager-holder_mode-loop-i-preserved-goal,
     lock_manager-holder_mode-returns-clause-unnamed-2-goal,
-    lock_manager-impl-LockManager-try_acquire-invariant_of-entry-goal,
-    lock_manager-impl-LockManager-validate-prove-goal,
-    lock_manager-impl-LockManager-validate-prove-else-own-goal,
-    lock_manager-impl-LockManager-release_all-invariant_of-entry-goal,
-    lock_manager-impl-LockManager-mark_uncommitted-returns-goal,
-    lock_manager-impl-LockManager-mark_committed-returns-goal,
-    lock_manager-impl-LockManager-mark_committed_keep-returns-goal
+    lock_manager-impl-LockManager-B-try_acquire-invariant_of-entry-goal,
+    lock_manager-impl-LockManager-B-validate-prove-goal,
+    lock_manager-impl-LockManager-B-validate-prove-else-own-goal,
+    lock_manager-impl-LockManager-B-release_all-invariant_of-entry-goal,
+    lock_manager-impl-LockManager-B-mark_uncommitted-returns-goal,
+    lock_manager-impl-LockManager-B-mark_committed-returns-goal,
+    lock_manager-impl-LockManager-B-mark_committed_keep-returns-goal
+from Rattle.std.contracts use string-String-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -455,9 +459,16 @@ lock_manager-holder_mode-returns-clause-unnamed-2 known =
         take_all known.args.holders.now known.loop-i.i
           (grind (known.loop-i-test.is, known.len.ensures.value))))
 
-pub lock_manager-impl-LockManager-try_acquire-invariant_of-entry {𝓁} :
-    lock_manager-impl-LockManager-try_acquire-invariant_of-entry-goal {𝓁}
-lock_manager-impl-LockManager-try_acquire-invariant_of-entry known =
+pub lock_manager-impl-LockManager-B-try_acquire-invariant_of-entry {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-try_acquire-invariant_of-entry-goal {𝓁}
+lock_manager-impl-LockManager-B-try_acquire-invariant_of-entry generics known =
   record { ok = (prov_grant Shared Exclusive (λ eq. grind (eq))
      known.in-Some.field-0.old.holders
      known.merged_holders-holders.result
@@ -485,9 +496,16 @@ lock_manager-impl-LockManager-try_acquire-invariant_of-entry known =
   , known.ranges-entry.entry-invariant.ok.4
   , known.ranges-entry.entry-invariant.ok.5) }
 
-pub lock_manager-impl-LockManager-release_all-invariant_of-entry {𝓁} :
-    lock_manager-impl-LockManager-release_all-invariant_of-entry-goal {𝓁}
-lock_manager-impl-LockManager-release_all-invariant_of-entry known =
+pub lock_manager-impl-LockManager-B-release_all-invariant_of-entry {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-release_all-invariant_of-entry-goal {𝓁}
+lock_manager-impl-LockManager-B-release_all-invariant_of-entry generics known =
   record { ok = (prov_without Exclusive
      known.in-Some.field-0.holders
      known.without_holder-remaining.result
@@ -516,9 +534,16 @@ lock_manager-impl-LockManager-release_all-invariant_of-entry known =
 -- branches contradict result = true. Pinned-key stability
 -- (proofs/Pinned.antt) is why no other transaction's
 -- mark_* can be the one that fires while a holder pins.
-pub lock_manager-impl-LockManager-mark_uncommitted-returns {𝓁} :
-    lock_manager-impl-LockManager-mark_uncommitted-returns-goal {𝓁}
-lock_manager-impl-LockManager-mark_uncommitted-returns known =
+pub lock_manager-impl-LockManager-B-mark_uncommitted-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-mark_uncommitted-returns-goal {𝓁}
+lock_manager-impl-LockManager-B-mark_uncommitted-returns generics known =
   λ prov result-true.
     elim known.match-get_mut.branch
       [ inl way ↦ elim way.after-match-holder_mode.branch
@@ -550,9 +575,16 @@ lock_manager-impl-LockManager-mark_uncommitted-returns known =
               denied.value-is) ]
       | inr absent ↦ grind (result-true, absent.value-is) ]
 
-pub lock_manager-impl-LockManager-mark_committed-returns {𝓁} :
-    lock_manager-impl-LockManager-mark_committed-returns-goal {𝓁}
-lock_manager-impl-LockManager-mark_committed-returns known =
+pub lock_manager-impl-LockManager-B-mark_committed-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-mark_committed-returns-goal {𝓁}
+lock_manager-impl-LockManager-B-mark_committed-returns generics known =
   λ prov result-true.
     elim known.match-get_mut.branch
       [ inl way ↦ elim way.after-match-holder_mode.branch
@@ -574,10 +606,17 @@ lock_manager-impl-LockManager-mark_committed-returns known =
               denied.value-is) ]
       | inr absent ↦ grind (result-true, absent.value-is) ]
 
-pub lock_manager-impl-LockManager-mark_committed_keep-returns {𝓁} :
-    lock_manager-impl-LockManager-mark_committed_keep-returns-goal
+pub lock_manager-impl-LockManager-B-mark_committed_keep-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-mark_committed_keep-returns-goal
       {𝓁}
-lock_manager-impl-LockManager-mark_committed_keep-returns known =
+lock_manager-impl-LockManager-B-mark_committed_keep-returns generics known =
   λ prov result-true.
     elim known.match-get_mut.branch
       [ inl way ↦ elim way.after-match-holder_mode.branch
@@ -599,17 +638,31 @@ lock_manager-impl-LockManager-mark_committed_keep-returns known =
       | inr absent ↦ grind (result-true, absent.value-is) ]
 
 
-pub lock_manager-impl-LockManager-validate-prove {𝓁} :
-    lock_manager-impl-LockManager-validate-prove-goal {𝓁}
-lock_manager-impl-LockManager-validate-prove known =
+pub lock_manager-impl-LockManager-B-validate-prove {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-validate-prove-goal {𝓁}
+lock_manager-impl-LockManager-B-validate-prove generics known =
   (record (uncommitted known.args.tx known.args.present 1)
       { value = known.args.value.now },
    refl, inr (refl, refl), λ is. grind (is),
    grind (known), grind)
 
-pub lock_manager-impl-LockManager-validate-prove-else-own {𝓁} :
-    lock_manager-impl-LockManager-validate-prove-else-own-goal {𝓁}
-lock_manager-impl-LockManager-validate-prove-else-own known =
+pub lock_manager-impl-LockManager-B-validate-prove-else-own {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    lock_manager-impl-LockManager-B-validate-prove-else-own-goal {𝓁}
+lock_manager-impl-LockManager-B-validate-prove-else-own generics known =
   (record (committed known.args.present 1)
       { value = known.args.value.now },
    refl, inl refl, λ _. refl,

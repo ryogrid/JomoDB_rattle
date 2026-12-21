@@ -19,12 +19,26 @@
 // path. Phase 2 threaded the claim through every caller above
 // this layer; every library function is confined.
 
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+};
+
+use std::cell::HasKey;
 use std::fs::logged::Logged;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::algebra::Half;
+use std::marker::PhantomData;
+use std::sync::{KeyedMutex, Mutex};
+
+ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
+
+use crate::brand::{
+    AuthDbState, AuthWalState, DbBrand, Fragment,
+};
 
 use crate::error::{Error, ErrorState, Result};
 use crate::page::{
@@ -34,7 +48,7 @@ use crate::page::{
 
 /// The WAL path for a database path: `filepath + ".wal"`.
 #[total]
-pub fn wal_path_for(filepath: &str) -> String
+pub(crate) fn wal_path_for(filepath: &str) -> String
     ensures { length result > length filepath.now }
     ensures text { result ≡ filepath.now ++ [ 46, 119, 97, 108 ] }
 {
@@ -45,7 +59,7 @@ pub fn wal_path_for(filepath: &str) -> String
 
 /// The transient rebuild file path for a database path.
 #[total]
-pub fn rebuild_path_for(filepath: &str) -> String
+pub(crate) fn rebuild_path_for(filepath: &str) -> String
     ensures { length result > length filepath.now }
     ensures text {
         result ≡ filepath.now ++ [ 46, 114, 101, 98, 117, 105, 108, 100 ]
@@ -172,7 +186,7 @@ pub fn is_db_path(filepath: &str) -> bool
     true
 }
 
-pub fn db_file_exists(filepath: &str) -> bool
+pub(crate) fn db_file_exists(filepath: &str) -> bool
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -182,7 +196,7 @@ pub fn db_file_exists(filepath: &str) -> bool
     }
 }
 
-pub fn wal_file_exists(filepath: &str) -> bool
+pub(crate) fn wal_file_exists(filepath: &str) -> bool
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -195,7 +209,7 @@ pub fn wal_file_exists(filepath: &str) -> bool
 
 /// Syncs the containing directory of `path` so creation/rename is
 /// durable. A bare filename's containing directory is ".".
-pub fn sync_parent_dir(path: &str) -> Result<()>
+pub(crate) fn sync_parent_dir(path: &str) -> Result<()>
     requires path { specs.IsDbPath path.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -218,7 +232,7 @@ pub fn sync_parent_dir(path: &str) -> Result<()>
 }
 
 /// The atomic swap of the rebuilt file over the database file.
-pub fn rename_rebuild(filepath: &str) -> Result<()>
+pub(crate) fn rename_rebuild(filepath: &str) -> Result<()>
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -230,7 +244,7 @@ pub fn rename_rebuild(filepath: &str) -> Result<()>
 /// Removes the leftover `.rebuild` file if it exists; a missing
 /// file is not an error (Phase 5 discard). Other I/O errors
 /// propagate.
-pub fn remove_rebuild_if_exists(filepath: &str) -> Result<()>
+pub(crate) fn remove_rebuild_if_exists(filepath: &str) -> Result<()>
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -357,9 +371,19 @@ struct DiskWalFile {
 }
 
 #[derive(Drop)]
-pub struct DiskManager {
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct DiskManager<B: DbBrand> {
     db_file: Mutex<DiskDbFile>,
     wal_file: Mutex<DiskWalFile>,
+    // Auth session fragments parked in the WAL/DB wrapper
+    // auth mutexes (design/10 sections 3.4, 5.5), absent
+    // until build_inner wiring installs them. auth_base is
+    // the plain mirror the WAL auth state is keyed by.
+    pub(crate) auth_wal: KeyedMutex<AuthWalState<B>>,
+    pub(crate) auth_db: KeyedMutex<AuthDbState<B>>,
+    pub(crate) auth_base: u64,
+    _brand: PhantomData<fn() -> B>,
     // Tracked WAL end. Atomic because the log manager's positioned
     // writes run concurrently by design (claim write vs flush).
     wal_end: AtomicU64,
@@ -369,15 +393,15 @@ pub struct DiskManager {
     // without chmod games on an open fd. Test-only surface.
     fail_wal_writes: AtomicBool,
     fail_wal_flush: AtomicBool,
-    pub db_path: String,
-    pub wal_path: String,
+    pub(crate) db_path: String,
+    pub(crate) wal_path: String,
 }
 
-impl DiskManager {
+impl<B: DbBrand> DiskManager<B> {
     /// Takes ownership of both files. `wal_end` is the current WAL
     /// size (0 for a fresh database, the file size when reopening).
-    pub fn new(db_path: &str, db_file: File, wal_file: File, wal_end: u64)
-        -> DiskManager
+    pub(crate) fn new(db_path: &str, db_file: File, wal_file: File, wal_end: u64)
+        -> DiskManager<B>
         requires db_opened { specs.DbOpened db_path.now db_file }
         requires wal_opened {
             specs.WalOpened (db_path.now ++ [ 46, 119, 97, 108 ])
@@ -401,10 +425,92 @@ impl DiskManager {
             fail_wal_flush: AtomicBool::new(false),
             db_path: String::from(db_path),
             wal_path: wal_path_for(db_path),
+            auth_wal: AuthWalState::absent(),
+            auth_db: AuthDbState::absent(),
+            auth_base: 0,
+            _brand: PhantomData,
         }
     }
 
-    pub fn read_page(&self, id: PageId) -> Result<PageImage>
+    /// Install the auth session fragments split from the
+    /// reservoir at build_inner wiring (single-threaded,
+    /// before the DiskManager is Arc-shared). Returns the
+    /// reclaim tokens for DbInner.
+    pub(crate) fn install_auth(
+        &mut self,
+        auth_wal: Fragment,
+        auth_db: Fragment,
+        auth_base: u64,
+    ) -> (Half, Half)
+        requires {
+            auth_wal.name ≡ B-DbBrand.element_name
+            × auth_wal.part ≡ specs.encode_part
+                [ specs.auth_session auth_base
+                    auth_base auth_base ]
+            × auth_db.name ≡ B-DbBrand.element_name
+            × auth_db.part ≡ specs.encode_part
+                [ specs.auth_db_session [] ]
+        }
+        ensures {
+            self.new.auth_base ≡ auth_base
+            × count result.0 ≡ 0
+            × result.0.name
+              ≡ self.new.auth_wal.first.half.name
+            × count result.1 ≡ 0
+            × result.1.name
+              ≡ self.new.auth_db.first.half.name
+            × self.new.auth_wal.first.auth_base ≡ auth_base
+        }
+    {
+        let (wal_state, wal_token) =
+            AuthWalState::new(auth_wal, auth_base);
+        let (db_state, db_token) = AuthDbState::new(auth_db);
+        self.auth_wal = wal_state;
+        self.auth_db = db_state;
+        self.auth_base = auth_base;
+        (wal_token, db_token)
+    }
+
+    /// Reclaim the auth fragments into the reservoir on a
+    /// failed open attempt (present-exact by token).
+    pub(crate) fn take_auth(
+        &self,
+        wal_token: &mut Half,
+        db_token: &mut Half,
+    ) -> (Fragment, Fragment)
+        requires {
+            count wal_token.old ≡ 0
+            × wal_token.old.name
+              ≡ self.now.auth_wal.first.half.name
+            × count db_token.old ≡ 0
+            × db_token.old.name
+              ≡ self.now.auth_db.first.half.name
+            × self.now.auth_wal.first.auth_base
+              ≡ self.now.auth_base
+        }
+        ensures {
+            result.0.name ≡ B-DbBrand.element_name
+            × result.0.part ≡ specs.encode_part
+                [ specs.auth_session
+                    self.now.auth_base self.now.auth_base
+                    self.now.auth_base ]
+            × result.1.name ≡ B-DbBrand.element_name
+            × result.1.part ≡ specs.encode_part
+                [ specs.auth_db_session [] ]
+            × count wal_token.new ≡ 1
+            × count db_token.new ≡ 1
+        }
+    {
+        let wal = AuthWalState::take(
+            &self.auth_wal,
+            wal_token,
+            self.auth_base,
+        );
+        let db = AuthDbState::take(&self.auth_db, db_token);
+        (wal, db)
+    }
+
+    pub(crate) fn read_page(&self, id: PageId) -> Result<PageImage>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let offset = match id.checked_mul(PAGE_SIZE as u64) {
@@ -442,7 +548,7 @@ impl DiskManager {
     /// Whole-page positioned write. Tier 2 ensures: on Ok, a made
     /// session opened on the database (or rebuild) path recorded
     /// write exchanges covering the page's byte range.
-    pub fn write_page(&self, id: PageId, data: &PageImage) -> Result<()>
+    pub(crate) fn write_page(&self, id: PageId, data: &PageImage) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (v : _) → result ≡ Ok v
@@ -469,7 +575,7 @@ impl DiskManager {
     /// Tier 2 ensures: on Ok, a made session opened on the
     /// database (or rebuild) path ends with a successful sync
     /// exchange, after every exchange recorded before it there.
-    pub fn sync_db(&self) -> Result<()>
+    pub(crate) fn sync_db(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (v : _) → result ≡ Ok v
@@ -488,7 +594,7 @@ impl DiskManager {
         }
     }
 
-    pub fn db_file_size(&self) -> Result<u64>
+    pub(crate) fn db_file_size(&self) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.db_file.lock();
@@ -502,7 +608,7 @@ impl DiskManager {
     /// the bytes occupy (LSN = byte offset). Callers are serialized
     /// by the log manager (Phase 4). Tier 2 ensures as
     /// `wal_write_at`, at the returned offset.
-    pub fn wal_append(&self, data: &[u8]) -> Result<u64>
+    pub(crate) fn wal_append(&self, data: &[u8]) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (offset : _) → result ≡ Ok offset
@@ -525,12 +631,12 @@ impl DiskManager {
 
     /// Test-only fault injection: make subsequent WAL writes fail
     /// with Error::Io (sticky-error / poisoned-Db tests).
-    pub fn inject_wal_write_failure(&self, fail: bool) {
+    pub(crate) fn inject_wal_write_failure(&self, fail: bool) {
         self.fail_wal_writes.store(fail, Ordering::SeqCst);
     }
 
     /// Test-only fault injection: make subsequent WAL syncs fail.
-    pub fn inject_wal_flush_failure(&self, fail: bool) {
+    pub(crate) fn inject_wal_flush_failure(&self, fail: bool) {
         self.fail_wal_flush.store(fail, Ordering::SeqCst);
     }
 
@@ -546,7 +652,7 @@ impl DiskManager {
     /// the write's end unless the write started past the covered
     /// prefix (a gap the log manager's protocol never creates
     /// for bytes it later flushes; see design/07 section 6).
-    pub fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<u64>
+    pub(crate) fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -617,7 +723,7 @@ impl DiskManager {
     /// Positioned WAL read (the recovery scanner). A read past
     /// the end of the file is Error::Io (the scanner bounds its
     /// reads by the file size, so this is a genuine failure).
-    pub fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()>
+    pub(crate) fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.wal_file.lock();
@@ -636,7 +742,7 @@ impl DiskManager {
     /// contiguous prefix [base, covered). Which prefix a caller
     /// may rely on is the log manager's watermark question
     /// (design/07 section 6 boundary).
-    pub fn wal_flush(&self) -> Result<()>
+    pub(crate) fn wal_flush(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -675,7 +781,7 @@ impl DiskManager {
     /// Truncates/extends the WAL file and resets the tracked end.
     /// Used by recovery setup and tests; normal operation never
     /// truncates the WAL.
-    pub fn wal_set_len(&self, len: u64) -> Result<()>
+    pub(crate) fn wal_set_len(&self, len: u64) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.wal_file.lock();
@@ -701,7 +807,7 @@ impl DiskManager {
     }
 
     #[total]
-    pub fn wal_size(&self) -> u64 {
+    pub(crate) fn wal_size(&self) -> u64 {
         self.wal_end.load(Ordering::SeqCst)
     }
 
@@ -709,7 +815,7 @@ impl DiskManager {
     /// after recovery analysis, appends resume at valid_log_end
     /// and overwrite the torn tail in place; the file is not
     /// truncated as an operation (design/03 section 4).
-    pub fn set_wal_end(&self, end: u64) {
+    pub(crate) fn set_wal_end(&self, end: u64) {
         self.wal_end.store(end, Ordering::SeqCst);
     }
 
@@ -717,7 +823,7 @@ impl DiskManager {
     /// shutdown protocol reports errors from its earlier steps).
     /// Closing needs no claim: the claim allows closing any open
     /// file at any time.
-    pub fn close_files(&self) {
+    pub(crate) fn close_files(&self) {
         {
             let mut guard = self.db_file.lock();
             if let Some(file) = guard.file.take() {
@@ -736,10 +842,12 @@ impl DiskManager {
 /// Outcome of opening the two files at the disk layer (recovery
 /// itself is Phase 5, in db.rt).
 #[derive(Drop)]
-pub struct OpenedFiles {
-    pub disk: DiskManager,
-    pub meta: MetaPage,
-    pub created: bool,
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct OpenedFiles<B: DbBrand> {
+    pub(crate) disk: DiskManager<B>,
+    pub(crate) meta: MetaPage,
+    pub(crate) created: bool,
 }
 
 /// Opens or creates the database files (design/02 section 2):
@@ -747,10 +855,15 @@ pub struct OpenedFiles {
 /// root, sync files and containing directory; both exist => open
 /// and decode the meta page; exactly one exists => Error::Corrupt.
 /// `created_with_version` is written into a fresh meta page.
-pub fn open_or_create_files(
+pub(crate) fn open_or_create_files<B: DbBrand>(
     filepath: &str,
     created_with_version: u64,
-) -> Result<OpenedFiles>
+) -> Result<OpenedFiles<B>>
+    ensures {
+        (v : _) → result ≡ Ok v → v.created ≡ true
+        → v.meta.root_page_id ≡ 1 × v.meta.page_count ≡ 2
+          × v.meta.next_tx_id ≡ 1
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
@@ -805,7 +918,7 @@ pub fn open_or_create_files(
 /// raw DiskManager first. The tracked WAL end starts at the
 /// file size; the caller resets it to valid_log_end after
 /// analysis (set_wal_end).
-pub fn open_existing_disk(filepath: &str) -> Result<DiskManager>
+pub(crate) fn open_existing_disk<B: DbBrand>(filepath: &str) -> Result<DiskManager<B>>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
@@ -827,11 +940,11 @@ pub fn open_existing_disk(filepath: &str) -> Result<DiskManager>
 /// replay stamps and the WAL rule behave exactly as in
 /// recovery. `db_path` stays the database path: the rename
 /// target and WAL path derivation depend on it.
-pub fn create_rebuild_disk(
+pub(crate) fn create_rebuild_disk<B: DbBrand>(
     filepath: &str,
     meta: &MetaPage,
     wal_end: u64,
-) -> Result<DiskManager>
+) -> Result<DiskManager<B>>
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
@@ -853,22 +966,22 @@ pub fn create_rebuild_disk(
 /// never reused, and the meta page is rewritten on allocation
 /// under the meta mutex.
 #[derive(Drop)]
-pub struct MetaAllocator {
+pub(crate) struct MetaAllocator {
     meta: Mutex<MetaPage>,
 }
 
 impl MetaAllocator {
     #[total]
-    pub fn new(meta: MetaPage) -> MetaAllocator {
+    pub(crate) fn new(meta: MetaPage) -> MetaAllocator {
         MetaAllocator { meta: Mutex::new(meta) }
     }
 
-    pub fn snapshot(&self) -> MetaPage {
+    pub(crate) fn snapshot(&self) -> MetaPage {
         let guard = self.meta.lock();
         *guard
     }
 
-    pub fn write_meta(&self, disk: &DiskManager) -> Result<()>
+    pub(crate) fn write_meta<B: DbBrand>(&self, disk: &DiskManager<B>) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let meta = self.snapshot();
@@ -881,7 +994,7 @@ impl MetaAllocator {
     // TODO(proof): Ok(id) implies id was the previous
     // page_count, page_count advanced by one, and the meta page
     // on disk carries the new count (ids are never reused).
-    pub fn allocate_page(&self, disk: &DiskManager) -> Result<PageId>
+    pub(crate) fn allocate_page<B: DbBrand>(&self, disk: &DiskManager<B>) -> Result<PageId>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.meta.lock();
@@ -904,7 +1017,7 @@ impl MetaAllocator {
         }
     }
 
-    pub fn set_root(&self, disk: &DiskManager, root: PageId) -> Result<()>
+    pub(crate) fn set_root<B: DbBrand>(&self, disk: &DiskManager<B>, root: PageId) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut guard = self.meta.lock();

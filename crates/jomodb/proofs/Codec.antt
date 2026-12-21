@@ -65,12 +65,13 @@ from Rattle.jomodb.crate.proofs.Bytes use
     byte_at_of_get_elem, byte_at_set, crc32c_state_bound, le_bytes_le_value
 from Rattle.jomodb.crate.needs use
     log_record-decode_log_record-prove-then-pos-body_end-goal
-from Rattle.std.contracts use
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
     string-String-read-Hidden, sync-arc-object-ArcDyn-read-Hidden
 from Rattle.jomodb.crate.needs use
-    buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy-goal, db-open_existing_once-returns-goal, log_record-encode_log_record-prove-in-Update-3-goal, log_record-read_image_body-returns-in_err-value-clause-of_bytes-goal, log_record-read_image_body-prove-in_1-goal, log_record-read_image_body-prove-in_1-2-goal, log_record-decode_log_record-prove-then-total-len-goal, log_record-decode_log_record-prove-then-stored_crc-crc32c-goal, log_record-decode_log_record-returns-then-stored_crc-crc32c-clause-round_trip-goal, log_record-decode_log_record-prove-in-Commit-goal, log_record-decode_log_record-prove-in-Abort-goal, log_record-decode_log_record-prove-in-Checkpoint-goal, log_record-decode_log_record-returns-in_err-read_u16_body-clause-round_trip-goal, log_record-decode_log_record-prove-then-key_len-gt1024-goal, log_record-decode_log_record-returns-in_err-key-clause-round_trip-goal, log_record-decode_log_record-returns-in_err-before-clause-round_trip-goal, log_record-decode_log_record-returns-in_err-after-clause-round_trip-goal, log_record-decode_log_record-prove-then-pos-body_end-goal, log_record-decode_log_record-prove-in-Update-goal, log_record-decode_log_record-returns-clause-ok_encoding-goal, log_record-decode_log_record-returns-clause-round_trip-goal, page-load_u64-returns-goal, page-copy_span-loop-i-preserved-goal, page-encode_meta_page-loop-i-init-goal, page-encode_meta_page-prove-9-goal, page-encode_meta_page-prove-10-goal, page-decode_meta_page-prove-3-goal, page-page_checksum-returns-goal, page-impl-TreePage-init-loop-i-init-goal, page-impl-TreePage-init-loop-i-preserved-goal, page-impl-TreePage-init-prove-goal, page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding-goal, page-impl-TreePage-leaf_cell-prove-then-k-len-goal, page-impl-TreePage-leaf_cell-prove-2-goal, page-impl-TreePage-leaf_cell-prove-3-goal, page-impl-TreePage-leaf_cell-returns-clause-ok_encoding-goal, page-impl-TreePage-leaf_cell-returns-clause-of_encoding-goal, page-impl-TreePage-internal_cell-prove-2-goal, page-impl-TreePage-internal_cell-returns-clause-ok_encoding-goal
+    buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy-goal, db-open_existing_once-returns-goal, log_record-encode_log_record-prove-in-Update-3-goal, log_record-read_image_body-returns-in_err-value-clause-of_bytes-goal, log_record-read_image_body-prove-in_1-goal, log_record-read_image_body-prove-in_1-2-goal, log_record-decode_log_record-prove-then-total-len-goal, log_record-decode_log_record-prove-then-stored_crc-crc32c-goal, log_record-decode_log_record-returns-then-stored_crc-crc32c-clause-round_trip-goal, log_record-decode_log_record-prove-in-Commit-goal, log_record-decode_log_record-prove-in-Abort-goal, log_record-decode_log_record-prove-in-Checkpoint-goal, log_record-decode_log_record-returns-in_err-read_u16_body-clause-round_trip-goal, log_record-decode_log_record-prove-then-key_len-gt1024-goal, log_record-decode_log_record-returns-in_err-key-clause-round_trip-goal, log_record-decode_log_record-returns-in_err-before-clause-round_trip-goal, log_record-decode_log_record-returns-in_err-after-clause-round_trip-goal, log_record-decode_log_record-prove-then-pos-body_end-goal, log_record-decode_log_record-prove-in-Update-goal, log_record-decode_log_record-returns-clause-ok_encoding-goal, log_record-decode_log_record-returns-clause-round_trip-goal, page-load_u64-returns-goal, page-copy_span-loop-i-preserved-goal, page-encode_meta_page-loop-i-init-goal, page-encode_meta_page-prove-9-goal, page-encode_meta_page-prove-10-goal, page-decode_meta_page-prove-3-goal, page-page_checksum-returns-goal, page-impl-TreePage-init-loop-i-init-goal, page-impl-TreePage-init-loop-i-preserved-goal, page-impl-TreePage-init-prove-goal, page-impl-TreePage-leaf_cell-returns-in_err-content-clause-of_encoding-goal, page-impl-TreePage-leaf_cell-prove-then-k-len-goal, page-impl-TreePage-leaf_cell-prove-2-goal, page-impl-TreePage-leaf_cell-prove-3-goal, page-impl-TreePage-leaf_cell-returns-clause-ok_encoding-goal, page-impl-TreePage-leaf_cell-returns-clause-of_encoding-goal, page-impl-TreePage-internal_cell-prove-2-goal, page-impl-TreePage-internal_cell-returns-clause-ok_encoding-goal
 from Rattle.jomodb.specs.Bytes use
     BytesOk, crc32c_spec as bytes_crc32c_spec, crc32c_state,
     le_bytes, le_value, splice_bytes
@@ -2704,14 +2705,16 @@ page-impl-TreePage-init-prove known =
        (grind only (inv, internal-eq))
        take-hk
        drop-hk)
-pub buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy {𝓁} :
+pub buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-collections-hash_map-map-HashMap-read
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read
        : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
-    → ⦃the-sync-arc-object-ArcDyn-read
-       : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄
-    → buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy-goal {𝓁}
-buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy
+    → buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy-goal {𝓁}
+buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy
     generics known =
     λ v result-eq.
       let occ = known.write_page.ensures.occupancy
@@ -2721,21 +2724,55 @@ buffer_pool-impl-BufferPool-write_back_frame-returns-clause-occupancy
        grind, occ.2, occ.3, occ.4)
 pub db-open_existing_once-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-collections-hash_set-HashSet-read
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_set-HashSet-read
        : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
     → ⦃the-collections-hash_map-map-HashMap-read
        : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
-    → ⦃the-sync-arc-object-ArcDyn-read
-       : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄
     → db-open_existing_once-returns-goal {𝓁}
 db-open_existing_once-returns generics known =
     record { plain = record { seed = λ inner result-eq.
        let a = known.in-Ok-analyze_wal.field-0 in
-       grind only (result-eq, known.match-run_recovery,
-         known.end-diag,
-         known.analyze_wal.ensures.analysis a
-           known.in-Ok-analyze_wal.is,
-         known.seed_after_wal.ensures.value
-           known.in-Some.field-0 known.in-Some.is,
-         known.in-Some.is) };
+       ((known.analyze_wal.ensures.analysis a
+            known.in-Ok-analyze_wal.is).0,
+        a,
+        known.in-Some.field-0,
+        grind (known.args.diag),
+        grind only (known.analyze_wal.ensures.analysis a
+          known.in-Ok-analyze_wal.is),
+        grind only (known.seed_after_wal.ensures.value
+          known.in-Some.field-0 known.in-Some.is,
+          known.analyze_wal.ensures.analysis a
+            known.in-Ok-analyze_wal.is),
+        grind only (known.seed_after_wal.ensures.value
+          known.in-Some.field-0 known.in-Some.is));
+       unnamed-2 = λ inner result-eq.
+         grind only (result-eq, known.in-Ok-build_inner.is,
+           known.build_inner.ensures.wired
+             known.in-Ok-build_inner.field-0
+             known.in-Ok-build_inner.is,
+           known.borrow-build_inner,
+           known.ranges-returned-reservoir,
+           known.before);
+       failed_reservoir = λ e result-eq.
+         (grind only (result-eq, known.args.reservoir,
+            known.before, known.build_inner,
+            known.match-state, known.borrow-build_inner),
+          grind only (result-eq, known.args.reservoir,
+            known.before, known.build_inner,
+            known.match-state, known.borrow-build_inner),
+          grind only (result-eq, known.args.reservoir,
+            known.before, known.build_inner,
+            known.match-state, known.borrow-build_inner),
+          grind only (result-eq, known.args.reservoir,
+            known.build_inner.ensures.failed,
+            known.build_inner.ensures.wired,
+            known.match-run_recovery, known.before));
+       failed_base = λ e result-eq a analysis-eq initial
+           ready.
+         grind (known.build_inner.ensures.failed,
+           known.build_inner.ensures.wired) };
              io = tt }

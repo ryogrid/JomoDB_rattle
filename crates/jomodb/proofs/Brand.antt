@@ -1,0 +1,1002 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Brand ⦃this_target : ThisTarget⦄ where
+
+-- Tier B phase-1 brand/reservoir goal answers
+-- (design/10 sections 5, 9 phase 1): owner fragment
+-- reclaim by Half token, reservoir prepare/split, and the
+-- empty-fragment split/join helpers. The algebra facts
+-- are proofs/Algebra.antt (is_algebra, may_split_split,
+-- transition_base_reservoir, transition_reservoir_adjust);
+-- ghost parts are instantiated in proofs/Invariants.antt.
+
+from Rattle.jomodb.crate.needs use
+    db-open_existing-open_existing_once-in-Err-requires-goal,
+    db-open_existing_once-returns-in_err-disk-goal,
+    db-open_existing_once-returns-in-Err-goal,
+    db-open_existing_once-returns-then-db_size-ne0-goal,
+    db-open_existing_once-returns-in-Err-2-goal,
+    db-open_existing_once-returns-in-Err-3-goal,
+    db-open_existing_once-returns-in-Err-4-goal,
+    db-open_existing_once-returns-then-root_page_id-page_count-goal,
+    db-open_existing_once-returns-in-Err-5-goal,
+    db-open_existing_once-returns-then-is_err-goal,
+    db-open_existing_once-returns-in-Err-6-goal,
+    db-open_existing_once-returns-in-None-goal,
+    db-open_existing_once-build_inner-requires-goal,
+    db-open_existing_once-returns-in-Err-7-goal,
+    db-open_existing_once-fail_after_recovery-requires-goal,
+    db-rebuild_from_log-returns-in_err-inner-goal,
+    db-rebuild_from_log-returns-in-Err-2-goal,
+    db-rebuild_from_log-returns-in-Err-3-goal,
+    db-rebuild_from_log-returns-in-Err-4-goal,
+    db-rebuild_from_log-returns-in_err-rename_rebuild-goal,
+    db-rebuild_from_log-returns-in_err-sync_parent_dir-goal,
+    db-rebuild_from_log-returns-goal,
+    db-impl-Db-B-open-build_inner-inner-requires-goal,
+    brand-empty_fragments-loop-i-preserved-goal,
+    brand-join_empty_fragments-loop-fragments-preserved-goal,
+    db-build_inner-returns-clause-wired-goal,
+    db-build_inner-returns-in-Err-clause-failed-goal,
+    brand-impl-MasterState-B-take-with-requires-clause-allowed-goal,
+    brand-impl-MasterState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-MasterState-B-take-returns-goal,
+    brand-impl-ShapeState-B-take-with-requires-clause-allowed-goal,
+    brand-impl-ShapeState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-ShapeState-B-take-returns-goal,
+    brand-impl-AuthWalState-B-take-with-requires-clause-allowed-goal,
+    brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-AuthWalState-B-take-returns-goal,
+    brand-impl-AuthDbState-B-take-with-requires-clause-allowed-goal,
+    brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-AuthDbState-B-take-returns-goal,
+    brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed-goal,
+    brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-AgreeSourceState-B-take-returns-goal,
+    brand-impl-RegistryState-B-take-with-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-RegistryState-B-take-returns-goal,
+    brand-impl-Reservoir-B-prepare-overflow_add-epoch-goal,
+    brand-impl-Reservoir-B-prepare-overflow_add-root-goal,
+    brand-impl-Reservoir-B-prepare-overflow_add-bound-goal,
+    brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-prepare-invariant_of-self-goal,
+    brand-impl-Reservoir-B-prepare-returns-goal,
+    brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws-goal,
+    brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-fits-goal,
+    brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires-goal,
+    brand-impl-Reservoir-B-split_pieces-invariant_of-self-goal,
+    brand-impl-Reservoir-B-split_pieces-returns-goal,
+    brand-empty_fragments-split-one-requires-clause-laws-goal,
+    brand-empty_fragments-split-one-requires-clause-fits-goal,
+    brand-empty_fragments-overflow_add-i-goal,
+    brand-empty_fragments-returns-goal,
+    brand-join_empty_fragments-join-whole-requires-goal,
+    brand-join_empty_fragments-returns-goal
+from Rattle.std.contracts use
+    collections-hash_map-map-HashMap-read-Hidden,
+    collections-hash_set-HashSet-read-Hidden,
+    string-String-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+from Rattle.jomodb.crate.proofs.Algebra use
+    elem_append, elem_of_get_elem, elem_take,
+    encode_merge_empty,
+    is_algebra, length_append_single,
+    may_split_prepare,
+    may_split_prepare_initial, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust, valid_reservoir_part
+from Rattle.jomodb.specs.Algebra use
+    agree_session, auth_db_session, auth_master,
+    auth_session, encode_part, initial_part,
+    reservoir_part, tree_shape
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+pub brand-impl-MasterState-B-take-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-MasterState-B-take-with-requires-clause-allowed-goal {𝓁}
+brand-impl-MasterState-B-take-with-requires-clause-allowed generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-MasterState-B-take-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-MasterState-B-take-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-MasterState-B-take-with-requires-clause-keeps_key generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-MasterState-B-take-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-MasterState-B-take-returns-goal {𝓁}
+brand-impl-MasterState-B-take-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-ShapeState-B-take-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-ShapeState-B-take-with-requires-clause-allowed-goal {𝓁}
+brand-impl-ShapeState-B-take-with-requires-clause-allowed generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-ShapeState-B-take-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-ShapeState-B-take-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-ShapeState-B-take-with-requires-clause-keeps_key generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-ShapeState-B-take-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-ShapeState-B-take-returns-goal {𝓁}
+brand-impl-ShapeState-B-take-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AuthWalState-B-take-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AuthWalState-B-take-with-requires-clause-allowed-goal {𝓁}
+brand-impl-AuthWalState-B-take-with-requires-clause-allowed generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AuthWalState-B-take-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AuthWalState-B-take-returns-goal {𝓁}
+brand-impl-AuthWalState-B-take-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AuthDbState-B-take-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AuthDbState-B-take-with-requires-clause-allowed-goal {𝓁}
+brand-impl-AuthDbState-B-take-with-requires-clause-allowed generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AuthDbState-B-take-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AuthDbState-B-take-returns-goal {𝓁}
+brand-impl-AuthDbState-B-take-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed-goal {𝓁}
+brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-AgreeSourceState-B-take-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-AgreeSourceState-B-take-returns-goal {𝓁}
+brand-impl-AgreeSourceState-B-take-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-RegistryState-B-take-with-requires-clause-allowed {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-RegistryState-B-take-with-requires-clause-allowed-goal {𝓁}
+brand-impl-RegistryState-B-take-with-requires-clause-allowed generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-RegistryState-B-take-with-requires-clause-keeps_key {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-RegistryState-B-take-with-requires-clause-keeps_key-goal {𝓁}
+brand-impl-RegistryState-B-take-with-requires-clause-keeps_key generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-RegistryState-B-take-returns {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    brand-impl-RegistryState-B-take-returns-goal {𝓁}
+brand-impl-RegistryState-B-take-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-prepare-overflow_add-epoch {𝓁} : brand-impl-Reservoir-B-prepare-overflow_add-epoch-goal {𝓁}
+brand-impl-Reservoir-B-prepare-overflow_add-epoch generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-prepare-overflow_add-root {𝓁} : brand-impl-Reservoir-B-prepare-overflow_add-root-goal {𝓁}
+brand-impl-Reservoir-B-prepare-overflow_add-root generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-prepare-overflow_add-bound {𝓁} : brand-impl-Reservoir-B-prepare-overflow_add-bound-goal {𝓁}
+brand-impl-Reservoir-B-prepare-overflow_add-bound generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits generics known =
+  grind only (known,
+    may_split_prepare known.args.seed known.args.base
+    known.args.root known.args.level
+    known.args.bound_floor known.args.old_next
+    known.args.old_epoch known.args.old_bound
+    known.args.old_root known.args.old_level
+    known.args.was_initial
+    (grind only (known.requires))
+    (grind only (known.requires))
+    (λ false-eq. grind only (known.requires, false-eq)))
+
+pub brand-impl-Reservoir-B-prepare-invariant_of-self {𝓁} : brand-impl-Reservoir-B-prepare-invariant_of-self-goal {𝓁}
+brand-impl-Reservoir-B-prepare-invariant_of-self generics known =
+  grind only (known)
+
+pub brand-impl-Reservoir-B-prepare-returns {𝓁} : brand-impl-Reservoir-B-prepare-returns-goal {𝓁}
+brand-impl-Reservoir-B-prepare-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-master-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-fits-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-fits generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires {𝓁} : brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-invariant_of-self {𝓁} : brand-impl-Reservoir-B-split_pieces-invariant_of-self-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-invariant_of-self generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-impl-Reservoir-B-split_pieces-returns {𝓁} : brand-impl-Reservoir-B-split_pieces-returns-goal {𝓁}
+brand-impl-Reservoir-B-split_pieces-returns generics known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-empty_fragments-split-one-requires-clause-laws {𝓁} : brand-empty_fragments-split-one-requires-clause-laws-goal {𝓁}
+brand-empty_fragments-split-one-requires-clause-laws known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-empty_fragments-split-one-requires-clause-fits {𝓁} : brand-empty_fragments-split-one-requires-clause-fits-goal {𝓁}
+brand-empty_fragments-split-one-requires-clause-fits known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-empty_fragments-overflow_add-i {𝓁} : brand-empty_fragments-overflow_add-i-goal {𝓁}
+brand-empty_fragments-overflow_add-i known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-empty_fragments-returns {𝓁} : brand-empty_fragments-returns-goal {𝓁}
+brand-empty_fragments-returns known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-join_empty_fragments-join-whole-requires {𝓁} : brand-join_empty_fragments-join-whole-requires-goal {𝓁}
+brand-join_empty_fragments-join-whole-requires known =
+  grind only (known.loop-fragments, known.pop,
+    known.len, known.in-Some, known.pop.ensures,
+    known.len.ensures.value,
+    known.loop-fragments.invariant.2
+      known.in-Some.field-0
+      (grind only (known.pop.ensures, known.in-Some,
+        elem_of_get_elem)))
+
+pub brand-join_empty_fragments-returns {𝓁} : brand-join_empty_fragments-returns-goal {𝓁}
+brand-join_empty_fragments-returns known =
+  grind (known, is_algebra, may_split_split,
+    may_split_transition, transition_base_reservoir,
+    transition_reservoir_adjust,
+    valid_reservoir_part)
+
+pub brand-empty_fragments-loop-i-preserved {𝓁} :
+    brand-empty_fragments-loop-i-preserved-goal {𝓁}
+brand-empty_fragments-loop-i-preserved known =
+  (grind only (known.loop-i, known.loop-i-test, known.i),
+   grind only (known.loop-i, known.push.ensures.value,
+     known.i, length_append_single),
+   grind only (known.loop-i, known.split-one),
+   grind only (known.loop-i, known.split-one),
+   λ f elem. elim (elem_append f known.loop-i.out
+       [ known.split-one.result.0 ]
+       (grind only (elem, known.push.ensures.value)))
+     [ inl e ↦ known.loop-i.invariant.4 f e
+     | inr e ↦ grind only (e, known.split-one,
+         known.loop-i.invariant) ])
+
+pub brand-join_empty_fragments-loop-fragments-preserved
+    {𝓁} :
+    brand-join_empty_fragments-loop-fragments-preserved-goal
+      {𝓁}
+brand-join_empty_fragments-loop-fragments-preserved known =
+  (grind only (known.loop-fragments, known.join-whole,
+     known.in-Some),
+   grind only (known.loop-fragments, known.join-whole,
+     known.in-Some, known.pop.ensures,
+     known.loop-fragments.invariant.2
+       known.in-Some.field-0
+       (grind only (known.pop.ensures, known.in-Some,
+         elem_of_get_elem)),
+     encode_merge_empty, known.requires),
+   λ f elem. known.loop-fragments.invariant.2 f
+     (grind only (elem, known.pop.ensures, elem_take)))
+
+pub db-build_inner-returns-in-Err-clause-failed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-build_inner-returns-in-Err-clause-failed-goal {𝓁}
+db-build_inner-returns-in-Err-clause-failed generics known =
+  grind (known)
+
+pub db-build_inner-returns-clause-wired {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-build_inner-returns-clause-wired-goal {𝓁}
+db-build_inner-returns-clause-wired generics known =
+  grind (known)
+
+pub db-open_existing_once-returns-in_err-disk {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in_err-disk-goal {𝓁}
+db-open_existing_once-returns-in_err-disk generics known =
+  grind only (known.io, known.requires, known.args,
+    known.end-reservoir, known.end-diag, known.before)
+
+pub db-open_existing_once-returns-in-Err {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-goal {𝓁}
+db-open_existing_once-returns-in-Err generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-then-db_size-ne0 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-then-db_size-ne0-goal {𝓁}
+db-open_existing_once-returns-then-db_size-ne0 generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-in-Err-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-2-goal {𝓁}
+db-open_existing_once-returns-in-Err-2 generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-in-Err-3 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-3-goal {𝓁}
+db-open_existing_once-returns-in-Err-3 generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-in-Err-4 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-4-goal {𝓁}
+db-open_existing_once-returns-in-Err-4 generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-then-root_page_id-page_count {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-then-root_page_id-page_count-goal {𝓁}
+db-open_existing_once-returns-then-root_page_id-page_count generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-in-Err-5 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-5-goal {𝓁}
+db-open_existing_once-returns-in-Err-5 generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-then-is_err {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-then-is_err-goal {𝓁}
+db-open_existing_once-returns-then-is_err generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-in-Err-6 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-6-goal {𝓁}
+db-open_existing_once-returns-in-Err-6 generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-returns-in-None {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-None-goal {𝓁}
+db-open_existing_once-returns-in-None generics known = grind only (known.io, known.requires,
+  known.args, known.end-reservoir, known.end-diag,
+  known.before)
+
+pub db-open_existing_once-build_inner-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-build_inner-requires-goal {𝓁}
+db-open_existing_once-build_inner-requires generics known =
+  grind only (known.args, known.requires,
+    known.before, known.seed_after_wal,
+    known.in-Ok-analyze_wal, known.in-Some)
+
+pub db-open_existing_once-returns-in-Err-7 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-returns-in-Err-7-goal {𝓁}
+db-open_existing_once-returns-in-Err-7 generics known =
+  grind only (known.io, known.args, known.requires,
+    known.end-reservoir, known.end-diag,
+    known.build_inner,
+    known.in-Err-build_inner,
+  known.end-reservoir,
+  known.match-state)
+
+
+pub db-open_existing_once-fail_after_recovery-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-fail_after_recovery-requires-goal {𝓁}
+db-open_existing_once-fail_after_recovery-requires generics known =
+  grind only (known.args, known.build_inner,
+    known.in-Ok-build_inner, known.borrow-build_inner)
+
+pub db-rebuild_from_log-returns-in_err-inner {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-in_err-inner-goal {𝓁}
+db-rebuild_from_log-returns-in_err-inner generics known = grind only (known.io, known.requires,
+  known.args, known.before,
+  known.end-reservoir,
+  known.build_inner-inner, known.in_err-inner)
+
+
+pub db-rebuild_from_log-returns-in-Err-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-in-Err-2-goal {𝓁}
+db-rebuild_from_log-returns-in-Err-2 generics known = grind only (known.io, known.requires,
+  known.args, known.before,
+  known.reclaim_inner, known.build_inner-inner)
+
+pub db-rebuild_from_log-returns-in-Err-3 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-in-Err-3-goal {𝓁}
+db-rebuild_from_log-returns-in-Err-3 generics known = grind only (known.io, known.requires,
+  known.args, known.before,
+  known.build_inner-inner, known.reclaim_inner-in-Err)
+
+
+pub db-rebuild_from_log-returns-in-Err-4 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-in-Err-4-goal {𝓁}
+db-rebuild_from_log-returns-in-Err-4 generics known = grind only (known.io, known.requires,
+  known.args, known.before,
+  known.build_inner-inner, known.reclaim_inner-in-Err-2)
+
+
+pub db-rebuild_from_log-returns-in_err-rename_rebuild {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-in_err-rename_rebuild-goal {𝓁}
+db-rebuild_from_log-returns-in_err-rename_rebuild generics known = grind only (known.io, known.requires,
+  known.args, known.before)
+
+pub db-rebuild_from_log-returns-in_err-sync_parent_dir {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-in_err-sync_parent_dir-goal {𝓁}
+db-rebuild_from_log-returns-in_err-sync_parent_dir generics known = grind only (known.io, known.requires,
+  known.args, known.before)
+
+pub db-rebuild_from_log-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-rebuild_from_log-returns-goal {𝓁}
+db-rebuild_from_log-returns generics known = grind only (known.io, known.requires,
+  known.args, known.before)
+
+pub db-impl-Db-B-open-build_inner-inner-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-impl-Db-B-open-build_inner-inner-requires-goal {𝓁}
+db-impl-Db-B-open-build_inner-inner-requires generics known = grind only (known.io, known.requires,
+  known.args, known.before,
+  known.open_or_create_files-opened, known.in_ok-opened)
+
+pub db-open_existing-open_existing_once-in-Err-requires
+    {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing-open_existing_once-in-Err-requires-goal
+      {𝓁}
+db-open_existing-open_existing_once-in-Err-requires
+    generics known =
+  grind only (known.args, known.requires, known.before)

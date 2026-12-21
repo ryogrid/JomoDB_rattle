@@ -21,6 +21,8 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.core.specs.Lemmas.Auto use with_elements, with_lists
 from Rattle.std.contracts use string-String-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     sync-arc-object-ArcDyn-read-Hidden
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, equal_copies
@@ -101,7 +103,7 @@ from Rattle.jomodb.crate.needs use
     tree-leaf_lower_bound-loop-lo-preserved-goal,
     tree-leaf_lower_bound-returns-clause-lower_bound-goal,
     page-impl-TreePage-seal_checksum-prove-2-goal,
-    tree-impl-Tree-put-prove-3-goal
+    tree-impl-Tree-B-put-prove-3-goal
 from Rattle.jomodb.crate.proofs.Codec use
     append_nil, internal_cell_bytes_length, internal_key_at, internal_key_len_at, leaf_cell_bytes_length, leaf_key_at,
     leaf_key_len_at, drop_append_ge, drop_append_len, drop_drop, drop_splice_ge,
@@ -5901,15 +5903,17 @@ page-impl-TreePage-seal_checksum-prove-2 known struct =
     (done.0, done.1)
 
 
-pub tree-impl-Tree-put-prove-3 {𝓁} :
+pub tree-impl-Tree-B-put-prove-3 {𝓁} :
     ⦃the-string-String-read :
         string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+        sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+        sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
     → ⦃the-collections-hash_map-map-HashMap-read :
         collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
-    → ⦃the-sync-arc-object-ArcDyn-read :
-        sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄
-    → tree-impl-Tree-put-prove-3-goal {𝓁}
-tree-impl-Tree-put-prove-3 generics known struct byte1 found_false =
+    → tree-impl-Tree-B-put-prove-3-goal {𝓁}
+tree-impl-Tree-B-put-prove-3 generics known struct byte1 found_false =
     let lb = (known.prove-2 struct byte1).0 in
     insert_pos_of_lower_bound _ _ _ lb
         (elim known.after-if-pos-cell_count.branch

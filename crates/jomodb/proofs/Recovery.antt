@@ -65,7 +65,8 @@ from Rattle.jomodb.specs.Recovery use
 from Rattle.std.specs.Collections.Hashed use Adds, has
 from Rattle.core.specs.Traits.Iterator.Counted use firsts
 use Rattle.jomodb.crate.needs as needs
-from Rattle.std.contracts use
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_set-HashSet-read-Hidden,
     string-String-read-Hidden
 from Rattle.std.specs.Lemmas.Lookups use with_maps
@@ -522,7 +523,11 @@ analysis_ok_of_scan records valid-end ckpt maxid committed
 
 pub recovery-analyze_wal-loop-disk-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-collections-hash_set-HashSet-read
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_set-HashSet-read
        : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
     → needs.recovery-analyze_wal-loop-disk-preserved-goal {𝓁}
 recovery-analyze_wal-loop-disk-preserved generics known =
@@ -604,7 +609,11 @@ recovery-analyze_wal-loop-disk-preserved generics known =
 
 pub recovery-analyze_wal-loop-tx-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-collections-hash_set-HashSet-read
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_set-HashSet-read
        : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
     → needs.recovery-analyze_wal-loop-tx-preserved-goal {𝓁}
 recovery-analyze_wal-loop-tx-preserved generics known =
@@ -680,7 +689,11 @@ recovery-analyze_wal-loop-tx-preserved generics known =
 
 pub recovery-analyze_wal-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-collections-hash_set-HashSet-read
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_set-HashSet-read
        : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
     → needs.recovery-analyze_wal-returns-goal {𝓁}
 recovery-analyze_wal-returns generics known =
@@ -688,7 +701,11 @@ recovery-analyze_wal-returns generics known =
 
 pub recovery-analyze_wal-returns-clause-analysis {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
-    → ⦃the-collections-hash_set-HashSet-read
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_set-HashSet-read
        : collections-hash_set-HashSet-read-Hidden {𝓁}⦄
     → needs.recovery-analyze_wal-returns-clause-analysis-goal {𝓁}
 recovery-analyze_wal-returns-clause-analysis generics known =

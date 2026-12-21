@@ -25,8 +25,22 @@
 // never wait while holding a page latch; latch order is top-down,
 // then left-to-right; at most two pages latched at once.
 
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+};
+
+use std::cell::HasKey;
+use std::algebra::Half;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, KeyedMutex, RwLock};
+
+ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
+
+use crate::brand::{
+    DbBrand, Fragment, MasterState, ShapeState,
+};
 
 use crate::buffer_pool::{BufferPool, LatchMode, PageGuard};
 use crate::disk::{DiskManager, MetaAllocator};
@@ -57,7 +71,7 @@ use crate::page::{
 /// Shared by the tree layer and the transaction layer, which must
 /// reject the same arguments before taking any lock.
 #[total]
-pub fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
+pub(crate) fn validate_key_arg(key: &str, allow_empty: bool) -> Result<()>
     ensures { result ≡ Ok tt → length key.now ≤ 1024 }
     ensures { length key.now > 1024 → result ≢ Ok tt }
     ensures { result ≡ Ok tt → length key.now ≥ 1 ⊎ allow_empty ≡ true }
@@ -96,9 +110,9 @@ pub struct Entry {
 /// high key of the leaf the key lands in, which the per-operation
 /// value limit is computed against.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub struct Lookup {
-    pub value: Option<Vec<u8>>,
-    pub high_key_length: usize,
+pub(crate) struct Lookup {
+    pub(crate) value: Option<Vec<u8>>,
+    pub(crate) high_key_length: usize,
 }
 
 // Cell sequences as owned data, used by the split machinery.
@@ -410,7 +424,7 @@ fn partition_leaf(
             end += 1;
         }
     }
-    if !feasible[0] {
+    if !feasible[0 ] {
         return None;
     }
     let mut starts: Vec<usize> = Vec::new();
@@ -485,7 +499,7 @@ fn partition_internal(
             e += 1;
         }
     }
-    if !feasible[0] {
+    if !feasible[0 ] {
         return None;
     }
     let mut starts: Vec<usize> = Vec::new();
@@ -534,7 +548,7 @@ fn partition_internal(
 // the buffer pool's WAL rule can order its write-back after the
 // corresponding log record. The stamp is the record's END offset;
 // the transaction-less caller passes 0.
-fn stamp_dirty(guard: &mut PageGuard<'_>, stamp: Lsn)
+fn stamp_dirty<B: DbBrand>(guard: &mut PageGuard<'_, B>, stamp: Lsn)
     requires { guard.old.mode ≡ types.buffer_pool-LatchMode.Write }
     ensures { guard.new.mode ≡ guard.old.mode }
 {
@@ -554,43 +568,89 @@ fn stamp_dirty(guard: &mut PageGuard<'_>, stamp: Lsn)
 /// transaction layer's business; undo must keep working through
 /// it, so only `set_closed` stops tree operations).
 #[derive(Drop)]
-pub struct Tree {
-    pool: Arc<BufferPool>,
-    disk: Arc<DiskManager>,
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct Tree<B: DbBrand> {
+    pool: Arc<BufferPool<B>>,
+    disk: Arc<DiskManager<B>>,
     meta: Arc<MetaAllocator>,
     root_latch: RwLock<PageId>,
     closed: AtomicBool,
     // Test-only fault injection: the next put fails with
     // Error::Io (pending-undo tests, H1). Default off.
     fail_next_put: AtomicBool,
+    // Parked TreeShape fragment in the shape mutex, with
+    // plain mirrors of its wiring-time root/level/epoch
+    // (the runtime root moves on splits; the fragment is
+    // exchanged only from phase 4). The master mutex is
+    // Arc-shared for later exchange lock ordering.
+    pub(crate) shape: KeyedMutex<ShapeState<B>>,
+    pub(crate) shape_root: u64,
+    pub(crate) shape_level: u64,
+    pub(crate) shape_epoch: u64,
+    pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
+    _brand: PhantomData<fn() -> B>,
 }
 
-impl Tree {
+impl<B: DbBrand> Tree<B> {
     /// `root_page_id` is the meta page's root at open; the meta
     /// allocator must already hold the same meta state.
-    pub fn new(
-        pool: Arc<BufferPool>,
-        disk: Arc<DiskManager>,
+    pub(crate) fn new(
+        pool: Arc<BufferPool<B>>,
+        disk: Arc<DiskManager<B>>,
         meta: Arc<MetaAllocator>,
         root_page_id: PageId,
-    ) -> Tree
-        requires { root_page_id ≥ 1 }
+        shape: Fragment,
+        shape_level: u64,
+        shape_epoch: u64,
+        master: Arc<KeyedMutex<MasterState<B>>>,
+    ) -> (Tree<B>, Half)
+        requires {
+            root_page_id ≥ 1
+            × shape.name ≡ B-DbBrand.element_name
+            × shape.part ≡ specs.encode_part
+                [ specs.tree_shape root_page_id
+                    shape_level shape_epoch ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.shape.first.half.name
+            × result.0.shape_root ≡ root_page_id
+            × result.0.shape_level ≡ shape_level
+            × result.0.shape_epoch ≡ shape_epoch
+            × result.0.shape.first.root ≡ root_page_id
+            × result.0.shape.first.level ≡ shape_level
+            × result.0.shape.first.epoch ≡ shape_epoch
+        }
     {
-        Tree {
+        let (shape, token) = ShapeState::new(
+            shape,
+            root_page_id,
+            shape_level,
+            shape_epoch,
+        );
+        let tree = Tree {
             pool: pool,
             disk: disk,
             meta: meta,
             root_latch: RwLock::new(root_page_id),
             closed: AtomicBool::new(false),
             fail_next_put: AtomicBool::new(false),
-        }
+            shape: shape,
+            shape_root: root_page_id,
+            shape_level: shape_level,
+            shape_epoch: shape_epoch,
+            master: master,
+            _brand: PhantomData,
+        };
+        (tree, token)
     }
 
     /// Current root PageID, copied out under the root latch's
     /// shared side. Always names a valid node (invariant I7):
     /// during a root split the old root remains reachable and
     /// searches move right.
-    pub fn root_page_id(&self) -> PageId
+    pub(crate) fn root_page_id(&self) -> PageId
         ensures { result ≥ 1 }
     {
         let id = *self.root_latch.read();
@@ -602,7 +662,7 @@ impl Tree {
     }
 
     #[total]
-    pub fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
 
@@ -610,13 +670,13 @@ impl Tree {
     /// `Error::DbClosed` (after argument validation, as in the
     /// original). Called by the shutdown protocol
     /// once the abort pass is done.
-    pub fn set_closed(&self) {
+    pub(crate) fn set_closed(&self) {
         self.closed.store(true, Ordering::SeqCst);
     }
 
     /// Test-only fault injection: make the next `put` fail
     /// with Error::Io, once.
-    pub fn inject_put_failure_for_test(&self) {
+    pub(crate) fn inject_put_failure_for_test(&self) {
         self.fail_next_put.store(true, Ordering::SeqCst);
     }
 
@@ -670,14 +730,14 @@ impl Tree {
         has_key: bool,
         stop_level: u16,
         leaf_mode: LatchMode,
-    ) -> Result<PageGuard<'_>>
+    ) -> Result<PageGuard<'_, B>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ leaf_mode }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut page_id = self.root_page_id();
         // Coupling: the page we came from, held while the next
         // page is being fetched, released once it is latched.
-        let mut parent: Option<PageGuard<'_>> = None;
+        let mut parent: Option<PageGuard<'_, B>> = None;
         let mut mode = LatchMode::Read; // ancestors always shared
         loop {
             let page = self.pool.fetch(page_id, mode)?;
@@ -737,7 +797,7 @@ impl Tree {
     // for key; NotFound iff key is absent from the map. No
     // contract-visible abstract map exists to state this over
     // (&self, pages behind RwLocks): design/08 section 3.
-    pub fn get(&self, key: &str) -> Result<Vec<u8>>
+    pub(crate) fn get(&self, key: &str) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         requires claim { specs.IsClaim File-ghosts.allows }
@@ -770,7 +830,7 @@ impl Tree {
 
     /// Before-image read for the transaction layer: current value
     /// (or `None`) plus the target leaf's high-key length.
-    pub fn lookup(&self, key: &str) -> Result<Lookup>
+    pub(crate) fn lookup(&self, key: &str) -> Result<Lookup>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.high_key_length ≤ 1024 }
@@ -829,7 +889,7 @@ impl Tree {
     // TODO(proof): ensures Ok implies the abstract map afterwards
     // maps key to value and is otherwise unchanged (same
     // boundary as get: design/08 section 3).
-    pub fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
+    pub(crate) fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures { length value.now > 4025 → result ≢ Ok tt }
@@ -947,7 +1007,7 @@ impl Tree {
     // re-descent begins.
     fn split_leaf(
         &self,
-        mut leaf: PageGuard<'_>,
+        mut leaf: PageGuard<'_, B>,
         merged: &[LeafData],
         stamp: Lsn,
     ) -> Result<()>
@@ -1035,7 +1095,7 @@ impl Tree {
     // page.
     fn split_leaf_chain(
         &self,
-        mut leaf: PageGuard<'_>,
+        mut leaf: PageGuard<'_, B>,
         merged: &[LeafData],
         starts: &[usize],
         old_high: &[u8],
@@ -1259,7 +1319,7 @@ impl Tree {
     // separator that moves up.
     fn split_internal(
         &self,
-        mut node: PageGuard<'_>,
+        mut node: PageGuard<'_, B>,
         merged: &[SepData],
         leftmost_child: PageId,
         level: u16,
@@ -1353,7 +1413,7 @@ impl Tree {
     // starts[g + 1] - 1 moves up between groups g and g + 1).
     fn split_internal_chain(
         &self,
-        mut node: PageGuard<'_>,
+        mut node: PageGuard<'_, B>,
         merged: &[SepData],
         leftmost_child: PageId,
         level: u16,
@@ -1574,7 +1634,7 @@ impl Tree {
     // TODO(proof): ensures Ok implies key absent from the abstract
     // map afterwards and the map otherwise unchanged (same
     // boundary as get: design/08 section 3).
-    pub fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
+    pub(crate) fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         requires claim { specs.IsClaim File-ghosts.allows }
@@ -1613,7 +1673,7 @@ impl Tree {
 
     /// Alias matching the public API name (the transaction layer
     /// exposes `Tx::delete_`).
-    pub fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
+    pub(crate) fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         requires claim { specs.IsClaim File-ghosts.allows }
@@ -1643,7 +1703,7 @@ impl Tree {
     // TODO(proof): ensures visited keys are strictly ascending,
     // each in [start, end), none repeated (same boundary as
     // get: design/08 section 3).
-    pub fn scan_range_visit<F>(
+    pub(crate) fn scan_range_visit<F>(
         &self,
         start: &str,
         end: &str,
@@ -1739,7 +1799,7 @@ impl Tree {
     /// All entries with `start <= key < end`, in ascending key
     /// order, materialized as owned copies. Bounds and error
     /// behaviour are `scan_range_visit`'s.
-    pub fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>>
+    pub(crate) fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut out: Vec<Entry> = Vec::new();

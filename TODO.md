@@ -633,14 +633,34 @@ semantics stay compatible; verified build green at each commit.
       pairwise rule is redundant given pin-by-class plus
       pin budget, retained as defense in depth; design/10
       section 4 gate text amended accordingly).
-      Plumbing phases 1-7 with gates in design/10
-      section 9 remain. Open owner decisions before
+      Plumbing phase 1 landed (design/10 sections 3.4,
+      5, 7.1, 7.3, 9): Db<B>/Tx<B>/open(path, options,
+      elem) with initial_part requires, genericity
+      through DbInner/Tree/BufferPool/LogManager/
+      DiskManager/LockManager/registry, stage-B base
+      exchange + fragment reservoir (split at each
+      build_inner wiring, join reclaim on failed attempt,
+      combined adjustment between attempts; AuthKey
+      deposit/auth_keys and tied resets vacuous),
+      fragments parked in owners with fragment-absent
+      invariants, interim known_pages empty / no page
+      assertions, sealing pub(crate) with the in-crate
+      test-helper binary root (proved=False, 259 checks
+      unchanged), inject methods pub(crate), exact
+      export list, tests/sealing-audit.sh in run-all.
+      CLI passes one element under Brand; test suites
+      use per-suite brand types. DbAlgebra is
+      non-generic (generic DbAlgebra<B> not provable
+      with the current toolchain; brand tie is the open
+      requires + owner invariants). No claim-wording
+      change; no Tier B claim for the running system.
+      Phases 2-7 with gates in design/10 section 9
+      remain; reservoir tied/deposit reset retest is
+      the phase 5 gate. Open owner decisions before
       their phases: load re-entry confirmation
       (per-key tied + validate compare vs runtime image
       comparison); recovery open scan vs lazy learn
-      boundary (before phase 6); brand lifetime (incl.
-      failed-open burn / no verified reopen loop) +
-      sealing consequences confirmation (before phase 1)
+      boundary (before phase 6)
 - [x] Docs: VERIFICATION/README/design10 status updated
       to the Tier A boundary; evidence re-captured in
       `docs/verification-build-output.txt` at 7f5b07b

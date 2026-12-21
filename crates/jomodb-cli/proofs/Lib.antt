@@ -145,35 +145,29 @@ print_stderr-write-always known =
 -- main: every ghost is the given instantiation
 -- (proofs/Invariants.antt), so claim facts are means_it and the
 -- path fact is is_db_path's ensures on the true branch.
-pub main-metadata_of-requires {𝓁} :
-    needs.main-metadata_of-requires-goal {𝓁}
-main-metadata_of-requires known = record {
+pub run_cli-metadata_of-requires {𝓁} :
+    needs.run_cli-metadata_of-requires-goal {𝓁}
+run_cli-metadata_of-requires generics known = record {
   plain = tt;
-  io = (grind only (known.is_db_path.ensures.value,
-          known.if-not-is_db_path.is, known.index.ensures.value,
-          known.index-2.ensures.value, known.deref-2.ensures.value,
-          known.deref-3.ensures.value),
+  io = (grind only (known.requires),
         (starts (ghost_for AllExpected) (means_it AllExpected),
          expected (ghost_for AllExpected) (means_it AllExpected)
-           (next (progress known.this-call.ends [])) _
+           (next (progress known.this-call.ends known.io.old)) _
            λ call is. status_of _ _ is));
 }
 
-pub main-metadata_of-always {𝓁} :
-    needs.main-metadata_of-always-goal {𝓁}
-main-metadata_of-always _ =
+pub run_cli-metadata_of-always {𝓁} :
+    needs.run_cli-metadata_of-always-goal {𝓁}
+run_cli-metadata_of-always generics _ =
     within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
 
-pub main-open-requires {𝓁} : needs.main-open-requires-goal {𝓁}
-main-open-requires known =
-    grind (means_it AllExpected, known.is_db_path.ensures.value,
-      known.if-not-is_db_path.is, known.index.ensures.value,
-      known.index-3.ensures.value, known.deref-2.ensures.value,
-      known.deref-4.ensures.value)
+pub run_cli-open-requires {𝓁} : needs.run_cli-open-requires-goal {𝓁}
+run_cli-open-requires generics known =
+    grind (means_it AllExpected, known.requires)
 
-pub main-stdout_session-requires {𝓁} :
-    needs.main-stdout_session-requires-goal {𝓁}
-main-stdout_session-requires known = record {
+pub run_cli-stdout_session-requires {𝓁} :
+    needs.run_cli-stdout_session-requires-goal {𝓁}
+run_cli-stdout_session-requires generics known = record {
   plain = tt;
   io = (starts (ghost_for AllExpected) (means_it AllExpected),
         expected (ghost_for AllExpected) (means_it AllExpected)
@@ -181,22 +175,22 @@ main-stdout_session-requires known = record {
           λ call is. starts_session _ is);
 }
 
-pub main-stdout_session-always {𝓁} :
-    needs.main-stdout_session-always-goal {𝓁}
-main-stdout_session-always _ =
+pub run_cli-stdout_session-always {𝓁} :
+    needs.run_cli-stdout_session-always-goal {𝓁}
+run_cli-stdout_session-always generics _ =
     within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
 
-pub main-new-requires-clause-allowed {𝓁} :
-    needs.main-new-requires-clause-allowed-goal {𝓁}
-main-new-requires-clause-allowed known later _ =
+pub run_cli-new-requires-clause-allowed {𝓁} :
+    needs.run_cli-new-requires-clause-allowed-goal {𝓁}
+run_cli-new-requires-clause-allowed generics known later _ =
     expected (ghost_for AllExpected) (means_it AllExpected)
       (record known.stdout_session.result
         { calls = known.stdout_session.result.calls ++ later })
       _ λ call is. writes_stdout _ is.0 is.1
 
-pub main-stdin_session-requires {𝓁} :
-    needs.main-stdin_session-requires-goal {𝓁}
-main-stdin_session-requires known = record {
+pub run_cli-stdin_session-requires {𝓁} :
+    needs.run_cli-stdin_session-requires-goal {𝓁}
+run_cli-stdin_session-requires generics known = record {
   plain = tt;
   io = (starts (ghost_for AllExpected) (means_it AllExpected),
         expected (ghost_for AllExpected) (means_it AllExpected)
@@ -204,22 +198,22 @@ main-stdin_session-requires known = record {
           λ call is. starts_session _ is);
 }
 
-pub main-stdin_session-always {𝓁} :
-    needs.main-stdin_session-always-goal {𝓁}
-main-stdin_session-always _ =
+pub run_cli-stdin_session-always {𝓁} :
+    needs.run_cli-stdin_session-always-goal {𝓁}
+run_cli-stdin_session-always generics _ =
     within_claim (ghost_for AllExpected) AllExpected (means_it AllExpected)
 
-pub main-new-2-requires-clause-allowed {𝓁} :
-    needs.main-new-2-requires-clause-allowed-goal {𝓁}
-main-new-2-requires-clause-allowed known later _ =
+pub run_cli-new-2-requires-clause-allowed {𝓁} :
+    needs.run_cli-new-2-requires-clause-allowed-goal {𝓁}
+run_cli-new-2-requires-clause-allowed generics known later _ =
     expected (ghost_for AllExpected) (means_it AllExpected)
       (record known.stdin_session.result
         { calls = known.stdin_session.result.calls ++ later })
       _ λ call is. reads_stdin _ is.0 is.1
 
-pub main-print_line-requires {𝓁} :
-    needs.main-print_line-requires-goal {𝓁}
-main-print_line-requires _ = grind (means_it AllExpected)
+pub run_cli-print_line-requires {𝓁} :
+    needs.run_cli-print_line-requires-goal {𝓁}
+run_cli-print_line-requires generics _ = grind (means_it AllExpected)
 
-pub main-run-requires {𝓁} : needs.main-run-requires-goal {𝓁}
-main-run-requires _ = grind (means_it AllExpected)
+pub run_cli-run-requires {𝓁} : needs.run_cli-run-requires-goal {𝓁}
+run_cli-run-requires generics _ = grind (means_it AllExpected)

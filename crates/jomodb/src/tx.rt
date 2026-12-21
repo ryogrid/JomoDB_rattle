@@ -20,11 +20,13 @@
 // state validation, liveness (design/04 section 1.1) and the
 // abstract-state transition; runtime checks enforce them.
 
+use std::cell::HasKey;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::brand::DbBrand;
 use crate::db::DbInner;
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockMode;
@@ -36,7 +38,7 @@ use crate::page::{compare_bytes, Lsn, TxId, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE
 use crate::tree::{validate_key_arg, Entry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TxPhase {
+pub(crate) enum TxPhase {
     Active,
     Committed,
     Aborted,
@@ -54,9 +56,9 @@ pub enum TxPhase {
 /// One write-set entry: a key this transaction wrote, with the
 /// before-image from before that operation (None = did not exist).
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub struct WriteEntry {
-    pub key: String,
-    pub before: Option<Vec<u8>>,
+pub(crate) struct WriteEntry {
+    pub(crate) key: String,
+    pub(crate) before: Option<Vec<u8>>,
 }
 
 /// Per-transaction state, shared between the Tx handle and (weakly)
@@ -64,36 +66,36 @@ pub struct WriteEntry {
 /// (design/01 section 2). Every operation takes the state mutex
 /// for its duration; force-abort serializes on the same mutex.
 #[derive(Drop)]
-pub struct TxState {
-    pub id: TxId,
-    pub phase: TxPhase,
-    pub write_set: Vec<WriteEntry>,
+pub(crate) struct TxState {
+    pub(crate) id: TxId,
+    pub(crate) phase: TxPhase,
+    pub(crate) write_set: Vec<WriteEntry>,
     /// Keys locked, in acquisition order, each at most once.
-    pub lock_keys: Vec<String>,
+    pub(crate) lock_keys: Vec<String>,
     /// Prev-LSN chain head (0 = no record yet).
-    pub last_lsn: Lsn,
+    pub(crate) last_lsn: Lsn,
     /// End offset of the most recent record (abort-stamp fallback).
-    pub last_record_end: Lsn,
+    pub(crate) last_record_end: Lsn,
     /// Stamp for undo-dirtied pages once abort has begun (the
     /// Abort record's end offset, or the fallback above).
-    pub abort_stamp: Lsn,
+    pub(crate) abort_stamp: Lsn,
     /// The Abort record has been appended (do not append a
     /// second one on an undo retry).
-    pub abort_record_done: bool,
+    pub(crate) abort_record_done: bool,
     /// The transaction ever wrote (write set was non-empty at
     /// abort start): an Abort record is owed even if undo has
     /// since drained the write set.
-    pub abort_record_owed: bool,
+    pub(crate) abort_record_owed: bool,
     /// Authoritative pinned-view bundle (design/10
     /// section 4): every pinning observation, key ->
     /// (value, own). Force-abort/abort clears it and bumps
     /// `generation`; the handle shadow is correspondence-
     /// checked against observations on every access.
-    pub pinned: Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
-    pub generation: u64,
+    pub(crate) pinned: Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
+    pub(crate) generation: u64,
     /// Before-images restored by abort undo, in undo order
     /// (rollback content shadow).
-    pub restored: Vec<(String, Option<Vec<u8>>)>,
+    pub(crate) restored: Vec<(String, Option<Vec<u8>>)>,
     // Repeatable-read bookkeeping invariant (design/08
     // section 2): locked keys are recorded once each, and
     // while active or aborting, every write-set key is a
@@ -117,7 +119,7 @@ pub struct TxState {
 
 impl TxState {
     #[total]
-    pub fn new(id: TxId) -> TxState
+    pub(crate) fn new(id: TxId) -> TxState
         requires { id ≥ 1 }
         ensures { result.phase ≡ types.tx-TxPhase.Active }
     {
@@ -138,7 +140,7 @@ impl TxState {
     }
 
     #[total]
-    pub fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         match self.phase {
             TxPhase::Active => true,
             _ => false,
@@ -153,8 +155,8 @@ impl TxState {
 // request records nothing, and recorded locks are never
 // dropped here — release_locks at transaction end is the only
 // path that clears the list.
-fn acquire_lock(
-    inner: &DbInner,
+fn acquire_lock<B: DbBrand>(
+    inner: &DbInner<B>,
     state: &mut TxState,
     key: &str,
     mode: LockMode,
@@ -197,7 +199,7 @@ fn acquire_lock(
 // check_usable excludes poisoned-Db observations from the
 // claim scope). Duplicate write-set keys transition more
 // than once; each is version-incrementing and class-stable.
-fn mark_write_set_committed(inner: &DbInner, state: &mut TxState)
+fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
     ensures { state.new.lock_keys ≡ state.old.lock_keys }
     ensures { state.new.write_set ≡ state.old.write_set }
     ensures { state.new.phase ≡ state.old.phase }
@@ -211,7 +213,7 @@ fn mark_write_set_committed(inner: &DbInner, state: &mut TxState)
     }
 }
 
-fn release_locks(inner: &DbInner, state: &mut TxState)
+fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState)
     requires {
         state.old.write_set ≡ []
         ⊎ state.old.phase ≡ types.tx-TxPhase.Committed
@@ -232,8 +234,8 @@ fn release_locks(inner: &DbInner, state: &mut TxState)
 // Appends one record for this transaction, chaining prev_lsn, and
 // advances the chain head. Returns (record LSN, encoded length);
 // the page stamp is their sum (the record's end offset).
-fn append_record(
-    inner: &DbInner,
+fn append_record<B: DbBrand>(
+    inner: &DbInner<B>,
     state: &mut TxState,
     record: &mut LogRecord,
 ) -> Result<(Lsn, usize)>
@@ -274,7 +276,7 @@ fn append_record(
 /// answers TxNotActive, and a poisoned Db (sticky WAL error)
 /// answers Error::Io so no applied-but-undecided state is ever
 /// observed in-process (design/03 section 6).
-pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()>
+pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState) -> Result<()>
     ensures {
         result ≡ Ok tt
         → state.now.phase ≡ types.tx-TxPhase.Active
@@ -301,7 +303,7 @@ pub fn check_usable(inner: &DbInner, state: &TxState) -> Result<()>
 // Lookup/update are exact against specs.pinned_lookup: update
 // installs (value, own) at key and frames every other key.
 #[total]
-pub fn lookup_pinned(
+pub(crate) fn lookup_pinned(
     entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
     key: &str,
 ) -> Option<(Option<Vec<u8>>, bool)>
@@ -320,7 +322,7 @@ pub fn lookup_pinned(
 }
 
 #[total]
-pub fn update_pinned(
+pub(crate) fn update_pinned(
     entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
     key: &str,
     value: &Option<Vec<u8>>,
@@ -364,7 +366,7 @@ pub fn update_pinned(
 }
 
 #[total]
-pub fn pinned_corresponds(
+pub(crate) fn pinned_corresponds(
     entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
     key: &str,
     value: &Option<Vec<u8>>,
@@ -386,7 +388,7 @@ pub fn pinned_corresponds(
 }
 
 #[total]
-pub fn pinned_scan_corresponds(
+pub(crate) fn pinned_scan_corresponds(
     entries: &Vec<(Vec<u8>, Option<Vec<u8>>, bool)>,
     key: &str,
     value: &Option<Vec<u8>>,
@@ -412,7 +414,7 @@ pub fn pinned_scan_corresponds(
 }
 
 #[total]
-pub fn scan_ascending_ok(
+pub(crate) fn scan_ascending_ok(
     last_key: &Option<String>,
     key: &str,
 ) -> bool
@@ -433,7 +435,7 @@ pub fn scan_ascending_ok(
 }
 
 #[total]
-pub fn scan_in_range_ok(
+pub(crate) fn scan_in_range_ok(
     start: &str,
     end: &str,
     key: &str,
@@ -474,8 +476,8 @@ pub fn scan_in_range_ok(
 /// with undo completing is reported (first error) but does not
 /// block completion: the WAL then holds Updates with no Commit,
 /// i.e. a loser, and recovery undoes it — the same end state.
-pub fn abort_transaction(
-    inner: &DbInner,
+pub(crate) fn abort_transaction<B: DbBrand>(
+    inner: &DbInner<B>,
     state: &mut TxState,
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
@@ -757,8 +759,10 @@ impl ScanAcc {
 /// tx releases its locks, a writing tx is left pending-undo for
 /// shutdown force-abort / recovery, its keys still locked.
 /// Call `rollback` for immediate undo.
-pub struct Tx {
-    inner: Arc<DbInner>,
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub struct Tx<B: DbBrand> {
+    inner: Arc<DbInner<B>>,
     state: Arc<Mutex<TxState>>,
     // Tier 2 shadow: end offset of the Commit record whose WAL
     // flush succeeded in `commit` (0 = no such flush yet). Read
@@ -793,17 +797,15 @@ pub struct Tx {
     shadow_valid: bool,
     generation_shadow: u64,
     _not_sync: PhantomData<*mut ()>,
-    ghost durable_bound: {
-        durable_end ≡ 0 ⊎ synced_shadow ≥ durable_end
-    },
+    _brand: PhantomData<fn() -> B>,
 }
 
-impl Tx {
-    pub fn from_parts(
-        inner: Arc<DbInner>,
+impl<B: DbBrand> Tx<B> {
+    pub(crate) fn from_parts(
+        inner: Arc<DbInner<B>>,
         state: Arc<Mutex<TxState>>,
         id: TxId,
-    ) -> Tx
+    ) -> Tx<B>
         ensures { result.id_shadow ≡ id }
     {
         Tx {
@@ -821,6 +823,7 @@ impl Tx {
             shadow_valid: false,
             generation_shadow: 0,
             _not_sync: PhantomData,
+            _brand: PhantomData,
         }
     }
 
@@ -1654,6 +1657,13 @@ impl Tx {
                 return Err(e);
             }
         }
+        if state.write_set.len() == 0 {
+            // Read-only commit: no Commit record, so the
+            // durability shadow resets (it is read nowhere;
+            // the occupancy ensures names this state).
+            self.durable_end = 0;
+            self.synced_shadow = 0;
+        }
         if state.write_set.len() > 0 {
             let mut record = LogRecord::commit(state.id, state.last_lsn);
             let (lsn, size) =
@@ -1760,7 +1770,7 @@ impl Tx {
     }
 }
 
-impl Drop for Tx {
+impl<B: DbBrand> Drop for Tx<B> {
     fn drop(&mut self) {
         // Drop has no precondition, so it cannot discharge the
         // `requires claim` that abort_transaction (tree undo +

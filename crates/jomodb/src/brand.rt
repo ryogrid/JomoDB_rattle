@@ -1,0 +1,1156 @@
+// Brand/token plumbing (design/10 sections 3.4, 5.7, 7.1,
+// 9 phase 1): the caller-supplied element, the counted
+// assertion algebra over it (specs/Algebra.antt), and the
+// open reservoir that holds the combined fragment across
+// the up-to-three DbInner constructions of one open.
+//
+// Phase 1 scope: the element is exchanged once to the base
+// part at the first wiring, owner fragments are split at
+// each build_inner wiring and parked in their owners
+// (master, shape, auth sessions, agree sources, registry,
+// stripes), and a failed attempt reclaims them by join into
+// the reservoir before its inner is dropped. Between
+// attempts the combined reservoir adjustment exchanges the
+// shape, raises page_bound to at least root + 1, and resets
+// AuthKey deposits/auth_keys and tied state — the last two
+// vacuous in phases 1-4, where the interim invariant holds:
+// known_pages is empty, the registry fragment is parked
+// empty, and no page assertion or AuthKey deposit exists.
+// No exchange call site beyond open/shutdown exists yet;
+// session, master, lock and page exchanges are phases 2-5.
+// Claim wording is unchanged (Tier A still exact).
+//
+// DbAlgebra is not parameterized by the brand: an
+// `unsafe impl Algebra for DbAlgebra<B>` has no generated
+// proof (the parameter has no bound by an unsafe trait),
+// and an Element<DbAlgebra<Brand>> value cannot be formed
+// in the function that instantiates the brand. The brand
+// tie is the open requires (element name exactly
+// B::element_name) plus the owner invariants below and in
+// each owner module, which name that element name.
+
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+};
+
+use std::algebra::{Algebra, Element, Half};
+use std::cell::HasKey;
+use std::marker::{Brand, PhantomData};
+use std::sync::{Arc, KeyedMutex};
+
+ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
+
+/// One brand type serves one Db instance for the life of
+/// the program, reopen and failed-open retry included
+/// (design/10 section 7.1): element_name is instantiated
+/// from the supplied element in the caller's
+/// proofs/Invariants.antt, so a second element under the
+/// same brand type cannot satisfy the open requires.
+/// Callers use std::marker::Brand for a single instance
+/// (instantiating it from the element argument, as the CLI
+/// does) or a generic brand parameter for several.
+pub trait DbBrand: Drop + 'static {
+    ghost element_name: { ℕ };
+}
+
+impl DbBrand for Brand {
+    // Placeholder: the caller's Invariants.antt gives the
+    // real member, from the element they pass to open.
+    ghost element_name = { 0 };
+}
+
+/// The algebra type parameter callers name to construct
+/// the element: Element<DbAlgebra> with ghost part exactly
+/// specs.initial_part.
+#[derive(Drop)]
+pub struct DbAlgebra;
+
+unsafe impl Algebra for DbAlgebra {
+    ghost compose = { specs.composition };
+}
+
+/// One owner's fragment of the combined part.
+pub(crate) type Fragment = Element<DbAlgebra>;
+
+// Parked owner fragments (design/10 section 3.4). Each
+// owner's invariant is a disjunction with a named
+// fragment-absent state: Present(fragment) in normal
+// operation, absent before wiring or after reservoir
+// reclaim. Entry points treat absent as not-yet-published
+// or already-reclaimed, never as a state to split a fresh
+// fragment into; only wiring (reservoir split at
+// build_inner) and reclaim (join back before a failed
+// attempt's inner is dropped) move an owner between the
+// states in phase 1.
+//
+// Present-exact reclaim needs a proof the fragment is
+// still there: each owner state carries one half of a
+// std Half pair whose other half is the reclaim token in
+// DbInner. Present is count 0, absent count 1; advancing
+// the token against the state half proves the counts were
+// equal (Half::advance ensures), hence present, hence the
+// fragment exact against the owner's runtime shadow
+// mirrors. The state sits in a KeyedMutex keyed by its
+// mirrors and half name, so the owner struct's invariant
+// ties the plain mirrors reclaim names to the state
+// shadows. No exchange call site beyond open/shutdown
+// exists in phase 1; the mutexes are where phases 2-5
+// exchanges will run, in the section 3.4 lock order.
+
+/// AuthMaster fragment + runtime mirror sets, in the
+/// master mutex Arc-shared to pool/tree/lock manager.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct MasterState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    pub(crate) next_tx: u64,
+    pub(crate) bound: u64,
+    half: Half,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        (present ≡ true → count half ≡ 0
+            × (f : _) × fragment ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  [ specs.auth_master next_tx
+                      [] [] [] bound ]
+              × next_tx ≥ 1)
+        × (present ≡ false → count half ≡ 1
+            × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for MasterState<B> {
+    ghost Key = { ℕ × ℕ × ℕ };
+    ghost key = {
+        λ state. (state.next_tx, state.bound, state.half.name)
+    };
+}
+
+impl<B: DbBrand> MasterState<B> {
+    pub(crate) fn new(
+        fragment: Fragment,
+        next_tx: u64,
+        bound: u64,
+    ) -> (Arc<KeyedMutex<MasterState<B>>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.auth_master next_tx
+                    [] [] [] bound ]
+            × next_tx ≥ 1
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+            × result.0.first.next_tx ≡ next_tx
+            × result.0.first.bound ≡ bound
+        }
+    {
+        let (half, token) = Half::pair();
+        let state = MasterState {
+            fragment: Some(fragment),
+            present: true,
+            next_tx: next_tx,
+            bound: bound,
+            half: half,
+            _brand: PhantomData,
+        };
+        (Arc::new(KeyedMutex::new(state)), token)
+    }
+
+    pub(crate) fn take(
+        state: &KeyedMutex<MasterState<B>>,
+        token: &mut Half,
+        next_tx: u64,
+        bound: u64,
+    ) -> Fragment
+        requires {
+            count token.old ≡ 0
+            × token.old.name ≡ state.now.first.half.name
+            × state.now.first.next_tx ≡ next_tx
+            × state.now.first.bound ≡ bound
+        }
+        ensures {
+            result.name ≡ B-DbBrand.element_name
+            × result.part ≡ specs.encode_part
+                [ specs.auth_master next_tx
+                    [] [] [] bound ]
+            × count token.new ≡ 1
+        }
+    {
+        match state.with(move |state|
+            requires {
+                count token.old ≡ 0
+                × token.old.name ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.next_tx ≡ state.old.next_tx
+                × state.new.bound ≡ state.old.bound
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                count token.new ≡ 1
+                × (f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.auth_master
+                          state.old.next_tx [] [] []
+                          state.old.bound ]
+            }
+        {
+            token.advance(&mut state.half);
+            state.present = false;
+            state.fragment.take()
+        }) {
+            Some(fragment) => fragment,
+            None => Element::new(),
+        }
+    }
+}
+
+/// TreeShape fragment, in the tree shape mutex.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct ShapeState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    pub(crate) root: u64,
+    pub(crate) level: u64,
+    pub(crate) epoch: u64,
+    half: Half,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        (present ≡ true → count half ≡ 0
+            × (f : _) × fragment ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  [ specs.tree_shape root level epoch ])
+        × (present ≡ false → count half ≡ 1
+            × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for ShapeState<B> {
+    ghost Key = { ℕ × ℕ × ℕ × ℕ };
+    ghost key = {
+        λ state. (state.root, state.level, state.epoch,
+            state.half.name)
+    };
+}
+
+impl<B: DbBrand> ShapeState<B> {
+    pub(crate) fn new(
+        fragment: Fragment,
+        root: u64,
+        level: u64,
+        epoch: u64,
+    ) -> (KeyedMutex<ShapeState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.tree_shape root level epoch ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+            × result.0.first.root ≡ root
+            × result.0.first.level ≡ level
+            × result.0.first.epoch ≡ epoch
+        }
+    {
+        let (half, token) = Half::pair();
+        let state = ShapeState {
+            fragment: Some(fragment),
+            present: true,
+            root: root,
+            level: level,
+            epoch: epoch,
+            half: half,
+            _brand: PhantomData,
+        };
+        (KeyedMutex::new(state), token)
+    }
+
+    pub(crate) fn take(
+        state: &KeyedMutex<ShapeState<B>>,
+        token: &mut Half,
+        root: u64,
+        level: u64,
+        epoch: u64,
+    ) -> Fragment
+        requires {
+            count token.old ≡ 0
+            × token.old.name ≡ state.now.first.half.name
+            × state.now.first.root ≡ root
+            × state.now.first.level ≡ level
+            × state.now.first.epoch ≡ epoch
+        }
+        ensures {
+            result.name ≡ B-DbBrand.element_name
+            × result.part ≡ specs.encode_part
+                [ specs.tree_shape root level epoch ]
+            × count token.new ≡ 1
+        }
+    {
+        match state.with(move |state|
+            requires {
+                count token.old ≡ 0
+                × token.old.name ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.root ≡ state.old.root
+                × state.new.level ≡ state.old.level
+                × state.new.epoch ≡ state.old.epoch
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                count token.new ≡ 1
+                × (f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.tree_shape
+                          state.old.root state.old.level
+                          state.old.epoch ]
+            }
+        {
+            token.advance(&mut state.half);
+            state.present = false;
+            state.fragment.take()
+        }) {
+            Some(fragment) => fragment,
+            None => Element::new(),
+        }
+    }
+}
+
+/// AuthSession fragment, in the WAL wrapper's auth mutex.
+/// The runtime base/covered/synced shadows live in the
+/// disk WAL file state; auth_base here is the fragment's
+/// base (valid_log_end at wiring), tied to DiskManager's
+/// plain auth_base field by its invariant.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct AuthWalState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    pub(crate) auth_base: u64,
+    half: Half,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        (present ≡ true → count half ≡ 0
+            × (f : _) × fragment ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  [ specs.auth_session auth_base
+                      auth_base auth_base ])
+        × (present ≡ false → count half ≡ 1
+            × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for AuthWalState<B> {
+    ghost Key = { ℕ × ℕ };
+    ghost key = {
+        λ state. (state.auth_base, state.half.name)
+    };
+}
+
+impl<B: DbBrand> AuthWalState<B> {
+    pub(crate) fn absent() -> KeyedMutex<AuthWalState<B>>
+        ensures { result.first.auth_base ≡ 0 }
+    {
+        let (mut half, mut token) = Half::pair();
+        token.advance(&mut half);
+        KeyedMutex::new(AuthWalState {
+            fragment: None,
+            present: false,
+            auth_base: 0,
+            half: half,
+            _brand: PhantomData,
+        })
+    }
+
+    pub(crate) fn new(
+        fragment: Fragment,
+        auth_base: u64,
+    ) -> (KeyedMutex<AuthWalState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.auth_session auth_base
+                    auth_base auth_base ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+            × result.0.first.auth_base ≡ auth_base
+        }
+    {
+        let (half, token) = Half::pair();
+        let state = AuthWalState {
+            fragment: Some(fragment),
+            present: true,
+            auth_base: auth_base,
+            half: half,
+            _brand: PhantomData,
+        };
+        (KeyedMutex::new(state), token)
+    }
+
+    pub(crate) fn take(
+        state: &KeyedMutex<AuthWalState<B>>,
+        token: &mut Half,
+        auth_base: u64,
+    ) -> Fragment
+        requires {
+            count token.old ≡ 0
+            × token.old.name ≡ state.now.first.half.name
+            × state.now.first.auth_base ≡ auth_base
+        }
+        ensures {
+            result.name ≡ B-DbBrand.element_name
+            × result.part ≡ specs.encode_part
+                [ specs.auth_session auth_base
+                    auth_base auth_base ]
+            × count token.new ≡ 1
+        }
+    {
+        match state.with(move |state|
+            requires {
+                count token.old ≡ 0
+                × token.old.name ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.auth_base ≡ state.old.auth_base
+                × state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                count token.new ≡ 1
+                × (f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.auth_session
+                          state.old.auth_base
+                          state.old.auth_base
+                          state.old.auth_base ]
+            }
+        {
+            token.advance(&mut state.half);
+            state.present = false;
+            state.fragment.take()
+        }) {
+            Some(fragment) => fragment,
+            None => Element::new(),
+        }
+    }
+}
+
+/// AuthDbSession fragment, in the DB wrapper's auth mutex.
+/// Written-pages set is empty in phases 1-4.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct AuthDbState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    half: Half,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        (present ≡ true → count half ≡ 0
+            × (f : _) × fragment ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  [ specs.auth_db_session [] ])
+        × (present ≡ false → count half ≡ 1
+            × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for AuthDbState<B> {
+    ghost Key = { ℕ };
+    ghost key = { λ state. state.half.name };
+}
+
+impl<B: DbBrand> AuthDbState<B> {
+    pub(crate) fn absent() -> KeyedMutex<AuthDbState<B>> {
+        let (mut half, mut token) = Half::pair();
+        token.advance(&mut half);
+        KeyedMutex::new(AuthDbState {
+            fragment: None,
+            present: false,
+            half: half,
+            _brand: PhantomData,
+        })
+    }
+
+    pub(crate) fn new(
+        fragment: Fragment,
+    ) -> (KeyedMutex<AuthDbState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.auth_db_session [] ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+        }
+    {
+        let (half, token) = Half::pair();
+        let state = AuthDbState {
+            fragment: Some(fragment),
+            present: true,
+            half: half,
+            _brand: PhantomData,
+        };
+        (KeyedMutex::new(state), token)
+    }
+
+    pub(crate) fn take(
+        state: &KeyedMutex<AuthDbState<B>>,
+        token: &mut Half,
+    ) -> Fragment
+        requires {
+            count token.old ≡ 0
+            × token.old.name ≡ state.now.first.half.name
+        }
+        ensures {
+            result.name ≡ B-DbBrand.element_name
+            × result.part ≡ specs.encode_part
+                [ specs.auth_db_session [] ]
+            × count token.new ≡ 1
+        }
+    {
+        match state.with(move |state|
+            requires {
+                count token.old ≡ 0
+                × token.old.name ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                count token.new ≡ 1
+                × (f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.auth_db_session [] ]
+            }
+        {
+            token.advance(&mut state.half);
+            state.present = false;
+            state.fragment.take()
+        }) {
+            Some(fragment) => fragment,
+            None => Element::new(),
+        }
+    }
+}
+
+/// Agree source fragment (log manager / buffer pool
+/// source mutexes): the parked AgreeSession(0, 0) from
+/// which phase 2 splits per-call scratch fragments.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct AgreeSourceState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    half: Half,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        (present ≡ true → count half ≡ 0
+            × (f : _) × fragment ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ])
+        × (present ≡ false → count half ≡ 1
+            × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for AgreeSourceState<B> {
+    ghost Key = { ℕ };
+    ghost key = { λ state. state.half.name };
+}
+
+impl<B: DbBrand> AgreeSourceState<B> {
+    pub(crate) fn new(
+        fragment: Fragment,
+    ) -> (KeyedMutex<AgreeSourceState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.agree_session 0 0 ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+        }
+    {
+        let (half, token) = Half::pair();
+        let state = AgreeSourceState {
+            fragment: Some(fragment),
+            present: true,
+            half: half,
+            _brand: PhantomData,
+        };
+        (KeyedMutex::new(state), token)
+    }
+
+    pub(crate) fn take(
+        state: &KeyedMutex<AgreeSourceState<B>>,
+        token: &mut Half,
+    ) -> Fragment
+        requires {
+            count token.old ≡ 0
+            × token.old.name ≡ state.now.first.half.name
+        }
+        ensures {
+            result.name ≡ B-DbBrand.element_name
+            × result.part ≡ specs.encode_part
+                [ specs.agree_session 0 0 ]
+            × count token.new ≡ 1
+        }
+    {
+        match state.with(move |state|
+            requires {
+                count token.old ≡ 0
+                × token.old.name ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                count token.new ≡ 1
+                × (f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.agree_session 0 0 ]
+            }
+        {
+            token.advance(&mut state.half);
+            state.present = false;
+            state.fragment.take()
+        }) {
+            Some(fragment) => fragment,
+            None => Element::new(),
+        }
+    }
+}
+
+/// Page registry fragment, in the buffer pool registry
+/// mutex. Parked empty through phases 1-4: known_pages is
+/// empty and no page assertion is created at wiring,
+/// allocation, routing or recovery (interim invariant,
+/// design/10 section 9 Major 2); page assertions are
+/// phase-5 plumbing.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct RegistryState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    pub(crate) known_pages: Vec<u64>,
+    half: Half,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        length known_pages ≡ 0
+        × (present ≡ true → count half ≡ 0
+            × (f : _) × fragment ≡ Some f
+              × f.name ≡ B-DbBrand.element_name
+              × f.part ≡ specs.encode_part [])
+        × (present ≡ false → count half ≡ 1
+            × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for RegistryState<B> {
+    ghost Key = { ℕ };
+    ghost key = { λ state. state.half.name };
+}
+
+impl<B: DbBrand> RegistryState<B> {
+    pub(crate) fn new(
+        fragment: Fragment,
+    ) -> (KeyedMutex<RegistryState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part []
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+        }
+    {
+        let (half, token) = Half::pair();
+        let state = RegistryState {
+            fragment: Some(fragment),
+            present: true,
+            known_pages: Vec::new(),
+            half: half,
+            _brand: PhantomData,
+        };
+        (KeyedMutex::new(state), token)
+    }
+
+    pub(crate) fn take(
+        state: &KeyedMutex<RegistryState<B>>,
+        token: &mut Half,
+    ) -> Fragment
+        requires {
+            count token.old ≡ 0
+            × token.old.name ≡ state.now.first.half.name
+        }
+        ensures {
+            result.name ≡ B-DbBrand.element_name
+            × result.part ≡ specs.encode_part []
+            × count token.new ≡ 1
+        }
+    {
+        match state.with(move |state|
+            requires {
+                count token.old ≡ 0
+                × token.old.name ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                count token.new ≡ 1
+                × (f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part []
+            }
+        {
+            token.advance(&mut state.half);
+            state.present = false;
+            state.fragment.take()
+        }) {
+            Some(fragment) => fragment,
+            None => Element::new(),
+        }
+    }
+}
+
+/// The owner fragments split from the reservoir at one
+/// build_inner wiring, and reassembled by reclaim.
+#[derive(Drop)]
+pub(crate) struct Pieces {
+    pub(crate) master: Fragment,
+    pub(crate) shape: Fragment,
+    pub(crate) auth_wal: Fragment,
+    pub(crate) auth_db: Fragment,
+    pub(crate) agree_log: Fragment,
+    pub(crate) agree_pool: Fragment,
+    pub(crate) registry: Fragment,
+    pub(crate) stripes: Vec<Fragment>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReservoirState {
+    // Element still carries initial_part; no wiring yet.
+    Initial,
+    // Transitional: mirrors or the element are moving
+    // between the initial/reservoir forms, or the element
+    // is being split out / joined back.
+    Adjusting,
+    // Element carries the reservoir part for the mirrors.
+    Ready,
+    // Element split into a live attempt's owners.
+    Wired,
+}
+
+/// The fragment reservoir held across one open's attempts
+/// (design/10 section 5.7). The mirrors are the runtime
+/// shadows the exchanges are constructed from: master
+/// next_tx/page_bound, auth base, shape root/level/epoch.
+/// known_pages and auth_keys are empty throughout phases
+/// 1-4 (interim invariant), so they have no mirror here.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+pub(crate) struct Reservoir<B: DbBrand> {
+    elem: Option<Fragment>,
+    pub(crate) state: ReservoirState,
+    pub(crate) next_tx: u64,
+    pub(crate) base: u64,
+    pub(crate) root: u64,
+    pub(crate) level: u64,
+    pub(crate) epoch: u64,
+    pub(crate) bound: u64,
+    _brand: PhantomData<fn() -> B>,
+    ghost invariant: {
+        epoch ≤ 2
+        × (state ≡ types.brand-ReservoirState.Initial
+         → (e : _) × elem ≡ Some e
+           × e.name ≡ B-DbBrand.element_name
+           × e.part ≡ specs.encode_part
+               specs.initial_part
+           × epoch ≡ 0)
+        × (state ≡ types.brand-ReservoirState.Ready
+           → (e : _) × elem ≡ Some e
+             × e.name ≡ B-DbBrand.element_name
+             × e.part ≡ specs.encode_part
+                 (specs.reservoir_part next_tx base
+                     root level epoch bound)
+             × next_tx ≥ 1 × root < bound)
+        × (state ≡ types.brand-ReservoirState.Wired
+           → elem ≡ None × next_tx ≥ 1 × root < bound)
+        × (state ≡ types.brand-ReservoirState.Adjusting
+           → elem ≡ None
+             ⊎ ((e : _) × elem ≡ Some e
+                × e.name ≡ B-DbBrand.element_name
+                × (e.part ≡ specs.encode_part
+                       specs.initial_part
+                   ⊎ ((n b r l ep bd : _)
+                      × e.part ≡ specs.encode_part
+                          (specs.reservoir_part
+                              n b r l ep bd)
+                      × n ≥ 1 × r < bd))))
+    },
+}
+
+impl<B: DbBrand> Reservoir<B> {
+    pub(crate) fn initial(elem: Fragment) -> Reservoir<B>
+        requires {
+            elem.part ≡ specs.encode_part
+                specs.initial_part
+            × elem.name ≡ B-DbBrand.element_name
+        }
+        ensures {
+            result.state ≡ types.brand-ReservoirState.Initial
+        }
+    {
+        Reservoir {
+            elem: Some(elem),
+            state: ReservoirState::Initial,
+            next_tx: 0,
+            base: 0,
+            root: 0,
+            level: 0,
+            epoch: 0,
+            bound: 0,
+            _brand: PhantomData,
+        }
+    }
+
+    pub(crate) fn is_initial(&self) -> bool
+        ensures {
+            result ≡ true
+            → self.now.state
+              ≡ types.brand-ReservoirState.Initial
+        }
+    {
+        self.state == ReservoirState::Initial
+    }
+
+    /// Stage-B base exchange (first wiring) or the combined
+    /// reservoir adjustment between attempts (later
+    /// wirings): shape exchanged to (root, level), epoch
+    /// incremented on adjustment, page_bound raised to at
+    /// least max(bound_floor, root + 1) and never decreased,
+    /// AuthKey deposits/auth_keys reset and tied state reset
+    /// (both vacuous in phases 1-4: the reservoir part
+    /// carries auth_keys and known_pages empty and no page
+    /// or AuthKey assertion; the phase-5 retest covers the
+    /// non-vacuous reset). Auth watermarks and next_tx only
+    /// grow: base is the same valid_log_end in every
+    /// attempt and next_tx keeps the first seed, which is
+    /// at least every later attempt's runtime seed.
+    pub(crate) fn prepare(
+        &mut self,
+        seed: u64,
+        base: u64,
+        root: u64,
+        level: u64,
+        bound_floor: u64,
+        old_next: u64,
+        old_epoch: u64,
+        old_bound: u64,
+        old_root: u64,
+        old_level: u64,
+        was_initial: bool,
+    )
+        requires {
+            seed ≥ 1 × root < bound_floor
+            × old_next ≡ self.old.next_tx
+            × old_epoch ≡ self.old.epoch
+            × old_epoch ≤ 1
+            × old_bound ≡ self.old.bound
+            × old_root ≡ self.old.root
+            × old_level ≡ self.old.level
+            × (was_initial ≡ true
+               ↔ self.old.state
+                   ≡ types.brand-ReservoirState.Initial)
+            × (was_initial ≡ false
+               → old_next ≥ 1 × old_root < old_bound)
+            × (self.old.state
+                   ≡ types.brand-ReservoirState.Initial
+               ⊎ self.old.state
+                   ≡ types.brand-ReservoirState.Ready)
+            × (self.old.state
+                   ≡ types.brand-ReservoirState.Ready
+               → base ≡ self.old.base
+                 × self.old.epoch
+                   < 18446744073709551615)
+        }
+        ensures {
+            self.new.state ≡ types.brand-ReservoirState.Ready
+            × self.new.root ≡ root × self.new.level ≡ level
+            × self.new.base ≡ base
+            × self.new.bound ≥ bound_floor
+            × self.new.bound > root
+            × (self.old.state
+                   ≡ types.brand-ReservoirState.Initial
+               → self.new.next_tx ≡ seed
+                 × self.new.epoch ≡ 0)
+            × (self.old.state
+                   ≡ types.brand-ReservoirState.Ready
+               → self.new.next_tx ≡ self.old.next_tx
+                 × self.new.epoch ≡ self.old.epoch + 1
+                 × self.new.bound ≥ self.old.bound)
+        }
+    {
+        let next_tx = if was_initial { seed } else { old_next };
+        let epoch = if was_initial { 0 } else { old_epoch + 1 };
+        let mut bound = bound_floor;
+        if root + 1 > bound {
+            bound = root + 1;
+        }
+        if !was_initial && old_bound > bound {
+            bound = old_bound;
+        }
+        self.state = ReservoirState::Adjusting;
+        self.next_tx = next_tx;
+        self.base = base;
+        self.root = root;
+        self.level = level;
+        self.epoch = epoch;
+        self.bound = bound;
+        let elem = match self.elem.take() {
+            Some(elem) => elem,
+            // Unreachable: Initial/Ready carry the element.
+            None => Element::new(),
+        };
+        let (exchanged, _empty) = elem.split();
+        self.elem = Some(exchanged);
+        self.state = ReservoirState::Ready;
+    }
+
+    /// Split the combined fragment into owner fragments at
+    /// build_inner wiring. Registry and stripe fragments
+    /// are empty (interim invariant).
+    pub(crate) fn split_pieces(
+        &mut self,
+        next_tx: u64,
+        base: u64,
+        root: u64,
+        level: u64,
+        epoch: u64,
+        bound: u64,
+    ) -> Pieces
+        requires {
+            self.old.state ≡ types.brand-ReservoirState.Ready
+            × next_tx ≡ self.old.next_tx
+            × base ≡ self.old.base
+            × root ≡ self.old.root
+            × level ≡ self.old.level
+            × epoch ≡ self.old.epoch
+            × bound ≡ self.old.bound
+        }
+        ensures {
+            self.new.state ≡ types.brand-ReservoirState.Wired
+            × self.new.next_tx ≡ self.old.next_tx
+            × self.new.base ≡ self.old.base
+            × self.new.root ≡ self.old.root
+            × self.new.level ≡ self.old.level
+            × self.new.epoch ≡ self.old.epoch
+            × self.new.bound ≡ self.old.bound
+            × result.master.name ≡ B-DbBrand.element_name
+            × result.master.part
+              ≡ specs.encode_part
+                  [ specs.auth_master self.old.next_tx
+                      [] [] [] self.old.bound ]
+            × result.shape.name ≡ B-DbBrand.element_name
+            × result.shape.part
+              ≡ specs.encode_part
+                  [ specs.tree_shape self.old.root
+                      self.old.level self.old.epoch ]
+            × result.auth_wal.name ≡ B-DbBrand.element_name
+            × result.auth_wal.part
+              ≡ specs.encode_part
+                  [ specs.auth_session self.old.base
+                      self.old.base self.old.base ]
+            × result.auth_db.name ≡ B-DbBrand.element_name
+            × result.auth_db.part
+              ≡ specs.encode_part
+                  [ specs.auth_db_session [] ]
+            × result.agree_log.name ≡ B-DbBrand.element_name
+            × result.agree_log.part
+              ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ]
+            × result.agree_pool.name ≡ B-DbBrand.element_name
+            × result.agree_pool.part
+              ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ]
+            × result.registry.name ≡ B-DbBrand.element_name
+            × result.registry.part
+              ≡ specs.encode_part []
+            × length result.stripes ≡ 64
+            × ((f : _) → specs.Elem f result.stripes
+              → f.name ≡ B-DbBrand.element_name
+                × f.part ≡ specs.encode_part [])
+        }
+    {
+        self.state = ReservoirState::Adjusting;
+        let elem = match self.elem.take() {
+            Some(elem) => elem,
+            None => Element::new(),
+        };
+        let (master, rest) = elem.split();
+        let (shape, rest) = rest.split();
+        let (auth_wal, rest) = rest.split();
+        let (auth_db, rest) = rest.split();
+        let (agree_log, rest) = rest.split();
+        let (agree_pool, rest) = rest.split();
+        let (registry, empty) = rest.split();
+        let stripes = empty_fragments(empty, 64);
+        self.state = ReservoirState::Wired;
+        Pieces {
+            master: master,
+            shape: shape,
+            auth_wal: auth_wal,
+            auth_db: auth_db,
+            agree_log: agree_log,
+            agree_pool: agree_pool,
+            registry: registry,
+            stripes: stripes,
+        }
+    }
+
+    /// Reclaim a failed attempt's owner fragments by join
+    /// into the reservoir, before the attempt's inner is
+    /// dropped. No fragment is dropped or recreated per
+    /// attempt; the joined part is the reservoir part for
+    /// the unchanged mirrors.
+    pub(crate) fn join_pieces(&mut self, pieces: Pieces)
+        requires {
+            self.old.state ≡ types.brand-ReservoirState.Wired
+            × pieces.master.name ≡ B-DbBrand.element_name
+            × pieces.master.part
+              ≡ specs.encode_part
+                  [ specs.auth_master self.old.next_tx
+                      [] [] [] self.old.bound ]
+            × pieces.shape.name ≡ B-DbBrand.element_name
+            × pieces.shape.part
+              ≡ specs.encode_part
+                  [ specs.tree_shape self.old.root
+                      self.old.level self.old.epoch ]
+            × pieces.auth_wal.name ≡ B-DbBrand.element_name
+            × pieces.auth_wal.part
+              ≡ specs.encode_part
+                  [ specs.auth_session self.old.base
+                      self.old.base self.old.base ]
+            × pieces.auth_db.name ≡ B-DbBrand.element_name
+            × pieces.auth_db.part
+              ≡ specs.encode_part
+                  [ specs.auth_db_session [] ]
+            × pieces.agree_log.name ≡ B-DbBrand.element_name
+            × pieces.agree_log.part
+              ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ]
+            × pieces.agree_pool.name ≡ B-DbBrand.element_name
+            × pieces.agree_pool.part
+              ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ]
+            × pieces.registry.name ≡ B-DbBrand.element_name
+            × pieces.registry.part
+              ≡ specs.encode_part []
+            × length pieces.stripes ≡ 64
+            × ((f : _) → specs.Elem f pieces.stripes
+              → f.name ≡ B-DbBrand.element_name
+                × f.part ≡ specs.encode_part [])
+        }
+        ensures {
+            self.new.state ≡ types.brand-ReservoirState.Ready
+            × self.new.next_tx ≡ self.old.next_tx
+            × self.new.base ≡ self.old.base
+            × self.new.root ≡ self.old.root
+            × self.new.level ≡ self.old.level
+            × self.new.epoch ≡ self.old.epoch
+            × self.new.bound ≡ self.old.bound
+        }
+    {
+        self.state = ReservoirState::Adjusting;
+        let whole = pieces.master.join(pieces.shape);
+        let whole = whole.join(pieces.auth_wal);
+        let whole = whole.join(pieces.auth_db);
+        let whole = whole.join(pieces.agree_log);
+        let whole = whole.join(pieces.agree_pool);
+        let whole = whole.join(pieces.registry);
+        let whole = join_empty_fragments(whole, pieces.stripes);
+        self.elem = Some(whole);
+        self.state = ReservoirState::Ready;
+    }
+}
+
+/// Split an empty fragment into `count` empty fragments
+/// (registry/stripes in phases 1-4).
+fn empty_fragments(elem: Fragment, count: usize)
+    -> Vec<Fragment>
+    requires {
+        elem.part ≡ specs.encode_part []
+    }
+    ensures {
+        length result ≡ count
+        × ((f : _) → specs.Elem f result
+          → f.name ≡ elem.name
+            × f.part ≡ specs.encode_part [])
+    }
+{
+    let mut out: Vec<Fragment> = Vec::new();
+    let mut rest = elem;
+    let mut i = 0usize;
+    while i < count {
+        let (one, next) = rest.split();
+        out.push(one);
+        rest = next;
+        i += 1;
+    }
+    out
+}
+
+/// Join empty fragments back into the accumulator.
+fn join_empty_fragments(
+    acc: Fragment,
+    mut fragments: Vec<Fragment>,
+) -> Fragment
+    requires {
+        acc.part ≡ specs.encode_part
+            (specs.part_of_model acc.part)
+        × ((f : _) → specs.Elem f fragments
+           → f.name ≡ acc.name
+             × f.part ≡ specs.encode_part [])
+    }
+    ensures {
+        result.name ≡ acc.name
+        × result.part ≡ acc.part
+    }
+{
+    let mut whole = acc;
+    while fragments.len() > 0 {
+        match fragments.pop() {
+            Some(fragment) => {
+                whole = whole.join(fragment);
+            }
+            None => break,
+        }
+    }
+    whole
+}

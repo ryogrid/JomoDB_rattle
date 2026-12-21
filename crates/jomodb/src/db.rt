@@ -9,10 +9,26 @@
 
 ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, WalRec, max_tx };
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+};
 
-use crate::buffer_pool::{BufferPool, WalFlusher};
+use std::cell::HasKey;
+use std::algebra::{Element, Half};
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, KeyedMutex, Mutex};
+
+ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
+
+use crate::brand::{
+    AgreeSourceState, DbAlgebra, DbBrand, MasterState,
+    Pieces, RegistryState, Reservoir, ReservoirState,
+    ShapeState,
+};
+
+use crate::buffer_pool::BufferPool;
 // IO claim (design/07): every IO-performing function carries
 // `requires claim`; the open path additionally threads
 // `requires path` (IsDbPath) and `always io` up to Db::open,
@@ -52,7 +68,7 @@ impl Default for Options {
 /// Documented ceiling for Options::frame_count: absurd values are
 /// rejected with InvalidArgument before allocation, because in
 /// plain rattle an allocation failure aborts the process.
-pub const MAX_FRAME_COUNT: usize = 1_048_576;
+pub(crate) const MAX_FRAME_COUNT: usize = 1_048_576;
 
 fn check_options(options: &Options) -> Result<()>
     ensures { result ≡ Ok tt → options.now.frame_count ≥ 1 }
@@ -81,31 +97,52 @@ struct Lifecycle {
     registry: Vec<Arc<Mutex<TxState>>>,
 }
 
-/// Shared internal state behind every Db/Tx handle.
-pub struct DbInner {
-    pub disk: Arc<DiskManager>,
-    pub meta: Arc<MetaAllocator>,
-    pub wal: Arc<LogManager>,
-    pub pool: Arc<BufferPool>,
-    pub tree: Arc<Tree>,
-    pub locks: LockManager,
+/// Shared internal state behind every Db/Tx handle. The
+/// brand B ties this instance to the caller's element
+/// (design/10 section 5): one brand per instance, including
+/// reopen and failed open. The reclaim tokens are the
+/// other halves of the parked owner fragments' Half pairs
+/// (brand.rt); they are spent only by reservoir reclaim on
+/// a failed open attempt, before this inner is published
+/// or dropped. Master mirrors name the wiring-time
+/// AuthMaster fragment for reclaim.
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct DbInner<B: DbBrand> {
+    pub(crate) disk: Arc<DiskManager<B>>,
+    pub(crate) meta: Arc<MetaAllocator>,
+    pub(crate) wal: Arc<LogManager<B>>,
+    pub(crate) pool: Arc<BufferPool<B>>,
+    pub(crate) tree: Arc<Tree<B>>,
+    pub(crate) locks: LockManager<B>,
+    pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
+    pub(crate) master_next: u64,
+    pub(crate) master_bound: u64,
+    master_token: Half,
+    shape_token: Half,
+    auth_wal_token: Half,
+    auth_db_token: Half,
+    agree_log_token: Half,
+    agree_pool_token: Half,
+    registry_token: Half,
     lifecycle: Mutex<Lifecycle>,
     // Serializes concurrent shutdown calls.
     close_mutex: Mutex<()>,
     closing_flag: AtomicBool,
     closed_flag: AtomicBool,
     next_tx_id: AtomicU64,
-    pub path: String,
+    pub(crate) path: String,
+    _brand: PhantomData<fn() -> B>,
 }
 
-impl DbInner {
+impl<B: DbBrand> DbInner<B> {
     #[total]
-    pub fn is_closing(&self) -> bool {
+    pub(crate) fn is_closing(&self) -> bool {
         self.closing_flag.load(Ordering::SeqCst)
     }
 
     #[total]
-    pub fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.closed_flag.load(Ordering::SeqCst)
     }
 
@@ -219,7 +256,7 @@ impl DbInner {
     /// later step, so a retry resumes pending undo. On a
     /// poisoned Db the abort pass still runs; its failure is
     /// returned the same way.
-    pub fn shutdown(&self) -> Result<()>
+    pub(crate) fn shutdown(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
@@ -311,7 +348,7 @@ impl DbInner {
 
 }
 
-impl Drop for DbInner {
+impl<B: DbBrand> Drop for DbInner<B> {
     fn drop(&mut self) {
         // No IO (design/07 section 4, option (b)): drop has no
         // precondition, so it cannot discharge the
@@ -336,57 +373,219 @@ impl Drop for DbInner {
 /// starts at `log_start` (0 fresh, valid_log_end after
 /// analysis) with written/flushed watermarks there; the caller
 /// has synced the WAL so that claim is durable.
-fn build_inner(
-    disk: DiskManager,
+fn build_inner<B: DbBrand>(
+    mut disk: DiskManager<B>,
     meta: MetaPage,
     options: &Options,
     log_start: Lsn,
     tx_seed: u64,
     filepath: &str,
-) -> Result<Arc<DbInner>>
-    // The seed is the first ID begin will hand out; every
-    // caller passes at least 1 (create: 1; open: seed_after_wal,
-    // past the WAL maximum; rebuild: next_tx_seed). The
-    // AtomicU64 model carries no value, so the seed-to-counter
-    // tie itself is by construction here, not a contract.
-    requires { tx_seed ≥ 1 }
-{
-    if meta.root_page_id == 0 {
-        // Page 0 is the meta page; no caller constructs this
-        // (open checks it, create/rebuild write root 1), but
-        // Tree::new requires root >= 1.
-        disk.close_files();
-        return Err(ErrorState::corrupt());
+    reservoir: &mut Reservoir<B>,
+    root_level: u64,
+    bound_floor: u64,
+) -> Result<DbInner<B>>
+    requires {
+        tx_seed ≥ 1
+        × meta.root_page_id ≥ 1
+        × meta.root_page_id < bound_floor
+        × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Initial
+           ⊎ reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready)
+        × reservoir.old.epoch ≤ 1
+        × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready
+           → log_start ≡ reservoir.old.base)
     }
+    ensures wired {
+        (inner : _) → result ≡ Ok inner
+        → reservoir.new.state
+            ≡ types.brand-ReservoirState.Wired
+          × reservoir.new.epoch ≤ 2
+          × (reservoir.old.epoch ≡ 0
+             → reservoir.new.epoch ≤ 1)
+          × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Initial
+             → reservoir.new.epoch ≡ 0)
+          × reservoir.new.next_tx ≥ 1
+          × reservoir.new.base ≡ log_start
+          × reservoir.new.root ≡ meta.root_page_id
+          × reservoir.new.level ≡ root_level
+          × reservoir.new.bound ≥ bound_floor
+          × reservoir.new.bound ≥ meta.root_page_id + 1
+          × inner.master_next ≡ reservoir.new.next_tx
+          × inner.master_bound ≡ reservoir.new.bound
+          × inner.tree.shape_root ≡ reservoir.new.root
+          × inner.tree.shape_level ≡ reservoir.new.level
+          × inner.tree.shape_epoch ≡ reservoir.new.epoch
+          × inner.disk.auth_base ≡ reservoir.new.base
+          × inner.locks.stripes_present ≡ true
+          × count inner.master_token ≡ 0
+          × inner.master_token.name
+            ≡ inner.master.first.half.name
+          × count inner.shape_token ≡ 0
+          × inner.shape_token.name
+            ≡ inner.tree.shape.first.half.name
+          × count inner.auth_wal_token ≡ 0
+          × inner.auth_wal_token.name
+            ≡ inner.disk.auth_wal.first.half.name
+          × count inner.auth_db_token ≡ 0
+          × inner.auth_db_token.name
+            ≡ inner.disk.auth_db.first.half.name
+          × count inner.agree_log_token ≡ 0
+          × inner.agree_log_token.name
+            ≡ inner.wal.agree_source.first.half.name
+          × count inner.agree_pool_token ≡ 0
+          × inner.agree_pool_token.name
+            ≡ inner.pool.agree_source.first.half.name
+          × count inner.registry_token ≡ 0
+          × inner.registry_token.name
+            ≡ inner.pool.registry.first.half.name
+          × inner.master.first.next_tx ≡ reservoir.new.next_tx
+          × inner.master.first.bound ≡ reservoir.new.bound
+          × inner.tree.shape.first.root ≡ reservoir.new.root
+          × inner.tree.shape.first.level ≡ reservoir.new.level
+          × inner.tree.shape.first.epoch ≡ reservoir.new.epoch
+          × inner.disk.auth_wal.first.auth_base
+            ≡ reservoir.new.base
+    }
+    ensures failed {
+        (e : _) → result ≡ Err e
+        → reservoir.new.state
+            ≡ types.brand-ReservoirState.Ready
+          × reservoir.new.epoch ≤ 2
+          × (reservoir.old.epoch ≡ 0
+             → reservoir.new.epoch ≤ 1)
+          × (reservoir.old.state
+                 ≡ types.brand-ReservoirState.Initial
+             → reservoir.new.epoch ≡ 0)
+          × reservoir.new.base ≡ log_start
+          × reservoir.new.root ≡ meta.root_page_id
+          × reservoir.new.level ≡ root_level
+          × reservoir.new.next_tx ≥ 1
+          × reservoir.new.bound ≥ bound_floor
+    }
+{
+    // Stage-B wiring (design/10 sections 5.2, 5.3): prepare
+    // the reservoir (base exchange once, combined
+    // adjustment between attempts), split the owner
+    // fragments, park each in its owner. Any wiring failure
+    // after the split reclaims the fragments by join into
+    // the reservoir before returning, so a failed attempt
+    // never strands assertions in dropped owners.
+    let was_initial =
+        reservoir.state == ReservoirState::Initial;
+    reservoir.prepare(
+        tx_seed,
+        log_start,
+        meta.root_page_id,
+        root_level,
+        bound_floor,
+        reservoir.next_tx,
+        reservoir.epoch,
+        reservoir.bound,
+        reservoir.root,
+        reservoir.level,
+        was_initial,
+    );
+    let pieces = reservoir.split_pieces(
+        reservoir.next_tx,
+        reservoir.base,
+        reservoir.root,
+        reservoir.level,
+        reservoir.epoch,
+        reservoir.bound,
+    );
+    let (master, master_token) = MasterState::new(
+        pieces.master,
+        reservoir.next_tx,
+        reservoir.bound,
+    );
+    let (auth_wal_token, auth_db_token) = disk.install_auth(
+        pieces.auth_wal,
+        pieces.auth_db,
+        reservoir.base,
+    );
     let disk = Arc::new(disk);
     let meta_alloc = Arc::new(MetaAllocator::new(meta));
-    let wal = Arc::new(LogManager::new(disk.clone(), log_start));
-    let wal_flusher: Arc<dyn WalFlusher + Send + Sync + Drop> =
-        wal.clone();
-    let pool = match BufferPool::new(
-        disk.clone(),
-        options.frame_count,
-        wal_flusher,
-    ) {
-        Ok(p) => Arc::new(p),
-        Err(e) => {
-            disk.close_files();
-            return Err(e);
-        }
-    };
-    let tree = Arc::new(Tree::new(
+    let (wal, agree_log_token) =
+        LogManager::new(disk.clone(), log_start, pieces.agree_log);
+    let wal = Arc::new(wal);
+    let (pool, registry_token, agree_pool_token) =
+        match BufferPool::new(
+            disk.clone(),
+            options.frame_count,
+            wal.clone(),
+            pieces.registry,
+            pieces.agree_pool,
+            master.clone(),
+        ) {
+            Ok(parts) => parts,
+            Err((e, registry, agree_pool)) => {
+                // Wiring failure: reclaim every fragment by
+                // join into the reservoir, then close.
+                let mut master_token = master_token;
+                let mut auth_wal_token = auth_wal_token;
+                let mut auth_db_token = auth_db_token;
+                let mut agree_log_token = agree_log_token;
+                let master_frag = MasterState::take(
+                    &master,
+                    &mut master_token,
+                    reservoir.next_tx,
+                    reservoir.bound,
+                );
+                let (auth_wal, auth_db) = disk.take_auth(
+                    &mut auth_wal_token,
+                    &mut auth_db_token,
+                );
+                let agree_log = AgreeSourceState::take(
+                    &wal.agree_source,
+                    &mut agree_log_token,
+                );
+                reservoir.join_pieces(Pieces {
+                    master: master_frag,
+                    shape: pieces.shape,
+                    auth_wal: auth_wal,
+                    auth_db: auth_db,
+                    agree_log: agree_log,
+                    agree_pool: agree_pool,
+                    registry: registry,
+                    stripes: pieces.stripes,
+                });
+                disk.close_files();
+                return Err(e);
+            }
+        };
+    let pool = Arc::new(pool);
+    let (tree, shape_token) = Tree::new(
         pool.clone(),
         disk.clone(),
         meta_alloc.clone(),
         meta.root_page_id,
-    ));
-    Ok(Arc::new(DbInner {
+        pieces.shape,
+        reservoir.level,
+        reservoir.epoch,
+        master.clone(),
+    );
+    let tree = Arc::new(tree);
+    let locks = LockManager::new(pieces.stripes, master.clone());
+    Ok(DbInner {
         disk: disk,
         meta: meta_alloc,
         wal: wal,
         pool: pool,
         tree: tree,
-        locks: LockManager::new(),
+        locks: locks,
+        master: master,
+        master_next: reservoir.next_tx,
+        master_bound: reservoir.bound,
+        master_token: master_token,
+        shape_token: shape_token,
+        auth_wal_token: auth_wal_token,
+        auth_db_token: auth_db_token,
+        agree_log_token: agree_log_token,
+        agree_pool_token: agree_pool_token,
+        registry_token: registry_token,
         lifecycle: Mutex::new(Lifecycle {
             closing: false,
             closed: false,
@@ -399,7 +598,182 @@ fn build_inner(
         closed_flag: AtomicBool::new(false),
         next_tx_id: AtomicU64::new(tx_seed),
         path: String::from(filepath),
-    }))
+        _brand: PhantomData,
+    })
+}
+
+/// Reservoir reclaim on a failed open attempt (design/10
+/// section 5.3): take every parked fragment back out of
+/// its owner (present-exact by reclaim token) and join
+/// them into the reservoir, before the attempt's inner is
+/// dropped. The reservoir mirrors are unchanged; the
+/// combined adjustment happens at the next wiring's
+/// prepare.
+fn reclaim_inner<B: DbBrand>(
+    inner: &mut DbInner<B>,
+    reservoir: &mut Reservoir<B>,
+)
+    requires {
+        reservoir.old.state
+            ≡ types.brand-ReservoirState.Wired
+        × inner.old.master_next ≡ reservoir.old.next_tx
+        × inner.old.master_bound ≡ reservoir.old.bound
+        × inner.old.tree.shape_root ≡ reservoir.old.root
+        × inner.old.tree.shape_level ≡ reservoir.old.level
+        × inner.old.tree.shape_epoch ≡ reservoir.old.epoch
+        × inner.old.disk.auth_base ≡ reservoir.old.base
+        × inner.old.locks.stripes_present ≡ true
+        × count inner.old.master_token ≡ 0
+        × inner.old.master_token.name
+          ≡ inner.old.master.first.half.name
+        × count inner.old.shape_token ≡ 0
+        × inner.old.shape_token.name
+          ≡ inner.old.tree.shape.first.half.name
+        × count inner.old.auth_wal_token ≡ 0
+        × inner.old.auth_wal_token.name
+          ≡ inner.old.disk.auth_wal.first.half.name
+        × count inner.old.auth_db_token ≡ 0
+        × inner.old.auth_db_token.name
+          ≡ inner.old.disk.auth_db.first.half.name
+        × count inner.old.agree_log_token ≡ 0
+        × inner.old.agree_log_token.name
+          ≡ inner.old.wal.agree_source.first.half.name
+        × count inner.old.agree_pool_token ≡ 0
+        × inner.old.agree_pool_token.name
+          ≡ inner.old.pool.agree_source.first.half.name
+        × count inner.old.registry_token ≡ 0
+        × inner.old.registry_token.name
+          ≡ inner.old.pool.registry.first.half.name
+        × inner.old.master.first.next_tx
+          ≡ reservoir.old.next_tx
+        × inner.old.master.first.bound ≡ reservoir.old.bound
+        × inner.old.tree.shape.first.root ≡ reservoir.old.root
+        × inner.old.tree.shape.first.level
+          ≡ reservoir.old.level
+        × inner.old.tree.shape.first.epoch
+          ≡ reservoir.old.epoch
+        × inner.old.disk.auth_wal.first.auth_base
+          ≡ reservoir.old.base
+    }
+    ensures reclaimed {
+        reservoir.new.state
+            ≡ types.brand-ReservoirState.Ready
+        × reservoir.new.next_tx ≡ reservoir.old.next_tx
+        × reservoir.new.base ≡ reservoir.old.base
+        × reservoir.new.root ≡ reservoir.old.root
+        × reservoir.new.level ≡ reservoir.old.level
+        × reservoir.new.epoch ≡ reservoir.old.epoch
+        × reservoir.new.bound ≡ reservoir.old.bound
+    }
+{
+    let master = MasterState::take(
+        &inner.master,
+        &mut inner.master_token,
+        reservoir.next_tx,
+        reservoir.bound,
+    );
+    let shape = ShapeState::take(
+        &inner.tree.shape,
+        &mut inner.shape_token,
+        reservoir.root,
+        reservoir.level,
+        reservoir.epoch,
+    );
+    let (auth_wal, auth_db) = inner.disk.take_auth(
+        &mut inner.auth_wal_token,
+        &mut inner.auth_db_token,
+    );
+    let agree_log = AgreeSourceState::take(
+        &inner.wal.agree_source,
+        &mut inner.agree_log_token,
+    );
+    let agree_pool = AgreeSourceState::take(
+        &inner.pool.agree_source,
+        &mut inner.agree_pool_token,
+    );
+    let registry = RegistryState::take(
+        &inner.pool.registry,
+        &mut inner.registry_token,
+    );
+    let stripes = inner.locks.take_stripes();
+    reservoir.join_pieces(Pieces {
+        master: master,
+        shape: shape,
+        auth_wal: auth_wal,
+        auth_db: auth_db,
+        agree_log: agree_log,
+        agree_pool: agree_pool,
+        registry: registry,
+        stripes: stripes,
+    });
+}
+
+
+/// Recovery-failure exit of one open attempt: reclaim the
+/// parked fragments into the reservoir, drop the inner
+/// (closes files without flushing redo-dirtied pages),
+/// and hand the error back. Extracted so the reservoir
+/// base/epoch ties are one ensures at the call site.
+fn fail_after_recovery<B: DbBrand>(
+    mut inner: DbInner<B>,
+    reservoir: &mut Reservoir<B>,
+    valid_log_end: u64,
+    e: ErrorState,
+) -> ErrorState
+    requires {
+        reservoir.old.state
+            ≡ types.brand-ReservoirState.Wired
+        × inner.master_next ≡ reservoir.old.next_tx
+        × inner.master_bound ≡ reservoir.old.bound
+        × inner.tree.shape_root ≡ reservoir.old.root
+        × inner.tree.shape_level ≡ reservoir.old.level
+        × inner.tree.shape_epoch ≡ reservoir.old.epoch
+        × inner.disk.auth_base ≡ reservoir.old.base
+        × inner.locks.stripes_present ≡ true
+        × count inner.master_token ≡ 0
+        × inner.master_token.name
+          ≡ inner.master.first.half.name
+        × count inner.shape_token ≡ 0
+        × inner.shape_token.name
+          ≡ inner.tree.shape.first.half.name
+        × count inner.auth_wal_token ≡ 0
+        × inner.auth_wal_token.name
+          ≡ inner.disk.auth_wal.first.half.name
+        × count inner.auth_db_token ≡ 0
+        × inner.auth_db_token.name
+          ≡ inner.disk.auth_db.first.half.name
+        × count inner.agree_log_token ≡ 0
+        × inner.agree_log_token.name
+          ≡ inner.wal.agree_source.first.half.name
+        × count inner.agree_pool_token ≡ 0
+        × inner.agree_pool_token.name
+          ≡ inner.pool.agree_source.first.half.name
+        × count inner.registry_token ≡ 0
+        × inner.registry_token.name
+          ≡ inner.pool.registry.first.half.name
+        × inner.master.first.next_tx
+          ≡ reservoir.old.next_tx
+        × inner.master.first.bound ≡ reservoir.old.bound
+        × inner.tree.shape.first.root ≡ reservoir.old.root
+        × inner.tree.shape.first.level
+          ≡ reservoir.old.level
+        × inner.tree.shape.first.epoch
+          ≡ reservoir.old.epoch
+        × inner.disk.auth_wal.first.auth_base
+          ≡ reservoir.old.base
+        × reservoir.old.base ≡ valid_log_end
+    }
+    ensures {
+        result ≡ e
+        × reservoir.new.state
+            ≡ types.brand-ReservoirState.Ready
+        × reservoir.new.base ≡ valid_log_end
+        × reservoir.new.epoch ≡ reservoir.old.epoch
+    }
+{
+    reclaim_inner(&mut inner, reservoir);
+    drop(inner);
+    e
 }
 
 /// Diagnostics from one open attempt, for the rebuild decision:
@@ -421,11 +795,12 @@ struct OpenDiagnostics {
 /// the constructed inner is dropped, which closes the files
 /// without flushing whatever redo already dirtied (drop does
 /// no IO; the rebuild / next open replays from the WAL).
-fn open_existing_once(
+fn open_existing_once<B: DbBrand>(
     filepath: &str,
     options: &Options,
     diag: &mut OpenDiagnostics,
-) -> Result<Arc<DbInner>>
+    reservoir: &mut Reservoir<B>,
+) -> Result<DbInner<B>>
     // On success the diagnostics carry the WAL analysis, and
     // a seed exceeding every transaction ID in the analyzed
     // prefix exists: max_tx of its record sequence, which is
@@ -441,6 +816,50 @@ fn open_existing_once(
               a.last_checkpoint_lsn a.max_tx_id a.committed
               a.losers
           × seed > max_tx records × seed ≥ 1
+    }
+    requires {
+        (reservoir.old.state
+             ≡ types.brand-ReservoirState.Initial
+         ⊎ reservoir.old.state
+             ≡ types.brand-ReservoirState.Ready)
+        × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready
+           → reservoir.old.epoch ≤ 1)
+        × ((a : _) → diag.old.analysis ≡ Some a
+           → reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready
+           → a.valid_log_end ≡ reservoir.old.base)
+    }
+    ensures {
+        (inner : _) → result ≡ Ok inner
+        → reservoir.new.state
+            ≡ types.brand-ReservoirState.Wired
+          × reservoir.new.epoch ≤ 2
+    }
+    ensures failed_reservoir {
+        (e : _) → result ≡ Err e
+        → (reservoir.new.state
+               ≡ types.brand-ReservoirState.Initial
+           ⊎ reservoir.new.state
+               ≡ types.brand-ReservoirState.Ready)
+          × reservoir.new.epoch ≤ 2
+          × (reservoir.old.state
+                 ≡ types.brand-ReservoirState.Ready
+             → reservoir.new.state
+                 ≡ types.brand-ReservoirState.Ready
+               × reservoir.new.base ≡ reservoir.old.base)
+          × (reservoir.old.state
+                 ≡ types.brand-ReservoirState.Initial
+             → reservoir.new.epoch ≡ 0)
+    }
+    ensures failed_base {
+        (e : _) → result ≡ Err e
+        → (a : _) → diag.new.analysis ≡ Some a
+        → reservoir.old.state
+            ≡ types.brand-ReservoirState.Initial
+        → reservoir.new.state
+            ≡ types.brand-ReservoirState.Ready
+        → reservoir.new.base ≡ a.valid_log_end
     }
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
@@ -560,15 +979,23 @@ fn open_existing_once(
             return Err(ErrorState::corrupt());
         }
     };
-    let valid_log_end = analysis.valid_log_end;
+    let valid_log_end = match reservoir.state {
+        ReservoirState::Ready => reservoir.base,
+        _ => analysis.valid_log_end,
+    };
+    let root_level = root_page.level() as u64;
+    let bound_floor = meta.page_count;
     disk.set_wal_end(valid_log_end);
-    let inner = match build_inner(
+    let mut inner = match build_inner(
         disk,
         meta,
         options,
         valid_log_end,
         tx_seed,
         filepath,
+        reservoir,
+        root_level,
+        bound_floor,
     ) {
         Ok(inner) => inner,
         Err(e) => {
@@ -589,12 +1016,18 @@ fn open_existing_once(
                 diag.torn_page = true;
             }
             diag.analysis = Some(analysis);
-            // Dropping inner closes the files without flushing
-            // redo-dirtied pages (drop does no IO) before the
-            // caller decides on rebuild; the WAL is untouched,
-            // so the rebuild replays the same prefix.
-            drop(inner);
-            Err(e)
+            // Reclaim the parked fragments into the
+            // reservoir, then drop inner (closes the files
+            // without flushing redo-dirtied pages; drop does
+            // no IO) before the caller decides on rebuild;
+            // the WAL is untouched, so the rebuild replays
+            // the same prefix.
+            Err(fail_after_recovery(
+                inner,
+                reservoir,
+                valid_log_end,
+                e,
+            ))
         }
     }
 }
@@ -606,10 +1039,11 @@ fn open_existing_once(
 /// then reopens normally (full recovery over the rebuilt
 /// file). A crash before the rename leaves the original file
 /// untouched and the next open retries the rebuild.
-fn rebuild_from_log(
+fn rebuild_from_log<B: DbBrand>(
     filepath: &str,
     options: &Options,
     analysis: &WalAnalysis,
+    reservoir: &mut Reservoir<B>,
 ) -> Result<()>
     // No File in this signature, so the claim is stated over
     // the ghost instantiation itself (proofs/Invariants.antt
@@ -626,6 +1060,32 @@ fn rebuild_from_log(
     ensures seed {
         result ≡ Ok tt
         → (seed : ℕ) × seed > analysis.now.max_tx_id × seed ≥ 1
+    }
+    requires {
+        (reservoir.old.state
+             ≡ types.brand-ReservoirState.Initial
+         ⊎ reservoir.old.state
+             ≡ types.brand-ReservoirState.Ready)
+        × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready
+           → reservoir.old.base ≡ analysis.now.valid_log_end
+             × reservoir.old.epoch
+               < 18446744073709551614)
+        × reservoir.old.epoch ≤ 1
+    }
+    ensures {
+        (reservoir.new.state
+             ≡ types.brand-ReservoirState.Initial
+         ⊎ reservoir.new.state
+             ≡ types.brand-ReservoirState.Ready)
+        × reservoir.new.epoch ≤ 2
+        × (reservoir.old.epoch ≡ 0
+           → reservoir.new.epoch ≤ 1)
+        × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready
+           → reservoir.new.state
+               ≡ types.brand-ReservoirState.Ready
+             × reservoir.new.base ≡ reservoir.old.base)
     }
 {
     // Initialize the fresh file exactly as the create path
@@ -660,34 +1120,43 @@ fn rebuild_from_log(
     // durable prefix — the WAL rule accepts the pages for
     // write-back with no flush, and appends continue at
     // valid_log_end into the same, never-truncated WAL.
-    let inner = build_inner(
+    let mut inner = build_inner(
         disk,
         meta,
         options,
         analysis.valid_log_end,
         tx_seed,
         filepath,
+        reservoir,
+        0,
+        2,
     )?;
     let replayed = replay_committed(&inner.tree, &inner.disk, analysis);
     if let Err(e) = replayed {
-        // Dropping inner closes the rebuild file unflushed;
-        // the original stands untouched and the leftover
-        // rebuild file is discarded by the next attempt.
+        // Reclaim fragments, then drop inner (closes the
+        // rebuild file unflushed); the original stands
+        // untouched and the leftover rebuild file is
+        // discarded by the next attempt.
+        reclaim_inner(&mut inner, reservoir);
         drop(inner);
         return Err(e);
     }
     if let Err(e) = inner.pool.flush_all_dirty() {
+        reclaim_inner(&mut inner, reservoir);
         drop(inner);
         return Err(e);
     }
     if let Err(e) = inner.disk.sync_db() {
+        reclaim_inner(&mut inner, reservoir);
         drop(inner);
         return Err(e);
     }
-    // Release both files before the rename. The pool is
-    // already flushed and synced above and replay appended
-    // nothing to the WAL, so dropping the temp inner (which
-    // only closes the files) loses nothing.
+    // Reclaim fragments and release both files before the
+    // rename. The pool is already flushed and synced above
+    // and replay appended nothing to the WAL, so dropping
+    // the temp inner (which only closes the files) loses
+    // nothing.
+    reclaim_inner(&mut inner, reservoir);
     drop(inner);
     // The atomic swap, then a directory sync so the swap itself
     // is durable.
@@ -703,16 +1172,21 @@ fn rebuild_from_log(
 /// committed state at all, and a rebuild could only fabricate
 /// an empty database over a file whose corruption says it may
 /// have held data — refuse, and the original Corrupt stands.
-fn open_existing(
+fn open_existing<B: DbBrand>(
     filepath: &str,
     options: &Options,
-) -> Result<Arc<DbInner>>
+    reservoir: &mut Reservoir<B>,
+) -> Result<DbInner<B>>
+    requires {
+        reservoir.old.state
+            ≡ types.brand-ReservoirState.Initial
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
     let mut diag = OpenDiagnostics { torn_page: false, analysis: None };
-    match open_existing_once(filepath, options, &mut diag) {
+    match open_existing_once(filepath, options, &mut diag, reservoir) {
         Ok(inner) => Ok(inner),
         Err(e) => {
             if e.error != Error::Corrupt || !diag.torn_page {
@@ -728,60 +1202,85 @@ fn open_existing(
             // On rebuild failure the original file stands
             // untouched; the rebuild's own error is the more
             // specific failure.
-            rebuild_from_log(filepath, options, &analysis)?;
+            rebuild_from_log(filepath, options, &analysis, reservoir)?;
             // Open the rebuilt file normally — full recovery
             // runs over it (idempotent redo; per-key undo is a
             // no-op in effect on a file losers never wrote). A
             // failure here is final: no second rebuild.
             let mut diag2 =
                 OpenDiagnostics { torn_page: false, analysis: None };
-            open_existing_once(filepath, options, &mut diag2)
+            open_existing_once(filepath, options, &mut diag2, reservoir)
         }
     }
 }
 
 /// A database handle: cheap to clone (Arc), Send + Sync, all
-/// methods take &self.
-#[derive(Clone, Drop)]
-pub struct Db {
-    inner: Arc<DbInner>,
+/// methods take &self. The brand B ties the handle to the
+/// caller's element: one brand per instance, including
+/// reopen and failed open (design/10 section 5).
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub struct Db<B: DbBrand> {
+    inner: Arc<DbInner<B>>,
+    _brand: PhantomData<fn() -> B>,
 }
 
-impl Db {
+impl<B: DbBrand> Clone for Db<B> {
+    fn clone(&self) -> Db<B> {
+        Db {
+            inner: self.inner.clone(),
+            _brand: PhantomData,
+        }
+    }
+}
+
+impl<B: DbBrand> Db<B> {
     /// Open or create the database at `filepath` (WAL at
-    /// filepath + ".wal"). Neither file exists: create. Both
+    /// filepath + ".wal"), consuming the caller's element
+    /// for this brand. Neither file exists: create. Both
     /// exist: recovery (design/03 section 4), with torn-page
     /// rebuild (section 5) when a DB page is corrupt and the
     /// WAL valid prefix is non-empty. Exactly one: Corrupt.
-    pub fn open(filepath: &str) -> Result<Db>
-        requires claim { specs.IsClaim File-ghosts.allows }
-        requires path { specs.IsDbPath filepath.now }
-        always io { specs.Kept specs.AllExpected io.log }
-    {
-        Db::open_with_options(filepath, Options::default())
-    }
-
-    pub fn open_with_options(
+    /// A failed open burns the brand: the element is not
+    /// returned and no verified retry under the same brand
+    /// exists (design/10 section 5.4).
+    pub fn open(
         filepath: &str,
         options: Options,
-    ) -> Result<Db>
+        elem: Element<DbAlgebra>,
+    ) -> Result<Db<B>>
         ensures { options.frame_count ≡ 0 → (v : _) → result ≢ Ok v }
+        requires {
+            elem.part ≡ specs.encode_part
+                specs.initial_part
+            × elem.name ≡ B-DbBrand.element_name
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         requires path { specs.IsDbPath filepath.now }
         always io { specs.Kept specs.AllExpected io.log }
     {
         check_options(&options)?;
+        let mut reservoir = Reservoir::initial(elem);
         let db_exists = db_file_exists(filepath);
         let wal_exists = wal_file_exists(filepath);
         if db_exists != wal_exists {
             return Err(ErrorState::corrupt());
         }
         if db_exists {
-            let inner = open_existing(filepath, &options)?;
-            return Ok(Db { inner: inner });
+            let inner =
+                open_existing(filepath, &options, &mut reservoir)?;
+            return Ok(Db {
+                inner: Arc::new(inner),
+                _brand: PhantomData,
+            });
         }
         let opened =
             open_or_create_files(filepath, crate::CREATED_WITH_VERSION)?;
+        if opened.meta.root_page_id != 1 {
+            opened.disk.close_files();
+            return Err(ErrorState::corrupt());
+        }
         let inner = build_inner(
             opened.disk,
             opened.meta,
@@ -789,15 +1288,20 @@ impl Db {
             0,
             1,
             filepath,
+            &mut reservoir,
+            0,
+            2,
         )?;
-        Ok(Db { inner: inner })
+        Ok(Db {
+            inner: Arc::new(inner),
+            _brand: PhantomData,
+        })
     }
-
 
     /// Begin a transaction. Always succeeds on an open, healthy
     /// Db; DbClosed after shutdown begins; Error::Io once
     /// poisoned.
-    pub fn begin(&self) -> Result<Tx>
+    pub fn begin(&self) -> Result<Tx<B>>
     {
         if self.inner.is_closing() || self.inner.is_closed() {
             return Err(ErrorState::new(Error::DbClosed));
@@ -829,18 +1333,18 @@ impl Db {
 
     /// Test-only fault injection (design/05 section 3.1): make
     /// WAL writes fail, to exercise poisoned-Db behaviour.
-    pub fn inject_wal_write_failure_for_test(&self, fail: bool) {
+    pub(crate) fn inject_wal_write_failure_for_test(&self, fail: bool) {
         self.inner.disk.inject_wal_write_failure(fail);
     }
 
     /// Test-only fault injection: make WAL syncs fail.
-    pub fn inject_wal_flush_failure_for_test(&self, fail: bool) {
+    pub(crate) fn inject_wal_flush_failure_for_test(&self, fail: bool) {
         self.inner.disk.inject_wal_flush_failure(fail);
     }
 
     /// Test-only fault injection: make the next tree put fail
     /// once (pending-undo / shutdown-retry tests, H1).
-    pub fn inject_tree_put_failure_for_test(&self) {
+    pub(crate) fn inject_tree_put_failure_for_test(&self) {
         self.inner.tree.inject_put_failure_for_test();
     }
 }

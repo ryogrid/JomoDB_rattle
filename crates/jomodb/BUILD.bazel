@@ -1,6 +1,19 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
 
 rattle_library(
     name = "jomodb",
+    deps = ["@rattle//library/std"],
+)
+
+# In-crate test driver (design/10 section 7.3 sealing
+# spike): same src/ modules compiled as a binary root
+# inside the jomodb crate, so internal items stay
+# pub(crate). Deliberately unproved (design/05).
+rattle_binary(
+    name = "jomodb_test_helper",
+    proved = False,
+    o3 = True,
+    root = "src/test_helper.rt",
+    proofs = [],
     deps = ["@rattle//library/std"],
 )

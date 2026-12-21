@@ -1,9 +1,10 @@
 -- Tier B counted assertion algebra, phase-0 specs delta
--- (design/10 sections 3.1-3.3, 4, 9 phase 0). Specs/proofs
--- only: no runtime code uses this yet; brand plumbing and
--- exchange call sites are phases 1-6. Claim wording is
--- unchanged by this phase (no Tier B claim for the running
--- system).
+-- (design/10 sections 3.1-3.3, 4, 9 phase 0), with the
+-- phase-1 reservoir part below. Phase 1 parks fragments in
+-- their owners (known_pages empty, no page assertions, no
+-- AuthKey deposits); exchange call sites beyond open are
+-- phases 2-6. Claim wording is unchanged (no Tier B claim
+-- for the running system yet).
 --
 -- A part is a finite multiset of assertions, represented
 -- literally as a list; merge is append. Validity is a
@@ -149,6 +150,22 @@ base_part seed base root level bound =
       auth_session base base base,
       auth_db_session [],
       tree_shape root level 0,
+      agree_session 0 0,
+      agree_session 0 0 ]
+
+-- The combined fragment the open reservoir holds between
+-- attempts (design/10 sections 5.7, 9 phase 1): master and
+-- shape first (the reservoir adjustment helper's joined
+-- whole), then both auth sessions and the two agree
+-- sources. Registry and stripe fragments are empty in
+-- phases 1-4 (known_pages and auth_keys empty), so they
+-- contribute no assertion here.
+abbrev pub reservoir_part : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Part
+reservoir_part next base root level epoch bound =
+    [ auth_master next [] [] [] bound,
+      tree_shape root level epoch,
+      auth_session base base base,
+      auth_db_session [],
       agree_session 0 0,
       agree_session 0 0 ]
 
@@ -1553,3 +1570,47 @@ compose_models a b =
 abbrev pub composition : Composition
 composition = composing compose_models
 
+
+-- Reservoir mirror extractors (phase 1): the split ghost
+-- parts function sees only the element part and the plain
+-- parameters, so prepare/split_pieces recover the wiring
+-- mirrors (next_tx, bound, root, level, epoch, auth base)
+-- from the reservoir part itself. Defaults are the
+-- initial-part values; on a reservoir part each extractor
+-- returns the corresponding mirror.
+abbrev pub part_of_option : Option Part → Part
+part_of_option (Some part) = part
+part_of_option None = []
+
+abbrev pub part_of_model : Model → Part
+part_of_model model = part_of_option (decode_part model)
+
+abbrev pub master_next_of : Part → ℕ
+master_next_of [] = 1
+master_next_of (auth_master next _ _ _ _ ∷ _) = next
+master_next_of (_ ∷ rest) = master_next_of rest
+
+abbrev pub master_bound_of : Part → ℕ
+master_bound_of [] = 2
+master_bound_of (auth_master _ _ _ _ bound ∷ _) = bound
+master_bound_of (_ ∷ rest) = master_bound_of rest
+
+abbrev pub shape_root_of : Part → ℕ
+shape_root_of [] = 1
+shape_root_of (tree_shape root _ _ ∷ _) = root
+shape_root_of (_ ∷ rest) = shape_root_of rest
+
+abbrev pub shape_level_of : Part → ℕ
+shape_level_of [] = 0
+shape_level_of (tree_shape _ level _ ∷ _) = level
+shape_level_of (_ ∷ rest) = shape_level_of rest
+
+abbrev pub shape_epoch_of : Part → ℕ
+shape_epoch_of [] = 0
+shape_epoch_of (tree_shape _ _ epoch ∷ _) = epoch
+shape_epoch_of (_ ∷ rest) = shape_epoch_of rest
+
+abbrev pub auth_base_of : Part → ℕ
+auth_base_of [] = 0
+auth_base_of (auth_session base _ _ ∷ _) = base
+auth_base_of (_ ∷ rest) = auth_base_of rest

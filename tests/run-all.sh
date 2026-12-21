@@ -15,6 +15,9 @@ fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+echo "== sealing audit =="
+./tests/sealing-audit.sh
+
 echo "== unit =="
 ./target/jomodb-test-helper unit all
 

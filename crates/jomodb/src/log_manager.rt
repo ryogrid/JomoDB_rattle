@@ -51,15 +51,26 @@
 // Plain rattle with contracts (D8); proofs deferred, so contracts
 // compile under --unproved and insert no runtime checks.
 
-use std::sync::{Arc, Condvar, Mutex};
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+};
 
-use crate::buffer_pool::WalFlusher;
+use std::cell::HasKey;
+use std::algebra::Half;
+use std::marker::PhantomData;
+use std::sync::{Arc, Condvar, KeyedMutex, Mutex};
+
+ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
+
+use crate::brand::{AgreeSourceState, DbBrand, Fragment};
+
 use crate::disk::DiskManager;
 use crate::error::{Error, ErrorState, Result};
 use crate::page::Lsn;
 
 /// Default append buffer capacity: 256 KiB (design/03 section 3).
-pub const DEFAULT_LOG_BUFFER_SIZE: usize = 256 * 1024;
+pub(crate) const DEFAULT_LOG_BUFFER_SIZE: usize = 256 * 1024;
 
 /// A consistent snapshot of the log manager's position state,
 /// taken under the append mutex. Invariant:
@@ -68,14 +79,14 @@ pub const DEFAULT_LOG_BUFFER_SIZE: usize = 256 * 1024;
 /// the range of the single out-of-buffer write in progress and
 /// is meaningful only when `write_in_flight` is true.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Watermarks {
-    pub flushed: Lsn,
-    pub written: Lsn,
-    pub next: Lsn,
-    pub buffer_base: Lsn,
-    pub write_in_flight: bool,
-    pub in_flight_begin: Lsn,
-    pub in_flight_end: Lsn,
+pub(crate) struct Watermarks {
+    pub(crate) flushed: Lsn,
+    pub(crate) written: Lsn,
+    pub(crate) next: Lsn,
+    pub(crate) buffer_base: Lsn,
+    pub(crate) write_in_flight: bool,
+    pub(crate) in_flight_begin: Lsn,
+    pub(crate) in_flight_end: Lsn,
 }
 
 // Position state under the append mutex. `buffer.len()` never
@@ -135,12 +146,24 @@ struct LogState {
 }
 
 #[derive(Drop)]
-pub struct LogManager {
-    disk: Arc<DiskManager>,
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct LogManager<B: DbBrand> {
+    disk: Arc<DiskManager<B>>,
     capacity: usize,
     state: Mutex<LogState>,
     flush_mutex: Mutex<()>,
     cv: Condvar,
+    // Parked agree source fragment (design/10 section
+    // 3.4): AgreeSession(0, 0), split into per-call
+    // scratch fragments from phase 2; no exchange call
+    // site in phase 1.
+    pub(crate) agree_source: KeyedMutex<AgreeSourceState<B>>,
+    // Test-only flush_exact observation/injection
+    // (in-crate test helper; no public surface).
+    test_flush_calls: Mutex<Vec<u64>>,
+    test_flush_fail: Mutex<bool>,
+    _brand: PhantomData<fn() -> B>,
 }
 
 #[total]
@@ -204,8 +227,8 @@ fn drop_flushed_prefix(state: &mut LogState)
 // Flush copy write + sync, factored out so its Tier 2 ensures
 // (union cover of the copied range, a synced session exists)
 // are proved where the disk ensures are local facts.
-fn write_and_sync(
-    disk: &DiskManager,
+fn write_and_sync<B: DbBrand>(
+    disk: &DiskManager<B>,
     offset: u64,
     bytes: &[u8],
 ) -> Result<u64>
@@ -227,15 +250,34 @@ fn write_and_sync(
     Ok(covered)
 }
 
-impl LogManager {
+impl<B: DbBrand> LogManager<B> {
     /// A log manager with the default 256 KiB append buffer,
     /// appending from `start_lsn` (0 for a fresh database, the
     /// recovery scan's valid log end when reopening). All
     /// watermarks start at `start_lsn`: the caller guarantees
     /// the prefix below it is already written and durable.
-    pub fn new(disk: Arc<DiskManager>, start_lsn: Lsn) -> LogManager
+    pub(crate) fn new(
+        disk: Arc<DiskManager<B>>,
+        start_lsn: Lsn,
+        agree: Fragment,
+    ) -> (LogManager<B>, Half)
+        requires {
+            agree.name ≡ B-DbBrand.element_name
+            × agree.part ≡ specs.encode_part
+                [ specs.agree_session 0 0 ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name
+              ≡ result.0.agree_source.first.half.name
+        }
     {
-        LogManager::new_with_capacity(disk, start_lsn, DEFAULT_LOG_BUFFER_SIZE)
+        LogManager::new_with_capacity(
+            disk,
+            start_lsn,
+            DEFAULT_LOG_BUFFER_SIZE,
+            agree,
+        )
     }
 
     /// Like `new`, with an explicit append buffer capacity.
@@ -244,13 +286,25 @@ impl LogManager {
     /// spill and oversized-record paths with short records. A
     /// record longer than the capacity is oversized and is
     /// written directly, bypassing the buffer.
-    pub fn new_with_capacity(
-        disk: Arc<DiskManager>,
+    pub(crate) fn new_with_capacity(
+        disk: Arc<DiskManager<B>>,
         start_lsn: Lsn,
         capacity: usize,
-    ) -> LogManager
+        agree: Fragment,
+    ) -> (LogManager<B>, Half)
+        requires {
+            agree.name ≡ B-DbBrand.element_name
+            × agree.part ≡ specs.encode_part
+                [ specs.agree_session 0 0 ]
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name
+              ≡ result.0.agree_source.first.half.name
+        }
     {
-        LogManager {
+        let (agree_source, token) = AgreeSourceState::new(agree);
+        let log = LogManager {
             disk: disk,
             capacity: if capacity == 0 { 1 } else { capacity },
             state: Mutex::new(LogState {
@@ -267,7 +321,12 @@ impl LogManager {
             }),
             flush_mutex: Mutex::new(()),
             cv: Condvar::new(),
-        }
+            agree_source: agree_source,
+            test_flush_calls: Mutex::new(Vec::new()),
+            test_flush_fail: Mutex::new(false),
+            _brand: PhantomData,
+        };
+        (log, token)
     }
 
     /// Reserves the record's LSN and copies its bytes into the
@@ -285,7 +344,7 @@ impl LogManager {
     // TODO(proof): Ok(lsn) implies the record occupies
     // [lsn, lsn + record.len()) and next_lsn advanced past it
     // (ghost buffer contents under the mutex).
-    pub fn append(&self, record: &[u8]) -> Result<Lsn>
+    pub(crate) fn append(&self, record: &[u8]) -> Result<Lsn>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -497,7 +556,7 @@ impl LogManager {
     // goal = min(target, next_lsn at entry) and
     // flushed_lsn >= goal are not contract-visible across the
     // mutex releases; see the section 6 boundary.
-    pub fn flush_up_to(&self, target: Lsn) -> Result<()>
+    pub(crate) fn flush_up_to(&self, target: Lsn) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -624,7 +683,7 @@ impl LogManager {
     /// records, so behaviour there is unchanged; a corrupt
     /// page LSN past `next_lsn` now fails the write-back
     /// instead of writing the page ahead of the WAL.
-    pub fn flush_exact(&self, target: Lsn) -> Result<u64>
+    pub(crate) fn flush_exact(&self, target: Lsn) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -640,6 +699,10 @@ impl LogManager {
               × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
         }
     {
+        self.test_flush_calls.lock().push(target);
+        if *self.test_flush_fail.lock() {
+            return Err(ErrorState::new(Error::Io));
+        }
         self.flush_up_to(target)?;
         let synced = self.flushed_lsn();
         if synced < target {
@@ -656,7 +719,7 @@ impl LogManager {
 
     /// The sticky I/O error poisoning the log, if any. The Db
     /// layer checks this to refuse new work until reopened.
-    pub fn sticky_error(&self) -> Option<ErrorState>
+    pub(crate) fn sticky_error(&self) -> Option<ErrorState>
         ensures {
             (e : _) → result ≡ Some e
             → e.error ≢ types.error-Error.NotFound
@@ -667,27 +730,27 @@ impl LogManager {
     }
 
     /// The LSN the next appended record will start at.
-    pub fn next_lsn(&self) -> Lsn {
+    pub(crate) fn next_lsn(&self) -> Lsn {
         let state = self.state.lock();
         state.next_lsn
     }
 
     /// The contiguous prefix known written to the WAL file (not
     /// necessarily synced).
-    pub fn written_lsn(&self) -> Lsn {
+    pub(crate) fn written_lsn(&self) -> Lsn {
         let state = self.state.lock();
         state.written_lsn
     }
 
     /// The contiguous prefix known synced to durable storage.
-    pub fn flushed_lsn(&self) -> Lsn {
+    pub(crate) fn flushed_lsn(&self) -> Lsn {
         let state = self.state.lock();
         state.flushed_lsn
     }
 
     /// A consistent snapshot of all position state, under one
     /// hold of the append mutex.
-    pub fn watermarks(&self) -> Watermarks
+    pub(crate) fn watermarks(&self) -> Watermarks
         ensures { result.flushed ≤ result.written }
         ensures { result.written ≤ result.next }
     {
@@ -704,13 +767,13 @@ impl LogManager {
     }
 }
 
-/// The buffer pool's WAL rule hook (design/03 section 2): before
-/// a dirty page is written back, flush the WAL up to the page's
-/// page LSN.
-impl WalFlusher for LogManager {
-    fn flush_exact(&self, _disk: &DiskManager, lsn: Lsn)
-        -> Result<u64>
-    {
-        LogManager::flush_exact(self, lsn)
+
+impl<B: DbBrand> LogManager<B> {
+    pub(crate) fn test_flush_calls(&self) -> Vec<u64> {
+        self.test_flush_calls.lock().clone()
+    }
+
+    pub(crate) fn test_set_flush_fail(&self, fail: bool) {
+        *self.test_flush_fail.lock() = fail;
     }
 }

@@ -7,38 +7,38 @@ mod Tx ⦃this_target : ThisTarget⦄ where
 from Rattle.jomodb.crate.needs use
     tx-abort_transaction-loop-state-preserved-goal,
     tx-acquire_lock-invariant_of-state-goal,
-    tx-impl-Tx-delete_-invariant_of-state-goal,
-    tx-impl-Tx-delete_-invariant_of-state-in-Err-goal,
-    tx-impl-Tx-put-invariant_of-state-goal,
-    tx-impl-Tx-put-invariant_of-state-in-Err-goal,
+    tx-impl-Tx-B-delete_-invariant_of-state-goal,
+    tx-impl-Tx-B-delete_-invariant_of-state-in-Err-goal,
+    tx-impl-Tx-B-put-invariant_of-state-goal,
+    tx-impl-Tx-B-put-invariant_of-state-in-Err-goal,
     tx-acquire_lock-loop-i-preserved-goal,
     tx-acquire_lock-returns-clause-unnamed-3-goal,
     tx-acquire_lock-returns-goal,
     tx-acquire_lock-returns-then-eq-goal,
-    tx-impl-Tx-put-invariant_of-state-in-None-goal,
-    tx-impl-Tx-delete_-invariant_of-state-in-None-goal,
-    tx-impl-Tx-delete_-returns-in-Err-goal,
+    tx-impl-Tx-B-put-invariant_of-state-in-None-goal,
+    tx-impl-Tx-B-delete_-invariant_of-state-in-None-goal,
+    tx-impl-Tx-B-delete_-returns-in-Err-goal,
     tx-lookup_pinned-returns-then-compare_bytes-eq0-goal,
     tx-lookup_pinned-loop-i-preserved-goal,
     tx-lookup_pinned-returns-goal,
     tx-update_pinned-loop-i-preserved-goal,
     tx-abort_transaction-returns-then-eq-goal,
     tx-abort_transaction-returns-goal,
-    tx-impl-Tx-put-invariant_of-state-in-Some-goal,
-    tx-impl-Tx-put-returns-goal,
-    tx-impl-Tx-get-returns-goal,
-    tx-impl-Tx-delete_-returns-in-Err-2-goal,
-    tx-impl-Tx-delete_-invariant_of-state-in-Some-goal,
-    tx-impl-Tx-delete_-returns-in-Some-goal,
-    tx-impl-Tx-scan_range-returns-goal,
+    tx-impl-Tx-B-put-invariant_of-state-in-Some-goal,
+    tx-impl-Tx-B-put-returns-goal,
+    tx-impl-Tx-B-get-returns-goal,
+    tx-impl-Tx-B-delete_-returns-in-Err-2-goal,
+    tx-impl-Tx-B-delete_-invariant_of-state-in-Some-goal,
+    tx-impl-Tx-B-delete_-returns-in-Some-goal,
+    tx-impl-Tx-B-scan_range-returns-goal,
     tx-impl-ScanAcc-push_validated-invariant_of-self-goal,
-    tx-impl-Tx-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires-goal,
-    tx-impl-Tx-put-prove-goal,
-    tx-impl-Tx-get-prove-goal,
-    tx-impl-Tx-delete_-prove-goal,
-    tx-impl-Tx-put-prove-in-Some-goal,
-    tx-impl-Tx-get-prove-in-Some-goal,
-    tx-impl-Tx-delete_-prove-in-Some-goal,
+    tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires-goal,
+    tx-impl-Tx-B-put-prove-goal,
+    tx-impl-Tx-B-get-prove-goal,
+    tx-impl-Tx-B-delete_-prove-goal,
+    tx-impl-Tx-B-put-prove-in-Some-goal,
+    tx-impl-Tx-B-get-prove-in-Some-goal,
+    tx-impl-Tx-B-delete_-prove-in-Some-goal,
     tx-pinned_scan_corresponds-returns-goal,
     tx-scan_ascending_ok-returns-goal,
     tx-scan_in_range_ok-returns-goal
@@ -55,7 +55,8 @@ from Rattle.jomodb.crate.proofs.PinnedShadow use
     pinned_lookup_cons_eq, pinned_lookup_cons_ne,
     pinned_lookup_nil, pinned_lookup_snoc_other,
     pinned_lookup_take_all, take_succ_at
-from Rattle.std.contracts use
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     string-String-read-Hidden, sync-arc-object-ArcDyn-read-Hidden
 from Prim.Native.Nat use suc, zero
@@ -84,10 +85,12 @@ exact_any v =
 
 pub tx-acquire_lock-returns-then-eq {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-acquire_lock-returns-then-eq-goal {𝓁}
 tx-acquire_lock-returns-then-eq generics known =
   λ _. let text-eq : known.element-value.value
@@ -108,10 +111,12 @@ tx-acquire_lock-returns-then-eq generics known =
 
 pub tx-acquire_lock-loop-i-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-acquire_lock-loop-i-preserved-goal {𝓁}
 tx-acquire_lock-loop-i-preserved generics known =
   (grind (known.loop-i.invariant.0, known.loop-i-test.is,
@@ -137,10 +142,12 @@ tx-acquire_lock-loop-i-preserved generics known =
 
 pub tx-acquire_lock-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-acquire_lock-invariant_of-state-goal {𝓁}
 tx-acquire_lock-invariant_of-state generics known =
   let nodup-old : NoDup known.args.state.old.lock_keys =
@@ -181,10 +188,12 @@ tx-acquire_lock-invariant_of-state generics known =
 
 pub tx-acquire_lock-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-acquire_lock-returns-goal {𝓁}
 tx-acquire_lock-returns generics known =
   λ _. grind (elem_append_right known.args.key.now
@@ -195,10 +204,12 @@ tx-acquire_lock-returns generics known =
 
 pub tx-acquire_lock-returns-clause-unnamed-3 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-acquire_lock-returns-clause-unnamed-3-goal {𝓁}
 tx-acquire_lock-returns-clause-unnamed-3 generics known =
   λ k in-old. grind (elem_append_left k
@@ -209,10 +220,12 @@ tx-acquire_lock-returns-clause-unnamed-3 generics known =
 
 pub tx-abort_transaction-loop-state-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-loop-state-preserved-goal {𝓁}
 tx-abort_transaction-loop-state-preserved generics known =
   (known.loop-state.invariant.0
@@ -230,80 +243,94 @@ tx-abort_transaction-loop-state-preserved generics known =
 -- key was just granted (acquire_lock ensures) and
 -- append_record preserved the lock list, so the write-set
 -- component of the TxState invariant survives the push.
-pub tx-impl-Tx-put-invariant_of-state {𝓁} :
+pub tx-impl-Tx-B-put-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-invariant_of-state-goal {𝓁}
-tx-impl-Tx-put-invariant_of-state generics known =
+    tx-impl-Tx-B-put-invariant_of-state-goal {𝓁}
+tx-impl-Tx-B-put-invariant_of-state generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-put-invariant_of-state-in-Err {𝓁} :
+pub tx-impl-Tx-B-put-invariant_of-state-in-Err {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-invariant_of-state-in-Err-goal {𝓁}
-tx-impl-Tx-put-invariant_of-state-in-Err generics known =
+    tx-impl-Tx-B-put-invariant_of-state-in-Err-goal {𝓁}
+tx-impl-Tx-B-put-invariant_of-state-in-Err generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-delete_-invariant_of-state {𝓁} :
+pub tx-impl-Tx-B-delete_-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-invariant_of-state-goal {𝓁}
-tx-impl-Tx-delete_-invariant_of-state generics known =
+    tx-impl-Tx-B-delete_-invariant_of-state-goal {𝓁}
+tx-impl-Tx-B-delete_-invariant_of-state generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-delete_-invariant_of-state-in-Err {𝓁} :
+pub tx-impl-Tx-B-delete_-invariant_of-state-in-Err {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-invariant_of-state-in-Err-goal {𝓁}
-tx-impl-Tx-delete_-invariant_of-state-in-Err generics known =
+    tx-impl-Tx-B-delete_-invariant_of-state-in-Err-goal {𝓁}
+tx-impl-Tx-B-delete_-invariant_of-state-in-Err generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-put-invariant_of-state-in-None {𝓁} :
+pub tx-impl-Tx-B-put-invariant_of-state-in-None {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-invariant_of-state-in-None-goal {𝓁}
-tx-impl-Tx-put-invariant_of-state-in-None generics known =
+    tx-impl-Tx-B-put-invariant_of-state-in-None-goal {𝓁}
+tx-impl-Tx-B-put-invariant_of-state-in-None generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-delete_-invariant_of-state-in-None {𝓁} :
+pub tx-impl-Tx-B-delete_-invariant_of-state-in-None {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-invariant_of-state-in-None-goal {𝓁}
-tx-impl-Tx-delete_-invariant_of-state-in-None generics known =
+    tx-impl-Tx-B-delete_-invariant_of-state-in-None-goal {𝓁}
+tx-impl-Tx-B-delete_-invariant_of-state-in-None generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-delete_-returns-in-Err {𝓁} :
+pub tx-impl-Tx-B-delete_-returns-in-Err {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-returns-in-Err-goal {𝓁}
-tx-impl-Tx-delete_-returns-in-Err generics known =
+    tx-impl-Tx-B-delete_-returns-in-Err-goal {𝓁}
+tx-impl-Tx-B-delete_-returns-in-Err generics known =
   record {
     plain = record {
       value = λ h eq. grind (known, h, eq);
@@ -385,10 +412,12 @@ tx-update_pinned-loop-i-preserved known =
 
 pub tx-abort_transaction-returns-then-eq {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-returns-then-eq-goal {𝓁}
 tx-abort_transaction-returns-then-eq generics known =
   record {
@@ -404,10 +433,12 @@ tx-abort_transaction-returns-then-eq generics known =
 
 pub tx-abort_transaction-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     tx-abort_transaction-returns-goal {𝓁}
 tx-abort_transaction-returns generics known =
   record {
@@ -421,25 +452,29 @@ tx-abort_transaction-returns generics known =
     io = grind known;
   }
 
-pub tx-impl-Tx-put-invariant_of-state-in-Some {𝓁} :
+pub tx-impl-Tx-B-put-invariant_of-state-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-invariant_of-state-in-Some-goal {𝓁}
-tx-impl-Tx-put-invariant_of-state-in-Some generics known =
+    tx-impl-Tx-B-put-invariant_of-state-in-Some-goal {𝓁}
+tx-impl-Tx-B-put-invariant_of-state-in-Some generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-put-returns {𝓁} :
+pub tx-impl-Tx-B-put-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-returns-goal {𝓁}
-tx-impl-Tx-put-returns generics known =
+    tx-impl-Tx-B-put-returns-goal {𝓁}
+tx-impl-Tx-B-put-returns generics known =
   record {
     plain = record {
       value = λ a b. grind (known, a, b);
@@ -457,14 +492,16 @@ tx-impl-Tx-put-returns generics known =
     io = grind known;
   }
 
-pub tx-impl-Tx-get-returns {𝓁} :
+pub tx-impl-Tx-B-get-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-get-returns-goal {𝓁}
-tx-impl-Tx-get-returns generics known =
+    tx-impl-Tx-B-get-returns-goal {𝓁}
+tx-impl-Tx-B-get-returns generics known =
   record {
     plain = record {
       value = λ a b c. grind (known, a, b, c);
@@ -488,14 +525,16 @@ tx-impl-Tx-get-returns generics known =
     io = grind known;
   }
 
-pub tx-impl-Tx-delete_-returns-in-Err-2 {𝓁} :
+pub tx-impl-Tx-B-delete_-returns-in-Err-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-returns-in-Err-2-goal {𝓁}
-tx-impl-Tx-delete_-returns-in-Err-2 generics known =
+    tx-impl-Tx-B-delete_-returns-in-Err-2-goal {𝓁}
+tx-impl-Tx-B-delete_-returns-in-Err-2 generics known =
   record {
     plain = record {
       value = λ a b. grind (known, a, b);
@@ -514,25 +553,29 @@ tx-impl-Tx-delete_-returns-in-Err-2 generics known =
     io = grind known;
   }
 
-pub tx-impl-Tx-delete_-invariant_of-state-in-Some {𝓁} :
+pub tx-impl-Tx-B-delete_-invariant_of-state-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-invariant_of-state-in-Some-goal {𝓁}
-tx-impl-Tx-delete_-invariant_of-state-in-Some generics known =
+    tx-impl-Tx-B-delete_-invariant_of-state-in-Some-goal {𝓁}
+tx-impl-Tx-B-delete_-invariant_of-state-in-Some generics known =
   grind (known, elem_append_cases, elem_append_left,
     elem_append_right)
 
-pub tx-impl-Tx-delete_-returns-in-Some {𝓁} :
+pub tx-impl-Tx-B-delete_-returns-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-returns-in-Some-goal {𝓁}
-tx-impl-Tx-delete_-returns-in-Some generics known =
+    tx-impl-Tx-B-delete_-returns-in-Some-goal {𝓁}
+tx-impl-Tx-B-delete_-returns-in-Some generics known =
   record {
     plain = record {
       value = λ a b. grind (known, a, b);
@@ -551,14 +594,16 @@ tx-impl-Tx-delete_-returns-in-Some generics known =
     io = grind known;
   }
 
-pub tx-impl-Tx-scan_range-returns {𝓁} :
+pub tx-impl-Tx-B-scan_range-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-scan_range-returns-goal {𝓁}
-tx-impl-Tx-scan_range-returns generics known =
+    tx-impl-Tx-B-scan_range-returns-goal {𝓁}
+tx-impl-Tx-B-scan_range-returns generics known =
   record {
     plain = record {
       value = λ a b c. grind (known, a, b, c);
@@ -621,80 +666,94 @@ tx-impl-ScanAcc-push_validated-invariant_of-self known =
            grind only (known, e, new, last, eq,
              lex_le_refl last) ]) }
 
-pub tx-impl-Tx-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires {𝓁} :
+pub tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires-goal {𝓁}
-tx-impl-Tx-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires generics known =
+    tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires-goal {𝓁}
+tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires generics known =
   λ state k v.
     grind only (known, state, k, v, lex_lt_of_sign_neg,
       eq_of_sign_zero, sign_neg_of_lex_lt, lex_sign_self,
       equal_clones)
 
-pub tx-impl-Tx-put-prove {𝓁} :
+pub tx-impl-Tx-B-put-prove {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-prove-goal {𝓁}
-tx-impl-Tx-put-prove generics known =
+    tx-impl-Tx-B-put-prove-goal {𝓁}
+tx-impl-Tx-B-put-prove generics known =
   λ oldv own valid lookup.
     grind (known, oldv, own, valid, lookup)
 
-pub tx-impl-Tx-get-prove {𝓁} :
+pub tx-impl-Tx-B-get-prove {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-get-prove-goal {𝓁}
-tx-impl-Tx-get-prove generics known =
+    tx-impl-Tx-B-get-prove-goal {𝓁}
+tx-impl-Tx-B-get-prove generics known =
   λ oldv own valid lookup.
     grind (known, oldv, own, valid, lookup)
 
-pub tx-impl-Tx-delete_-prove {𝓁} :
+pub tx-impl-Tx-B-delete_-prove {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-prove-goal {𝓁}
-tx-impl-Tx-delete_-prove generics known =
+    tx-impl-Tx-B-delete_-prove-goal {𝓁}
+tx-impl-Tx-B-delete_-prove generics known =
   λ oldv own valid lookup.
     grind (known, oldv, own, valid, lookup)
 
-pub tx-impl-Tx-put-prove-in-Some {𝓁} :
+pub tx-impl-Tx-B-put-prove-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-put-prove-in-Some-goal {𝓁}
-tx-impl-Tx-put-prove-in-Some generics known =
+    tx-impl-Tx-B-put-prove-in-Some-goal {𝓁}
+tx-impl-Tx-B-put-prove-in-Some generics known =
   grind (known, equal_clones)
 
-pub tx-impl-Tx-get-prove-in-Some {𝓁} :
+pub tx-impl-Tx-B-get-prove-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-get-prove-in-Some-goal {𝓁}
-tx-impl-Tx-get-prove-in-Some generics known =
+    tx-impl-Tx-B-get-prove-in-Some-goal {𝓁}
+tx-impl-Tx-B-get-prove-in-Some generics known =
   grind (known, equal_clones)
 
-pub tx-impl-Tx-delete_-prove-in-Some {𝓁} :
+pub tx-impl-Tx-B-delete_-prove-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read :
-      sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-delete_-prove-in-Some-goal {𝓁}
-tx-impl-Tx-delete_-prove-in-Some generics known =
+    tx-impl-Tx-B-delete_-prove-in-Some-goal {𝓁}
+tx-impl-Tx-B-delete_-prove-in-Some generics known =
   grind (known, equal_clones)
 
 pub tx-pinned_scan_corresponds-returns {𝓁} :

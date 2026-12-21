@@ -5,7 +5,7 @@ from Rattle.jomodb.crate.given use
     disk-is_db_path-given, disk-db_file_exists-given, disk-wal_file_exists-given,
     disk-sync_parent_dir-given, disk-rename_rebuild-given,
     disk-remove_rebuild_if_exists-given, db-rebuild_from_log-given,
-    tx-abort_transaction-given, db-impl-DbInner-active_tx_count-given,
+    tx-abort_transaction-given, db-impl-DbInner-B-active_tx_count-given,
     recovery-analyze_wal-given, recovery-redo_pass-given,
     crc32c-build_table-given, crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given, page-impl-TreePage-validate-given,
     page-impl-TreePage-erase_cell-given,
@@ -16,31 +16,50 @@ from Rattle.jomodb.crate.given use
     tree-leaf_lower_bound-given,
     tree-leaf_half_fits-given, tree-choose_leaf_split-given,
     tree-internal_half_fits-given, tree-choose_internal_split-given,
-    lock_manager-impl-LockManager-new-given,
+    lock_manager-impl-LockManager-B-new-given,
     disk-read_exact_at_logged-given, disk-write_all_at_logged-given,
-    log_manager-impl-LogManager-append-given,
-    log_manager-impl-LogManager-flush_up_to-given,
-    buffer_pool-impl-BufferPool-new-given,
-    buffer_pool-impl-BufferPool-pick_victim_locked-given,
+    log_manager-impl-LogManager-B-append-given,
+    log_manager-impl-LogManager-B-flush_up_to-given,
+    buffer_pool-impl-BufferPool-B-new-given,
+    buffer_pool-impl-BufferPool-B-pick_victim_locked-given,
     tree-partition_leaf-given, tree-partition_internal-given,
-    tree-impl-Tree-locate-given, tree-impl-Tree-split_leaf-given,
-    tree-impl-Tree-split_leaf_chain-given,
-    tree-impl-Tree-post_separator-given,
-    tree-impl-Tree-split_internal-given,
-    tree-impl-Tree-split_internal_chain-given,
+    tree-impl-Tree-B-locate-given, tree-impl-Tree-B-split_leaf-given,
+    tree-impl-Tree-B-split_leaf_chain-given,
+    tree-impl-Tree-B-post_separator-given,
+    tree-impl-Tree-B-split_internal-given,
+    tree-impl-Tree-B-split_internal_chain-given,
     lock_manager-grantable-given, lock_manager-merged_holders-given,
     lock_manager-without_holder-given, tx-acquire_lock-given, tx-lookup_pinned-given,
     tx-update_pinned-given,
     lock_manager-holder_mode-given,
     lock_manager-impl-LockEntry-transition-given,
-    lock_manager-impl-LockManager-mark_uncommitted-given,
-    lock_manager-impl-LockManager-mark_committed-given,
-    lock_manager-impl-LockManager-mark_committed_keep-given,
-    lock_manager-impl-LockManager-validate-given,
+    lock_manager-impl-LockManager-B-mark_uncommitted-given,
+    lock_manager-impl-LockManager-B-mark_committed-given,
+    lock_manager-impl-LockManager-B-mark_committed_keep-given,
+    lock_manager-impl-LockManager-B-validate-given,
     tx-mark_write_set_committed-given,
     page-encode_meta_page-given, page-decode_meta_page-given,
     page-impl-TreePage-init-given, page-copy_span-given
+from Rattle.jomodb.crate.given use
+    brand-impl-MasterState-B-take-given,
+    brand-impl-ShapeState-B-take-given,
+    brand-impl-AuthWalState-B-take-given,
+    brand-impl-AuthDbState-B-take-given,
+    brand-impl-AgreeSourceState-B-take-given,
+    brand-impl-RegistryState-B-take-given,
+    brand-impl-Reservoir-B-prepare-given,
+    brand-impl-Reservoir-B-split_pieces-given,
+    brand-empty_fragments-given,
+    brand-join_empty_fragments-given
+from Rattle.jomodb.specs.Algebra use
+    agree_session, auth_base_of, auth_db_session,
+    auth_master, auth_session, encode_part, initial_part,
+    master_bound_of, master_next_of, part_of_model,
+    reservoir_part, shape_epoch_of, shape_level_of,
+    shape_root_of, tree_shape
 from Rattle.std.contracts use string-String-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
     sync-arc-object-ArcDyn-read-Hidden
@@ -484,25 +503,22 @@ tree-partition_internal = record {
   loop-fits = λ now. now.s < now.m × now.s ≤ now.e × now.e ≤ now.m × now.chosen ≤ now.m
     × length now.prefix ≡ now.m + 1 × length now.feasible ≡ now.m + 1;
 }
-abbrev pub tree-impl-Tree-locate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tree-impl-Tree-locate-given {𝓁, _} generics
-tree-impl-Tree-locate generics = record {
+abbrev pub tree-impl-Tree-B-locate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-locate-given {𝓁, _} generics
+tree-impl-Tree-B-locate generics = record {
   loop-page = λ now. now.page_id ≥ 1;
 }
 
-abbrev pub tree-impl-Tree-split_leaf {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tree-impl-Tree-split_leaf-given {𝓁, _} generics
-tree-impl-Tree-split_leaf generics = record {
+abbrev pub tree-impl-Tree-B-split_leaf {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-split_leaf-given {𝓁, _} generics
+tree-impl-Tree-B-split_leaf generics = record {
   loop-i = λ now. now.p ≤ now.i × now.i ≤ length now.merged.now
     × now.sibling.mode ≡ Write;
   loop-i-2 = λ now. now.i ≤ now.p × now.leaf.mode ≡ Write;
 }
 
-abbrev pub tree-impl-Tree-split_leaf_chain {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tree-impl-Tree-split_leaf_chain-given {𝓁, _} generics
-tree-impl-Tree-split_leaf_chain generics = record {
+abbrev pub tree-impl-Tree-B-split_leaf_chain {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-split_leaf_chain-given {𝓁, _} generics
+tree-impl-Tree-B-split_leaf_chain generics = record {
   loop-g = λ now. now.g ≤ now.groups;
   loop-g-2 = λ now. now.g ≤ now.groups;
   loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
@@ -510,26 +526,23 @@ tree-impl-Tree-split_leaf_chain generics = record {
   loop-g-3 = λ now. now.g ≤ now.groups;
 }
 
-abbrev pub tree-impl-Tree-post_separator {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tree-impl-Tree-post_separator-given {𝓁, _} generics
-tree-impl-Tree-post_separator generics = record {
+abbrev pub tree-impl-Tree-B-post_separator {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-post_separator-given {𝓁, _} generics
+tree-impl-Tree-B-post_separator generics = record {
   loop-idx = λ now. now.idx ≤ length now.seps;
 }
 
-abbrev pub tree-impl-Tree-split_internal {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tree-impl-Tree-split_internal-given {𝓁, _} generics
-tree-impl-Tree-split_internal generics = record {
+abbrev pub tree-impl-Tree-B-split_internal {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-split_internal-given {𝓁, _} generics
+tree-impl-Tree-B-split_internal generics = record {
   loop-i = λ now. now.m < now.i × now.i ≤ length now.merged.now
     × now.sibling.mode ≡ Write;
   loop-i-2 = λ now. now.i ≤ now.m × now.node.mode ≡ Write;
 }
 
-abbrev pub tree-impl-Tree-split_internal_chain {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tree-impl-Tree-split_internal_chain-given {𝓁, _} generics
-tree-impl-Tree-split_internal_chain generics = record {
+abbrev pub tree-impl-Tree-B-split_internal_chain {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-split_internal_chain-given {𝓁, _} generics
+tree-impl-Tree-B-split_internal_chain generics = record {
   loop-g = λ now. now.g ≤ now.groups;
   loop-g-2 = λ now. now.g ≤ now.groups;
   loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
@@ -539,8 +552,7 @@ tree-impl-Tree-split_internal_chain generics = record {
 -- ===== end tree section =====
 
 -- ===== begin tx/db/recovery section =====
-abbrev pub tx-abort_transaction {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tx-abort_transaction-given {𝓁, _} generics
+abbrev pub tx-abort_transaction {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-abort_transaction-given {𝓁, _} generics
 tx-abort_transaction generics = record {
   loop-state = λ now. NoDup now.state.old.lock_keys
     × ((e : _) → Elem e now.state.old.write_set
@@ -551,13 +563,12 @@ tx-abort_transaction generics = record {
   loop-applied = λ now. now.backoff_us ≤ 2000;
 }
 
-abbrev pub db-impl-DbInner-active_tx_count {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → db-impl-DbInner-active_tx_count-given {𝓁, _} generics
-db-impl-DbInner-active_tx_count generics = record {
+abbrev pub db-impl-DbInner-B-active_tx_count {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-active_tx_count-given {𝓁, _} generics
+db-impl-DbInner-B-active_tx_count generics = record {
   loop-i = λ now. now.count ≤ now.i × now.i ≤ length now.snapshot;
 }
 
-abbrev pub recovery-analyze_wal {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
+abbrev pub recovery-analyze_wal {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     (generics : _) → recovery-analyze_wal-given {𝓁, _} generics
 recovery-analyze_wal generics = record {
   loop-disk = λ now. now.offset ≤ now.wal_size
@@ -585,50 +596,68 @@ recovery-analyze_wal generics = record {
             → InTxSet tx now.analysis.losers));
 }
 
-abbrev pub recovery-redo_pass {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → recovery-redo_pass-given {𝓁, _} generics
+abbrev pub recovery-redo_pass {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → recovery-redo_pass-given {𝓁, _} generics
 recovery-redo_pass generics = record {
   loop-offset = λ now. now.offset ≤ now.analysis.now.valid_log_end;
 }
 -- ===== end tx/db/recovery section =====
 
 -- ===== begin storage section (buffer_pool/disk/log_manager/lock_manager) =====
-abbrev pub lock_manager-impl-LockManager-new {𝓁} :
-    lock_manager-impl-LockManager-new-given {𝓁, _}
-lock_manager-impl-LockManager-new = record {
+abbrev pub lock_manager-impl-LockManager-B-new {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-impl-LockManager-B-new-given {𝓁, _} generics
+lock_manager-impl-LockManager-B-new generics = record {
   loop-i = λ now. length now.stripes ≡ now.i × now.i ≤ 64;
 }
-abbrev pub log_manager-impl-LogManager-append {𝓁} :
+abbrev pub log_manager-impl-LogManager-B-append {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    (generics : _) → log_manager-impl-LogManager-append-given {𝓁, _} generics
-log_manager-impl-LogManager-append generics = record {
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) → log_manager-impl-LogManager-B-append-given {𝓁, _} generics
+log_manager-impl-LogManager-B-append generics = record {
   loop-state = λ now. now.state.debt.is_owed ≡ false;
 }
 
-abbrev pub log_manager-impl-LogManager-flush_up_to {𝓁} :
+abbrev pub log_manager-impl-LogManager-B-flush_up_to {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     (generics : _) →
-    log_manager-impl-LogManager-flush_up_to-given {𝓁, _} generics
-log_manager-impl-LogManager-flush_up_to generics = record {
+    log_manager-impl-LogManager-B-flush_up_to-given {𝓁, _} generics
+log_manager-impl-LogManager-B-flush_up_to generics = record {
   loop-state = λ now. now.state.debt.is_owed ≡ false;
 }
-abbrev pub buffer_pool-impl-BufferPool-new {𝓁} :
+abbrev pub buffer_pool-impl-BufferPool-B-new {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → buffer_pool-impl-BufferPool-new-given {𝓁, _} generics
-buffer_pool-impl-BufferPool-new generics = record {
+    (generics : _) → buffer_pool-impl-BufferPool-B-new-given {𝓁, _} generics
+buffer_pool-impl-BufferPool-B-new generics = record {
   loop-i = λ now. length now.frames ≡ now.i × length now.meta ≡ now.i
     × now.i ≤ now.frame_count × 1 ≤ now.frame_count;
 }
 
-abbrev pub buffer_pool-impl-BufferPool-pick_victim_locked {𝓁} :
+abbrev pub buffer_pool-impl-BufferPool-B-pick_victim_locked {𝓁} :
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     (generics : _) →
-    buffer_pool-impl-BufferPool-pick_victim_locked-given {𝓁, _} generics
-buffer_pool-impl-BufferPool-pick_victim_locked generics = record {
+    buffer_pool-impl-BufferPool-B-pick_victim_locked-given {𝓁, _} generics
+buffer_pool-impl-BufferPool-B-pick_victim_locked generics = record {
   loop-pass = λ now. length now.state.old.meta ≡ now.frame_count
     × 1 ≤ now.frame_count × now.state.old.clock_hand < now.frame_count;
   loop-steps = λ now. length now.state.old.meta ≡ now.frame_count
@@ -656,8 +685,11 @@ abbrev pub disk-remove_rebuild_if_exists {𝓁} :
 disk-remove_rebuild_if_exists =
     record { File-ghosts = record { allows = ghost_for AllExpected } }
 
-abbrev pub db-rebuild_from_log {𝓁} : db-rebuild_from_log-given {𝓁}
-db-rebuild_from_log =
+abbrev pub db-rebuild_from_log {𝓁} :
+    ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
+    (generics : _) → db-rebuild_from_log-given {𝓁} generics
+db-rebuild_from_log generics =
     record { File-ghosts = record { allows = ghost_for AllExpected } }
 
 
@@ -713,8 +745,7 @@ lock_manager-without_holder = record {
 }
 
 abbrev pub tx-acquire_lock {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tx-acquire_lock-given {𝓁, _} generics
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-acquire_lock-given {𝓁, _} generics
 tx-acquire_lock generics = record {
   loop-i = λ now. now.i ≤ length now.state.old.lock_keys
     × ((k : List ℕ) → Elem k (take now.i now.state.old.lock_keys)
@@ -738,25 +769,49 @@ lock_manager-impl-LockEntry-transition ghosts = record {
   update-ghosts = record { change = ghosts.change };
 }
 
-abbrev pub lock_manager-impl-LockManager-mark_uncommitted {𝓁} :
-    lock_manager-impl-LockManager-mark_uncommitted-given {𝓁}
-lock_manager-impl-LockManager-mark_uncommitted = record {
+abbrev pub lock_manager-impl-LockManager-B-mark_uncommitted {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-impl-LockManager-B-mark_uncommitted-given {𝓁} generics
+lock_manager-impl-LockManager-B-mark_uncommitted generics = record {
   transition-ghosts = λ args. record {
     change = to_uncommitted args.tx args.present;
   };
 }
 
-abbrev pub lock_manager-impl-LockManager-mark_committed {𝓁} :
-    lock_manager-impl-LockManager-mark_committed-given {𝓁}
-lock_manager-impl-LockManager-mark_committed = record {
+abbrev pub lock_manager-impl-LockManager-B-mark_committed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-impl-LockManager-B-mark_committed-given {𝓁} generics
+lock_manager-impl-LockManager-B-mark_committed generics = record {
   transition-ghosts = λ args. record {
     change = to_committed args.present;
   };
 }
 
-abbrev pub lock_manager-impl-LockManager-mark_committed_keep {𝓁} :
-    lock_manager-impl-LockManager-mark_committed_keep-given {𝓁}
-lock_manager-impl-LockManager-mark_committed_keep = record {
+abbrev pub lock_manager-impl-LockManager-B-mark_committed_keep {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-impl-LockManager-B-mark_committed_keep-given {𝓁} generics
+lock_manager-impl-LockManager-B-mark_committed_keep generics = record {
   transition-ghosts = λ args. record {
     change = to_committed_keep;
   };
@@ -766,8 +821,7 @@ lock_manager-impl-LockManager-mark_committed_keep = record {
 }
 
 abbrev pub tx-mark_write_set_committed {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
-    (generics : _) → tx-mark_write_set_committed-given {𝓁, _} generics
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tx-mark_write_set_committed-given {𝓁, _} generics
 tx-mark_write_set_committed generics = record {
   loop-i = λ now. now.i ≤ length now.state.old.write_set
     × now.state.old.write_set ≡ now.args.state.old.write_set
@@ -814,9 +868,17 @@ page-copy_span = record {
     × now.out ≡ take now.i (drop now.args.start now.args.img.now);
 }
 
-abbrev pub lock_manager-impl-LockManager-validate {𝓁} :
-    lock_manager-impl-LockManager-validate-given {𝓁}
-lock_manager-impl-LockManager-validate = record {
+abbrev pub lock_manager-impl-LockManager-B-validate {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    lock_manager-impl-LockManager-B-validate-given {𝓁} generics
+lock_manager-impl-LockManager-B-validate generics = record {
   transition-ghosts = λ args. record {
     change = to_committed args.present;
   };
@@ -844,4 +906,165 @@ tx-update_pinned = record {
        → pinned_lookup now.out other
          ≡ pinned_lookup (take now.i now.entries.now) other);
   loop-i-measure = λ now. length now.entries - now.i;
+}
+
+-- ===== Tier B phase-1 brand/reservoir section =====
+-- Ghost parts for the reservoir split/exchange and the
+-- owner reclaim Element::new (unreachable None branch).
+-- reservoir_part order: master, shape, auth session,
+-- auth db session, agree, agree (specs/Algebra.antt).
+
+abbrev pub brand-impl-MasterState-B-take {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    brand-impl-MasterState-B-take-given {𝓁} generics
+brand-impl-MasterState-B-take generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-ShapeState-B-take {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    brand-impl-ShapeState-B-take-given {𝓁} generics
+brand-impl-ShapeState-B-take generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-AuthWalState-B-take {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    brand-impl-AuthWalState-B-take-given {𝓁} generics
+brand-impl-AuthWalState-B-take generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-AuthDbState-B-take {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    brand-impl-AuthDbState-B-take-given {𝓁} generics
+brand-impl-AuthDbState-B-take generics = record {
+  new-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-AgreeSourceState-B-take {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    brand-impl-AgreeSourceState-B-take-given {𝓁} generics
+brand-impl-AgreeSourceState-B-take generics = record {
+  new-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-take {𝓁} :
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    brand-impl-RegistryState-B-take-given {𝓁} generics
+brand-impl-RegistryState-B-take generics = record {
+  new-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-Reservoir-B-prepare {𝓁} :
+    (generics : _) →
+    brand-impl-Reservoir-B-prepare-given {𝓁} generics
+brand-impl-Reservoir-B-prepare generics = record {
+  new-elem-ghosts = λ args. record {
+    part = encode_part initial_part };
+  split-exchanged-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (reservoir_part
+          (cond args.was_initial args.seed args.old_next)
+          args.base args.root args.level
+          (cond args.was_initial 0 (args.old_epoch + 1))
+          (cond args.was_initial args.bound_floor
+              (max args.bound_floor args.old_bound))),
+       encode_part []) };
+}
+
+abbrev pub brand-impl-Reservoir-B-split_pieces {𝓁} :
+    (generics : _) →
+    brand-impl-Reservoir-B-split_pieces-given {𝓁} generics
+brand-impl-Reservoir-B-split_pieces generics = record {
+  new-elem-ghosts = λ args. record { part = encode_part [] };
+  split-master-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_master args.next_tx
+          [] [] [] args.bound ],
+       encode_part
+         [ tree_shape args.root args.level args.epoch,
+           auth_session args.base args.base args.base,
+           auth_db_session [],
+           agree_session 0 0, agree_session 0 0 ]) };
+  split-shape-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ tree_shape args.root args.level
+          args.epoch ],
+       encode_part
+         [ auth_session args.base args.base args.base,
+           auth_db_session [],
+           agree_session 0 0, agree_session 0 0 ]) };
+  split-auth_wal-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base args.base
+          args.base ],
+       encode_part
+         [ auth_db_session [],
+           agree_session 0 0, agree_session 0 0 ]) };
+  split-auth_db-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_db_session [] ],
+       encode_part
+         [ agree_session 0 0, agree_session 0 0 ]) };
+  split-agree_log-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ agree_session 0 0 ],
+       encode_part [ agree_session 0 0 ]) };
+  split-agree_pool-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ agree_session 0 0 ],
+       encode_part []) };
+  split-registry-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [], encode_part []) };
+}
+
+abbrev pub brand-empty_fragments {𝓁} :
+    brand-empty_fragments-given {𝓁, _}
+brand-empty_fragments = record {
+  loop-i = λ now. now.i ≤ now.count
+    × length now.out ≡ now.i
+    × now.rest.part ≡ encode_part []
+    × now.rest.name ≡ now.args.elem.name
+    × ((f : _) → Elem f now.out
+       → f.name ≡ now.args.elem.name
+         × f.part ≡ encode_part []);
+  split-one-ghosts = λ args. record {
+    parts = λ part. (encode_part [], encode_part []) };
+}
+
+abbrev pub brand-join_empty_fragments {𝓁} :
+    brand-join_empty_fragments-given {𝓁, _}
+brand-join_empty_fragments = record {
+  loop-fragments = λ now.
+    now.whole.name ≡ now.args.acc.name
+    × now.whole.part ≡ now.args.acc.part
+    × ((f : _) → Elem f now.fragments
+       → f.name ≡ now.args.acc.name
+         × f.part ≡ encode_part []);
 }

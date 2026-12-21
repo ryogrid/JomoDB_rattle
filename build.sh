@@ -45,5 +45,18 @@ build_bin() {
 }
 
 build_bin jomodb_cli crates/jomodb-cli/src/main.rt target/jomodb-cli
-build_bin jomodb_test_helper crates/jomodb-test-helper/src/main.rt \
-    target/jomodb-test-helper
+
+# Test helper: in-crate binary root (design/10 section
+# 7.3), crate name jomodb, no separate library link.
+"$RATTLE" build --unproved -O3 \
+    --library-crates core,os,access,global,heap,alloc,std \
+    --crate-name jomodb --output target/jomodb-test-helper \
+    "core=$L/core/src/lib.rt" \
+    "os=$L/os/src/lib.rt,core" \
+    "access=$L/access/src/lib.rt,os,core" \
+    "global=$L/global/src/lib.rt,core" \
+    "heap=$L/heap/src/lib.rt,access,os,core" \
+    "alloc=$L/alloc/src/lib.rt,global,core" \
+    "std=$L/std/src/lib.rt,access,alloc,global,heap,os,core" \
+    "jomodb=crates/jomodb/src/test_helper.rt,std,core"
+echo "built target/jomodb-test-helper"

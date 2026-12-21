@@ -20,8 +20,12 @@ use std::fs::File;
 use std::fs::logged::{AnyPrint, AnyScan, Printer, Scanner};
 use std::io::{self, BufRead, BufReader, Write};
 
-use jomodb::disk::is_db_path;
-use jomodb::{Db, Error, Tx};
+use std::algebra::Element;
+use std::marker::Brand;
+
+use jomodb::{
+    is_db_path, Db, DbAlgebra, DbBrand, Error, Options, Tx,
+};
 
 fn error_message(e: Error) -> &'static str {
     match e {
@@ -54,15 +58,16 @@ fn finishes_transaction(e: Error) -> bool {
 }
 
 #[derive(Drop)]
-struct Repl {
-    db: Db,
-    tx: Option<Tx>,
+#[keyed_by(DbBrand)]
+struct Repl<B: DbBrand> {
+    db: Db<B>,
+    tx: Option<Tx<B>>,
     out: Printer,
     input: BufReader<Scanner>,
     prompt: bool,
 }
 
-impl Repl {
+impl<B: DbBrand> Repl<B> {
     fn print_bytes(&mut self, bytes: &[u8])
         requires claim {
             specs.IsClaim File-ghosts.allows
@@ -524,8 +529,46 @@ fn main() -> u8
         print_stderr(line.as_bytes());
         return 1;
     }
-    let existed = File::metadata_of(&path[..]).is_ok();
-    let db = match Db::open(&path[..]) {
+    let elem = Element::<DbAlgebra>::new();
+    with_elem(&path[..], prompt, elem)
+}
+
+/// Instantiate the one brand for this process from the
+/// element (design/10 section 7.1): the caller-side
+/// Invariants entry ties Brand's element_name to this
+/// element, so no second Db can open under the same brand.
+fn with_elem(
+    path: &str,
+    prompt: bool,
+    elem: Element<DbAlgebra>,
+) -> u8
+    requires {
+        elem.part ≡ specs.encode_part specs.initial_part
+    }
+    requires path { specs.IsDbPath path.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    run_cli::<Brand>(path, prompt, elem)
+}
+
+fn run_cli<B: DbBrand>(
+    path: &str,
+    prompt: bool,
+    elem: Element<DbAlgebra>,
+) -> u8
+    requires {
+        elem.part ≡ specs.encode_part specs.initial_part
+        × elem.name ≡ B-DbBrand.element_name
+    }
+    requires path { specs.IsDbPath path.now }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let existed = File::metadata_of(path).is_ok();
+    let db = match Db::<B>::open(
+        path,
+        Options::default(),
+        elem,
+    ) {
         Ok(db) => db,
         Err(e) => {
             let line = format!(

@@ -1,28 +1,204 @@
-// jomodb-test-helper — unit/integration harness driver
-// (design/05-build-and-test.md section 3.1, decision D9).
+// jomodb-test-helper — in-crate unit/integration harness
+// (design/05-build-and-test.md section 3.1, decision D9;
+// design/10 section 7.3 sealing spike: this binary root
+// lives inside the jomodb crate so internal modules stay
+// pub(crate) with no public test-support surface).
 // Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|recovery|all]
-//        jomodb-test-helper write-loop|verify|seed|expect-open-fail|stress ... (Phase 7)
-// Exit code 0 iff every check passes.
+//        jomodb-test-helper write-loop|verify|seed|expect-open-fail|stress ...
+// Exit code 0 iff every check passes. Deliberately
+// unproved (proved = False): repeated opens under one
+// suite brand are a test-harness convenience only; the
+// verified API rule is one brand per Db instance.
 
 #![targets("x86_64-linux")]
 
+mod brand;
+mod buffer_pool;
+mod crc32c;
+mod db;
+mod disk;
+mod error;
+mod lock_manager;
+mod log_manager;
+mod log_record;
+mod page;
+mod recovery;
+mod tree;
+mod tx;
+
+pub use brand::{DbAlgebra, DbBrand};
+pub use db::{Db, Options};
+pub use disk::is_db_path;
+pub use error::{Error, ErrorState, OsError, Result};
+pub use tree::Entry;
+pub use tx::Tx;
+
+pub const VERSION_MAJOR: u32 = 0;
+pub const VERSION_MINOR: u32 = 1;
+pub const CREATED_WITH_VERSION: u64 =
+    ((VERSION_MAJOR as u64) << 32) | (VERSION_MINOR as u64);
+pub const MAX_KEY_SIZE: usize = 1024;
+pub const MAX_VALUE_SIZE: usize = 1978;
+pub const DEFAULT_FRAME_COUNT: usize = 1024;
+
+use std::algebra::Element;
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::process;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use std::collections::BTreeMap;
-
-use jomodb::buffer_pool::{BufferPool, LatchMode, WalFlusher};
-use jomodb::tree::{validate_key_arg, Tree};
-use jomodb::crc32c::{crc32c, Crc32c};
-use jomodb::disk::{open_or_create_files, wal_path_for, MetaAllocator};
-use jomodb::error::{Error, ErrorState, Result as DbResult};
-use jomodb::page::{
+use crate::buffer_pool::{BufferPool, LatchMode};
+use crate::crc32c::{crc32c, Crc32c};
+use crate::disk::{open_or_create_files, wal_path_for, MetaAllocator};
+use crate::error::Result as DbResult;
+use crate::page::{
     decode_meta_page, encode_meta_page, MetaPage, PageType, TreePage,
-    MAX_KEY_SIZE, PAGE_SIZE,
+    MAX_KEY_SIZE as PAGE_MAX_KEY_SIZE, PAGE_SIZE,
 };
+use crate::tree::{validate_key_arg, Tree};
+use std::marker::PhantomData;
+use std::sync::Arc as StdArc;
+
+use crate::brand::MasterState;
+use crate::disk::DiskManager;
+use crate::log_manager::LogManager;
+
+// One brand type per suite/mode (design/10 section 9
+// phase 1). Ghost element_name is a placeholder: this
+// binary is unproved, so the open requires are not
+// discharged here.
+#[derive(Drop)]
+struct DiskBrand;
+impl DbBrand for DiskBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct PoolBrand;
+impl DbBrand for PoolBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct TreeBrand;
+impl DbBrand for TreeBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct LogBrand;
+impl DbBrand for LogBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct LockBrand;
+impl DbBrand for LockBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct TxBrand;
+impl DbBrand for TxBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct DbSuiteBrand;
+impl DbBrand for DbSuiteBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct RecoveryBrand;
+impl DbBrand for RecoveryBrand {
+    ghost element_name = { 0 };
+}
+
+#[derive(Drop)]
+struct ModeBrand;
+impl DbBrand for ModeBrand {
+    ghost element_name = { 0 };
+}
+
+fn open_db<B: DbBrand>(path: &str) -> Result<Db<B>> {
+    Db::<B>::open(path, Options::default(), Element::new())
+}
+
+fn open_db_options<B: DbBrand>(
+    path: &str,
+    options: Options,
+) -> Result<Db<B>> {
+    Db::<B>::open(path, options, Element::new())
+}
+
+fn make_master<B: DbBrand>(
+) -> StdArc<std::sync::KeyedMutex<MasterState<B>>> {
+    MasterState::<B>::new(Element::new(), 1, 2).0
+}
+
+fn make_pool<B: DbBrand>(
+    disk: StdArc<DiskManager<B>>,
+    frame_count: usize,
+    wal: StdArc<LogManager<B>>,
+) -> std::result::Result<
+    crate::buffer_pool::BufferPool<B>,
+    ErrorState,
+> {
+    match crate::buffer_pool::BufferPool::new(
+        disk,
+        frame_count,
+        wal,
+        Element::new(),
+        Element::new(),
+        make_master::<B>(),
+    ) {
+        Ok((pool, _registry_token, _agree_token)) => Ok(pool),
+        Err((e, _registry, _agree)) => Err(e),
+    }
+}
+
+fn make_wal<B: DbBrand>(
+    disk: StdArc<DiskManager<B>>,
+) -> StdArc<LogManager<B>> {
+    let (wal, _token) =
+        LogManager::<B>::new(disk, 0, Element::new());
+    let _ = wal.append(&[7u8; 40][..]);
+    StdArc::new(wal)
+}
+
+fn make_tree<B: DbBrand>(
+    pool: StdArc<crate::buffer_pool::BufferPool<B>>,
+    disk: StdArc<DiskManager<B>>,
+    meta: StdArc<crate::disk::MetaAllocator>,
+    root: u64,
+) -> crate::tree::Tree<B> {
+    crate::tree::Tree::new(
+        pool,
+        disk,
+        meta,
+        root,
+        Element::new(),
+        0,
+        0,
+        make_master::<B>(),
+    )
+    .0
+}
+
+fn make_locks<B: DbBrand>(
+) -> crate::lock_manager::LockManager<B> {
+    let mut fragments = Vec::new();
+    for _ in 0..64 {
+        fragments.push(Element::new());
+    }
+    crate::lock_manager::LockManager::new(
+        fragments,
+        make_master::<B>(),
+    )
+}
 
 #[derive(Drop)]
 struct Checks {
@@ -243,7 +419,7 @@ fn test_disk(c: &mut Checks) {
     let _ = fs::remove_file(&wal_path[..]);
 
     // Create: meta + empty root leaf, both files exist.
-    let opened = open_or_create_files(&db_path[..], 12345).unwrap();
+    let opened = open_or_create_files::<DiskBrand>(&db_path[..], 12345).unwrap();
     c.check("created flag", opened.created);
     c.check("meta root 1", opened.meta.root_page_id == 1);
     c.check("meta page_count 2", opened.meta.page_count == 2);
@@ -287,7 +463,7 @@ fn test_disk(c: &mut Checks) {
     opened.disk.close_files(); // idempotent
 
     // Reopen existing: not created, meta preserved.
-    let reopened = open_or_create_files(&db_path[..], 999).unwrap();
+    let reopened = open_or_create_files::<DiskBrand>(&db_path[..], 999).unwrap();
     c.check("reopen not created", !reopened.created);
     c.check("reopen meta preserved", reopened.meta.page_count == 6);
     c.check("reopen wal size", reopened.disk.wal_size() == 10);
@@ -295,7 +471,7 @@ fn test_disk(c: &mut Checks) {
 
     // Exactly one file => Corrupt.
     let _ = fs::remove_file(&wal_path[..]);
-    match open_or_create_files(&db_path[..], 1) {
+    match open_or_create_files::<DiskBrand>(&db_path[..], 1) {
         Err(e) => c.check("one file corrupt", e.error == Error::Corrupt),
         Ok(_) => c.check("one file corrupt", false),
     }
@@ -304,53 +480,6 @@ fn test_disk(c: &mut Checks) {
 
 
 // ---- buffer pool suite (Phase 2) ----
-
-#[derive(Drop)]
-struct FakeWalState {
-    watermark: u64,
-    calls: Vec<u64>,
-    fail: bool,
-}
-
-#[derive(Drop)]
-struct FakeWal {
-    state: Mutex<FakeWalState>,
-}
-
-impl FakeWal {
-    fn new() -> Arc<FakeWal> {
-        Arc::new(FakeWal {
-            state: Mutex::new(FakeWalState {
-                watermark: 0,
-                calls: Vec::new(),
-                fail: false,
-            }),
-        })
-    }
-    fn calls(&self) -> Vec<u64> {
-        self.state.lock().calls.clone()
-    }
-    fn set_fail(&self, fail: bool) {
-        self.state.lock().fail = fail;
-    }
-}
-
-impl WalFlusher for FakeWal {
-    #[unconfined]
-    fn flush_exact(&self, _disk: &jomodb::disk::DiskManager, lsn: u64)
-        -> DbResult<u64>
-    {
-        let mut state = self.state.lock();
-        state.calls.push(lsn);
-        if state.fail {
-            return Err(ErrorState::new(Error::Io));
-        }
-        if lsn > state.watermark {
-            state.watermark = lsn;
-        }
-        Ok(state.watermark)
-    }
-}
 
 // A sealed leaf page holding one cell key->value, stamped `lsn`.
 fn marker_page(key: &[u8], value: &[u8], lsn: u64) -> TreePage {
@@ -364,7 +493,7 @@ fn marker_page(key: &[u8], value: &[u8], lsn: u64) -> TreePage {
 fn pool_fixture(
     tag: &str,
     frame_count: usize,
-) -> (Arc<jomodb::disk::DiskManager>, Arc<FakeWal>, Arc<BufferPool>, String) {
+) -> (Arc<crate::disk::DiskManager<PoolBrand>>, Arc<LogManager<PoolBrand>>, Arc<BufferPool<PoolBrand>>, String) {
     let dir = env::temp_dir();
     let base = format!(
         "{}/jomodb-rattle-pool-{}-{}",
@@ -376,15 +505,17 @@ fn pool_fixture(
     let wal_path = wal_path_for(&db_path[..]);
     let _ = fs::remove_file(&db_path[..]);
     let _ = fs::remove_file(&wal_path[..]);
-    let opened = open_or_create_files(&db_path[..], 1).unwrap();
+    let opened = open_or_create_files::<PoolBrand>(&db_path[..], 1).unwrap();
     let disk = Arc::new(opened.disk);
-    let fake = FakeWal::new();
-    let wal: Arc<dyn WalFlusher + Send + Sync + Drop> = fake.clone();
-    let pool = Arc::new(BufferPool::new(disk.clone(), frame_count, wal).unwrap());
-    (disk, fake, pool, db_path)
+    let wal = make_wal::<PoolBrand>(disk.clone());
+    let pool = Arc::new(
+        make_pool::<PoolBrand>(disk.clone(), frame_count, wal.clone())
+            .unwrap(),
+    );
+    (disk, wal, pool, db_path)
 }
 
-fn pool_cleanup(disk: &Arc<jomodb::disk::DiskManager>, db_path: &str) {
+fn pool_cleanup(disk: &Arc<crate::disk::DiskManager<PoolBrand>>, db_path: &str) {
     disk.close_files();
     let _ = fs::remove_file(db_path);
     let _ = fs::remove_file(&wal_path_for(db_path)[..]);
@@ -394,8 +525,8 @@ fn test_pool(c: &mut Checks) {
     // frame_count 0 is InvalidArgument.
     {
         let (disk, _fake, _pool, db_path) = pool_fixture("zero", 1);
-        let wal: Arc<dyn WalFlusher + Send + Sync + Drop> = FakeWal::new();
-        match BufferPool::new(disk.clone(), 0, wal) {
+        let wal = make_wal::<PoolBrand>(disk.clone());
+        match make_pool::<PoolBrand>(disk.clone(), 0, wal) {
             Err(e) => c.check("pool frame_count 0",
                 e.error == Error::InvalidArgument),
             Ok(_) => c.check("pool frame_count 0", false),
@@ -450,13 +581,13 @@ fn test_pool(c: &mut Checks) {
             drop(g);
         }
         // Nothing written back yet, no WAL flushes.
-        c.check("no writeback before eviction", fake.calls().len() == 0);
+        c.check("no writeback before eviction", fake.test_flush_calls().len() == 0);
         c.check("dirty page not on disk", disk.read_page(10).is_err());
         // 4th page: all ref bits set, second chance clears them,
         // victim is frame 0 (page 10). WAL flushed to its LSN first.
         drop(pool.fetch_new(13, LatchMode::Write).unwrap());
         c.check("evict flushes wal to page lsn",
-            fake.calls() == vec![10u64]);
+            fake.test_flush_calls() == vec![10u64]);
         let on_disk = TreePage::from_image(disk.read_page(10).unwrap());
         c.check("evicted page on disk sealed",
             on_disk.verify_checksum()
@@ -466,27 +597,27 @@ fn test_pool(c: &mut Checks) {
         drop(pool.fetch(11, LatchMode::Read).unwrap());
         drop(pool.fetch_new(14, LatchMode::Write).unwrap());
         c.check("clock skips referenced frame",
-            fake.calls() == vec![10u64, 30]);
+            fake.test_flush_calls() == vec![10u64, 30]);
         c.check("page 12 written back", disk.read_page(12).is_ok());
         // WAL failure during eviction: error surfaces, claim is
         // unwound, retry after clearing the failure succeeds.
-        fake.set_fail(true);
+        fake.test_set_flush_fail(true);
         match pool.fetch_new(15, LatchMode::Write) {
             Err(e) => c.check("wal failure surfaces Io",
                 e.error == Error::Io),
             Ok(_) => c.check("wal failure surfaces Io", false),
         }
-        fake.set_fail(false);
+        fake.test_set_flush_fail(false);
         let g15 = pool.fetch_new(15, LatchMode::Write).unwrap();
         c.check("retry after wal failure", g15.page_id() == 15);
         drop(g15);
         // flush_all_dirty writes the rest (11, 13, 14, 15 dirty).
         pool.flush_all_dirty().unwrap();
         c.check("flush_all writes dirty", disk.read_page(11).is_ok());
-        let calls_before = fake.calls().len();
+        let calls_before = fake.test_flush_calls().len();
         pool.flush_all_dirty().unwrap();
         c.check("flush_all clean is no-op",
-            fake.calls().len() == calls_before);
+            fake.test_flush_calls().len() == calls_before);
         pool_cleanup(&disk, &db_path[..]);
     }
 
@@ -620,10 +751,10 @@ fn test_pool(c: &mut Checks) {
 
 #[derive(Drop)]
 struct TreeFixture {
-    disk: Arc<jomodb::disk::DiskManager>,
+    disk: Arc<crate::disk::DiskManager<TreeBrand>>,
     meta: Arc<MetaAllocator>,
-    pool: Arc<BufferPool>,
-    tree: Arc<Tree>,
+    pool: Arc<BufferPool<TreeBrand>>,
+    tree: Arc<Tree<TreeBrand>>,
     db_path: String,
 }
 
@@ -639,15 +770,16 @@ fn tree_fixture(tag: &str, frame_count: usize) -> TreeFixture {
     let wal_path = wal_path_for(&db_path[..]);
     let _ = fs::remove_file(&db_path[..]);
     let _ = fs::remove_file(&wal_path[..]);
-    let opened = open_or_create_files(&db_path[..], 1).unwrap();
+    let opened = open_or_create_files::<TreeBrand>(&db_path[..], 1).unwrap();
     let root = opened.meta.root_page_id;
     let disk = Arc::new(opened.disk);
     let meta = Arc::new(MetaAllocator::new(opened.meta));
-    let wal: Arc<dyn WalFlusher + Send + Sync + Drop> =
-        FakeWal::new();
-    let pool =
-        Arc::new(BufferPool::new(disk.clone(), frame_count, wal).unwrap());
-    let tree = Arc::new(Tree::new(
+    let wal = make_wal::<TreeBrand>(disk.clone());
+    let pool = Arc::new(
+        make_pool::<TreeBrand>(disk.clone(), frame_count, wal)
+            .unwrap(),
+    );
+    let tree = Arc::new(make_tree::<TreeBrand>(
         pool.clone(),
         disk.clone(),
         meta.clone(),
@@ -677,7 +809,7 @@ fn stress_lcg(state: &mut u64) -> u64 {
 }
 
 fn scan_matches_model(
-    tree: &Tree,
+    tree: &Tree<TreeBrand>,
     model: &BTreeMap<String, Vec<u8>>,
 ) -> bool {
     let entries = match tree.scan_range("", "") {
@@ -903,11 +1035,12 @@ fn test_tree(c: &mut Checks) {
         let meta_snapshot = f.meta.snapshot();
         c.check("tree meta root updated",
             meta_snapshot.root_page_id == t.root_page_id());
-        let wal: Arc<dyn WalFlusher + Send + Sync + Drop> =
-            FakeWal::new();
-        let pool2 =
-            Arc::new(BufferPool::new(f.disk.clone(), 64, wal).unwrap());
-        let tree2 = Tree::new(
+        let wal = make_wal::<TreeBrand>(f.disk.clone());
+        let pool2 = Arc::new(
+            make_pool::<TreeBrand>(f.disk.clone(), 64, wal)
+                .unwrap(),
+        );
+        let tree2 = make_tree::<TreeBrand>(
             pool2,
             f.disk.clone(),
             f.meta.clone(),
@@ -1110,8 +1243,8 @@ fn wal_file_len(db_path: &str) -> u64 {
 }
 
 fn test_log(c: &mut Checks) {
-    use jomodb::log_manager::LogManager;
-    use jomodb::log_record::{
+    use crate::log_manager::LogManager;
+    use crate::log_record::{
         decode_log_record, encode_log_record, LogRecord, LogRecordType,
         CHECKPOINT_RECORD_SIZE, LOG_RECORD_MIN_SIZE,
     };
@@ -1182,9 +1315,9 @@ fn test_log(c: &mut Checks) {
 
     // Log manager: spill, oversized, watermarks, sticky error.
     let db_path = phase4_db_path("log");
-    let opened = open_or_create_files(&db_path[..], 1).unwrap();
+    let opened = open_or_create_files::<LogBrand>(&db_path[..], 1).unwrap();
     let disk = Arc::new(opened.disk);
-    let log = LogManager::new_with_capacity(disk.clone(), 0, 64);
+    let log = LogManager::<LogBrand>::new_with_capacity(disk.clone(), 0, 64, Element::new()).0;
     let r1 = vec![1u8; 40];
     let r2 = vec![2u8; 40];
     let lsn1 = log.append(&r1[..]).unwrap();
@@ -1216,9 +1349,9 @@ fn test_log(c: &mut Checks) {
     // Exact flush past next_lsn errors and poisons (no clamp).
     {
         let db_path2 = phase4_db_path("logexact");
-        let opened2 = open_or_create_files(&db_path2[..], 1).unwrap();
+        let opened2 = open_or_create_files::<LogBrand>(&db_path2[..], 1).unwrap();
         let disk2 = Arc::new(opened2.disk);
-        let log2 = LogManager::new_with_capacity(disk2.clone(), 0, 64);
+        let log2 = LogManager::<LogBrand>::new_with_capacity(disk2.clone(), 0, 64, Element::new()).0;
         let _ = log2.append(&r1[..]).unwrap();
         match log2.flush_exact(1_000_000) {
             Err(e) => c.check("log flush_exact past next Corrupt",
@@ -1249,8 +1382,8 @@ fn test_log(c: &mut Checks) {
 }
 
 fn test_lock(c: &mut Checks) {
-    use jomodb::lock_manager::{stripe_index, LockManager, LockMode};
-    let locks = LockManager::new();
+    use crate::lock_manager::{stripe_index, LockManager, LockMode};
+    let locks = make_locks::<LockBrand>();
     c.check("lock stripe in range", stripe_index("anything") < 64);
     c.check("lock stripe deterministic",
         stripe_index("key") == stripe_index("key"));
@@ -1287,7 +1420,7 @@ fn test_lock(c: &mut Checks) {
     // Exact provenance (design/10 Tier A): first validate
     // learns, mismatch under a live entry is refused, mark
     // returns the exact value, release/recreate relearns.
-    let locks2 = LockManager::new();
+    let locks2 = make_locks::<LockBrand>();
     c.check("prov acquire", locks2.try_acquire(1, "k", LockMode::Shared));
     let v1: Option<Vec<u8>> = Some(b"one".to_vec());
     match locks2.validate(1, "k", &v1, true) {
@@ -1327,9 +1460,8 @@ fn test_lock(c: &mut Checks) {
 }
 
 fn test_tx(c: &mut Checks) {
-    use jomodb::Db;
     let db_path = phase4_db_path("tx");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<TxBrand>(&db_path[..]).unwrap();
 
     // Basic put/get/commit; empty value vs NotFound.
     let mut tx = db.begin().unwrap();
@@ -1565,17 +1697,17 @@ fn test_tx(c: &mut Checks) {
 }
 
 fn test_db(c: &mut Checks) {
-    use jomodb::log_record::{decode_log_record, LogRecordType};
-    use jomodb::{Db, Options};
+    use crate::log_record::{decode_log_record, LogRecordType};
+    use crate::Options;
 
     // Options validation.
     let db_path = phase4_db_path("dbopts");
-    match Db::open_with_options(&db_path[..], Options { frame_count: 0 }) {
+    match open_db_options::<DbSuiteBrand>(&db_path[..], Options { frame_count: 0 }) {
         Err(e) => c.check("db frame_count 0 InvalidArgument",
             e.error == Error::InvalidArgument),
         Ok(_) => c.check("db frame_count 0 InvalidArgument", false),
     }
-    match Db::open_with_options(
+    match open_db_options::<DbSuiteBrand>(
         &db_path[..],
         Options { frame_count: usize::MAX },
     ) {
@@ -1588,7 +1720,7 @@ fn test_db(c: &mut Checks) {
     // Exactly one file exists => Corrupt.
     let db_path = phase4_db_path("dbone");
     fs::write(&db_path[..], b"junk").unwrap();
-    match Db::open(&db_path[..]) {
+    match open_db::<DbSuiteBrand>(&db_path[..]) {
         Err(e) => c.check("db one file Corrupt", e.error == Error::Corrupt),
         Ok(_) => c.check("db one file Corrupt", false),
     }
@@ -1597,7 +1729,7 @@ fn test_db(c: &mut Checks) {
     // Shutdown: checkpoint record, idempotent, DbClosed
     // precedence, reopen sees committed data.
     let db_path = phase4_db_path("dbshutdown");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     tx.put("k1", b"v1").unwrap();
     tx.commit().unwrap();
@@ -1637,7 +1769,7 @@ fn test_db(c: &mut Checks) {
         last_type == LogRecordType::Checkpoint
             && last_ckpt_lsn == (last_off as u64));
     drop(db);
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     c.check("db reopen sees committed",
         tx.get("k1").unwrap() == b"v1".to_vec());
@@ -1648,7 +1780,7 @@ fn test_db(c: &mut Checks) {
 
     // Shutdown force-aborts an idle tx holding uncommitted writes.
     let db_path = phase4_db_path("dbidle");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut seed = db.begin().unwrap();
     seed.put("keep", b"1").unwrap();
     seed.commit().unwrap();
@@ -1662,7 +1794,7 @@ fn test_db(c: &mut Checks) {
     }
     drop(idle);
     drop(db);
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     c.check("db idle tx writes absent", tx.get("gone").is_err());
     c.check("db committed survives", tx.get("keep").is_ok());
@@ -1673,7 +1805,7 @@ fn test_db(c: &mut Checks) {
 
     // Poisoned Db via fault injection.
     let db_path = phase4_db_path("dbpoison");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     tx.put("a", b"1").unwrap();
     tx.commit().unwrap();
@@ -1707,7 +1839,7 @@ fn test_db(c: &mut Checks) {
     // H1 pending undo: a failed rollback retains the write set
     // and key locks; a retry completes the undo.
     let db_path = phase4_db_path("pending-undo");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     tx.put("k", b"v1").unwrap();
     tx.commit().unwrap();
@@ -1740,7 +1872,7 @@ fn test_db(c: &mut Checks) {
     // H1 shutdown gate: failed force-abort writes no Checkpoint
     // and shutdown retry re-attempts undo, then certifies.
     let db_path = phase4_db_path("shutdown-retry");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     tx.put("a", b"1").unwrap();
     tx.commit().unwrap();
@@ -1760,7 +1892,7 @@ fn test_db(c: &mut Checks) {
         wal.len() >= 33 && wal[wal.len() - 33 + 4] == 4);
     drop(tx);
     drop(db);
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     c.check("shutdown retry undo visible",
         tx.get("a").unwrap() == b"1".to_vec());
@@ -1775,7 +1907,7 @@ fn test_db(c: &mut Checks) {
     // passes the per-operation limit but no split partition
     // exists, so residual ValueTooLarge aborts the transaction.
     let db_path = phase4_db_path("guarantee");
-    let db = Db::open(&db_path[..]).unwrap();
+    let db = open_db::<DbSuiteBrand>(&db_path[..]).unwrap();
     let mut tx = db.begin().unwrap();
     tx.put("a", &vec![7u8; 4020][..]).unwrap();
     tx.commit().unwrap();
@@ -1831,7 +1963,7 @@ fn rec_cleanup(db_path: &str) {
     let _ = fs::remove_file(&rebuild[..]);
 }
 
-fn rec_get(db: &jomodb::Db, key: &str) -> Option<Vec<u8>> {
+fn rec_get<B: DbBrand>(db: &crate::Db<B>, key: &str) -> Option<Vec<u8>> {
     let mut tx = db.begin().unwrap();
     let value = match tx.get(key) {
         Ok(v) => Some(v),
@@ -1859,13 +1991,12 @@ fn rec_corrupt_byte(path: &str, offset: usize) {
 }
 
 fn test_recovery(c: &mut Checks) {
-    use jomodb::log_record::{encode_log_record, LogRecord};
-    use jomodb::Db;
+    use crate::log_record::{encode_log_record, LogRecord};
 
     // Commit survives drop without shutdown; uncommitted absent.
     let db_path = rec_db_path("drop");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.commit().unwrap();
@@ -1875,7 +2006,7 @@ fn test_recovery(c: &mut Checks) {
         drop(db); // crash-equivalent: no flush, no Checkpoint
     }
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery commit survives drop",
             rec_get(&db, "a") == Some(b"1".to_vec()));
         c.check("recovery uncommitted absent",
@@ -1891,7 +2022,7 @@ fn test_recovery(c: &mut Checks) {
     // stale before-image.
     let db_path = rec_db_path("perkey");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"loser").unwrap();
         tx.put("b", b"loser").unwrap();
@@ -1910,7 +2041,7 @@ fn test_recovery(c: &mut Checks) {
     rec_append_wal(&db_path[..],
         &encode_log_record(&LogRecord::commit(101, 0))[..]);
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery redo committed after checkpoint",
             rec_get(&db, "a") == Some(b"final".to_vec()));
         c.check("recovery per-key undo loser-only key",
@@ -1924,7 +2055,7 @@ fn test_recovery(c: &mut Checks) {
         drop(db);
     }
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery idempotent reopen a",
             rec_get(&db, "a") == Some(b"final".to_vec()));
         c.check("recovery idempotent reopen b",
@@ -1937,7 +2068,7 @@ fn test_recovery(c: &mut Checks) {
     // before-image (None) erases the stolen value.
     let db_path = rec_db_path("loser");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("keep", b"stolen").unwrap();
         tx.put("gone", b"stolen").unwrap();
@@ -1953,7 +2084,7 @@ fn test_recovery(c: &mut Checks) {
     rec_append_wal(&db_path[..],
         &encode_log_record(&LogRecord::abort(50, 0))[..]);
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery loser undo restores before",
             rec_get(&db, "keep") == Some(b"orig".to_vec()));
         c.check("recovery loser undo erases new key",
@@ -1967,7 +2098,7 @@ fn test_recovery(c: &mut Checks) {
     // next reopen sees the new commit.
     let db_path = rec_db_path("torn");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.commit().unwrap();
@@ -1975,7 +2106,7 @@ fn test_recovery(c: &mut Checks) {
     }
     rec_append_wal(&db_path[..], b"\x40\x00\x00\x00\x01partial-garbage");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery torn tail ignored",
             rec_get(&db, "a") == Some(b"1".to_vec()));
         let mut tx = db.begin().unwrap();
@@ -1984,7 +2115,7 @@ fn test_recovery(c: &mut Checks) {
         drop(db);
     }
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery append overwrote torn tail",
             rec_get(&db, "b") == Some(b"2".to_vec()));
         db.shutdown().unwrap();
@@ -1997,13 +2128,13 @@ fn test_recovery(c: &mut Checks) {
     let db_path = rec_db_path("trunc-src");
     let wal_after_a;
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.commit().unwrap();
         drop(db);
         wal_after_a = wal_file_len(&db_path[..]);
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("b", b"2").unwrap();
         tx.commit().unwrap();
@@ -2018,7 +2149,7 @@ fn test_recovery(c: &mut Checks) {
         fs::write(&copy_path[..], &src_db[..]).unwrap();
         fs::write(&wal_path_for(&copy_path[..])[..],
             &src_wal[..trunc as usize]).unwrap();
-        match Db::open(&copy_path[..]) {
+        match open_db::<RecoveryBrand>(&copy_path[..]) {
             Ok(db) => {
                 if rec_get(&db, "a") != Some(b"1".to_vec())
                     || rec_get(&db, "b").is_some()
@@ -2041,7 +2172,7 @@ fn test_recovery(c: &mut Checks) {
     // data returns from the WAL.
     let db_path = rec_db_path("rebuild");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         let mut i = 0usize;
         while i < 200 {
@@ -2054,14 +2185,14 @@ fn test_recovery(c: &mut Checks) {
     }
     rec_corrupt_byte(&db_path[..], 4096 + 100); // root leaf page
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("rebuild root page corruption",
             rec_get(&db, "key-0199") == Some(b"value".to_vec()));
         db.shutdown().unwrap();
     }
     rec_corrupt_byte(&db_path[..], 100); // meta page
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("rebuild meta page corruption",
             rec_get(&db, "key-0000") == Some(b"value".to_vec()));
         let mut tx = db.begin().unwrap();
@@ -2077,7 +2208,7 @@ fn test_recovery(c: &mut Checks) {
     // Corrupt from replay triggers rebuild from offset 0.
     let db_path = rec_db_path("rebuild-replay");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         let mut i = 0usize;
         while i < 500 {
@@ -2098,7 +2229,7 @@ fn test_recovery(c: &mut Checks) {
     rec_append_wal(&db_path[..],
         &encode_log_record(&LogRecord::commit(900, 0))[..]);
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("rebuild replay corruption recovered",
             rec_get(&db, "k0499") == Some(b"new".to_vec()));
         c.check("rebuild replay other keys intact",
@@ -2111,17 +2242,17 @@ fn test_recovery(c: &mut Checks) {
     // equivalence: same WAL, both paths yield a + b.
     let db_path = rec_db_path("ckpt-equiv");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.commit().unwrap();
         db.shutdown().unwrap(); // checkpoint
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("b", b"2").unwrap();
         tx.commit().unwrap();
         drop(db); // no checkpoint after b
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("recovery checkpoint-start state",
             rec_get(&db, "a") == Some(b"1".to_vec())
                 && rec_get(&db, "b") == Some(b"2".to_vec()));
@@ -2129,7 +2260,7 @@ fn test_recovery(c: &mut Checks) {
     }
     rec_corrupt_byte(&db_path[..], 4096 + 100);
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("rebuild full-replay same state",
             rec_get(&db, "a") == Some(b"1".to_vec())
                 && rec_get(&db, "b") == Some(b"2".to_vec()));
@@ -2142,13 +2273,13 @@ fn test_recovery(c: &mut Checks) {
     // root; open must fail Corrupt, not fabricate an empty DB.
     let db_path = rec_db_path("rebuild-refuse");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         drop(db);
     }
     c.check("rebuild refusal wal empty",
         wal_file_len(&db_path[..]) == 0);
     rec_corrupt_byte(&db_path[..], 4096 + 100);
-    match Db::open(&db_path[..]) {
+    match open_db::<RecoveryBrand>(&db_path[..]) {
         Err(e) => c.check("rebuild empty wal refused",
             e.error == Error::Corrupt),
         Ok(_) => c.check("rebuild empty wal refused", false),
@@ -2159,7 +2290,7 @@ fn test_recovery(c: &mut Checks) {
     // truncated to a non-page-multiple size.
     let db_path = rec_db_path("geometry");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.commit().unwrap();
@@ -2169,7 +2300,7 @@ fn test_recovery(c: &mut Checks) {
         let bytes = fs::read(&db_path[..]).unwrap();
         fs::write(&db_path[..], &bytes[..bytes.len() - 10]).unwrap();
     }
-    match Db::open(&db_path[..]) {
+    match open_db::<RecoveryBrand>(&db_path[..]) {
         Err(e) => c.check("recovery geometry Corrupt no rebuild",
             e.error == Error::Corrupt),
         Ok(_) => c.check("recovery geometry Corrupt no rebuild", false),
@@ -2182,7 +2313,7 @@ fn test_recovery(c: &mut Checks) {
     // Io open failure; committed state is recovered from WAL.
     let db_path = rec_db_path("short-root");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.put("b", b"2").unwrap();
@@ -2194,7 +2325,7 @@ fn test_recovery(c: &mut Checks) {
         fs::write(&db_path[..], &bytes[..4096]).unwrap();
     }
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         c.check("short root rebuild recovers",
             rec_get(&db, "a") == Some(b"1".to_vec())
                 && rec_get(&db, "b") == Some(b"2".to_vec()));
@@ -2206,7 +2337,7 @@ fn test_recovery(c: &mut Checks) {
     // committed WAL also rebuilds.
     let db_path = rec_db_path("short-meta");
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
         let mut tx = db.begin().unwrap();
         tx.put("a", b"1").unwrap();
         tx.commit().unwrap();
@@ -2214,7 +2345,7 @@ fn test_recovery(c: &mut Checks) {
     }
     fs::write(&db_path[..], &vec![0u8; 4096][..]).unwrap();
     {
-        let db = Db::open(&db_path[..]).unwrap();
+        let db = open_db::<ModeBrand>(&db_path[..]).unwrap();
         c.check("short meta rebuild recovers",
             rec_get(&db, "a") == Some(b"1".to_vec()));
         db.shutdown().unwrap();
@@ -2237,7 +2368,7 @@ fn harness_value(i: u64) -> String {
 /// printing each committed index (flushed) for the crash harness.
 fn mode_write_loop(db_path: &str, n: u64) -> i32 {
     use std::io::Write;
-    let db = match jomodb::Db::open(db_path) {
+    let db = match open_db::<ModeBrand>(db_path) {
         Ok(db) => db,
         Err(e) => {
             eprintln!("write-loop: open failed: {}", e.error.name());
@@ -2278,7 +2409,7 @@ fn mode_write_loop(db_path: &str, n: u64) -> i32 {
 /// contiguous prefix (at most the in-flight tx beyond the
 /// reported ones may appear); no other keys.
 fn mode_verify(db_path: &str, min_committed: u64) -> i32 {
-    let db = match jomodb::Db::open(db_path) {
+    let db = match open_db::<ModeBrand>(db_path) {
         Ok(db) => db,
         Err(e) => {
             eprintln!("verify: open failed: {}", e.error.name());
@@ -2345,7 +2476,7 @@ fn mode_seed(db_path: &str, n: u64) -> i32 {
 }
 
 fn mode_seed_inner(db_path: &str, n: u64, clean_shutdown: bool) -> i32 {
-    let db = match jomodb::Db::open(db_path) {
+    let db = match open_db::<ModeBrand>(db_path) {
         Ok(db) => db,
         Err(e) => {
             eprintln!("seed: open failed: {}", e.error.name());
@@ -2394,7 +2525,7 @@ fn mode_seed_inner(db_path: &str, n: u64, clean_shutdown: bool) -> i32 {
 /// expect-open-fail <dbfile>: open must fail with Corrupt
 /// (rebuild gate / exactly-one-file checks).
 fn mode_expect_open_fail(db_path: &str) -> i32 {
-    match jomodb::Db::open(db_path) {
+    match open_db::<ModeBrand>(db_path) {
         Ok(db) => {
             eprintln!("expect-open-fail: open unexpectedly succeeded");
             let _ = db.shutdown();
@@ -2427,7 +2558,7 @@ fn harness_lcg(state: &mut u64) -> u64 {
 /// and a hot-key counter whose final value must equal the number
 /// of successful increment transactions (serializability check).
 fn mode_stress(db_path: &str, threads: u64, ops: u64) -> i32 {
-    let db = match jomodb::Db::open(db_path) {
+    let db = match open_db::<ModeBrand>(db_path) {
         Ok(db) => db,
         Err(e) => {
             eprintln!("stress: open failed: {}", e.error.name());

@@ -11,12 +11,18 @@ use Rattle.jomodb.crate.needs as needs
 from Rattle.jomodb.crate.proofs.Tier2 use
     union_any_adjacent, union_any_mono, union_any_of_covered
 from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
 
 
-pub log_manager-impl-LogManager-append-invariant_of-state-2 {𝓁} :
+pub log_manager-impl-LogManager-B-append-invariant_of-state-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-append-invariant_of-state-2-goal {𝓁}
-log_manager-impl-LogManager-append-invariant_of-state-2 generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-2-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-2 generics known =
     let inv = known.deref-state-5.range-invariant in
     record { watermarks = grind (known, inv);
       sticky_kind = grind (known, inv);
@@ -26,10 +32,14 @@ log_manager-impl-LogManager-append-invariant_of-state-2 generics known =
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
 
-pub log_manager-impl-LogManager-append-invariant_of-state-then-claim_begin-written_lsn {𝓁} :
+pub log_manager-impl-LogManager-B-append-invariant_of-state-then-claim_begin-written_lsn {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-append-invariant_of-state-then-claim_begin-written_lsn-goal {𝓁}
-log_manager-impl-LogManager-append-invariant_of-state-then-claim_begin-written_lsn generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-then-claim_begin-written_lsn-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-then-claim_begin-written_lsn generics known =
     let occ = known.wal_write_at-result-2.ensures.occupancy
         _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-then-claim_begin-written_lsn.range-invariant in
@@ -51,10 +61,14 @@ log_manager-impl-LogManager-append-invariant_of-state-then-claim_begin-written_l
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
 
-pub log_manager-impl-LogManager-append-invariant_of-state-then-len-eq0 {𝓁} :
+pub log_manager-impl-LogManager-B-append-invariant_of-state-then-len-eq0 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-append-invariant_of-state-then-len-eq0-goal {𝓁}
-log_manager-impl-LogManager-append-invariant_of-state-then-len-eq0 generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-then-len-eq0-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-then-len-eq0 generics known =
     let inv = known.deref-state-then-len-eq0-3.range-invariant in
     record { watermarks = grind (known, inv);
       sticky_kind = grind (known, inv);
@@ -64,10 +78,14 @@ log_manager-impl-LogManager-append-invariant_of-state-then-len-eq0 generics know
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
 
-pub log_manager-impl-LogManager-append-invariant_of-state-then-lsn-written_lsn {𝓁} :
+pub log_manager-impl-LogManager-B-append-invariant_of-state-then-lsn-written_lsn {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-append-invariant_of-state-then-lsn-written_lsn-goal {𝓁}
-log_manager-impl-LogManager-append-invariant_of-state-then-lsn-written_lsn generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-then-lsn-written_lsn-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-then-lsn-written_lsn generics known =
     let occ = known.wal_write_at-result.ensures.occupancy
         _ known.in-Ok.is in
     let inv = known.deref_mut-state-then-lsn-written_lsn.range-invariant in
@@ -88,10 +106,14 @@ log_manager-impl-LogManager-append-invariant_of-state-then-lsn-written_lsn gener
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
 
-pub log_manager-impl-LogManager-flush_up_to-invariant_of-state-then-copy_base-written_lsn {𝓁} :
+pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-then-copy_base-written_lsn {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-flush_up_to-invariant_of-state-then-copy_base-written_lsn-goal {𝓁}
-log_manager-impl-LogManager-flush_up_to-invariant_of-state-then-copy_base-written_lsn generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-then-copy_base-written_lsn-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-then-copy_base-written_lsn generics known =
     let occ = known.write_and_sync-result.ensures.occupancy _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-then-copy_base-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
@@ -107,10 +129,14 @@ log_manager-impl-LogManager-flush_up_to-invariant_of-state-then-copy_base-writte
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
 
-pub log_manager-impl-LogManager-flush_up_to-invariant_of-state-2 {𝓁} :
+pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-flush_up_to-invariant_of-state-2-goal {𝓁}
-log_manager-impl-LogManager-flush_up_to-invariant_of-state-2 generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-2-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-2 generics known =
     let occ = known.write_and_sync-result.ensures.occupancy _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-2.range-invariant in
     record { watermarks = grind (known, inv);
@@ -127,14 +153,22 @@ log_manager-drop_flushed_prefix-invariant_of-state generics =
     grind (union_any_adjacent, union_any_mono, union_any_of_covered,
       generics)
 
-pub log_manager-impl-LogManager-append-returns-then-len-capacity-clause-occupancy {𝓁} :
+pub log_manager-impl-LogManager-B-append-returns-then-len-capacity-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-append-returns-then-len-capacity-clause-occupancy-goal {𝓁}
-log_manager-impl-LogManager-append-returns-then-len-capacity-clause-occupancy generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-returns-then-len-capacity-clause-occupancy-goal {𝓁}
+log_manager-impl-LogManager-B-append-returns-then-len-capacity-clause-occupancy generics known =
     grind (union_any_adjacent, union_any_mono, union_any_of_covered, known)
 
 pub log_manager-write_and_sync-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.log_manager-write_and_sync-returns-clause-occupancy-goal {𝓁}
 log_manager-write_and_sync-returns-clause-occupancy generics known =
     λ covered is.

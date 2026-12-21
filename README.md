@@ -190,14 +190,22 @@ tied leaf/internal/orphan assertions, AuthMaster, agree
 fragments, absence rule, `initial_part`) is proved
 standalone in `specs/Algebra.antt` + `proofs/Algebra.antt`
 with its transition helpers and scratch mutation checks.
+Tier B phase 1 (`design/10` section 9) has landed: the
+public brand API (`Db<B>`/`Tx<B>`, one caller element per
+instance), the sealed `pub(crate)` internal surface, and
+the stage-B base exchange with the fragment reservoir
+(owner fragments parked, reclaimed by join on a failed
+open attempt, combined adjustment between attempts). The
+interim invariant holds: `known_pages` is empty, there
+are no page assertions and no AuthKey deposits yet.
 Not proved for the running system (Tier B / literal
-brand, `design/10` phases 1-7): the dynamic counted
-pin-fragment algebra plumbed into the code, the lock-table
-transition in exchange form, the whole-tree abstract map
-and recovery content fold on real code, and literal
-same-session WAL identity above the disk layer; there is
-no public brand API and no Tier B claim is made for the
-running system. The full inventory and
+brand, `design/10` phases 2-7): the dynamic counted
+pin-fragment algebra plumbed into the code beyond phase
+1, the lock-table transition in exchange form, the
+whole-tree abstract map and recovery content fold on
+real code, and literal same-session WAL identity above
+the disk layer; no Tier B claim is made for the running
+system. The full inventory and
 boundaries are in [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 Remaining stronger functional claims are marked
 `TODO(proof)` in the sources.
@@ -249,8 +257,10 @@ Crate `jomodb` mirrors the C++ header one-for-one
 ```rust
 #![targets("x86_64-linux")]
 
-use jomodb::disk::is_db_path;
-use jomodb::{Db, Error};
+use std::algebra::Element;
+use std::marker::Brand;
+use jomodb::{is_db_path, Db, DbAlgebra, DbBrand, Error,
+             Options};
 
 // Confined, claimed entry point (design/07-io-claims.md): the
 // claim ghost is named through this crate's specs, which
@@ -261,7 +271,15 @@ fn main() -> u8
     if !is_db_path("demo.db") {
         return 1;
     }
-    let db = Db::open("demo.db").unwrap();
+    // One brand per Db instance: the caller element is
+    // created here, its ghost part instantiated to
+    // initial_part in this crate's proofs/Invariants, and
+    // Brand is instantiated from this element in the
+    // with_elem-style wrapper (see the CLI). A second
+    // instance, a reopen, or a retry after a failed open
+    // each need a fresh brand in verified code.
+    let elem = Element::<DbAlgebra>::new();
+    let db = run::<Brand>(elem);
 
     let mut tx = db.begin().unwrap();
     tx.put("apple", b"red").unwrap();
@@ -319,18 +337,34 @@ Notes:
   record, and closes the files. It is idempotent on success and
   retryable on failure.
 - In proved code the I/O-performing entry points carry claim
-  preconditions: `Db::open`/`open_with_options` require the
-  Tier 1 claim ghost, `always io`, and an `IsDbPath`
-  precondition on the path (no NUL byte, room for the
-  `.rebuild` suffix under the path-length limit;
-  `jomodb::disk::is_db_path` checks a runtime path and its
-  contract discharges the precondition). `Tx` operations and
+  preconditions: `Db::<B>::open(path, options, elem)`
+  requires the Tier 1 claim ghost, `always io`, an
+  `IsDbPath` precondition on the path (no NUL byte, room
+  for the `.rebuild` suffix under the path-length limit;
+  `jomodb::is_db_path` checks a runtime path and its
+  contract discharges the precondition), and the brand
+  requires: `elem.part` is exactly
+  `specs.encode_part specs.initial_part` and `elem.name`
+  is `B`'s ghost `element_name`. `Tx` operations and
   `Db::shutdown` likewise carry `requires claim` (and
   `always io` where the abort backoff clock can run).
   Unproved callers (`build.sh`, the test helper) are
   unaffected at runtime.
-- `Db::open_with_options` takes `Options { frame_count }` for the
-  buffer-pool size (default 1024 frames = 4 MiB).
+- `Db::open` takes `Options { frame_count }` for the
+  buffer-pool size (default 1024 frames = 4 MiB); the old
+  `open`/`open_with_options` pair is replaced by the one
+  branded `open(path, options, elem)`.
+- The public surface is sealed (`design/10` section
+  7.3): only `Db<B>`, `Tx<B>`, `DbBrand`, `DbAlgebra`,
+  `Options`, `Entry`, `Error`, `ErrorState`, `OsError`,
+  `Result`, `is_db_path`, and the version/limit constants
+  are exported; internal modules are `pub(crate)` and
+  there is no public inject method. `DbAlgebra` is
+  non-generic (the element type is
+  `Element<DbAlgebra>`): a generic `DbAlgebra<B>` cannot
+  yet be proved with the current toolchain, so the brand
+  tie is the `open` requires above plus the owner
+  invariants.
 
 ## Tests
 
@@ -338,7 +372,9 @@ Notes:
 ./tests/run-all.sh
 ```
 
-Runs, in order: the unit suite (259 checks: page surgery, CRC
+Runs, in order: the sealing audit
+(`tests/sealing-audit.sh`), the unit suite (259 checks:
+page surgery, CRC
 vectors, buffer pool, tree model tests, lock/log/tx/db,
 recovery), the REPL transcript suite, the crash harness
 (`kill -9` loop plus torn-page rebuild and gate cases), a

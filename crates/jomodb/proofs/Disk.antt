@@ -20,6 +20,8 @@ from Rattle.jomodb.specs use
     clocks, reads_at, removes, renames, resizes, rw_create, rw_create_trunc,
     rw_existing, status_of, status_of_wal, statuses, syncs, writes_at
 from Rattle.std.contracts use string-String-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-read-Hidden,
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_map-map-HashMap-read-Hidden,
     sync-arc-object-ArcDyn-read-Hidden
 from Rattle.std.specs.System.Fs.Clauses use
@@ -121,22 +123,34 @@ disk-write_all_at_logged-write_at-requires generics known =
     expected generics.File-ghosts.allows known.requires.claim
       known.loop-written.file.session _ λ call is. writes_at _ _ _ _ is
 
-pub disk-impl-DiskManager-db_file_size-metadata-requires {𝓁} :
+pub disk-impl-DiskManager-B-db_file_size-metadata-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-db_file_size-metadata-requires-goal {𝓁}
-disk-impl-DiskManager-db_file_size-metadata-requires generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-db_file_size-metadata-requires-goal {𝓁}
+disk-impl-DiskManager-B-db_file_size-metadata-requires generics known =
     expected generics.File-ghosts.allows known.requires.claim
       known.in-Some.field-0.session _ λ call is. statuses _ _ is
 
-pub disk-impl-DiskManager-wal_set_len-set_len-requires {𝓁} :
+pub disk-impl-DiskManager-B-wal_set_len-set_len-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_set_len-set_len-requires-goal {𝓁}
-disk-impl-DiskManager-wal_set_len-set_len-requires generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_set_len-set_len-requires-goal {𝓁}
+disk-impl-DiskManager-B-wal_set_len-set_len-requires generics known =
     expected generics.File-ghosts.allows known.requires.claim
       known.in-Some.field-0.session _ λ call is. resizes _ _ _ is
 
 pub disk-open_or_create_files-metadata-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.disk-open_or_create_files-metadata-requires-goal {𝓁}
 disk-open_or_create_files-metadata-requires generics known =
     expected generics.File-ghosts.allows known.requires.plain.claim
@@ -144,6 +158,10 @@ disk-open_or_create_files-metadata-requires generics known =
 
 pub disk-open_existing_disk-metadata-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.disk-open_existing_disk-metadata-requires-goal {𝓁}
 disk-open_existing_disk-metadata-requires generics known =
     expected generics.File-ghosts.allows known.requires.plain.claim
@@ -395,9 +413,12 @@ disk-sync_parent_dir-sync_all-requires known =
 -- always clause is the Own/Appends form, the caller's is Kept.
 pub tx-abort_transaction-now-always {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     needs.tx-abort_transaction-now-always-goal {𝓁}
 tx-abort_transaction-now-always generics known =
     may_ask {𝓁, 0} AllExpected (clock true) _ (λ call. grind) tt
@@ -405,9 +426,12 @@ tx-abort_transaction-now-always generics known =
 
 pub tx-abort_transaction-now-else-not-eq-always {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     needs.tx-abort_transaction-now-else-not-eq-always-goal {𝓁}
 tx-abort_transaction-now-else-not-eq-always generics known =
     may_ask {𝓁, 0} AllExpected (clock true) _ (λ call. grind) tt
@@ -415,9 +439,12 @@ tx-abort_transaction-now-else-not-eq-always generics known =
 
 pub db-open_existing-rebuild_from_log-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-arc-object-ArcDyn-read : sync-arc-object-ArcDyn-read-Hidden {𝓁}⦄ →
     needs.db-open_existing-rebuild_from_log-requires-goal {𝓁}
 db-open_existing-rebuild_from_log-requires generics known =
     grind (means_it AllExpected, known.requires.plain.path)
@@ -590,10 +617,14 @@ disk-read_exact_at_logged-loop-filled-init generics known =
     (omega, [], extended_refl _, inl refl)
 
 -- Tier 2 wrapper invariant preservation and occupancy returns.
-pub disk-impl-DiskManager-wal_write_at-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_write_at-invariant_of-guard {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_write_at-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-wal_write_at-invariant_of-guard generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-invariant_of-guard generics known =
     let inv = known.deref_mut-guard.range-invariant in
     let ext = known.write_all_at_logged.ensures.extended in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
@@ -608,10 +639,14 @@ disk-impl-DiskManager-wal_write_at-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced ext.1, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-wal_read_at-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_read_at-invariant_of-guard {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_read_at-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-wal_read_at-invariant_of-guard generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_read_at-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-B-wal_read_at-invariant_of-guard generics known =
     let inv = known.deref_mut-guard.range-invariant in
     let ext = known.read_exact_at_logged.ensures.extended in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
@@ -626,10 +661,14 @@ disk-impl-DiskManager-wal_read_at-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced ext.1, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-wal_flush-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_flush-invariant_of-guard {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_flush-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-wal_flush-invariant_of-guard generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-invariant_of-guard generics known =
     let inv = known.deref_mut-guard.range-invariant in
     let ext = known.sync_all_logged.ensures.extended in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
@@ -644,10 +683,14 @@ disk-impl-DiskManager-wal_flush-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced ext.1, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-wal_set_len-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_set_len-invariant_of-guard {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_set_len-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-wal_set_len-invariant_of-guard generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_set_len-invariant_of-guard-goal {𝓁}
+disk-impl-DiskManager-B-wal_set_len-invariant_of-guard generics known =
     let inv = known.deref_mut-guard.range-invariant in
     let did = did_extended _ _ _ _ known.set_len.ensures.value in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
@@ -662,10 +705,14 @@ disk-impl-DiskManager-wal_set_len-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced did.3, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-write_page-returns-clause-occupancy {𝓁} :
+pub disk-impl-DiskManager-B-write_page-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-write_page-returns-clause-occupancy-goal {𝓁}
-disk-impl-DiskManager-write_page-returns-clause-occupancy generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-write_page-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-write_page-returns-clause-occupancy generics known =
     λ v is. elim known.match-file.branch
       [ inl way ↦
           let inv = known.deref_mut-guard.range-invariant in
@@ -684,10 +731,14 @@ disk-impl-DiskManager-write_page-returns-clause-occupancy generics known =
              way.index.ensures.value, known.ranges.data-length))
       | inr way ↦ grind only (is, way.value-is) ]
 
-pub disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some {𝓁} :
+pub disk-impl-DiskManager-B-wal_flush-invariant_of-guard-in-Some {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some-goal {𝓁}
-disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush-invariant_of-guard-in-Some-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-invariant_of-guard-in-Some generics known =
     let inv = known.deref_mut-guard.range-invariant in
     let ext = known.sync_all_logged.ensures.extended in
     record { occupancy =
@@ -713,10 +764,14 @@ disk-impl-DiskManager-wal_flush-invariant_of-guard-in-Some generics known =
               known.deref_mut-guard-in-Some.ensures.value,
               known.deref-guard.ensures.value)))) }
 
-pub disk-impl-DiskManager-wal_flush-returns-clause-occupancy {𝓁} :
+pub disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_flush-returns-clause-occupancy-goal {𝓁}
-disk-impl-DiskManager-wal_flush-returns-clause-occupancy generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy generics known =
     λ v is. elim known.match-file.branch
       [ inl way ↦
           let inv = known.deref_mut-guard.range-invariant in
@@ -737,10 +792,14 @@ disk-impl-DiskManager-wal_flush-returns-clause-occupancy generics known =
             grind (old.1, ext.1.0)))
       | inr way ↦ grind only (is, way.value-is) ]
 
-pub disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered {𝓁} :
+pub disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered-goal {𝓁}
-disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered generics known =
     let inv = known.deref_mut-guard.range-invariant in
     let ext = known.write_all_at_logged.ensures.extended in
     record { occupancy =
@@ -778,10 +837,14 @@ disk-impl-DiskManager-wal_write_at-invariant_of-guard-then-end-covered generics 
                  known.deref_mut-guard-then-end-covered.ensures.value,
                  known.deref-guard.ensures.value)) ])) }
 
-pub disk-impl-DiskManager-wal_write_at-returns-clause-occupancy {𝓁} :
+pub disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-wal_write_at-returns-clause-occupancy-goal {𝓁}
-disk-impl-DiskManager-wal_write_at-returns-clause-occupancy generics known =
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy generics known =
     λ v is.
     let inv = known.deref_mut-guard.range-invariant in
     let ext = known.write_all_at_logged.ensures.extended in

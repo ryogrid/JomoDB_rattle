@@ -22,6 +22,7 @@ ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, LongestValidPrefix, Wa
 
 use std::collections::{HashMap, HashSet};
 
+use crate::brand::DbBrand;
 use crate::disk::DiskManager;
 use crate::error::{Error, ErrorState, Result};
 use crate::log_record::{
@@ -33,12 +34,12 @@ use crate::tree::Tree;
 
 /// Facts from the analysis scan (original WalAnalysis).
 #[derive(Drop)]
-pub struct WalAnalysis {
+pub(crate) struct WalAnalysis {
     /// Offset just past the last valid record. Scanning stops at
     /// the first incomplete or CRC-failing record — the torn
     /// tail; everything from there on is ignored, and new
     /// appends start at valid_log_end, overwriting it.
-    pub valid_log_end: Lsn,
+    pub(crate) valid_log_end: Lsn,
     /// LSN of the last valid Checkpoint record in the prefix, or
     /// 0 when there is none. Normal recovery starts its replay
     /// here: a Checkpoint is appended only by shutdown, after
@@ -47,14 +48,14 @@ pub struct WalAnalysis {
     /// spans one and every pre-checkpoint effect is already
     /// durable in the DB file. The torn-page rebuild ignores
     /// this and always replays from offset 0.
-    pub last_checkpoint_lsn: Lsn,
-    pub max_tx_id: TxId,
+    pub(crate) last_checkpoint_lsn: Lsn,
+    pub(crate) max_tx_id: TxId,
     /// Transactions with a Commit record.
-    pub committed: HashSet<TxId>,
+    pub(crate) committed: HashSet<TxId>,
     /// Losers: transactions with at least one Update record and
     /// no Commit record (crashed mid-flight, or aborted at
     /// runtime).
-    pub losers: HashSet<TxId>,
+    pub(crate) losers: HashSet<TxId>,
 }
 
 /// Reads and decodes the record starting at `offset`:
@@ -65,8 +66,8 @@ pub struct WalAnalysis {
 /// buffer is one record (bounded: legal records are at most
 /// 9,107 bytes, and a length field claiming more than the file
 /// holds is torn tail, not an allocation).
-fn read_record_at(
-    disk: &DiskManager,
+fn read_record_at<B: DbBrand>(
+    disk: &DiskManager<B>,
     wal_size: u64,
     offset: u64,
 ) -> Result<Option<DecodedRecord>>
@@ -142,7 +143,7 @@ fn read_record_at(
 /// record in the file bytes is its documented behaviour, not
 /// a contract -- no disk-content model ties the WAL bytes to
 /// the decoded sequence yet.
-pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
+pub(crate) fn analyze_wal<B: DbBrand>(disk: &DiskManager<B>, wal_size: u64) -> Result<WalAnalysis>
     ensures { (a : _) → result ≡ Ok a → a.last_checkpoint_lsn ≤ a.valid_log_end }
     ensures { (a : _) → result ≡ Ok a → a.valid_log_end ≤ wal_size }
     ensures analysis {
@@ -209,7 +210,7 @@ pub fn analyze_wal(disk: &DiskManager, wal_size: u64) -> Result<WalAnalysis>
 /// that cannot repeat, and the caller reports Corrupt rather
 /// than wrapping to 0.
 #[total]
-pub fn next_tx_seed(max_tx_id: TxId) -> Option<TxId>
+pub(crate) fn next_tx_seed(max_tx_id: TxId) -> Option<TxId>
     ensures { (s : _) → result ≡ Some s → s ≡ max_tx_id + 1 × s > max_tx_id }
     ensures { result ≡ None → max_tx_id ≡ 18446744073709551615 }
 {
@@ -222,7 +223,7 @@ pub fn next_tx_seed(max_tx_id: TxId) -> Option<TxId>
 /// (0 is the Checkpoint / no-transaction ID). None exactly
 /// when the WAL maximum is u64::MAX.
 #[total]
-pub fn seed_after_wal(max_tx_id: TxId, meta_next_tx_id: TxId) -> Option<TxId>
+pub(crate) fn seed_after_wal(max_tx_id: TxId, meta_next_tx_id: TxId) -> Option<TxId>
     ensures {
         (s : _) → result ≡ Some s
         → s > max_tx_id × s ≥ meta_next_tx_id × s ≥ 1
@@ -258,8 +259,8 @@ pub fn seed_after_wal(max_tx_id: TxId, meta_next_tx_id: TxId) -> Option<TxId>
 /// that can (H4; see design/02 section 6 on the weakened 1978
 /// guarantee). A key that is not valid UTF-8 cannot have been
 /// written by a legal transaction: Corrupt.
-fn apply_image(
-    tree: &Tree,
+fn apply_image<B: DbBrand>(
+    tree: &Tree<B>,
     key: &[u8],
     image: &Option<Vec<u8>>,
     stamp: Lsn,
@@ -317,9 +318,9 @@ struct RedoFacts {
 /// tree losers never touched, so it needs no undo facts.
 /// Pages are stamped with the applied record's end offset, the
 /// same convention as runtime application.
-fn redo_pass(
-    tree: &Tree,
-    disk: &DiskManager,
+fn redo_pass<B: DbBrand>(
+    tree: &Tree<B>,
+    disk: &DiskManager<B>,
     analysis: &WalAnalysis,
     facts: &mut Option<RedoFacts>,
     replay_start: Lsn,
@@ -371,9 +372,9 @@ fn redo_pass(
 /// so no undo phase exists here — the rebuilt file's logical
 /// content is exactly the committed state of the analyzed
 /// prefix.
-pub fn replay_committed(
-    tree: &Tree,
-    disk: &DiskManager,
+pub(crate) fn replay_committed<B: DbBrand>(
+    tree: &Tree<B>,
+    disk: &DiskManager<B>,
     analysis: &WalAnalysis,
 ) -> Result<()>
     requires claim { specs.IsClaim File-ghosts.allows }
@@ -408,9 +409,9 @@ pub fn replay_committed(
 // committed state of the WAL valid prefix (for keys written
 // only before the checkpoint: by the checkpoint certificate;
 // for keys written in the segment: by redo + per-key undo).
-pub fn run_recovery(
-    tree: &Tree,
-    disk: &DiskManager,
+pub(crate) fn run_recovery<B: DbBrand>(
+    tree: &Tree<B>,
+    disk: &DiskManager<B>,
     analysis: &WalAnalysis,
 ) -> Result<()>
     requires claim { specs.IsClaim File-ghosts.allows }

@@ -37,22 +37,22 @@ ghost {
 use crate::crc32c::{crc32c, Crc32c};
 use crate::error::{Error, ErrorState, Result};
 
-pub type PageId = u64;
-pub type Lsn = u64;
-pub type TxId = u64;
+pub(crate) type PageId = u64;
+pub(crate) type Lsn = u64;
+pub(crate) type TxId = u64;
 
-pub const PAGE_SIZE: usize = 4096;
-pub const HEADER_SIZE: usize = 64;
-pub const SLOT_SIZE: usize = 2;
-pub const LEAF_CELL_OVERHEAD: usize = 4; // key len + value len
-pub const INTERNAL_CELL_OVERHEAD: usize = 10; // key len + child
-pub const ABSOLUTE_MAX_VALUE_SIZE: usize = 4025;
-pub const MAX_KEY_SIZE: usize = 1024;
+pub(crate) const PAGE_SIZE: usize = 4096;
+pub(crate) const HEADER_SIZE: usize = 64;
+pub(crate) const SLOT_SIZE: usize = 2;
+pub(crate) const LEAF_CELL_OVERHEAD: usize = 4; // key len + value len
+pub(crate) const INTERNAL_CELL_OVERHEAD: usize = 10; // key len + child
+pub(crate) const ABSOLUTE_MAX_VALUE_SIZE: usize = 4025;
+pub(crate) const MAX_KEY_SIZE: usize = 1024;
 
-pub const META_PAGE_ID: PageId = 0;
-pub const NO_PAGE: PageId = 0; // null PageId (right link "none")
+pub(crate) const META_PAGE_ID: PageId = 0;
+pub(crate) const NO_PAGE: PageId = 0; // null PageId (right link "none")
 
-pub type PageImage = [u8; PAGE_SIZE];
+pub(crate) type PageImage = [u8; PAGE_SIZE];
 
 // Header field offsets (design/02 section 4.1).
 const OFF_TYPE: usize = 0;
@@ -75,7 +75,7 @@ const FORMAT_VERSION: u32 = 1;
 // ------------------------------------------------------------------
 
 #[total]
-pub fn load_u16(img: &[u8], off: usize) -> u16
+pub(crate) fn load_u16(img: &[u8], off: usize) -> u16
     requires { off + 2 ≤ length img.now }
     ensures { result ≤ 65535 }
     ensures {
@@ -89,7 +89,7 @@ pub fn load_u16(img: &[u8], off: usize) -> u16
 }
 
 #[total]
-pub fn load_u32(img: &[u8], off: usize) -> u32
+pub(crate) fn load_u32(img: &[u8], off: usize) -> u32
     requires { off + 4 ≤ length img.now }
     ensures {
         result ≡ le_value (take 4 (drop off img.now))
@@ -102,7 +102,7 @@ pub fn load_u32(img: &[u8], off: usize) -> u32
 }
 
 #[total]
-pub fn load_u64(img: &[u8], off: usize) -> u64
+pub(crate) fn load_u64(img: &[u8], off: usize) -> u64
     requires { off + 8 ≤ length img.now }
     ensures {
         result ≡ le_value (take 8 (drop off img.now))
@@ -114,7 +114,7 @@ pub fn load_u64(img: &[u8], off: usize) -> u64
     (load_u32(img, off) as u64) | ((load_u32(img, off + 4) as u64) << 32)
 }
 
-pub fn store_u16(img: &mut [u8], off: usize, v: u16)
+pub(crate) fn store_u16(img: &mut [u8], off: usize, v: u16)
     requires { off + 2 ≤ length img.old }
     ensures { length img.new ≡ length img.old }
     ensures {
@@ -129,7 +129,7 @@ pub fn store_u16(img: &mut [u8], off: usize, v: u16)
     img[off + 1] = ((v >> 8) & 0xFF) as u8;
 }
 
-pub fn store_u32(img: &mut [u8], off: usize, v: u32)
+pub(crate) fn store_u32(img: &mut [u8], off: usize, v: u32)
     requires { off + 4 ≤ length img.old }
     ensures { length img.new ≡ length img.old }
     ensures {
@@ -144,7 +144,7 @@ pub fn store_u32(img: &mut [u8], off: usize, v: u32)
     store_u16(img, off + 2, ((v >> 16) & 0xFFFF) as u16);
 }
 
-pub fn store_u64(img: &mut [u8], off: usize, v: u64)
+pub(crate) fn store_u64(img: &mut [u8], off: usize, v: u64)
     requires { off + 8 ≤ length img.old }
     ensures { length img.new ≡ length img.old }
     ensures {
@@ -162,7 +162,7 @@ pub fn store_u64(img: &mut [u8], off: usize, v: u64)
 /// Copies img[start..start + len] into a fresh Vec. Spelled
 /// as a loop (not slice to_vec) so the exact-bytes ensures is
 /// the loop invariant; behaviour is the same copy.
-pub fn copy_span(img: &[u8], start: usize, len: usize) -> Vec<u8>
+pub(crate) fn copy_span(img: &[u8], start: usize, len: usize) -> Vec<u8>
     requires { start + len ≤ length img.now }
     ensures { result ≡ take len (drop start img.now) }
 {
@@ -180,16 +180,16 @@ pub fn copy_span(img: &[u8], start: usize, len: usize) -> Vec<u8>
 // ------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MetaPage {
-    pub root_page_id: u64,
-    pub page_count: u64,
-    pub next_tx_id: u64,
-    pub created_with_version: u64,
+pub(crate) struct MetaPage {
+    pub(crate) root_page_id: u64,
+    pub(crate) page_count: u64,
+    pub(crate) next_tx_id: u64,
+    pub(crate) created_with_version: u64,
 }
 
 /// Writes the fields into a fresh image (fully overwritten) and
 /// seals the checksum (CRC-32C of bytes [0, 4084), stored at 4084).
-pub fn encode_meta_page(meta: &MetaPage) -> PageImage
+pub(crate) fn encode_meta_page(meta: &MetaPage) -> PageImage
     ensures { length result ≡ 4096 }
     ensures exact {
         result ≡ meta_bytes
@@ -254,7 +254,7 @@ pub fn encode_meta_page(meta: &MetaPage) -> PageImage
 /// magic, version and page size all matched, fields read from
 /// their offsets). Padding/tail bytes are not pinned by Ok:
 /// they are covered by the checksum, not required zero.
-pub fn decode_meta_page(image: &PageImage) -> Result<MetaPage>
+pub(crate) fn decode_meta_page(image: &PageImage) -> Result<MetaPage>
     ensures ok_fields {
         (m : _) → result ≡ Ok m
         → take 8 image.now ≡ meta_magic
@@ -329,14 +329,14 @@ pub fn decode_meta_page(image: &PageImage) -> Result<MetaPage>
 // ------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PageType {
+pub(crate) enum PageType {
     Leaf,
     Internal,
 }
 
 impl PageType {
     #[total]
-    pub fn to_byte(self) -> u8
+    pub(crate) fn to_byte(self) -> u8
         ensures { result ≡ 1 ⊎ result ≡ 2 }
         ensures leaf {
             self ≡ types.page-PageType.Leaf
@@ -353,22 +353,22 @@ impl PageType {
 }
 
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub struct LeafCell {
-    pub key: Vec<u8>,
-    pub value: Vec<u8>,
+pub(crate) struct LeafCell {
+    pub(crate) key: Vec<u8>,
+    pub(crate) value: Vec<u8>,
 }
 
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub struct InternalCell {
-    pub key: Vec<u8>, // empty for slot 0 (pseudo-cell)
-    pub child: PageId,
+pub(crate) struct InternalCell {
+    pub(crate) key: Vec<u8>, // empty for slot 0 (pseudo-cell)
+    pub(crate) child: PageId,
 }
 
 // Byte-string comparison: lexicographic over unsigned bytes.
 // Shared by validate (ascending / below-high-key checks) and
 // the tree layer (binary search, routing).
 #[total]
-pub fn compare_bytes(a: &[u8], b: &[u8]) -> i32
+pub(crate) fn compare_bytes(a: &[u8], b: &[u8]) -> i32
     ensures { result +ℤ pos 1 ≡ pos 0 ⊎ result ≡ pos 0 ⊎ result ≡ pos 1 }
     ensures { result ≡ lex_sign a.now b.now }
 {
@@ -397,8 +397,8 @@ pub fn compare_bytes(a: &[u8], b: &[u8]) -> i32
 /// one of these per frame in Phase 2).
 #[derive(Clone, Drop, PartialEq, Eq)]
 
-pub struct TreePage {
-    pub image: PageImage,
+pub(crate) struct TreePage {
+    pub(crate) image: PageImage,
 }
 
 fn page_checksum(image: &PageImage) -> u32
@@ -428,7 +428,7 @@ impl TreePage {
     // does not pass `validate` (level/type agreement and the
     // internal pseudo-cell are the caller's to establish), so
     // no validates clause is stated here.
-    pub fn init(page_type: PageType, level: u16, high_key: &[u8]) -> Result<TreePage>
+    pub(crate) fn init(page_type: PageType, level: u16, high_key: &[u8]) -> Result<TreePage>
         ensures too_large {
             length high_key.now > 1024
             → (p : _) → result ≢ Ok p }
@@ -482,7 +482,7 @@ impl TreePage {
     /// Wraps raw bytes read from disk. Does not verify; call
     /// `verify_checksum` and `validate` before trusting contents.
     #[total]
-    pub fn from_image(image: PageImage) -> TreePage
+    pub(crate) fn from_image(image: PageImage) -> TreePage
         ensures { length result.image ≡ 4096 }
     {
         TreePage { image: image }
@@ -490,7 +490,7 @@ impl TreePage {
 
     /// The checksum covers the whole page with the checksum field
     /// treated as zero (design/02 section 4.1).
-    pub fn verify_checksum(&self) -> bool
+    pub(crate) fn verify_checksum(&self) -> bool
         ensures {
             result ≡ eqb
             (load32_at self.now.image 28)
@@ -499,7 +499,7 @@ impl TreePage {
         load_u32(&self.image[..], OFF_CHECKSUM) == page_checksum(&self.image)
     }
 
-    pub fn seal_checksum(&mut self)
+    pub(crate) fn seal_checksum(&mut self)
         ensures { length self.new.image ≡ 4096 }
         ensures exact {
             self.new.image ≡ splice
@@ -532,7 +532,7 @@ impl TreePage {
     // Header fields. These read fixed offsets inside the 64-byte
     // header, always in bounds for a 4096-byte image.
 
-    pub fn page_type(&self) -> Result<PageType>
+    pub(crate) fn page_type(&self) -> Result<PageType>
         ensures leaf {
             byte_at self.now.image 0 ≡ 1
             → result ≡ Ok types.page-PageType.Leaf }
@@ -554,7 +554,7 @@ impl TreePage {
     }
 
     #[total]
-    pub fn level(&self) -> u16
+    pub(crate) fn level(&self) -> u16
         ensures { result ≤ 65535 }
         ensures { result ≡ load16_at self.now.image 2 }
     {
@@ -562,7 +562,7 @@ impl TreePage {
     }
 
     #[total]
-    pub fn cell_count(&self) -> u16
+    pub(crate) fn cell_count(&self) -> u16
         ensures { result ≤ 65535 }
         ensures { result ≡ load16_at self.now.image 4 }
     {
@@ -570,7 +570,7 @@ impl TreePage {
     }
 
     #[total]
-    pub fn content_start(&self) -> u16
+    pub(crate) fn content_start(&self) -> u16
         ensures { result ≤ 65535 }
         ensures { result ≡ load16_at self.now.image 6 }
     {
@@ -578,13 +578,13 @@ impl TreePage {
     }
 
     #[total]
-    pub fn page_lsn(&self) -> Lsn
+    pub(crate) fn page_lsn(&self) -> Lsn
         ensures { result ≡ load64_at self.now.image 8 }
     {
         load_u64(&self.image[..], OFF_PAGE_LSN)
     }
 
-    pub fn set_page_lsn(&mut self, lsn: Lsn)
+    pub(crate) fn set_page_lsn(&mut self, lsn: Lsn)
         ensures { length self.new.image ≡ length self.old.image }
         ensures exact {
             self.new.image ≡ splice
@@ -614,13 +614,13 @@ impl TreePage {
     }
 
     #[total]
-    pub fn right_link(&self) -> PageId
+    pub(crate) fn right_link(&self) -> PageId
         ensures { result ≡ load64_at self.now.image 16 }
     {
         load_u64(&self.image[..], OFF_RIGHT_LINK)
     }
 
-    pub fn set_right_link(&mut self, page: PageId)
+    pub(crate) fn set_right_link(&mut self, page: PageId)
         ensures exact {
             self.new.image ≡ splice
             self.old.image 16 (le64 page) }
@@ -649,7 +649,7 @@ impl TreePage {
     }
 
     #[total]
-    pub fn high_key_length(&self) -> u16
+    pub(crate) fn high_key_length(&self) -> u16
         ensures { result ≤ 65535 }
         ensures { result ≡ load16_at self.now.image 24 }
     {
@@ -658,7 +658,7 @@ impl TreePage {
 
     /// High-key bytes (empty = rightmost). Bounds-checked: a
     /// corrupt length is Error::Corrupt.
-    pub fn high_key(&self) -> Result<Vec<u8>>
+    pub(crate) fn high_key(&self) -> Result<Vec<u8>>
         ensures ok_bytes {
             (v : _) → result ≡ Ok v
             → load16_at self.now.image 24 ≤ 1024
@@ -706,7 +706,7 @@ impl TreePage {
     // the runtime check and the ghost invariant; the extra
     // checks above (level/type, UTF-8, child ids) are not
     // part of PageStructOk.
-    pub fn validate(&self) -> Result<()>
+    pub(crate) fn validate(&self) -> Result<()>
         ensures struct_ok {
             result ≡ Ok tt → PageStructOk self.now.image }
     {
@@ -949,7 +949,7 @@ impl TreePage {
     /// content_start. Holes left by erased cells are not included.
     /// Saturates at 0 on a corrupt header instead of wrapping.
     #[total]
-    pub fn free_space(&self) -> usize
+    pub(crate) fn free_space(&self) -> usize
         ensures { result ≤ 4096 }
     {
         // Defensive on a corrupt header: an out-of-range high-key
@@ -970,7 +970,7 @@ impl TreePage {
     }
 
     /// Sum of the live cell content sizes (holes excluded).
-    pub fn live_content_bytes(&self) -> Result<usize>
+    pub(crate) fn live_content_bytes(&self) -> Result<usize>
         ensures { (v : _) → result ≡ Ok v → v ≤ 4096 }
     {
         let page_type = self.page_type()?;
@@ -989,7 +989,7 @@ impl TreePage {
 
     /// Would a cell of this content size fit, compacting first if
     /// needed? (design/02 section 6 fit rule, at page granularity.)
-    pub fn fits(&self, cell_content_size: usize) -> Result<bool> {
+    pub(crate) fn fits(&self, cell_content_size: usize) -> Result<bool> {
         if self.high_key_length() as usize > MAX_KEY_SIZE
             || cell_content_size > PAGE_SIZE
         {
@@ -1003,7 +1003,7 @@ impl TreePage {
     }
 
     /// Raw cell content bytes at `slot` (slot = key order).
-    pub fn cell_content(&self, slot: usize) -> Result<Vec<u8>>
+    pub(crate) fn cell_content(&self, slot: usize) -> Result<Vec<u8>>
         ensures { (v : _) → result ≡ Ok v → length v ≥ 4 }
         ensures ok_bytes {
             (v : _) → result ≡ Ok v
@@ -1064,7 +1064,7 @@ impl TreePage {
         Ok(copy_span(&self.image[..], off, size))
     }
 
-    pub fn leaf_cell(&self, slot: usize) -> Result<LeafCell>
+    pub(crate) fn leaf_cell(&self, slot: usize) -> Result<LeafCell>
         ensures ok_encoding {
             (c : _) → result ≡ Ok c
             → byte_at self.now.image 0 ≡ 1
@@ -1135,7 +1135,7 @@ impl TreePage {
         Ok(LeafCell { key: key, value: value })
     }
 
-    pub fn internal_cell(&self, slot: usize) -> Result<InternalCell>
+    pub(crate) fn internal_cell(&self, slot: usize) -> Result<InternalCell>
         ensures ok_encoding {
             (c : _) → result ≡ Ok c
             → byte_at self.now.image 0 ≡ 2
@@ -1345,7 +1345,7 @@ impl TreePage {
     /// too small but the live bytes fit. `Ok(false)` if the cell
     /// does not fit even after compaction — the tree treats that as
     /// the split trigger, so it is not an error here.
-    pub fn insert_leaf_cell(
+    pub(crate) fn insert_leaf_cell(
         &mut self,
         pos: usize,
         key: &[u8],
@@ -1414,7 +1414,7 @@ impl TreePage {
 
     /// Separator cells live in slots 1..n; slot 0 is the pseudo-cell
     /// (see `set_leftmost_child`). `pos` must be >= 1.
-    pub fn insert_internal_cell(
+    pub(crate) fn insert_internal_cell(
         &mut self,
         pos: usize,
         key: &[u8],
@@ -1483,7 +1483,7 @@ impl TreePage {
     /// Writes slot 0's pseudo-cell (key length 0, child only).
     /// Creates it if the page is empty; afterwards overwrites the
     /// child in place (the content size is fixed at 10 bytes).
-    pub fn set_leftmost_child(&mut self, child: PageId) -> Result<bool>
+    pub(crate) fn set_leftmost_child(&mut self, child: PageId) -> Result<bool>
         ensures struct_ok {
             PageStructOk self.old.image
             → byte_at self.old.image 0 ≡ 2
@@ -1546,7 +1546,7 @@ impl TreePage {
 
     /// Removes the slot; the content bytes become a hole until the
     /// next compaction (design/02 section 4).
-    pub fn erase_cell(&mut self, pos: usize) -> Result<()>
+    pub(crate) fn erase_cell(&mut self, pos: usize) -> Result<()>
         ensures struct_ok {
             PageStructOk self.old.image
             → pos < cell_count_of self.old.image
@@ -1588,7 +1588,7 @@ impl TreePage {
 
     /// Rewrites cell contents contiguously against the end of the
     /// page, in slot order, reclaiming holes.
-    pub fn compact(&mut self) -> Result<()>
+    pub(crate) fn compact(&mut self) -> Result<()>
         ensures struct_ok {
             PageStructOk self.old.image
             → (result ≡ Ok tt
@@ -1687,7 +1687,7 @@ impl TreePage {
     // below); validate Ok also gives PageStructOk of the old
     // page, but the left-below-new-high hypothesis is the
     // caller's separator choice and stays explicit.
-    pub fn split_at(&mut self, pos: usize, new_high_key: &[u8]) -> Result<TreePage>
+    pub(crate) fn split_at(&mut self, pos: usize, new_high_key: &[u8]) -> Result<TreePage>
         ensures { length new_high_key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures struct_ok {
             PageStructOk self.old.image

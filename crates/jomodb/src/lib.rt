@@ -6,23 +6,35 @@
 // manager, buffer pool, B-link tree, WAL, lock manager, Db/Tx API
 // (design/04-api-and-repl.md), recovery + torn-page rebuild
 // (design/03-concurrency-and-recovery.md sections 4-5).
+//
+// Tier B phase 1 (design/10 sections 7.1, 7.3, 9): the public
+// surface is sealed to the export list below — every internal
+// module is pub(crate) — and Db/Tx carry a brand type
+// parameter: one caller element per Db instance, passed to
+// Db::open with ghost part exactly
+// specs.Algebra.initial_part. Internal unit tests live
+// in-crate (src/test_helper.rt, proved = False); there is no
+// public test-support surface and no public inject method.
 
 #![targets("x86_64-linux")]
 
-pub mod buffer_pool;
-pub mod crc32c;
-pub mod db;
-pub mod disk;
-pub mod error;
-pub mod lock_manager;
-pub mod log_manager;
-pub mod log_record;
-pub mod page;
-pub mod recovery;
-pub mod tree;
-pub mod tx;
+mod brand;
+mod buffer_pool;
+mod crc32c;
+mod db;
+mod disk;
+mod error;
+mod lock_manager;
+mod log_manager;
+mod log_record;
+mod page;
+mod recovery;
+mod tree;
+mod tx;
 
+pub use brand::{DbAlgebra, DbBrand};
 pub use db::{Db, Options};
+pub use disk::is_db_path;
 pub use error::{Error, ErrorState, OsError, Result};
 pub use tree::Entry;
 pub use tx::Tx;

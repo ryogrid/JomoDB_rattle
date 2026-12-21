@@ -48,17 +48,35 @@ pub struct Entry {
     pub value: Vec<u8>,
 }
 
-pub struct Db { /* Arc<DbInner> */ }
-impl Db {
-    pub fn open(filepath: &str) -> Result<Db>;
-    pub fn open_with_options(filepath: &str, options: Options) -> Result<Db>;
-    pub fn begin(&self) -> Result<Tx>;
+// Tier B phase 1 (design/10 sections 7.1, 7.3, 9): one
+// caller brand per Db instance. DbAlgebra is non-generic
+// (a generic DbAlgebra<B> cannot yet be proved with the
+// current toolchain); the brand tie is open's requires
+// plus the owner invariants.
+pub trait DbBrand: Drop + 'static {
+    ghost element_name: { ℕ };
+}
+pub struct DbAlgebra;  // unsafe impl Algebra, compose =
+                       // specs.composition
+
+pub struct Db<B: DbBrand> { /* Arc<DbInner<B>> */ }
+impl<B: DbBrand> Db<B> {
+    pub fn open(
+        filepath: &str,
+        options: Options,
+        elem: Element<DbAlgebra>,
+    ) -> Result<Db<B>>;
+    // requires: elem.part = encode_part initial_part,
+    //           elem.name = B's ghost element_name,
+    //           claim + IsDbPath + always io (below)
+    pub fn begin(&self) -> Result<Tx<B>>;
     pub fn shutdown(&self) -> Result<()>;
 }
-impl Clone for Db { /* cheap Arc clone */ }
+impl<B: DbBrand> Clone for Db<B> { /* cheap Arc clone */ }
 
-pub struct Tx { /* Arc<DbInner> + TxState; move-only, Send, not Sync */ }
-impl Tx {
+pub struct Tx<B: DbBrand> { /* Arc<DbInner<B>> + TxState;
+                               move-only, Send, not Sync */ }
+impl<B: DbBrand> Tx<B> {
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>;
     pub fn get(&mut self, key: &str) -> Result<Vec<u8>>;
     pub fn delete_(&mut self, key: &str) -> Result<()>;
@@ -66,7 +84,7 @@ impl Tx {
     pub fn commit(&mut self) -> Result<()>;
     pub fn rollback(&mut self) -> Result<()>;
 }
-impl Drop for Tx { /* roll back if still active */ }
+impl<B: DbBrand> Drop for Tx<B> { /* roll back if still active */ }
 ```
 
 Notes and deliberate mappings:
@@ -133,11 +151,13 @@ Notes and deliberate mappings:
   `rollback` is the immediate-undo path. This is a deliberate
   deviation from the C++ original's drop behaviour.
 - **Claim preconditions in proved code** (`07-io-claims.md`):
-  `Db::open`/`open_with_options` carry `requires claim`,
-  `requires path` (`IsDbPath`: no NUL byte, length + 8 < 4096)
-  and `always io`; `Tx` operations and `Db::shutdown` carry
-  `requires claim`, plus `always io` where the abort backoff
-  clock can run. `jomodb::disk::is_db_path` checks a runtime
+  `Db::<B>::open(path, options, elem)` carries
+  `requires claim`, `requires path` (`IsDbPath`: no NUL
+  byte, length + 8 < 4096), `always io`, and the brand
+  requires above; `Tx` operations and `Db::shutdown`
+  carry `requires claim`, plus `always io` where the
+  abort backoff clock can run. `jomodb::is_db_path`
+  checks a runtime
   path for the `IsDbPath` precondition. Runtime behaviour for
   unproved callers is unchanged, except that a path failing
   `IsDbPath` previously failed in the OS at open.
@@ -183,11 +203,22 @@ plain rattle, so `main` is `#[unconfined]` — a proved caller
 instead carries the claim clauses above):
 
 ```rust
-use jomodb::{Db, Error};
+use std::algebra::Element;
+use std::marker::Brand;
+use jomodb::{Db, DbAlgebra, Error, Options};
 
 #[unconfined]
 fn main() -> jomodb::Result<()> {
-    let db = Db::open("/tmp/example.db")?;
+    // Verified callers instantiate Brand from this
+    // element (with_elem wrapper, as the CLI does) and
+    // the element ghost part to initial_part; one brand
+    // per instance, including reopen and failed-open
+    // retry.
+    let db = Db::<Brand>::open(
+        "/tmp/example.db",
+        Options::default(),
+        Element::<DbAlgebra>::new(),
+    )?;
     let mut tx = db.begin()?;
     tx.put("apple", b"red")?;
     tx.put("banana", b"yellow")?;
@@ -227,6 +258,11 @@ JomoDB REPL — opened <path> (created|recovered)
 ```
 
 At most one `Db` and one `Tx` active at a time; single-threaded.
+The CLI defines the brand use: `main` creates one
+`Element<DbAlgebra>`, `with_elem` instantiates
+`std::marker::Brand`'s `DbBrand` ghost from that element,
+and generic `run_cli<B: DbBrand>` opens `Db::<B>` once per
+process.
 Plain line-buffered stdin (no line editing), so scripted input
 over a pipe works identically. The prompt `jomodb> ` is printed
 before each read **unless `--no-prompt` is given** (the

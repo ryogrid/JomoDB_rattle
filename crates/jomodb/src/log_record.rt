@@ -49,21 +49,21 @@ use crate::page::{
 
 /// Header size: total length (4) + type (1) + tx ID (8) +
 /// prev LSN (8). The body starts at this offset.
-pub const LOG_RECORD_HEADER_SIZE: usize = 21;
+pub(crate) const LOG_RECORD_HEADER_SIZE: usize = 21;
 /// Smallest legal record: header + empty body + CRC (4), i.e. a
 /// Commit or Abort record.
-pub const LOG_RECORD_MIN_SIZE: usize = 25;
+pub(crate) const LOG_RECORD_MIN_SIZE: usize = 25;
 /// Checkpoint record size: header + u64 body + CRC.
-pub const CHECKPOINT_RECORD_SIZE: usize = 33;
+pub(crate) const CHECKPOINT_RECORD_SIZE: usize = 33;
 /// Largest legal record: header (21) + key length (2) + max key
 /// (1,024) + two images (1 + 2 + 4,025 each) + CRC (4) = 9,107.
 /// A length field claiming more is not a record this
 /// implementation could have written: the recovery scanner
 /// treats it as the torn tail without allocating for it (M8).
-pub const MAX_LOG_RECORD_SIZE: usize = 9107;
+pub(crate) const MAX_LOG_RECORD_SIZE: usize = 9107;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LogRecordType {
+pub(crate) enum LogRecordType {
     Update,
     Commit,
     Abort,
@@ -72,7 +72,7 @@ pub enum LogRecordType {
 
 impl LogRecordType {
     #[total]
-    pub fn to_byte(self) -> u8
+    pub(crate) fn to_byte(self) -> u8
         ensures { result ≥ 1 × result ≤ 4 }
         ensures update {
             self ≡ types.log_record-LogRecordType.Update
@@ -98,7 +98,7 @@ impl LogRecordType {
     /// Inverse of `to_byte`; any other byte is not a record type
     /// (the decoder reports it as Error::Corrupt).
     #[total]
-    pub fn from_byte(b: u8) -> Option<LogRecordType>
+    pub(crate) fn from_byte(b: u8) -> Option<LogRecordType>
         ensures { result ≡ None → b ≡ 0 ⊎ b ≥ 5 }
         ensures update {
             b ≡ 1
@@ -141,21 +141,21 @@ impl LogRecordType {
 /// direct struct construction must maintain it for the encoding
 /// to round-trip.
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub struct LogRecord {
-    pub record_type: LogRecordType,
-    pub tx_id: TxId,
-    pub prev_lsn: Lsn,
-    pub key: Vec<u8>,
-    pub before: Option<Vec<u8>>,
-    pub after: Option<Vec<u8>>,
-    pub checkpoint_lsn: Lsn,
+pub(crate) struct LogRecord {
+    pub(crate) record_type: LogRecordType,
+    pub(crate) tx_id: TxId,
+    pub(crate) prev_lsn: Lsn,
+    pub(crate) key: Vec<u8>,
+    pub(crate) before: Option<Vec<u8>>,
+    pub(crate) after: Option<Vec<u8>>,
+    pub(crate) checkpoint_lsn: Lsn,
 }
 
 impl LogRecord {
     /// One key operation: `before` is the old state (`None` = did
     /// not exist), `after` the new state (`None` = deleted).
     #[total]
-    pub fn update(
+    pub(crate) fn update(
         tx_id: TxId,
         prev_lsn: Lsn,
         key: Vec<u8>,
@@ -182,7 +182,7 @@ impl LogRecord {
     }
 
     #[total]
-    pub fn commit(tx_id: TxId, prev_lsn: Lsn) -> LogRecord
+    pub(crate) fn commit(tx_id: TxId, prev_lsn: Lsn) -> LogRecord
         ensures { result.record_type ≡ types.log_record-LogRecordType.Commit }
         ensures { result.tx_id ≡ tx_id }
         ensures { result.prev_lsn ≡ prev_lsn }
@@ -204,7 +204,7 @@ impl LogRecord {
     }
 
     #[total]
-    pub fn abort(tx_id: TxId, prev_lsn: Lsn) -> LogRecord
+    pub(crate) fn abort(tx_id: TxId, prev_lsn: Lsn) -> LogRecord
         ensures { result.record_type ≡ types.log_record-LogRecordType.Abort }
         ensures { result.tx_id ≡ tx_id }
         ensures { result.prev_lsn ≡ prev_lsn }
@@ -229,7 +229,7 @@ impl LogRecord {
     /// `checkpoint_lsn` is the recovery-point LSN, equal to the
     /// Checkpoint record's own LSN (design/02 section 8).
     #[total]
-    pub fn checkpoint(checkpoint_lsn: Lsn) -> LogRecord
+    pub(crate) fn checkpoint(checkpoint_lsn: Lsn) -> LogRecord
         ensures { result.record_type ≡ types.log_record-LogRecordType.Checkpoint }
         ensures { result.tx_id ≡ 0 }
         ensures { result.prev_lsn ≡ 0 }
@@ -286,7 +286,7 @@ fn encode_image(out: &mut Vec<u8>, image: &Option<Vec<u8>>)
 // a legal record, decode's converse clause then gives
 // decode(encode(r)) = Ok(r) with total_length = length, and
 // the first four bytes load to that length.
-pub fn encode_log_record(record: &LogRecord) -> Vec<u8>
+pub(crate) fn encode_log_record(record: &LogRecord) -> Vec<u8>
     ensures { length result ≥ 25 }
     ensures exact {
         (code : ℕ)
@@ -414,9 +414,9 @@ pub fn encode_log_record(record: &LogRecord) -> Vec<u8>
 /// so the recovery scanner can advance to the next record (the
 /// span handed to `decode_log_record` may be longer).
 #[derive(Clone, Drop, Debug, PartialEq, Eq)]
-pub struct DecodedRecord {
-    pub record: LogRecord,
-    pub total_length: u32,
+pub(crate) struct DecodedRecord {
+    pub(crate) record: LogRecord,
+    pub(crate) total_length: u32,
 }
 
 // Body readers. `end` is the exclusive body end (the CRC offset);
@@ -581,7 +581,7 @@ fn read_image_body(
 // The converse clause is the round-trip: an encoding of a
 // legal record at the head of the span decodes to that
 // record with total_length its encoded length.
-pub fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord>
+pub(crate) fn decode_log_record(bytes: &[u8]) -> Result<DecodedRecord>
     ensures ok_encoding {
         (d : _) → result ≡ Ok d
         → 25 ≤ d.total_length × d.total_length ≤ 9107

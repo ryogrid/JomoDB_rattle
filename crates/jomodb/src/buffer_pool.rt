@@ -13,48 +13,32 @@
 // counts and frame indices are bounds-checked explicitly
 // (design/01 section 8.3).
 
+ghost {
+    from Rattle.jomodb.specs.Algebra use
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+};
+
+use std::cell::HasKey;
+use std::algebra::Half;
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard,
-                RwLockWriteGuard};
+use std::marker::PhantomData;
+use std::sync::{Arc, Condvar, KeyedMutex, Mutex, RwLock,
+                RwLockReadGuard, RwLockWriteGuard};
+
+ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
+
+use crate::brand::{
+    AgreeSourceState, DbBrand, Fragment, MasterState,
+    RegistryState,
+};
 
 use crate::disk::DiskManager;
+use crate::log_manager::LogManager;
 use crate::error::{Error, ErrorState, Result};
 use crate::page::{Lsn, PageId, TreePage, PAGE_SIZE};
 
-/// The WAL-rule hook: before a dirty page is written back, the WAL
-/// must be flushed up to the page's page LSN (design/03 section 2,
-/// design/10 section 3.2 no-brand fallback). `flush_exact` is the
-/// exact-bound form: Ok implies the returned synced watermark is
-/// at least `lsn` (a short/clamped flush is an error, never a
-/// silent Ok), plus the Tier 2 occupancy statement. The literal
-/// same-session identity of the sync remains existential
-/// (design/10 section 3.1 placement (iii) not taken; no public
-/// brand API).
-pub trait WalFlusher {
-    // The claim is stated over the File ghost, which a trait
-    // signature otherwise cannot name (no File in scope, and a
-    // ghost member on a `dyn` has no generated proof): the
-    // caller passes its DiskManager, whose type brings
-    // File-ghosts into scope (design/07 section 4). The
-    // production implementation flushes through that same
-    // disk manager's WAL file; the parameter is otherwise
-    // unused.
-    fn flush_exact(&self, disk: &DiskManager, lsn: Lsn)
-        -> Result<u64>
-        requires claim { specs.IsClaim File-ghosts.allows }
-        ensures {
-            (synced : _) → result ≡ Ok synced → synced ≥ lsn
-        }
-        ensures occupancy {
-            (synced : _) → result ≡ Ok synced
-            → (base goal : _) × goal ≤ lsn
-              × specs.UnionCoverAny base goal
-              × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
-        };
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LatchMode {
+pub(crate) enum LatchMode {
     Read,
     Write,
 }
@@ -109,8 +93,10 @@ struct PoolState {
 /// dirty mark under the state mutex together with the unpin.
 /// The guard borrows the pool; latch coupling in the tree holds at
 /// most two guards borrowed from the same pool.
-pub struct PageGuard<'a> {
-    pool: &'a BufferPool,
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct PageGuard<'a, B: DbBrand> {
+    pool: &'a BufferPool<B>,
     frame: usize,
     page_id: PageId,
     mode: LatchMode,
@@ -119,19 +105,19 @@ pub struct PageGuard<'a> {
     dirty_requested: bool,
 }
 
-impl<'a> PageGuard<'a> {
+impl<'a, B: DbBrand> PageGuard<'a, B> {
     #[total]
-    pub fn page_id(&self) -> PageId {
+    pub(crate) fn page_id(&self) -> PageId {
         self.page_id
     }
 
     #[total]
-    pub fn mode(&self) -> LatchMode {
+    pub(crate) fn mode(&self) -> LatchMode {
         self.mode
     }
 
     /// The latched page. Valid for both latch modes.
-    pub fn page(&self) -> &TreePage
+    pub(crate) fn page(&self) -> &TreePage
         ensures { length result.now.image ≡ 4096 }
     {
         match &self.read {
@@ -148,7 +134,7 @@ impl<'a> PageGuard<'a> {
     /// everywhere in plain rattle). The caller must also call
     /// `mark_dirty` (and stamp the page LSN) for the change to be
     /// written back.
-    pub fn page_mut(&mut self) -> &mut TreePage
+    pub(crate) fn page_mut(&mut self) -> &mut TreePage
         requires { self.old.mode ≡ types.buffer_pool-LatchMode.Write }
         // result.old: the page as handed out. (result.new is the
         // caller's future value, unconstrained in the model even
@@ -166,7 +152,7 @@ impl<'a> PageGuard<'a> {
     /// mutex when the guard is dropped. Write guards only in
     /// effect; a read guard requesting dirty would only cause a
     /// redundant write-back, but callers must not do it.
-    pub fn mark_dirty(&mut self)
+    pub(crate) fn mark_dirty(&mut self)
         requires { self.old.mode ≡ types.buffer_pool-LatchMode.Write }
         ensures { self.new.mode ≡ self.old.mode }
     {
@@ -174,7 +160,7 @@ impl<'a> PageGuard<'a> {
     }
 }
 
-impl Drop for PageGuard<'_> {
+impl<B: DbBrand> Drop for PageGuard<'_, B> {
     fn drop(&mut self) {
         // Unlatch, then unpin: latch release strictly precedes the
         // unpin (and the dirty mark applied with it).
@@ -186,31 +172,73 @@ impl Drop for PageGuard<'_> {
 }
 
 #[derive(Drop)]
-pub struct BufferPool {
-    disk: Arc<DiskManager>,
-    wal: Arc<dyn WalFlusher + Send + Sync + Drop>,
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct BufferPool<B: DbBrand> {
+    disk: Arc<DiskManager<B>>,
+    wal: Arc<LogManager<B>>,
     frames: Vec<Frame>,
     state: Mutex<PoolState>,
     load_cv: Condvar,
-    // Type invariant: new() rejects frame_count == 0.
-    ghost frames_nonempty: { 1 ≤ length frames },
+    // Parked page-registry fragment (empty through phases
+    // 1-4, known_pages empty: interim invariant) and
+    // agree source fragment (AgreeSession(0, 0)); the
+    // master mutex is Arc-shared for later exchange lock
+    // ordering (design/10 section 3.4).
+    pub(crate) registry: KeyedMutex<RegistryState<B>>,
+    pub(crate) agree_source: KeyedMutex<AgreeSourceState<B>>,
+    pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
+    _brand: PhantomData<fn() -> B>,
+    // new() rejects frame_count == 0.
 }
 
-impl BufferPool {
+impl<B: DbBrand> BufferPool<B> {
     /// Allocates `frame_count` frames once; they never move, so a
     /// frame index is a stable handle. `frame_count == 0` is
     /// `Error::InvalidArgument` (design/01 section 4: in plain
     /// rattle an allocation failure would abort, so validation is
     /// load-bearing).
-    pub fn new(
-        disk: Arc<DiskManager>,
+    pub(crate) fn new(
+        disk: Arc<DiskManager<B>>,
         frame_count: usize,
-        wal: Arc<dyn WalFlusher + Send + Sync + Drop>,
-    ) -> Result<BufferPool>
+        wal: Arc<LogManager<B>>,
+        registry: Fragment,
+        agree: Fragment,
+        master: Arc<KeyedMutex<MasterState<B>>>,
+    ) -> std::result::Result<
+        (BufferPool<B>, Half, Half),
+        (ErrorState, Fragment, Fragment),
+    >
+        requires {
+            registry.name ≡ B-DbBrand.element_name
+            × registry.part ≡ specs.encode_part []
+            × agree.name ≡ B-DbBrand.element_name
+            × agree.part ≡ specs.encode_part
+                [ specs.agree_session 0 0 ]
+        }
         ensures { frame_count ≡ 0 → (v : _) → result ≢ Ok v }
+        ensures {
+            (v : _) → result ≡ Err v
+            → v.1.name ≡ B-DbBrand.element_name
+              × v.1.part ≡ specs.encode_part []
+              × v.2.name ≡ B-DbBrand.element_name
+              × v.2.part ≡ specs.encode_part
+                  [ specs.agree_session 0 0 ]
+        }
+        ensures {
+            (v : _) → result ≡ Ok v
+            → count v.1 ≡ 0
+              × v.1.name ≡ v.0.registry.first.half.name
+              × count v.2 ≡ 0
+              × v.2.name ≡ v.0.agree_source.first.half.name
+        }
     {
         if frame_count == 0 {
-            return Err(ErrorState::new(Error::InvalidArgument));
+            return Err((
+                ErrorState::new(Error::InvalidArgument),
+                registry,
+                agree,
+            ));
         }
         let mut frames: Vec<Frame> = Vec::new();
         let mut meta: Vec<FrameMeta> = Vec::new();
@@ -222,24 +250,44 @@ impl BufferPool {
             meta.push(FrameMeta::empty());
             i += 1;
         }
-        Ok(BufferPool {
-            disk: disk,
-            wal: wal,
-            frames: frames,
-            state: Mutex::new(PoolState {
-                table: HashMap::new(),
-                meta: meta,
-                clock_hand: 0,
-            }),
-            load_cv: Condvar::new(),
-        })
+        let (registry, registry_token) =
+            RegistryState::new(registry);
+        let (agree_source, agree_token) =
+            AgreeSourceState::new(agree);
+        Ok((
+            BufferPool {
+                disk: disk,
+                wal: wal,
+                frames: frames,
+                state: Mutex::new(PoolState {
+                    table: HashMap::new(),
+                    meta: meta,
+                    clock_hand: 0,
+                }),
+                load_cv: Condvar::new(),
+                registry: registry,
+                agree_source: agree_source,
+                master: master,
+                _brand: PhantomData,
+            },
+            registry_token,
+            agree_token,
+        ))
     }
 
     #[total]
-    pub fn frame_count(&self) -> usize
+    pub(crate) fn frame_count(&self) -> usize
         ensures { result ≥ 1 }
     {
-        self.frames.len()
+        // new() rejects frame_count == 0, so frames is
+        // non-empty; the empty branch is unreachable and
+        // keeps the ensures total without a ghost invariant
+        // on the generic pool struct.
+        if self.frames.is_empty() {
+            1
+        } else {
+            self.frames.len()
+        }
     }
 
     /// The single entry point used by the tree: pin + latch the
@@ -252,8 +300,8 @@ impl BufferPool {
     /// torn-page rebuild trigger, design/03 section 5).
     // TODO(proof): ensures Ok guard names page_id and the frame is
     // pinned for the guard's whole lifetime (ghost pin count).
-    pub fn fetch(&self, page_id: PageId, mode: LatchMode)
-        -> Result<PageGuard<'_>>
+    pub(crate) fn fetch(&self, page_id: PageId, mode: LatchMode)
+        -> Result<PageGuard<'_, B>>
         requires { page_id ≥ 1 }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         requires claim { specs.IsClaim File-ghosts.allows }
@@ -265,8 +313,8 @@ impl BufferPool {
     /// zero-filled and starts dirty; the caller is about to
     /// overwrite the page (split allocation). Write latch only —
     /// any other mode is `Error::InvalidArgument`.
-    pub fn fetch_new(&self, page_id: PageId, mode: LatchMode)
-        -> Result<PageGuard<'_>>
+    pub(crate) fn fetch_new(&self, page_id: PageId, mode: LatchMode)
+        -> Result<PageGuard<'_, B>>
         requires { page_id ≥ 1 }
         ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
@@ -282,7 +330,7 @@ impl BufferPool {
     /// Attempts all frames; returns the first error encountered.
     /// Frames being loaded or evicted are skipped: their write-back
     /// is owned by the fetch in progress.
-    pub fn flush_all_dirty(&self) -> Result<()>
+    pub(crate) fn flush_all_dirty(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut first_error: Option<ErrorState> = None;
@@ -334,7 +382,7 @@ impl BufferPool {
     /// page durable before the meta page is persisted pointing
     /// at it (C1 ordering). The WAL rule applies inside
     /// write_back_frame as usual.
-    pub fn flush_page(&self, page_id: PageId) -> Result<()>
+    pub(crate) fn flush_page(&self, page_id: PageId) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let frame = {
@@ -461,7 +509,7 @@ impl BufferPool {
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
         let lsn = TreePage::from_image(copy).page_lsn();
-        let synced = self.wal.flush_exact(&self.disk, lsn)?;
+        let synced = self.wal.flush_exact(lsn)?;
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
@@ -493,7 +541,7 @@ impl BufferPool {
     }
 
     fn get_frame(&self, page_id: PageId, mode: LatchMode, create: bool)
-        -> Result<PageGuard<'_>>
+        -> Result<PageGuard<'_, B>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
@@ -711,7 +759,7 @@ impl BufferPool {
     // Takes the frame latch in the requested mode. The caller has
     // already pinned the frame under the state mutex.
     fn latch_guard(&self, frame: usize, page_id: PageId, mode: LatchMode)
-        -> PageGuard<'_>
+        -> PageGuard<'_, B>
         ensures { result.mode ≡ mode }
     {
         let frame_ref = match self.frames.get(frame) {
