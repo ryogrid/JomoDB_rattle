@@ -16,9 +16,17 @@
 // vacuous in phases 1-4, where the interim invariant holds:
 // known_pages is empty, the registry fragment is parked
 // empty, and no page assertion or AuthKey deposit exists.
-// No exchange call site beyond open/shutdown exists yet;
-// session, master, lock and page exchanges are phases 2-5.
-// Claim wording is unchanged (Tier A still exact).
+//
+// Phase 2 (design/10 sections 3.2, 5.4, 5.5, 9): session
+// fragments. The auth session fragments live in the disk
+// WAL/DB wrapper mutexes (disk.rt) and meet agree
+// fragments there — write, sync and learn meetings are
+// separate exchanges (the helpers below); the DB write
+// exchange maintains the historical written-pages set.
+// Auth watermarks and written_pages are monotone across
+// open attempts and are carried in the reservoir mirrors
+// below, never reset (section 5.7). Master, lock and page
+// exchanges are phases 3-5.
 //
 // DbAlgebra is not parameterized by the brand: an
 // `unsafe impl Algebra for DbAlgebra<B>` has no generated
@@ -31,7 +39,7 @@
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+        add_nat, agree_db_written, agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, no_dup_nat, reservoir_part, tree_shape
 };
 
 use std::algebra::{Algebra, Element, Half};
@@ -94,9 +102,10 @@ pub(crate) type Fragment = Element<DbAlgebra>;
 // mirrors. The state sits in a KeyedMutex keyed by its
 // mirrors and half name, so the owner struct's invariant
 // ties the plain mirrors reclaim names to the state
-// shadows. No exchange call site beyond open/shutdown
-// exists in phase 1; the mutexes are where phases 2-5
-// exchanges will run, in the section 3.4 lock order.
+// shadows. Session exchanges run in the disk wrapper
+// mutexes (phase 2); master/lock/page exchanges join
+// these mutexes in phases 3-5, in the section 3.4 lock
+// order.
 
 /// AuthMaster fragment + runtime mirror sets, in the
 /// master mutex Arc-shared to pool/tree/lock manager.
@@ -105,7 +114,7 @@ pub(crate) type Fragment = Element<DbAlgebra>;
 #[keyed_by(HasKey)]
 pub(crate) struct MasterState<B: DbBrand> {
     fragment: Option<Fragment>,
-    present: bool,
+    pub(crate) present: bool,
     pub(crate) next_tx: u64,
     pub(crate) bound: u64,
     half: Half,
@@ -218,7 +227,7 @@ impl<B: DbBrand> MasterState<B> {
 #[keyed_by(HasKey)]
 pub(crate) struct ShapeState<B: DbBrand> {
     fragment: Option<Fragment>,
-    present: bool,
+    pub(crate) present: bool,
     pub(crate) root: u64,
     pub(crate) level: u64,
     pub(crate) epoch: u64,
@@ -328,229 +337,455 @@ impl<B: DbBrand> ShapeState<B> {
     }
 }
 
-/// AuthSession fragment, in the WAL wrapper's auth mutex.
-/// The runtime base/covered/synced shadows live in the
-/// disk WAL file state; auth_base here is the fragment's
-/// base (valid_log_end at wiring), tied to DiskManager's
-/// plain auth_base field by its invariant.
+/// A duplicable monotone agree fragment
+/// `AgreeSession(covered, synced)` (design/10 section
+/// 3.2): the per-handle fragment on `Tx`, per-call scratch
+/// fragments split from the log/pool agree sources, and
+/// the log manager's retained watermark fragment. The
+/// runtime covered/synced mirrors are the assertion
+/// values; meetings with the auth fragment overwrite them
+/// from auth, never the reverse.
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 #[keyed_by(HasKey)]
-pub(crate) struct AuthWalState<B: DbBrand> {
-    fragment: Option<Fragment>,
-    present: bool,
-    pub(crate) auth_base: u64,
-    half: Half,
+pub(crate) struct AgreeSession<B: DbBrand> {
+    pub(crate) fragment: Fragment,
+    pub(crate) covered: u64,
+    pub(crate) synced: u64,
     _brand: PhantomData<fn() -> B>,
     ghost invariant: {
-        (present ≡ true → count half ≡ 0
-            × (f : _) × fragment ≡ Some f
-              × f.name ≡ B-DbBrand.element_name
-              × f.part ≡ specs.encode_part
-                  [ specs.auth_session auth_base
-                      auth_base auth_base ])
-        × (present ≡ false → count half ≡ 1
-            × fragment ≡ None)
+        fragment.name ≡ B-DbBrand.element_name
+        × fragment.part ≡ specs.encode_part
+            [ specs.agree_session covered synced ]
+        × synced ≤ covered
     },
 }
 
-impl<B: DbBrand> HasKey for AuthWalState<B> {
-    ghost Key = { ℕ × ℕ };
-    ghost key = {
-        λ state. (state.auth_base, state.half.name)
-    };
-}
-
-impl<B: DbBrand> AuthWalState<B> {
-    pub(crate) fn absent() -> KeyedMutex<AuthWalState<B>>
-        ensures { result.first.auth_base ≡ 0 }
-    {
-        let (mut half, mut token) = Half::pair();
-        token.advance(&mut half);
-        KeyedMutex::new(AuthWalState {
-            fragment: None,
-            present: false,
-            auth_base: 0,
-            half: half,
-            _brand: PhantomData,
-        })
-    }
-
-    pub(crate) fn new(
+impl<B: DbBrand> AgreeSession<B> {
+    pub(crate) fn from_fragment(
         fragment: Fragment,
-        auth_base: u64,
-    ) -> (KeyedMutex<AuthWalState<B>>, Half)
+        covered: u64,
+        synced: u64,
+    ) -> AgreeSession<B>
         requires {
             fragment.name ≡ B-DbBrand.element_name
             × fragment.part ≡ specs.encode_part
-                [ specs.auth_session auth_base
-                    auth_base auth_base ]
+                [ specs.agree_session covered synced ]
+            × synced ≤ covered
         }
         ensures {
-            count result.1 ≡ 0
-            × result.1.name ≡ result.0.first.half.name
-            × result.0.first.auth_base ≡ auth_base
+            result.covered ≡ covered
+            × result.synced ≡ synced
         }
     {
-        let (half, token) = Half::pair();
-        let state = AuthWalState {
-            fragment: Some(fragment),
-            present: true,
-            auth_base: auth_base,
-            half: half,
+        AgreeSession {
+            fragment: fragment,
+            covered: covered,
+            synced: synced,
             _brand: PhantomData,
-        };
-        (KeyedMutex::new(state), token)
-    }
-
-    pub(crate) fn take(
-        state: &KeyedMutex<AuthWalState<B>>,
-        token: &mut Half,
-        auth_base: u64,
-    ) -> Fragment
-        requires {
-            count token.old ≡ 0
-            × token.old.name ≡ state.now.first.half.name
-            × state.now.first.auth_base ≡ auth_base
-        }
-        ensures {
-            result.name ≡ B-DbBrand.element_name
-            × result.part ≡ specs.encode_part
-                [ specs.auth_session auth_base
-                    auth_base auth_base ]
-            × count token.new ≡ 1
-        }
-    {
-        match state.with(move |state|
-            requires {
-                count token.old ≡ 0
-                × token.old.name ≡ state.old.half.name
-            }
-            ensures key {
-                state.new.auth_base ≡ state.old.auth_base
-                × state.new.half.name ≡ state.old.half.name
-            }
-            ensures own {
-                count token.new ≡ 1
-                × (f : _) × result ≡ Some f
-                  × f.name ≡ B-DbBrand.element_name
-                  × f.part ≡ specs.encode_part
-                      [ specs.auth_session
-                          state.old.auth_base
-                          state.old.auth_base
-                          state.old.auth_base ]
-            }
-        {
-            token.advance(&mut state.half);
-            state.present = false;
-            state.fragment.take()
-        }) {
-            Some(fragment) => fragment,
-            None => Element::new(),
         }
     }
 }
 
-/// AuthDbSession fragment, in the DB wrapper's auth mutex.
-/// Written-pages set is empty in phases 1-4.
+/// A duplicable `AgreeDbWritten(page)` fragment issued by
+/// the DB write exchange (design/10 section 3.2): its
+/// existence in a valid whole states
+/// `page ∈ AuthDbSession.written_pages`.
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 #[keyed_by(HasKey)]
-pub(crate) struct AuthDbState<B: DbBrand> {
-    fragment: Option<Fragment>,
-    present: bool,
-    half: Half,
+pub(crate) struct AgreeDbWritten<B: DbBrand> {
+    pub(crate) fragment: Fragment,
+    pub(crate) page: u64,
     _brand: PhantomData<fn() -> B>,
     ghost invariant: {
-        (present ≡ true → count half ≡ 0
-            × (f : _) × fragment ≡ Some f
-              × f.name ≡ B-DbBrand.element_name
-              × f.part ≡ specs.encode_part
-                  [ specs.auth_db_session [] ])
-        × (present ≡ false → count half ≡ 1
-            × fragment ≡ None)
+        fragment.name ≡ B-DbBrand.element_name
+        × fragment.part ≡ specs.encode_part
+            [ specs.agree_db_written page ]
     },
 }
 
-impl<B: DbBrand> HasKey for AuthDbState<B> {
-    ghost Key = { ℕ };
-    ghost key = { λ state. state.half.name };
+// Session exchange helpers (design/10 sections 3.2, 5.5):
+// join the auth fragment with the agree fragment(s),
+// exchange the joined part by the corresponding
+// transition helper (proofs/Algebra.antt
+// transition_agree_write/sync/learn and the two-agree
+// forms), and split it back by ownership. The caller
+// holds the wrapper mutex; the mirrors it passes are the
+// auth assertion values, and the ensures state the new
+// mirrors. Agree values only advance: the joined whole's
+// validity gives agree <= auth before the exchange
+// (agree_le_auth_of_valid), and each meeting overwrites
+// agree from the new auth value.
+
+pub(crate) fn exchange_agree_write<B: DbBrand>(
+    auth: &mut Fragment,
+    agree: &mut AgreeSession<B>,
+    base: u64,
+    auth_covered: u64,
+    auth_synced: u64,
+    agree_synced: u64,
+    new_covered: u64,
+)
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × agree.old.synced ≡ agree_synced
+        × auth_covered ≤ new_covered
+        × base ≤ auth_synced
+        × auth_synced ≤ auth_covered
+    }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_session base new_covered
+                auth_synced ]
+        × agree.new.covered ≡ new_covered
+        × agree.new.synced ≡ agree_synced
+            × agree.new.fragment.name ≡ agree.old.fragment.name
+        × agree.new.covered ≥ agree.old.covered
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let agree_old =
+        std::mem::replace(&mut agree.fragment, Element::new());
+    let whole = auth_old.join(agree_old);
+    let (auth_new, agree_new) = whole.split();
+    *auth = auth_new;
+    agree.fragment = agree_new;
+    agree.covered = new_covered;
 }
 
-impl<B: DbBrand> AuthDbState<B> {
-    pub(crate) fn absent() -> KeyedMutex<AuthDbState<B>> {
-        let (mut half, mut token) = Half::pair();
-        token.advance(&mut half);
-        KeyedMutex::new(AuthDbState {
-            fragment: None,
-            present: false,
-            half: half,
-            _brand: PhantomData,
-        })
+pub(crate) fn exchange_agree_write2<B: DbBrand>(
+    auth: &mut Fragment,
+    agree1: &mut AgreeSession<B>,
+    agree2: &mut AgreeSession<B>,
+    base: u64,
+    auth_covered: u64,
+    auth_synced: u64,
+    agree1_synced: u64,
+    agree2_synced: u64,
+    new_covered: u64,
+)
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × agree1.old.synced ≡ agree1_synced
+        × agree2.old.synced ≡ agree2_synced
+        × auth_covered ≤ new_covered
+        × base ≤ auth_synced
+        × auth_synced ≤ auth_covered
     }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_session base new_covered
+                auth_synced ]
+        × agree1.new.covered ≡ new_covered
+        × agree1.new.synced ≡ agree1_synced
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree1.new.covered ≥ agree1.old.covered
+        × agree1.new.covered ≥ agree2.old.covered
+        × agree2.new.covered ≡ new_covered
+        × agree2.new.synced ≡ agree2_synced
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        × agree2.new.covered ≥ agree2.old.covered
+        × agree2.new.covered ≥ agree1.old.covered
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let agree1_old =
+        std::mem::replace(&mut agree1.fragment, Element::new());
+    let agree2_old =
+        std::mem::replace(&mut agree2.fragment, Element::new());
+    let whole = auth_old.join(agree1_old).join(agree2_old);
+    let (auth_new, rest) = whole.split();
+    let (agree1_new, agree2_new) = rest.split();
+    *auth = auth_new;
+    agree1.fragment = agree1_new;
+    agree1.covered = new_covered;
+    agree2.fragment = agree2_new;
+    agree2.covered = new_covered;
+}
 
-    pub(crate) fn new(
-        fragment: Fragment,
-    ) -> (KeyedMutex<AuthDbState<B>>, Half)
-        requires {
-            fragment.name ≡ B-DbBrand.element_name
-            × fragment.part ≡ specs.encode_part
-                [ specs.auth_db_session [] ]
-        }
-        ensures {
-            count result.1 ≡ 0
-            × result.1.name ≡ result.0.first.half.name
-        }
-    {
-        let (half, token) = Half::pair();
-        let state = AuthDbState {
-            fragment: Some(fragment),
-            present: true,
-            half: half,
-            _brand: PhantomData,
-        };
-        (KeyedMutex::new(state), token)
+pub(crate) fn exchange_agree_sync<B: DbBrand>(
+    auth: &mut Fragment,
+    agree: &mut AgreeSession<B>,
+    base: u64,
+    auth_covered: u64,
+    auth_synced: u64,
+)
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × base ≤ auth_synced
+        × auth_synced ≤ auth_covered
     }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_covered ]
+        × agree.new.covered ≡ auth_covered
+        × agree.new.synced ≡ auth_covered
+            × agree.new.fragment.name ≡ agree.old.fragment.name
+        × agree.new.covered ≥ agree.old.covered
+        × agree.new.synced ≥ agree.old.synced
+            × agree.new.fragment.name ≡ agree.old.fragment.name
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let agree_old =
+        std::mem::replace(&mut agree.fragment, Element::new());
+    let whole = auth_old.join(agree_old);
+    let (auth_new, agree_new) = whole.split();
+    *auth = auth_new;
+    agree.fragment = agree_new;
+    agree.covered = auth_covered;
+    agree.synced = auth_covered;
+}
 
-    pub(crate) fn take(
-        state: &KeyedMutex<AuthDbState<B>>,
-        token: &mut Half,
-    ) -> Fragment
-        requires {
-            count token.old ≡ 0
-            × token.old.name ≡ state.now.first.half.name
-        }
-        ensures {
-            result.name ≡ B-DbBrand.element_name
-            × result.part ≡ specs.encode_part
-                [ specs.auth_db_session [] ]
-            × count token.new ≡ 1
-        }
-    {
-        match state.with(move |state|
-            requires {
-                count token.old ≡ 0
-                × token.old.name ≡ state.old.half.name
-            }
-            ensures key {
-                state.new.half.name ≡ state.old.half.name
-            }
-            ensures own {
-                count token.new ≡ 1
-                × (f : _) × result ≡ Some f
-                  × f.name ≡ B-DbBrand.element_name
-                  × f.part ≡ specs.encode_part
-                      [ specs.auth_db_session [] ]
-            }
-        {
-            token.advance(&mut state.half);
-            state.present = false;
-            state.fragment.take()
-        }) {
-            Some(fragment) => fragment,
-            None => Element::new(),
-        }
+pub(crate) fn exchange_agree_sync2<B: DbBrand>(
+    auth: &mut Fragment,
+    agree1: &mut AgreeSession<B>,
+    agree2: &mut AgreeSession<B>,
+    base: u64,
+    auth_covered: u64,
+    auth_synced: u64,
+)
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × base ≤ auth_synced
+        × auth_synced ≤ auth_covered
     }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_covered ]
+        × agree1.new.covered ≡ auth_covered
+        × agree1.new.synced ≡ auth_covered
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree1.new.covered ≥ agree1.old.covered
+        × agree1.new.synced ≥ agree1.old.synced
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree1.new.synced ≥ agree2.old.covered
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree1.new.synced ≥ agree2.old.synced
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree2.new.covered ≡ auth_covered
+        × agree2.new.synced ≡ auth_covered
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        × agree2.new.covered ≥ agree2.old.covered
+        × agree2.new.synced ≥ agree2.old.synced
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        × agree2.new.synced ≥ agree1.old.covered
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        × agree2.new.synced ≥ agree1.old.synced
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let agree1_old =
+        std::mem::replace(&mut agree1.fragment, Element::new());
+    let agree2_old =
+        std::mem::replace(&mut agree2.fragment, Element::new());
+    let whole = auth_old.join(agree1_old).join(agree2_old);
+    let (auth_new, rest) = whole.split();
+    let (agree1_new, agree2_new) = rest.split();
+    *auth = auth_new;
+    agree1.fragment = agree1_new;
+    agree1.covered = auth_covered;
+    agree1.synced = auth_covered;
+    agree2.fragment = agree2_new;
+    agree2.covered = auth_covered;
+    agree2.synced = auth_covered;
+}
+
+pub(crate) fn exchange_agree_learn<B: DbBrand>(
+    auth: &mut Fragment,
+    agree: &mut AgreeSession<B>,
+    base: u64,
+    auth_covered: u64,
+    auth_synced: u64,
+)
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × base ≤ auth_synced
+        × auth_synced ≤ auth_covered
+    }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × agree.new.covered ≡ auth_covered
+        × agree.new.synced ≡ auth_synced
+            × agree.new.fragment.name ≡ agree.old.fragment.name
+        × agree.new.covered ≥ agree.old.covered
+        × agree.new.synced ≥ agree.old.synced
+            × agree.new.fragment.name ≡ agree.old.fragment.name
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let agree_old =
+        std::mem::replace(&mut agree.fragment, Element::new());
+    let whole = auth_old.join(agree_old);
+    let (auth_new, agree_new) = whole.split();
+    *auth = auth_new;
+    agree.fragment = agree_new;
+    agree.covered = auth_covered;
+    agree.synced = auth_synced;
+}
+
+pub(crate) fn exchange_agree_learn2<B: DbBrand>(
+    auth: &mut Fragment,
+    agree1: &mut AgreeSession<B>,
+    agree2: &mut AgreeSession<B>,
+    base: u64,
+    auth_covered: u64,
+    auth_synced: u64,
+)
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × base ≤ auth_synced
+        × auth_synced ≤ auth_covered
+    }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_session base auth_covered
+                auth_synced ]
+        × agree1.new.covered ≡ auth_covered
+        × agree1.new.synced ≡ auth_synced
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree1.new.covered ≥ agree1.old.covered
+        × agree1.new.synced ≥ agree1.old.synced
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree1.new.covered ≥ agree2.old.covered
+        × agree1.new.synced ≥ agree2.old.synced
+            × agree1.new.fragment.name ≡ agree1.old.fragment.name
+        × agree2.new.covered ≡ auth_covered
+        × agree2.new.synced ≡ auth_synced
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        × agree2.new.covered ≥ agree2.old.covered
+        × agree2.new.synced ≥ agree2.old.synced
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        × agree2.new.covered ≥ agree1.old.covered
+        × agree2.new.synced ≥ agree1.old.synced
+            × agree2.new.fragment.name ≡ agree2.old.fragment.name
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let agree1_old =
+        std::mem::replace(&mut agree1.fragment, Element::new());
+    let agree2_old =
+        std::mem::replace(&mut agree2.fragment, Element::new());
+    let whole = auth_old.join(agree1_old).join(agree2_old);
+    let (auth_new, rest) = whole.split();
+    let (agree1_new, agree2_new) = rest.split();
+    *auth = auth_new;
+    agree1.fragment = agree1_new;
+    agree1.covered = auth_covered;
+    agree1.synced = auth_synced;
+    agree2.fragment = agree2_new;
+    agree2.covered = auth_covered;
+    agree2.synced = auth_synced;
+}
+
+/// DB write exchange: add `page` to the written-pages
+/// set and issue the duplicable `AgreeDbWritten(page)`.
+pub(crate) fn exchange_auth_db_write<B: DbBrand>(
+    auth: &mut Fragment,
+    written: Vec<u64>,
+    page: u64,
+) -> AgreeDbWritten<B>
+    requires {
+        auth.old.name ≡ B-DbBrand.element_name
+        × auth.old.part ≡ specs.encode_part
+            [ specs.auth_db_session written ]
+        × specs.no_dup_nat written ≡ true
+    }
+    ensures {
+        auth.new.name ≡ B-DbBrand.element_name
+        × auth.new.part ≡ specs.encode_part
+            [ specs.auth_db_session
+                (specs.add_nat page written) ]
+        × result.page ≡ page
+    }
+{
+    let auth_old = std::mem::replace(auth, Element::new());
+    let (auth_new, agree_new) = auth_old.split();
+    *auth = auth_new;
+    AgreeDbWritten {
+        fragment: agree_new,
+        page: page,
+        _brand: PhantomData,
+    }
+}
+
+/// Split a fresh `AgreeSession(0, 0)` off an agree source
+/// fragment (the source keeps its own `(0, 0)`): the
+/// retained watermark fragment at log-manager wiring.
+pub(crate) fn split_agree_fragment<B: DbBrand>(
+    fragment: Fragment,
+) -> (Fragment, AgreeSession<B>)
+    requires {
+        fragment.name ≡ B-DbBrand.element_name
+        × fragment.part ≡ specs.encode_part
+            [ specs.agree_session 0 0 ]
+    }
+    ensures {
+        result.0.name ≡ B-DbBrand.element_name
+        × result.0.part ≡ specs.encode_part
+            [ specs.agree_session 0 0 ]
+        × result.1.covered ≡ 0
+        × result.1.synced ≡ 0
+    }
+{
+    let (source, scratch) = fragment.split();
+    (source, AgreeSession::from_fragment(scratch, 0, 0))
+}
+
+/// `add_nat page written` computed on the runtime mirror:
+/// page first, then the previous set without page.
+pub(crate) fn written_add(
+    written: &[u64],
+    page: u64,
+) -> Vec<u64>
+    ensures {
+        result ≡ specs.add_nat page written.now
+    }
+{
+    let mut filtered: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'filter: loop {
+        if i >= written.len() {
+            break;
+        }
+        let x = written[i];
+        if x != page {
+            filtered.push(x);
+        }
+        i += 1;
+    }
+    filtered.insert(0, page);
+    filtered
 }
 
 /// Agree source fragment (log manager / buffer pool
@@ -561,7 +796,7 @@ impl<B: DbBrand> AuthDbState<B> {
 #[keyed_by(HasKey)]
 pub(crate) struct AgreeSourceState<B: DbBrand> {
     fragment: Option<Fragment>,
-    present: bool,
+    pub(crate) present: bool,
     half: Half,
     _brand: PhantomData<fn() -> B>,
     ghost invariant: {
@@ -602,6 +837,49 @@ impl<B: DbBrand> AgreeSourceState<B> {
             _brand: PhantomData,
         };
         (KeyedMutex::new(state), token)
+    }
+
+    /// Split a fresh per-call scratch `AgreeSession(0, 0)`
+    /// from the source under its mutex (design/10 section
+    /// 3.2): the source keeps its own `(0, 0)` fragment.
+    /// The absent state is not-yet-wired/already-reclaimed
+    /// and is never split into in operation; the branch
+    /// exists so the entry point is total.
+    pub(crate) fn split_scratch(
+        state: &KeyedMutex<AgreeSourceState<B>>,
+    ) -> Option<AgreeSession<B>>
+        ensures {
+            (a : _) → result ≡ Some a
+            → a.covered ≡ 0 × a.synced ≡ 0
+        }
+    {
+        let scratch = state.with(move |state|
+            ensures key {
+                state.new.half.name ≡ state.old.half.name
+            }
+            ensures own {
+                result ≡ None
+                ⊎ ((f : _) × result ≡ Some f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.agree_session 0 0 ])
+            }
+        {
+            match state.fragment.take() {
+                Some(fragment) => {
+                    let (source, scratch) = fragment.split();
+                    state.fragment = Some(source);
+                    Some(scratch)
+                }
+                None => None,
+            }
+        });
+        match scratch {
+            Some(fragment) => Some(
+                AgreeSession::from_fragment(fragment, 0, 0),
+            ),
+            None => None,
+        }
     }
 
     pub(crate) fn take(
@@ -656,7 +934,7 @@ impl<B: DbBrand> AgreeSourceState<B> {
 #[keyed_by(HasKey)]
 pub(crate) struct RegistryState<B: DbBrand> {
     fragment: Option<Fragment>,
-    present: bool,
+    pub(crate) present: bool,
     pub(crate) known_pages: Vec<u64>,
     half: Half,
     _brand: PhantomData<fn() -> B>,
@@ -770,7 +1048,11 @@ pub(crate) enum ReservoirState {
 /// The fragment reservoir held across one open's attempts
 /// (design/10 section 5.7). The mirrors are the runtime
 /// shadows the exchanges are constructed from: master
-/// next_tx/page_bound, auth base, shape root/level/epoch.
+/// next_tx/page_bound, auth base/covered/synced and the
+/// written-pages set, shape root/level/epoch. The auth
+/// mirrors are monotone across attempts: reclaim reads
+/// the advanced values back from the disk wrappers and
+/// the next wiring re-installs them unchanged.
 /// known_pages and auth_keys are empty throughout phases
 /// 1-4 (interim invariant), so they have no mirror here.
 #[derive(Drop)]
@@ -780,6 +1062,9 @@ pub(crate) struct Reservoir<B: DbBrand> {
     pub(crate) state: ReservoirState,
     pub(crate) next_tx: u64,
     pub(crate) base: u64,
+    pub(crate) covered: u64,
+    pub(crate) synced: u64,
+    pub(crate) written: Vec<u64>,
     pub(crate) root: u64,
     pub(crate) level: u64,
     pub(crate) epoch: u64,
@@ -793,11 +1078,14 @@ pub(crate) struct Reservoir<B: DbBrand> {
            × e.part ≡ specs.encode_part
                specs.initial_part
            × epoch ≡ 0)
+        × base ≤ synced × synced ≤ covered
+        × specs.no_dup_nat written ≡ true
         × (state ≡ types.brand-ReservoirState.Ready
            → (e : _) × elem ≡ Some e
              × e.name ≡ B-DbBrand.element_name
              × e.part ≡ specs.encode_part
                  (specs.reservoir_part next_tx base
+                     covered synced written
                      root level epoch bound)
              × next_tx ≥ 1 × root < bound)
         × (state ≡ types.brand-ReservoirState.Wired
@@ -808,11 +1096,13 @@ pub(crate) struct Reservoir<B: DbBrand> {
                 × e.name ≡ B-DbBrand.element_name
                 × (e.part ≡ specs.encode_part
                        specs.initial_part
-                   ⊎ ((n b r l ep bd : _)
+                   ⊎ ((n b c sy w r l ep bd : _)
                       × e.part ≡ specs.encode_part
                           (specs.reservoir_part
-                              n b r l ep bd)
-                      × n ≥ 1 × r < bd))))
+                              n b c sy w r l ep bd)
+                      × n ≥ 1 × r < bd
+                      × b ≤ sy × sy ≤ c
+                      × specs.no_dup_nat w ≡ true))))
     },
 }
 
@@ -832,6 +1122,9 @@ impl<B: DbBrand> Reservoir<B> {
             state: ReservoirState::Initial,
             next_tx: 0,
             base: 0,
+            covered: 0,
+            synced: 0,
+            written: Vec::new(),
             root: 0,
             level: 0,
             epoch: 0,
@@ -875,6 +1168,9 @@ impl<B: DbBrand> Reservoir<B> {
         old_bound: u64,
         old_root: u64,
         old_level: u64,
+        old_covered: u64,
+        old_synced: u64,
+        old_written: Vec<u64>,
         was_initial: bool,
     )
         requires {
@@ -885,11 +1181,18 @@ impl<B: DbBrand> Reservoir<B> {
             × old_bound ≡ self.old.bound
             × old_root ≡ self.old.root
             × old_level ≡ self.old.level
+            × old_covered ≡ self.old.covered
+            × old_synced ≡ self.old.synced
+            × old_written ≡ self.old.written
             × (was_initial ≡ true
                ↔ self.old.state
                    ≡ types.brand-ReservoirState.Initial)
             × (was_initial ≡ false
-               → old_next ≥ 1 × old_root < old_bound)
+               → old_next ≥ 1 × old_root < old_bound
+                 × base ≤ old_synced
+                 × old_synced ≤ old_covered
+                 × specs.no_dup_nat old_written
+                   ≡ true)
             × (self.old.state
                    ≡ types.brand-ReservoirState.Initial
                ⊎ self.old.state
@@ -909,12 +1212,18 @@ impl<B: DbBrand> Reservoir<B> {
             × (self.old.state
                    ≡ types.brand-ReservoirState.Initial
                → self.new.next_tx ≡ seed
-                 × self.new.epoch ≡ 0)
+                 × self.new.epoch ≡ 0
+                 × self.new.covered ≡ base
+                 × self.new.synced ≡ base
+                 × self.new.written ≡ [])
             × (self.old.state
                    ≡ types.brand-ReservoirState.Ready
                → self.new.next_tx ≡ self.old.next_tx
                  × self.new.epoch ≡ self.old.epoch + 1
-                 × self.new.bound ≥ self.old.bound)
+                 × self.new.bound ≥ self.old.bound
+                 × self.new.covered ≡ self.old.covered
+                 × self.new.synced ≡ self.old.synced
+                 × self.new.written ≡ self.old.written)
         }
     {
         let next_tx = if was_initial { seed } else { old_next };
@@ -929,6 +1238,15 @@ impl<B: DbBrand> Reservoir<B> {
         self.state = ReservoirState::Adjusting;
         self.next_tx = next_tx;
         self.base = base;
+        if was_initial {
+            self.covered = base;
+            self.synced = base;
+            self.written = Vec::new();
+        } else {
+            self.covered = old_covered;
+            self.synced = old_synced;
+            self.written = old_written;
+        }
         self.root = root;
         self.level = level;
         self.epoch = epoch;
@@ -950,6 +1268,9 @@ impl<B: DbBrand> Reservoir<B> {
         &mut self,
         next_tx: u64,
         base: u64,
+        covered: u64,
+        synced: u64,
+        written: Vec<u64>,
         root: u64,
         level: u64,
         epoch: u64,
@@ -959,6 +1280,9 @@ impl<B: DbBrand> Reservoir<B> {
             self.old.state ≡ types.brand-ReservoirState.Ready
             × next_tx ≡ self.old.next_tx
             × base ≡ self.old.base
+            × covered ≡ self.old.covered
+            × synced ≡ self.old.synced
+            × written ≡ self.old.written
             × root ≡ self.old.root
             × level ≡ self.old.level
             × epoch ≡ self.old.epoch
@@ -972,6 +1296,9 @@ impl<B: DbBrand> Reservoir<B> {
             × self.new.level ≡ self.old.level
             × self.new.epoch ≡ self.old.epoch
             × self.new.bound ≡ self.old.bound
+            × self.new.covered ≡ self.old.covered
+            × self.new.synced ≡ self.old.synced
+            × self.new.written ≡ self.old.written
             × result.master.name ≡ B-DbBrand.element_name
             × result.master.part
               ≡ specs.encode_part
@@ -986,11 +1313,11 @@ impl<B: DbBrand> Reservoir<B> {
             × result.auth_wal.part
               ≡ specs.encode_part
                   [ specs.auth_session self.old.base
-                      self.old.base self.old.base ]
+                      self.old.covered self.old.synced ]
             × result.auth_db.name ≡ B-DbBrand.element_name
             × result.auth_db.part
               ≡ specs.encode_part
-                  [ specs.auth_db_session [] ]
+                  [ specs.auth_db_session self.old.written ]
             × result.agree_log.name ≡ B-DbBrand.element_name
             × result.agree_log.part
               ≡ specs.encode_part
@@ -1056,11 +1383,11 @@ impl<B: DbBrand> Reservoir<B> {
             × pieces.auth_wal.part
               ≡ specs.encode_part
                   [ specs.auth_session self.old.base
-                      self.old.base self.old.base ]
+                      self.old.covered self.old.synced ]
             × pieces.auth_db.name ≡ B-DbBrand.element_name
             × pieces.auth_db.part
               ≡ specs.encode_part
-                  [ specs.auth_db_session [] ]
+                  [ specs.auth_db_session self.old.written ]
             × pieces.agree_log.name ≡ B-DbBrand.element_name
             × pieces.agree_log.part
               ≡ specs.encode_part
@@ -1085,6 +1412,9 @@ impl<B: DbBrand> Reservoir<B> {
             × self.new.level ≡ self.old.level
             × self.new.epoch ≡ self.old.epoch
             × self.new.bound ≡ self.old.bound
+            × self.new.covered ≡ self.old.covered
+            × self.new.synced ≡ self.old.synced
+            × self.new.written ≡ self.old.written
         }
     {
         self.state = ReservoirState::Adjusting;
@@ -1097,6 +1427,48 @@ impl<B: DbBrand> Reservoir<B> {
         let whole = join_empty_fragments(whole, pieces.stripes);
         self.elem = Some(whole);
         self.state = ReservoirState::Ready;
+    }
+
+    /// Record the auth mirrors taken back from the disk
+    /// wrappers at reclaim (design/10 section 5.7): the
+    /// watermarks and written-pages set only grow across
+    /// open attempts and are never reset, so the next
+    /// wiring re-installs exactly what the failed attempt
+    /// left in the auth fragments. State stays Wired; the
+    /// join that follows carries the updated mirrors into
+    /// the reservoir part.
+    pub(crate) fn update_auth_mirrors(
+        &mut self,
+        covered: u64,
+        synced: u64,
+        written: Vec<u64>,
+    )
+        requires {
+            self.old.state
+                ≡ types.brand-ReservoirState.Wired
+            × self.old.base ≤ synced
+            × synced ≤ covered
+            × specs.no_dup_nat written ≡ true
+        }
+        ensures {
+            self.new.state
+                ≡ types.brand-ReservoirState.Wired
+            × self.new.covered ≡ covered
+            × self.new.synced ≡ synced
+            × self.new.written ≡ written
+            × self.new.next_tx ≡ self.old.next_tx
+            × self.new.base ≡ self.old.base
+            × self.new.root ≡ self.old.root
+            × self.new.level ≡ self.old.level
+            × self.new.epoch ≡ self.old.epoch
+            × self.new.bound ≡ self.old.bound
+        }
+    {
+        self.state = ReservoirState::Adjusting;
+        self.covered = covered;
+        self.synced = synced;
+        self.written = written;
+        self.state = ReservoirState::Wired;
     }
 }
 

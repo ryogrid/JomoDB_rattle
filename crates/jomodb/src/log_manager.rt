@@ -48,6 +48,20 @@
 // poisoned until reopened). There is no retry: once the log has
 // a hole, no later byte can join the contiguous written prefix.
 //
+// Session fragments (design/10 sections 3.2, 5.5, 9 phase
+// 2): per-call scratch agree fragments are split from the
+// log agree source before the append/flush mutexes; spill
+// and direct appends meet their scratch at the positioned
+// write, flush meets the caller's agree fragment at the
+// write/sync/learn meeting of its path, and a retained
+// watermark agree fragment in the append state ties
+// written/flushed to the auth session (see LogState), so
+// group-commit learn and sync-only flush transfer real
+// auth bounds to the caller's fragment. The handle agree
+// fragment lives in Tx; begin splits it from this manager's
+// agree source (phase 3's master begin exchange takes over
+// later).
+//
 // Plain rattle with contracts (D8); proofs deferred, so contracts
 // compile under --unproved and insert no runtime checks.
 
@@ -57,13 +71,13 @@ ghost {
 };
 
 use std::cell::HasKey;
-use std::algebra::Half;
+use std::algebra::{Element, Half};
 use std::marker::PhantomData;
 use std::sync::{Arc, Condvar, KeyedMutex, Mutex};
 
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
-use crate::brand::{AgreeSourceState, DbBrand, Fragment};
+use crate::brand::{AgreeSession, AgreeSourceState, DbBrand, Fragment};
 
 use crate::disk::DiskManager;
 use crate::error::{Error, ErrorState, Result};
@@ -92,8 +106,31 @@ pub(crate) struct Watermarks {
 // Position state under the append mutex. `buffer.len()` never
 // exceeds the manager's capacity: records are copied in only
 // when they fit, and the buffer only shrinks otherwise.
+//
+// Retained watermark agree fragment (phase 2): a long-lived
+// AgreeSession whose covered/synced bounds tie the append
+// watermarks to the auth session — written <= retained
+// covered and flushed <= retained synced whenever it is
+// present in the state. Flush and spill/direct completion
+// take it out (recording the taken watermarks and bounds),
+// meet it together with the caller's agree fragment in the
+// WAL wrapper, and restore it before advancing the
+// watermarks; while it is absent no other path advances
+// written/flushed (fitting appends advance next only,
+// spill completion and flush wait for it), which the
+// taken bounds in the invariant state. This is what makes
+// the flush goal bound provable for group commit: the
+// caller's agree fragment learns the retained bounds at
+// the meeting, never a watermark read across a lock
+// release. Scratch agree fragments are still per-call,
+// split from the agree source; the retained fragment is
+// the one addition to the design/10 section 3.2 ownership
+// table, needed to tie log watermarks to auth in the real
+// log manager (see design/10 section 5.5).
 #[derive(Drop)]
-struct LogState {
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+struct LogState<B: DbBrand> {
     // LSN this log manager started appending from (0 fresh, the
     // recovery valid log end when reopening). Tier 2 base.
     base: Lsn,
@@ -106,6 +143,13 @@ struct LogState {
     in_flight_begin: Lsn,
     in_flight_end: Lsn,
     sticky: Option<ErrorState>,
+    retained: Option<AgreeSession<B>>,
+    retained_covered_lb: u64,
+    retained_synced_lb: u64,
+    taken_written: u64,
+    taken_flushed: u64,
+    taken_covered_lb: u64,
+    taken_synced_lb: u64,
     // Watermark invariant (see header): flushed <= written <= next.
     ghost watermarks: { flushed_lsn ≤ written_lsn × written_lsn ≤ next_lsn },
     // The sticky poison error is a WAL IO failure, never
@@ -114,6 +158,19 @@ struct LogState {
     ghost sticky_kind: {
         (e : _) → sticky ≡ Some e
         → e.error ≢ types.error-Error.NotFound
+    },
+    // Retained watermark bounds (see above).
+    ghost retained_bounds: {
+        written_lsn ≤ retained_covered_lb
+        × flushed_lsn ≤ retained_synced_lb
+        × retained_synced_lb ≤ retained_covered_lb
+        × taken_written ≤ taken_covered_lb
+        × taken_flushed ≤ taken_synced_lb
+        × ((a : _) → retained ≡ Some a
+           → a.covered ≡ retained_covered_lb
+             × a.synced ≡ retained_synced_lb)
+        × written_lsn ≤ taken_covered_lb
+        × flushed_lsn ≤ taken_synced_lb
     },
     // Tier 2 occupancy invariant (design/07 section 6): every
     // byte of [base, written) was landed by a write exchange in
@@ -151,14 +208,15 @@ struct LogState {
 pub(crate) struct LogManager<B: DbBrand> {
     disk: Arc<DiskManager<B>>,
     capacity: usize,
-    state: Mutex<LogState>,
+    state: Mutex<LogState<B>>,
     flush_mutex: Mutex<()>,
     cv: Condvar,
-    // Parked agree source fragment (design/10 section
-    // 3.4): AgreeSession(0, 0), split into per-call
-    // scratch fragments from phase 2; no exchange call
-    // site in phase 1.
+    // Agree source fragment (design/10 section 3.4):
+    // AgreeSession(0, 0), split into per-call scratch
+    // fragments and the handle fragment at begin; the
+    // source itself never meets the auth session.
     pub(crate) agree_source: KeyedMutex<AgreeSourceState<B>>,
+    // The disk manager's auth fragments are installed
     // Test-only flush_exact observation/injection
     // (in-crate test helper; no public surface).
     test_flush_calls: Mutex<Vec<u64>>,
@@ -199,7 +257,7 @@ fn min_lsn(a: Lsn, b: Lsn) -> Lsn
 // past bytes the buffer still holds (it can lag `flushed_lsn`
 // when the flushed range was written out-of-buffer). Caller
 // holds the append mutex.
-fn drop_flushed_prefix(state: &mut LogState)
+fn drop_flushed_prefix<B: DbBrand>(state: &mut LogState<B>)
     ensures { state.new.flushed_lsn ≡ state.old.flushed_lsn }
     ensures { state.new.buffer_base_lsn ≥ state.old.buffer_base_lsn }
 {
@@ -222,32 +280,14 @@ fn drop_flushed_prefix(state: &mut LogState)
         // lands at or below flushed_lsn and cannot overflow.
         state.buffer_base_lsn += drop_len as u64;
     }
-}
-
-// Flush copy write + sync, factored out so its Tier 2 ensures
-// (union cover of the copied range, a synced session exists)
-// are proved where the disk ensures are local facts.
-fn write_and_sync<B: DbBrand>(
-    disk: &DiskManager<B>,
-    offset: u64,
-    bytes: &[u8],
-) -> Result<u64>
-    requires claim { specs.IsClaim File-ghosts.allows }
-    ensures {
-        (e : _) → result ≡ Err e
-        → e.error ≢ types.error-Error.NotFound
+    if state.buffer.len() == 0
+        && state.buffer_base_lsn < state.flushed_lsn
+    {
+        // Out-of-buffer (direct) writes flushed past an empty
+        // buffer: the next fitting append starts at the
+        // flushed watermark, not at the stale buffer base.
+        state.buffer_base_lsn = state.flushed_lsn;
     }
-    ensures occupancy {
-        (covered : _) → result ≡ Ok covered
-        → specs.UnionCoverAny offset (offset + length bytes.now)
-          × specs.SyncedExistsAnyBase
-          × (covered ≥ offset + length bytes.now
-             ⊎ covered < offset)
-    }
-{
-    let covered = disk.wal_write_at(offset, bytes)?;
-    disk.wal_flush()?;
-    Ok(covered)
 }
 
 impl<B: DbBrand> LogManager<B> {
@@ -260,11 +300,14 @@ impl<B: DbBrand> LogManager<B> {
         disk: Arc<DiskManager<B>>,
         start_lsn: Lsn,
         agree: Fragment,
+        retained: AgreeSession<B>,
     ) -> (LogManager<B>, Half)
         requires {
             agree.name ≡ B-DbBrand.element_name
             × agree.part ≡ specs.encode_part
                 [ specs.agree_session 0 0 ]
+            × retained.covered ≥ start_lsn
+            × retained.synced ≥ start_lsn
         }
         ensures {
             count result.1 ≡ 0
@@ -277,6 +320,7 @@ impl<B: DbBrand> LogManager<B> {
             start_lsn,
             DEFAULT_LOG_BUFFER_SIZE,
             agree,
+            retained,
         )
     }
 
@@ -291,11 +335,14 @@ impl<B: DbBrand> LogManager<B> {
         start_lsn: Lsn,
         capacity: usize,
         agree: Fragment,
+        retained: AgreeSession<B>,
     ) -> (LogManager<B>, Half)
         requires {
             agree.name ≡ B-DbBrand.element_name
             × agree.part ≡ specs.encode_part
                 [ specs.agree_session 0 0 ]
+            × retained.covered ≥ start_lsn
+            × retained.synced ≥ start_lsn
         }
         ensures {
             count result.1 ≡ 0
@@ -318,6 +365,13 @@ impl<B: DbBrand> LogManager<B> {
                 in_flight_begin: start_lsn,
                 in_flight_end: start_lsn,
                 sticky: None,
+                retained_covered_lb: retained.covered,
+                retained_synced_lb: retained.synced,
+                taken_written: start_lsn,
+                taken_flushed: start_lsn,
+                taken_covered_lb: retained.covered,
+                taken_synced_lb: retained.synced,
+                retained: Some(retained),
             }),
             flush_mutex: Mutex::new(()),
             cv: Condvar::new(),
@@ -327,6 +381,116 @@ impl<B: DbBrand> LogManager<B> {
             _brand: PhantomData,
         };
         (log, token)
+    }
+
+
+    /// Split a fresh AgreeSession(0, 0) scratch fragment
+    /// from the log agree source, under the source mutex.
+    /// Callers split before taking the append/flush mutexes
+    /// (design/10 section 5.5 lock graph).
+    pub(crate) fn split_agree(
+        &self,
+    ) -> Option<AgreeSession<B>>
+        ensures {
+            (a : _) → result ≡ Some a
+            → a.covered ≡ 0 × a.synced ≡ 0
+        }
+    {
+        AgreeSourceState::split_scratch(&self.agree_source)
+    }
+
+    // Take the retained watermark fragment out of a locked
+    // state known to hold it, recording the taken watermarks
+    // and bounds the restore check compares against.
+    fn take_retained_locked(
+        state: &mut LogState<B>,
+    ) -> AgreeSession<B>
+        requires { (a : _) × state.old.retained ≡ Some a }
+        ensures {
+            result.covered ≥ state.old.written_lsn
+            × result.synced ≥ state.old.flushed_lsn
+            × state.new.retained ≡ None
+        }
+    {
+        state.taken_written = state.written_lsn;
+        state.taken_flushed = state.flushed_lsn;
+        state.taken_covered_lb = state.retained_covered_lb;
+        state.taken_synced_lb = state.retained_synced_lb;
+        match state.retained.take() {
+            Some(retained) => retained,
+            None => AgreeSession::from_fragment(Element::new(), 0, 0),
+        }
+    }
+
+    // Wait for and take the retained watermark fragment
+    // (spill/direct completion: a flush may hold it across
+    // its sync; the flush never waits on this completion
+    // once it holds the fragment, so no cycle).
+    fn take_retained(&self) -> AgreeSession<B>
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        let mut state = self.state.lock();
+        'take_retained: loop {
+            if state.retained.is_some() {
+                return LogManager::take_retained_locked(&mut state);
+            }
+            state = self.cv.wait(state);
+        }
+    }
+
+    // Restore the retained watermark fragment after its
+    // meeting. The taken bounds recorded at take time are
+    // re-checked under the append mutex: in reachable
+    // states the meeting already advanced the fragment to
+    // at least the taken bounds (auth is monotone and the
+    // fragment equalled them at take), so the learn loop
+    // never runs; it is the defensive shape that makes the
+    // retained-bounds invariant maintainable across the
+    // lock release. Watermark advances are the caller's,
+    // clamped to the restored bounds, in the same lock
+    // hold that clears any in-flight claim.
+    fn restore_retained(
+        &self,
+        mut retained: AgreeSession<B>,
+        sticky: Option<ErrorState>,
+    ) -> ()
+        requires claim { specs.IsClaim File-ghosts.allows }
+        requires {
+            (e : _) → sticky ≡ Some e
+            → e.error ≢ types.error-Error.NotFound
+        }
+    {
+        'restore: loop {
+            let mut state = self.state.lock();
+            if state.retained.is_some() {
+                // Another meeting restored a fragment while
+                // this one was out; wait for it to be taken
+                // again so the shadows always describe the
+                // installed fragment.
+                state = self.cv.wait(state);
+                continue 'restore;
+            }
+            if retained.covered >= state.taken_covered_lb
+                && retained.synced >= state.taken_synced_lb
+                && retained.covered
+                    >= state.retained_covered_lb
+                && retained.synced
+                    >= state.retained_synced_lb
+            {
+                state.retained_covered_lb = retained.covered;
+                state.retained_synced_lb = retained.synced;
+                state.retained = Some(retained);
+                if let Some(e) = sticky {
+                    if state.sticky.is_none() {
+                        state.sticky = Some(e);
+                    }
+                }
+                self.cv.notify_all();
+                return;
+            }
+            drop(state);
+            let _ = self.disk.learn_session(&mut retained);
+        }
     }
 
     /// Reserves the record's LSN and copies its bytes into the
@@ -340,7 +504,13 @@ impl<B: DbBrand> LogManager<B> {
     /// record reserves nothing and returns the current next LSN.
     /// Fails fast with the sticky error once the log is poisoned;
     /// `Error::InvalidArgument` if the record would overflow the
-    /// LSN space.
+    /// LSN space. A per-call scratch agree fragment is split
+    /// from the log agree source before the append mutex;
+    /// fitting appends drop it unused, spill/direct appends
+    /// meet it at the positioned write and learn the retained
+    /// watermark fragment together with it at completion, so
+    /// the retained covered bound reaches the landed end
+    /// before written_lsn advances (design/10 section 5.5).
     // TODO(proof): Ok(lsn) implies the record occupies
     // [lsn, lsn + record.len()) and next_lsn advanced past it
     // (ghost buffer contents under the mutex).
@@ -356,8 +526,14 @@ impl<B: DbBrand> LogManager<B> {
               × specs.UnionCoverAny base written
         }
     {
+        let mut scratch = match self.split_agree() {
+            Some(scratch) => scratch,
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+        };
         let mut state = self.state.lock();
-        loop {
+        'append: loop {
             if let Some(e) = state.sticky {
                 return Err(e);
             }
@@ -387,6 +563,13 @@ impl<B: DbBrand> LogManager<B> {
                     in_flight_begin: state.in_flight_begin,
                     in_flight_end: state.in_flight_end,
                     sticky: state.sticky,
+                    retained: state.retained.take(),
+                    retained_covered_lb: state.retained_covered_lb,
+                    retained_synced_lb: state.retained_synced_lb,
+                    taken_written: state.taken_written,
+                    taken_flushed: state.taken_flushed,
+                    taken_covered_lb: state.taken_covered_lb,
+                    taken_synced_lb: state.taken_synced_lb,
                 };
                 return Ok(lsn);
             }
@@ -449,20 +632,46 @@ impl<B: DbBrand> LogManager<B> {
                     in_flight_begin: lsn,
                     in_flight_end: end,
                     sticky: state.sticky,
+                    retained: state.retained.take(),
+                    retained_covered_lb: state.retained_covered_lb,
+                    retained_synced_lb: state.retained_synced_lb,
+                    taken_written: state.taken_written,
+                    taken_flushed: state.taken_flushed,
+                    taken_covered_lb: state.taken_covered_lb,
+                    taken_synced_lb: state.taken_synced_lb,
                 };
                 drop(state);
-                let result = self.disk.wal_write_at(lsn, record);
-                state = self.state.lock();
+                let result =
+                    self.disk.wal_write_at(lsn, record, &mut scratch);
                 match result {
                     Ok(_covered) => {
-                        // Advance written only when the direct
-                        // range joins the written prefix (reachable
-                        // states always do; defensive clamp as in
-                        // flush, design/07 section 6).
+                        // Completion: learn the retained
+                        // watermark fragment together with the
+                        // scratch fragment (its covered bound
+                        // reached the landed end at the write
+                        // meeting), restore it, then advance
+                        // written clamped to the restored bound
+                        // and clear the claim in one lock hold.
+                        let mut retained = self.take_retained();
+                        let _ = self.disk.learn_session2(
+                            &mut retained,
+                            &mut scratch,
+                        );
+                        self.restore_retained(retained, None);
+                        state = self.state.lock();
+                        state.taken_written = state.written_lsn;
+                        state.taken_flushed = state.flushed_lsn;
+                        state.taken_covered_lb =
+                            state.retained_covered_lb;
+                        state.taken_synced_lb =
+                            state.retained_synced_lb;
                         if lsn <= state.written_lsn {
                             state.written_lsn = max_lsn(
                                 state.written_lsn,
-                                min_lsn(end, state.next_lsn),
+                                min_lsn(
+                                    min_lsn(end, state.next_lsn),
+                                    state.retained_covered_lb,
+                                ),
                             );
                         }
                         state.write_in_flight = false;
@@ -470,6 +679,7 @@ impl<B: DbBrand> LogManager<B> {
                         return Ok(lsn);
                     }
                     Err(e) => {
+                        state = self.state.lock();
                         state.sticky = Some(e);
                         state.write_in_flight = false;
                         self.cv.notify_all();
@@ -507,19 +717,49 @@ impl<B: DbBrand> LogManager<B> {
                 in_flight_begin: claim_begin,
                 in_flight_end: claim_end,
                 sticky: state.sticky,
+                retained: state.retained.take(),
+                retained_covered_lb: state.retained_covered_lb,
+                retained_synced_lb: state.retained_synced_lb,
+                taken_written: state.taken_written,
+                taken_flushed: state.taken_flushed,
+                taken_covered_lb: state.taken_covered_lb,
+                taken_synced_lb: state.taken_synced_lb,
             };
             drop(state);
-            let result = self.disk.wal_write_at(claim_begin, &claimed[..]);
-            state = self.state.lock();
+            let result = self.disk.wal_write_at(
+                claim_begin,
+                &claimed[..],
+                &mut scratch,
+            );
             match result {
                 Ok(_covered) => {
+                    // Completion as in the direct path: learn
+                    // retained + scratch, restore, then advance
+                    // written clamped to the restored bound and
+                    // clear the claim in one lock hold.
+                    let mut retained = self.take_retained();
+                    let _ = self.disk.learn_session2(
+                        &mut retained,
+                        &mut scratch,
+                    );
+                    self.restore_retained(retained, None);
+                    state = self.state.lock();
+                    state.taken_written = state.written_lsn;
+                    state.taken_flushed = state.flushed_lsn;
+                    state.taken_covered_lb =
+                        state.retained_covered_lb;
+                    state.taken_synced_lb =
+                        state.retained_synced_lb;
                     state.write_in_flight = false;
                     if claim_begin <= state.written_lsn {
                         state.written_lsn = max_lsn(
                             state.written_lsn,
                             min_lsn(
-                                claim_begin + claimed.len() as u64,
-                                state.next_lsn,
+                                min_lsn(
+                                    claim_begin + claimed.len() as u64,
+                                    state.next_lsn,
+                                ),
+                                state.retained_covered_lb,
                             ),
                         );
                     }
@@ -527,9 +767,10 @@ impl<B: DbBrand> LogManager<B> {
                     // Retry: the record now fits, or is oversized
                     // against the empty buffer, or another write
                     // has gone in flight first.
-                    continue;
+                    continue 'append;
                 }
                 Err(e) => {
+                    state = self.state.lock();
                     state.sticky = Some(e);
                     state.write_in_flight = false;
                     self.cv.notify_all();
@@ -541,36 +782,56 @@ impl<B: DbBrand> LogManager<B> {
 
     /// Writes and syncs the WAL up to `target` (clamped to what
     /// has been appended: a caller can never flush past
-    /// `next_lsn`). Returns early if a previous flush already
-    /// covers the target — incidental group commit: one commit
-    /// flush carries every record buffered up to its Commit
-    /// record, including other transactions'. Waits for an
-    /// in-flight out-of-buffer write intersecting the target
-    /// range, then either syncs alone (the prefix is already
-    /// written) or copies out the buffered prefix, writes it, and
-    /// syncs. Fails fast with the sticky error once the log is
-    /// poisoned, including when the poison lands while waiting.
-    // Tier 2 occupancy ensures below (design/07 section 6):
-    // Ok implies union cover up to some goal <= target and a
-    // synced WAL session past the base. The clamp
-    // goal = min(target, next_lsn at entry) and
-    // flushed_lsn >= goal are not contract-visible across the
-    // mutex releases; see the section 6 boundary.
-    pub(crate) fn flush_up_to(&self, target: Lsn) -> Result<()>
+    /// `next_lsn`), meeting the caller's agree fragment at the
+    /// path's exchange (design/10 section 3.2): already flushed
+    /// (incidental group commit) is a learn meeting, already
+    /// written is a sync meeting, otherwise a write meeting
+    /// for the copied buffered prefix followed by a sync
+    /// meeting. The retained watermark fragment is met
+    /// together with the caller's fragment in every path, so
+    /// the caller's synced bound reaches the goal from the
+    /// auth session itself, never from a watermark read across
+    /// a lock release. Returns the goal actually flushed,
+    /// `min(target, next_lsn at entry)`. Waits for an in-flight
+    /// out-of-buffer write intersecting the target range (and,
+    /// defensively, for the retained fragment while a spill
+    /// completion holds it — that completion never waits on
+    /// this flush once it holds the fragment, and this flush
+    /// waits for an intersecting spill before taking it, so
+    /// there is no cycle). Fails fast with the sticky error
+    /// once the log is poisoned, including when the poison
+    /// lands while waiting; on Err the agree fragment's synced
+    /// bound is unchanged (its covered bound may have advanced
+    /// at a write meeting whose sync then failed).
+    pub(crate) fn flush_up_to(
+        &self,
+        target: Lsn,
+        agree: &mut AgreeSession<B>,
+    ) -> Result<Lsn>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
             → e.error ≢ types.error-Error.NotFound
+              × agree.new.synced ≡ agree.old.synced
+              × agree.new.covered ≥ agree.old.covered
+        }
+        ensures {
+            (goal : _) → result ≡ Ok goal
+            → goal ≤ target
+              × agree.new.synced ≥ goal
+              × agree.new.covered ≥ agree.old.covered
+              × agree.new.synced ≥ agree.old.synced
+              × agree.new.fragment.name ≡ B-DbBrand.element_name
         }
         ensures occupancy {
-            (v : _) → result ≡ Ok v
-            → (base goal : _) × goal ≤ target
+            (goal : _) → result ≡ Ok goal
+            → (base : _) × base ≤ goal
               × specs.UnionCoverAny base goal
               × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
         }
     {
-        // Held for the whole call, including the condvar wait
-        // (which releases only the append mutex), as in the
+        // Held for the whole call, including the condvar waits
+        // (which release only the append mutex), as in the
         // original: flushers are fully serialized, appends are
         // not blocked by a sync.
         let _flush_guard = self.flush_mutex.lock();
@@ -578,122 +839,222 @@ impl<B: DbBrand> LogManager<B> {
         if let Some(e) = state.sticky {
             return Err(e);
         }
-        if state.flushed_lsn >= target {
-            return Ok(());
-        }
         let goal = min_lsn(target, state.next_lsn);
-        if goal <= state.flushed_lsn {
-            return Ok(());
-        }
-        // Wait out an in-flight claim/direct write intersecting
-        // [flushed_lsn, goal): its bytes are not in the buffer
-        // (or not yet aligned with it), so neither the sync-only
-        // nor the copy-out path below can cover them until it
-        // lands and advances written_lsn.
-        while state.written_lsn < goal
-            && state.write_in_flight
-            && state.in_flight_begin < goal
-            && state.in_flight_end > state.flushed_lsn
-        {
-            state = self.cv.wait(state);
+        'flush: loop {
             if let Some(e) = state.sticky {
                 return Err(e);
             }
-        }
-        if state.written_lsn >= goal {
-            // Already written (spill/direct write, or an earlier
-            // flush's write): sync only. `written_lsn` may
-            // advance further while the sync runs; the flushed
-            // advance is capped at the goal.
+            if goal <= state.flushed_lsn {
+                // Already flushed: learn meeting. The retained
+                // fragment's synced bound is at least
+                // flushed_lsn, and the two-agree learn transfers
+                // it to the caller's fragment.
+                if state.retained.is_none() {
+                    state = self.cv.wait(state);
+                    continue 'flush;
+                }
+                let mut retained =
+                    LogManager::take_retained_locked(&mut state);
+                drop(state);
+                let result =
+                    self.disk.learn_session2(agree, &mut retained);
+                match result {
+                    Ok(()) => {
+                        self.restore_retained(retained, None);
+                        return Ok(goal);
+                    }
+                    Err(e) => {
+                        self.restore_retained(retained, Some(e));
+                        return Err(e);
+                    }
+                }
+            }
+            if state.written_lsn >= goal {
+                // Already written (spill/direct write, or an
+                // earlier flush's write): sync meeting only.
+                // The retained covered bound is at least
+                // written_lsn, hence at least the goal, and the
+                // two-agree sync transfers it.
+                if state.retained.is_none() {
+                    state = self.cv.wait(state);
+                    continue 'flush;
+                }
+                let mut retained =
+                    LogManager::take_retained_locked(&mut state);
+                drop(state);
+                let result = self.disk.wal_flush2(agree, &mut retained);
+                match result {
+                    Ok(()) => {
+                        self.restore_retained(retained, None);
+                        state = self.state.lock();
+                        state.taken_written = state.written_lsn;
+                        state.taken_flushed = state.flushed_lsn;
+                        state.taken_covered_lb =
+                            state.retained_covered_lb;
+                        state.taken_synced_lb =
+                            state.retained_synced_lb;
+                        let covered = min_lsn(
+                            min_lsn(goal, state.written_lsn),
+                            state.retained_synced_lb,
+                        );
+                        state.flushed_lsn =
+                            max_lsn(state.flushed_lsn, covered);
+                        drop_flushed_prefix(&mut state);
+                        return Ok(goal);
+                    }
+                    Err(e) => {
+                        self.restore_retained(retained, Some(e));
+                        return Err(e);
+                    }
+                }
+            }
+            // Goal past the written prefix. Wait out an
+            // in-flight claim/direct write intersecting
+            // [flushed_lsn, goal): its bytes are not in the
+            // buffer (or not yet aligned with it). The
+            // buffer-geometry waits are defensive, as in
+            // append: reachable states with nothing
+            // intersecting in flight have buffer_base <=
+            // written and the buffer holding [written, goal).
+            let buffered_from_written = if state.buffer_base_lsn
+                > state.written_lsn
+            {
+                0
+            } else {
+                let offset =
+                    (state.written_lsn - state.buffer_base_lsn) as usize;
+                if offset >= state.buffer.len() {
+                    0
+                } else {
+                    state.buffer.len() - offset
+                }
+            };
+            if (state.write_in_flight
+                && state.in_flight_begin < goal
+                && state.in_flight_end > state.flushed_lsn)
+                || state.buffer_base_lsn > state.written_lsn
+                || (buffered_from_written as u64) < goal - state.written_lsn
+            {
+                state = self.cv.wait(state);
+                continue 'flush;
+            }
+            if state.retained.is_none() {
+                state = self.cv.wait(state);
+                continue 'flush;
+            }
+            // Copy out the buffered prefix [written, goal),
+            // then write + sync it outside the append mutex,
+            // meeting the caller's and retained fragments at
+            // both exchanges.
+            let copy_base = state.written_lsn;
+            let copy_len = (goal - copy_base) as usize;
+            let offset =
+                (copy_base - state.buffer_base_lsn) as usize;
+            let bytes =
+                state.buffer[offset..offset + copy_len].to_vec();
+            if bytes.len() != copy_len {
+                // Unreachable for a well-formed slice; the
+                // check makes the copy length contract-visible
+                // for the written advance below.
+                state = self.cv.wait(state);
+                continue 'flush;
+            }
+            let mut retained =
+                LogManager::take_retained_locked(&mut state);
             drop(state);
-            let result = self.disk.wal_flush();
-            state = self.state.lock();
+            let result = self.disk.wal_write_at2(
+                copy_base,
+                &bytes[..],
+                agree,
+                &mut retained,
+            );
+            let covered = match result {
+                Ok(covered) => covered,
+                Err(e) => {
+                    self.restore_retained(retained, Some(e));
+                    return Err(e);
+                }
+            };
+            let result = self.disk.wal_flush2(agree, &mut retained);
             match result {
                 Ok(()) => {}
                 Err(e) => {
-                    state.sticky = Some(e);
-                    self.cv.notify_all();
+                    self.restore_retained(retained, Some(e));
                     return Err(e);
                 }
             }
-            let covered = min_lsn(goal, state.written_lsn);
+            self.restore_retained(retained, None);
+            state = self.state.lock();
+            state.taken_written = state.written_lsn;
+            state.taken_flushed = state.flushed_lsn;
+            state.taken_covered_lb =
+                state.retained_covered_lb;
+            state.taken_synced_lb =
+                state.retained_synced_lb;
+            // Advance written only when the copy joins the
+            // written prefix, clamped to the disk layer's
+            // covered watermark, the goal range, and the
+            // restored retained bound (the defensive clamps
+            // of design/07 section 6, extended by the
+            // retained bound).
+            if copy_base <= state.written_lsn {
+                state.written_lsn = max_lsn(
+                    state.written_lsn,
+                    min_lsn(
+                        min_lsn(
+                            min_lsn(covered, goal),
+                            state.next_lsn,
+                        ),
+                        state.retained_covered_lb,
+                    ),
+                );
+            }
+            let covered = min_lsn(
+                min_lsn(goal, state.written_lsn),
+                state.retained_synced_lb,
+            );
             state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
             drop_flushed_prefix(&mut state);
-            return Ok(());
+            return Ok(goal);
         }
-        // Copy out the buffered prefix covering the goal, then
-        // write + sync it outside the append mutex. The wait
-        // above guarantees the goal lies within the buffer's
-        // range here; the clamp keeps the copy in bounds
-        // regardless (unchecked arithmetic in plain rattle).
-        let copy_base = state.buffer_base_lsn;
-        let copy_len = if goal <= copy_base {
-            0
-        } else {
-            let want = goal - copy_base;
-            let buffered = state.buffer.len() as u64;
-            if want > buffered {
-                state.buffer.len()
-            } else {
-                want as usize
-            }
-        };
-        let bytes = state.buffer[0..copy_len].to_vec();
-        drop(state);
-        let result = write_and_sync(&self.disk, copy_base, &bytes[..]);
-        state = self.state.lock();
-        let covered = match result {
-            Ok(covered) => covered,
-            Err(e) => {
-                state.sticky = Some(e);
-                self.cv.notify_all();
-                return Err(e);
-            }
-        };
-        // Advance written only when the copy joins the written
-        // prefix, and only to the disk layer's covered watermark
-        // for the copy write. In reachable states
-        // copy_base <= written_lsn here (the wait above plus
-        // watermark monotonicity); the clamp is the same
-        // defensive shape as the copy-length clamp, and is what
-        // the Tier 2 union-cover invariant can maintain across
-        // the lock release (design/07 section 6).
-        if copy_base <= state.written_lsn {
-            state.written_lsn = max_lsn(
-                state.written_lsn,
-                min_lsn(
-                    min_lsn(covered, copy_base + bytes.len() as u64),
-                    state.next_lsn,
-                ),
-            );
-        }
-        let covered = min_lsn(goal, state.written_lsn);
-        state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
-        drop_flushed_prefix(&mut state);
-        Ok(())
     }
 
     /// Exact-bound flush (design/10 section 3.2): like
-    /// `flush_up_to`, but Ok implies the returned synced
-    /// watermark is at least `target`. A target past what has
-    /// been appended (or any short sync) is an error and
-    /// poisons the log, instead of the clamp silently
-    /// succeeding short. Reachable commit/write-back targets
-    /// are appended record ends / page LSNs of appended
-    /// records, so behaviour there is unchanged; a corrupt
-    /// page LSN past `next_lsn` now fails the write-back
-    /// instead of writing the page ahead of the WAL.
-    pub(crate) fn flush_exact(&self, target: Lsn) -> Result<u64>
+    /// `flush_up_to`, but Ok implies the caller's agree
+    /// fragment's synced bound is at least `target` — the
+    /// literal session identity the commit and write-back
+    /// ensures rest on. A target past what has been appended
+    /// is an error and poisons the log before any meeting
+    /// (the agree fragment is unchanged), instead of the
+    /// clamp silently succeeding short. Reachable
+    /// commit/write-back targets are appended record ends /
+    /// page LSNs of appended records, so behaviour there is
+    /// unchanged; a corrupt page LSN past `next_lsn` fails
+    /// the write-back instead of writing the page ahead of
+    /// the WAL. On Err the agree fragment's synced bound is
+    /// unchanged (covered may have advanced at a write
+    /// meeting whose sync then failed).
+    pub(crate) fn flush_exact(
+        &self,
+        target: Lsn,
+        agree: &mut AgreeSession<B>,
+    ) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
             → e.error ≢ types.error-Error.NotFound
+              × agree.new.synced ≥ agree.old.synced
+              × agree.new.covered ≥ agree.old.covered
         }
         ensures {
-            (synced : _) → result ≡ Ok synced → synced ≥ target
+            result ≡ Ok tt
+            → agree.new.synced ≥ target
+              × agree.new.covered ≥ agree.old.covered
+              × agree.new.synced ≥ agree.old.synced
+              × agree.new.fragment.name ≡ B-DbBrand.element_name
         }
         ensures occupancy {
-            (synced : _) → result ≡ Ok synced
+            result ≡ Ok tt
             → (base goal : _) × goal ≤ target
               × specs.UnionCoverAny base goal
               × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
@@ -703,9 +1064,24 @@ impl<B: DbBrand> LogManager<B> {
         if *self.test_flush_fail.lock() {
             return Err(ErrorState::new(Error::Io));
         }
-        self.flush_up_to(target)?;
-        let synced = self.flushed_lsn();
-        if synced < target {
+        {
+            let mut state = self.state.lock();
+            if let Some(e) = state.sticky {
+                return Err(e);
+            }
+            if target > state.next_lsn {
+                let e = ErrorState::corrupt();
+                state.sticky = Some(e);
+                self.cv.notify_all();
+                return Err(e);
+            }
+        }
+        let _goal = self.flush_up_to(target, agree)?;
+        if agree.synced < target {
+            // Defensive: reachable only if next_lsn moved
+            // backwards across the lock release, which the
+            // protocol never does; poison rather than report
+            // a short exact flush.
             let e = ErrorState::corrupt();
             let mut state = self.state.lock();
             if state.sticky.is_none() {
@@ -714,7 +1090,7 @@ impl<B: DbBrand> LogManager<B> {
             self.cv.notify_all();
             return Err(e);
         }
-        Ok(synced)
+        Ok(())
     }
 
     /// The sticky I/O error poisoning the log, if any. The Db

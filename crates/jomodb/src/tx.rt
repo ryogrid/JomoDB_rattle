@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::brand::DbBrand;
+use crate::brand::{AgreeSession, DbBrand};
 use crate::db::DbInner;
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockMode;
@@ -771,6 +771,14 @@ pub struct Tx<B: DbBrand> {
     // (design/07 section 6).
     durable_end: u64,
     synced_shadow: u64,
+    // Handle agree fragment (design/10 sections 3.2, 5.5,
+    // 9 phase 2): AgreeSession(0, 0) split from the log
+    // manager's agree source at begin; commit flushes the
+    // WAL exactly into it, and the commit ensures state
+    // the writing-commit bound over this fragment. Dropped
+    // with the handle; phase 3's master begin/end exchange
+    // takes over its issue and retirement.
+    agree: AgreeSession<B>,
     // No-dirty-reads shadows (design/09 sections 2.2, 6.4):
     // the transaction id as set by Db::begin (from_parts is
     // internal and excluded from the claim scope; a lying
@@ -805,14 +813,21 @@ impl<B: DbBrand> Tx<B> {
         inner: Arc<DbInner<B>>,
         state: Arc<Mutex<TxState>>,
         id: TxId,
+        agree: AgreeSession<B>,
     ) -> Tx<B>
-        ensures { result.id_shadow ≡ id }
+        requires { agree.covered ≡ 0 × agree.synced ≡ 0 }
+        ensures {
+            result.id_shadow ≡ id
+            × result.agree.covered ≡ 0
+            × result.agree.synced ≡ 0
+        }
     {
         Tx {
             inner: inner,
             state: state,
             durable_end: 0,
             synced_shadow: 0,
+            agree: agree,
             id_shadow: id,
             observed_value: None,
             observed_own: false,
@@ -1619,9 +1634,14 @@ impl<B: DbBrand> Tx<B> {
     // Tier 2 occupancy ensures below: a writing commit that
     // returns Ok leaves durable_end at the Commit record end,
     // with union cover up to some goal <= that end and a synced
-    // WAL session (design/07 section 6 boundary: no same-session
-    // sync-after-commit-record statement, no byte contents, no
-    // synced >= end lower bound).
+    // WAL session (design/07 section 6 boundary: no byte
+    // contents). The session ensures beside it are the
+    // literal-identity statement of design/10 phase 2: a
+    // writing commit that returns Ok leaves this handle's
+    // own agree fragment, of this brand, with synced bound
+    // at least the Commit record end — the same auth
+    // session the WAL wrapper exchanges with, not an
+    // existential session.
     // TODO(proof): phase Committed on Ok; Err leaves the phase
     // Aborted with locks released and no runtime undo (phase is
     // behind the state mutex, not nameable here: design/08
@@ -1631,6 +1651,16 @@ impl<B: DbBrand> Tx<B> {
         ensures {
             self.new.pinned_shadow ≡ []
             × self.new.shadow_valid ≡ false
+        }
+        ensures {
+            (v : _) → result ≡ Ok v
+            → self.new.durable_end ≡ 0
+              ⊎ (self.new.agree.synced
+                   ≥ self.new.durable_end
+                 × self.new.agree.covered
+                   ≥ self.new.agree.synced
+                 × self.new.agree.fragment.name
+                   ≡ B-DbBrand.element_name)
         }
         ensures occupancy {
             (v : _) → result ≡ Ok v
@@ -1690,11 +1720,13 @@ impl<B: DbBrand> Tx<B> {
                         return Err(e);
                     }
                 };
-            match inner.wal.flush_exact(lsn + (size as u64)) {
-                Ok(synced) => {
-                    prove! { synced ≥ lsn + size };
+            match inner.wal.flush_exact(
+                lsn + (size as u64),
+                &mut self.agree,
+            ) {
+                Ok(()) => {
                     self.durable_end = lsn + (size as u64);
-                    self.synced_shadow = synced;
+                    self.synced_shadow = self.agree.synced;
                 }
                 Err(e) => {
                     // Poisoned commit: as at the append

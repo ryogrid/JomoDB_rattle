@@ -25,6 +25,11 @@ pub log_manager-impl-LogManager-B-append-invariant_of-state-2 {𝓁} :
 log_manager-impl-LogManager-B-append-invariant_of-state-2 generics known =
     let inv = known.deref-state-5.range-invariant in
     record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
       sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
@@ -44,6 +49,11 @@ log_manager-impl-LogManager-B-append-invariant_of-state-then-claim_begin-written
         _ known.in-Ok-result.is in
     let inv = known.deref_mut-state-then-claim_begin-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
       sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), elim occ.4
@@ -71,6 +81,11 @@ pub log_manager-impl-LogManager-B-append-invariant_of-state-then-len-eq0 {𝓁} 
 log_manager-impl-LogManager-B-append-invariant_of-state-then-len-eq0 generics known =
     let inv = known.deref-state-then-len-eq0-3.range-invariant in
     record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
       sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
@@ -90,6 +105,11 @@ log_manager-impl-LogManager-B-append-invariant_of-state-then-lsn-written_lsn gen
         _ known.in-Ok.is in
     let inv = known.deref_mut-state-then-lsn-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
       sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), elim occ.4
@@ -114,17 +134,53 @@ pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-then-copy_base-
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-then-copy_base-written_lsn-goal {𝓁}
 log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-then-copy_base-written_lsn generics known =
-    let occ = known.write_and_sync-result.ensures.occupancy _ known.in-Ok-result.is in
+    let occ = known.wal_write_at2-result.ensures.occupancy _ known.in-Ok-result-2.is in
     let inv = known.deref_mut-state-then-copy_base-written_lsn.range-invariant in
     record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
       sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
-        grind (known, inv), (let cases : (known.max_lsn-written_lsn.result ≤ known.deref-state-7.result.now.buffer_base_lsn + length known.index-2.result.now) ⊎ (known.deref-state-7.result.now.buffer_base_lsn + length known.index-2.result.now < known.max_lsn-written_lsn.result) = omega in
+        grind (known, inv),
+        (let cases : (known.max_lsn-written_lsn.result
+              ≤ known.deref_mut-state-then-copy_base-written_lsn.result.old.written_lsn)
+            ⊎ (known.deref_mut-state-then-copy_base-written_lsn.result.old.written_lsn
+              < known.max_lsn-written_lsn.result) = omega in
           elim cases
-            [ inl le ↦ union_any_adjacent _ _ _ inv.tier2.3
-                (union_any_mono _ _ _ _
-                  (grind (known, inv, occ)) le occ.0)
-            | inr gt ↦ grind (known, inv, occ, gt) ]),
+            [ inl le ↦ union_any_mono _ _ _ _
+                (grind only (inv.watermarks))
+                le inv.tier2.3
+            | inr ge ↦ union_any_mono
+                known.deref_mut-state-then-copy_base-written_lsn.result.old.base
+                known.deref_mut-state-then-copy_base-written_lsn.result.old.base
+                known.max_lsn-written_lsn.result
+                known.min_lsn-goal.result
+                (grind only (inv.watermarks))
+                (grind only (known.max_lsn-written_lsn.ensures,
+                  known.min_lsn-goal.ensures, ge,
+                  known.min_lsn-then-copy_base-written_lsn.ensures,
+                  known.min_lsn-then-copy_base-written_lsn-2.ensures,
+                  known.min_lsn-then-copy_base-written_lsn-3.ensures,
+                  known.deref_mut-state-then-copy_base-written_lsn.ensures.value,
+                  known.deref-state-then-copy_base-written_lsn.ensures.value,
+                  known.if-copy_base-written_lsn.is,
+                  known.deref-state-10.ensures.value,))
+                (union_any_adjacent _ _ _ inv.tier2.3
+                  (union_any_mono _ _ _ _
+                    (grind (known, inv))
+                    (grind (known.min_lsn-goal.ensures.value,
+                      known.deref_mut-state-then-copy_base-written_lsn.ensures.value,
+                      known.index-2.ensures, known.copy_len,
+                      known.to_vec-bytes.ensures, known.ranges,
+                      known.deref-state-10.ensures.value,
+                      known.at-index-2-requires,
+                      known.if-len-copy_len.is))
+                    (elim occ.4
+                      [ inl e ↦ grind only (known, inv, e, occ)
+                      | inr h ↦ union_any_of_covered _ _ _ _ occ.3 h occ.5 ]))) ]),
         grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
@@ -137,13 +193,18 @@ pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-2 {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-2-goal {𝓁}
 log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-2 generics known =
-    let occ = known.write_and_sync-result.ensures.occupancy _ known.in-Ok-result.is in
+    let occ = known.wal_flush2-result-2.ensures.occupancy _ known.in-Ok-result-3.is in
     let inv = known.deref_mut-state-2.range-invariant in
     record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
       sticky_kind = grind (known, inv);
       tier2 = (grind (known, inv), grind (known, inv),
         grind (known, inv), grind (known, inv),
-        inr occ.1, grind (known, inv),
+        inr (occ.2, (occ.0, grind (known, inv, occ))), grind (known, inv),
         grind (known, inv), grind (known, inv),
         grind (known, inv)) }
 
@@ -161,23 +222,235 @@ pub log_manager-impl-LogManager-B-append-returns-then-len-capacity-clause-occupa
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.log_manager-impl-LogManager-B-append-returns-then-len-capacity-clause-occupancy-goal {𝓁}
 log_manager-impl-LogManager-B-append-returns-then-len-capacity-clause-occupancy generics known =
-    grind (union_any_adjacent, union_any_mono, union_any_of_covered, known)
+    λ lsn is.
+      (known.deref-state-then-len-capacity-4.result.now.base,
+       known.deref-state-then-len-capacity-6.result.now.written_lsn,
+       grind (known, is), grind (known, is),
+       grind (known, is,
+         known.deref-state-then-len-capacity-4.range-invariant.tier2))
 
-pub log_manager-write_and_sync-returns-clause-occupancy {𝓁} :
+pub log_manager-impl-LogManager-B-take_retained_locked-from_fragment-requires {𝓁} :
+    needs.log_manager-impl-LogManager-B-take_retained_locked-from_fragment-requires-goal {𝓁}
+log_manager-impl-LogManager-B-take_retained_locked-from_fragment-requires generics known =
+    grind (known)
+
+pub log_manager-impl-LogManager-B-take_retained_locked-invariant_of-state {𝓁} :
+    needs.log_manager-impl-LogManager-B-take_retained_locked-invariant_of-state-goal {𝓁}
+log_manager-impl-LogManager-B-take_retained_locked-invariant_of-state generics known =
+    grind (known)
+
+pub log_manager-impl-LogManager-B-take_retained_locked-returns {𝓁} :
+    needs.log_manager-impl-LogManager-B-take_retained_locked-returns-goal {𝓁}
+log_manager-impl-LogManager-B-take_retained_locked-returns generics known =
+    grind (known)
+
+pub log_manager-impl-LogManager-B-take_retained-wait-state-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.log_manager-write_and_sync-returns-clause-occupancy-goal {𝓁}
-log_manager-write_and_sync-returns-clause-occupancy generics known =
-    λ covered is.
-    let occ = known.wal_write_at-covered.ensures.occupancy
-        _ known.in_ok-covered.is in
-    let sync = known.wal_flush.ensures.occupancy
-        _ known.in_ok-wal_flush.is in
-    (elim occ.4
-       [ inl e ↦ grind (known, e, occ)
-       | inr h ↦ union_any_of_covered _ _ _ _ occ.3 h occ.5 ],
-     (sync.2, (sync.0, (sync.1, sync.3, sync.4, sync.5, sync.7, sync.8))),
-     grind (known, occ, is))
+    needs.log_manager-impl-LogManager-B-take_retained-wait-state-requires-goal {𝓁}
+log_manager-impl-LogManager-B-take_retained-wait-state-requires generics known =
+    grind (known)
+
+pub log_manager-impl-LogManager-B-restore_retained-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-restore_retained-invariant_of-state-goal {𝓁}
+log_manager-impl-LogManager-B-restore_retained-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
+      sticky_kind = grind (known, inv);
+      tier2 = (grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv)) }
+
+pub log_manager-impl-LogManager-B-restore_retained-invariant_of-state-then-synced-retained_synced_lb {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-restore_retained-invariant_of-state-then-synced-retained_synced_lb-goal {𝓁}
+log_manager-impl-LogManager-B-restore_retained-invariant_of-state-then-synced-retained_synced_lb generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
+      sticky_kind = grind (known, inv);
+      tier2 = (grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv)) }
+
+pub log_manager-impl-LogManager-B-restore_retained-invariant_of-state-then-is_none {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-restore_retained-invariant_of-state-then-is_none-goal {𝓁}
+log_manager-impl-LogManager-B-restore_retained-invariant_of-state-then-is_none generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
+      sticky_kind = grind (known, inv);
+      tier2 = (grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv)) }
+
+pub log_manager-impl-LogManager-B-flush_up_to-returns-in-Err {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-returns-in-Err-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-returns-in-Err generics known =
+    grind (known)
+
+pub log_manager-impl-LogManager-B-flush_up_to-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-returns-clause-occupancy-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-returns-clause-occupancy generics known =
+    λ goal is. (goal, omega, grind (known, is), inl omega)
+
+pub log_manager-impl-LogManager-B-flush_exact-returns-then-synced-target {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_exact-returns-then-synced-target-goal {𝓁}
+log_manager-impl-LogManager-B-flush_exact-returns-then-synced-target generics known =
+    grind (known)
+
+pub log_manager-impl-LogManager-B-append-invariant_of-state-in-Ok-3 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-in-Ok-3-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-in-Ok-3 generics known =
+    record { watermarks = grind (known);
+             retained_bounds = (grind (known), grind (known),
+               grind (known), grind (known),
+               grind (known),
+               λ a is. grind (known, is),
+               grind (known), grind (known));
+      sticky_kind = grind (known);
+      tier2 = (grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known)) }
+
+pub log_manager-impl-LogManager-B-append-invariant_of-state-in-Ok-8 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-in-Ok-8-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-in-Ok-8 generics known =
+    record { watermarks = grind (known);
+             retained_bounds = (grind (known), grind (known),
+               grind (known), grind (known),
+               grind (known),
+               λ a is. grind (known, is),
+               grind (known), grind (known));
+      sticky_kind = grind (known);
+      tier2 = (grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known)) }
+
+pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-in-Ok-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-in-Ok-2-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-in-Ok-2 generics known =
+    record { watermarks = grind (known);
+             retained_bounds = (grind (known), grind (known),
+               grind (known), grind (known),
+               grind (known),
+               λ a is. grind (known, is),
+               grind (known), grind (known));
+      sticky_kind = grind (known);
+      tier2 = (grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known)) }
+
+pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-4 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-4-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-4 generics known =
+    record { watermarks = grind (known);
+             retained_bounds = (grind (known), grind (known),
+               grind (known), grind (known),
+               grind (known),
+               λ a is. grind (known, is),
+               grind (known), grind (known));
+      sticky_kind = grind (known);
+      tier2 = (grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known)) }
+
+pub log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-6 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-6-goal {𝓁}
+log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-6 generics known =
+    record { watermarks = grind (known);
+             retained_bounds = (grind (known), grind (known),
+               grind (known), grind (known),
+               grind (known),
+               λ a is. grind (known, is),
+               grind (known), grind (known));
+      sticky_kind = grind (known);
+      tier2 = (grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known), grind (known),
+        grind (known)) }

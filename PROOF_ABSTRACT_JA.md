@@ -14,12 +14,12 @@ JomoDB_rattle について、形式手法の前提知識がない読者にも分
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) にあります。
 食い違う場合はそちらが正です。
 
-**現状について。** この文書は Tier B フェーズ0の specs 変更を
-含む `master`（2026-12-21）の状態を述べています。証明作業は
+**現状について。** この文書は Tier B フェーズ1–2を含む
+`master`（2026-12-21）の状態を述べています。証明作業は
 継続中で、「Tier B」と呼ぶブランド再設計（第7節）は、
-フェーズ0の変更と遷移 helper 群を含む単体で証明済みの代数
-まではありますが、実行系への組み込み（フェーズ1–7）はまだ
-入っていません。作業が進むにつれて
+フェーズ0の変更と遷移 helper 群を含む単体で証明済みの代数に加え、
+実行系への組み込みがフェーズ2（ブランド配管とセッション断片）まで
+入っています。フェーズ3–7は未実装です。作業が進むにつれて
 この文書も更新し、主張は少しずつ強くなっていきます。
 早い段階で出てくる用語を二つだけ先に説明します。
 *pinning access* とは、キーにロックを取ってその値を観測または
@@ -239,23 +239,31 @@ exec——があれば証明は失敗します。
   `[base, written)` の各バイトは、どれかの
   WAL オープンセッションにおける書き込みで書かれて
   います（セッションはバイトごとに異なって構いません）。
-- `flush_exact(target)` の成功は、同期済み水位が
-  少なくとも `target` であることを含意します。
-  目標に届かない同期は、黙って目標を切り下げるのではなくエラーとなり、データベースを使用不能状態（poisoned）にします。ページの書き戻しは
-  ページを書く前に `flush_exact(page_lsn)` を呼ぶので、
-  WAL ルールの呼び出し順序と水位に関する境界はこの Tier A の
-  形で証明されています。二つのセッションをまたぐ
-  「同一セッションで、書く前に同期した」という文字通りの
-  主張は証明されていません（第7節）。
-- 成功した書き込みコミットでは、durable-end の*影*（shadow）が Commit レコードの末尾に置かれ、同期済みの影はそれ以降にあり、durable end 以下のある到達点までの和集合被覆と、同期済みの WAL セッションの存在が保証されます。これは影と和集合被覆についての主張であって、
-  特定の一つのセッションが Commit レコードのバイトを
-  同期したことの文字通りの証明ではありません。
+- `flush_exact(target, agree)` の成功は、呼び出し側の agree
+  断片が `synced >= target` を満たし、agree 断片の名前が
+  ブランド要素の名前に等しいことを含意します。
+  目標に届かない同期は、黙って目標を切り下げるのではなくエラーとなり、データベースを使用不能状態（poisoned）にします。ページの書き戻しは、
+  ページが履歴的な written-pages 集合に加わり
+  `AgreeDbWritten(page)` 断片が発行される前に、呼び出しごとの
+  scratch agree 断片を `synced >= page_lsn`（scratch 断片の名前は
+  ブランド要素の名前に等しい）の状態にします。written-pages 集合は
+  配線（wiring）以降の meeting `write_page` 呼び出しを記録し、
+  open 試行をまたいで保持されます。配線前の plain な初期化書き込みは
+  含まれません。
+- 成功した書き込みコミットでは、トランザクションハンドルの agree
+  断片が `synced >= durable_end`（Commit レコードの末尾）を満たし、
+  agree 断片の名前がブランド要素の名前に等しいことが、Tier A の
+  影／和集合被覆の主張に加えて保証されます。読み取り専用コミットは
+  `durable_end` を 0 に戻します。バイト内容と物理的耐久性は
+  依然として証明されていません（第7節）。
 
 *証明の筋道:* claim は実行時トークンではなく述語なので、
 コードを組み替えずに、ミューテックス、group commit、
 並行トランザクションと合成できます。正確な境界
 （オフセットと被覆は証明済み、*バイト内容*は比較されず、
-ディスク層より上では同一セッションの同一性は失われる）
+上記のコミットと書き戻しの主張は Tier B フェーズ2以降
+ブランド要素の名前に結び付いた文字通りの agree 断片の主張であり、
+ディスク層より上のそれ以外の同一セッション同一性は主張されない）
 を含む設計は
 [`design/07-io-claims.md`](design/07-io-claims.md) にあります。
 
@@ -447,7 +455,7 @@ pin したトランザクションを決して解放しない有限トレース�
 | ページ、分割、探索 | [`specs/Page.antt`](crates/jomodb/specs/Page.antt)、[`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | ページ不変条件、正確な手術効果、分割はキー列をちょうど二つに分ける、探索は lower bound |
 | ログ解析 | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt)、[`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | 最長の有効な接頭辞、コミット済み／敗者の分類、実際の最大トランザクション ID |
 | スキャン／木／復旧／ロールバックのモデル | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt)、[`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt)、[`design/11-abstract-model.md`](design/11-abstract-model.md) | モデルレベルの正しさ。コードへの橋渡しは非形式 |
-| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | フェーズ0 specs 変更を含む数え上げ付き表明代数は単体で証明済み。組み込み（フェーズ1–7）は未実装 |
+| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | フェーズ0 specs 変更を含む数え上げ付き表明代数は単体で証明済み。組み込みはフェーズ2（ブランド配管、セッション断片）まで実装済み、フェーズ3–7は未実装 |
 
 ## 6. 形式化の過程で見つかったこと
 
@@ -481,19 +489,18 @@ pin したトランザクションを決して解放しない有限トレース�
 
 ## 7. 証明されていないこと（正直な線引き）
 
-- **Tier B／文字通りのブランド主張は未実装です。**
+- **Tier B フェーズ3–7は未実装です。**
   この master では、Tier B は単体のカウント付き表明代数（counted assertion algebra）
-  にフェーズ0の specs 変更（pin の mode/obs、AuthKey の
-  mode class、tied なページ表明、AuthMaster、agree
-  断片、absence rule、`initial_part`、`design/10` 第4節の
-  遷移 helper 群。scratch での mutation check 付き）を
-  証明したものからなります（specs と proofs のみで、
-  実行時の変更なし）。組み込み——公開ブランド API
-  （`Db<B>`）、実行系における動的な数え上げ代数、
-  交換（exchange）形式のロック表遷移、同一セッションであることの文字通りの保証、実コードに接続された木全体の抽象マップと
-  復旧の畳み込み（recovery fold）——は未実装であり、実行系に対する
-  Tier B の主張はなされていません。セッション／ブランドの
-  プロトタイプは試作コードで証明済みです。設計は
+  にフェーズ0の specs 変更を証明したものに加え、実行系への
+  組み込みフェーズ1–2からなります。すなわち公開ブランド API
+  （`Db<B>`／`Tx<B>`）、base／reservoir、sealing、parked 断片
+  （暫定 `known_pages` は空）、セッション断片です。実行系について
+  証明されている文字通りの同一性の主張は、第4.3節のコミットと
+  書き戻しの agree 断片の主張だけです。残りの組み込み——master の
+  begin／end 交換、交換（exchange）形式のロック表遷移、実コードに
+  接続された木全体の抽象マップと復旧の畳み込み（recovery fold）——は
+  未実装であり、実行系に対するそれ以上の Tier B の主張は
+  なされていません。設計は
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
   なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)

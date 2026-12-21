@@ -22,7 +22,8 @@ from Rattle.jomodb.crate.needs use
     db-open_existing_once-returns-then-is_err-goal,
     db-open_existing_once-returns-in-Err-6-goal,
     db-open_existing_once-returns-in-None-goal,
-    db-open_existing_once-build_inner-requires-goal,
+    db-open_existing_once-build_inner-requires-clause-claim-goal,
+    db-open_existing_once-build_inner-requires-clause-unnamed-2-goal,
     db-open_existing_once-returns-in-Err-7-goal,
     db-open_existing_once-fail_after_recovery-requires-goal,
     db-rebuild_from_log-returns-in_err-inner-goal,
@@ -32,7 +33,8 @@ from Rattle.jomodb.crate.needs use
     db-rebuild_from_log-returns-in_err-rename_rebuild-goal,
     db-rebuild_from_log-returns-in_err-sync_parent_dir-goal,
     db-rebuild_from_log-returns-goal,
-    db-impl-Db-B-open-build_inner-inner-requires-goal,
+    db-impl-Db-B-open-build_inner-inner-requires-clause-claim-goal,
+    db-impl-Db-B-open-build_inner-inner-requires-clause-unnamed-2-goal,
     brand-empty_fragments-loop-i-preserved-goal,
     brand-join_empty_fragments-loop-fragments-preserved-goal,
     db-build_inner-returns-clause-wired-goal,
@@ -43,12 +45,6 @@ from Rattle.jomodb.crate.needs use
     brand-impl-ShapeState-B-take-with-requires-clause-allowed-goal,
     brand-impl-ShapeState-B-take-with-requires-clause-keeps_key-goal,
     brand-impl-ShapeState-B-take-returns-goal,
-    brand-impl-AuthWalState-B-take-with-requires-clause-allowed-goal,
-    brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key-goal,
-    brand-impl-AuthWalState-B-take-returns-goal,
-    brand-impl-AuthDbState-B-take-with-requires-clause-allowed-goal,
-    brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key-goal,
-    brand-impl-AuthDbState-B-take-returns-goal,
     brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed-goal,
     brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key-goal,
     brand-impl-AgreeSourceState-B-take-returns-goal,
@@ -84,13 +80,76 @@ from Rattle.jomodb.crate.needs use
     brand-empty_fragments-overflow_add-i-goal,
     brand-empty_fragments-returns-goal,
     brand-join_empty_fragments-join-whole-requires-goal,
-    brand-join_empty_fragments-returns-goal
+    brand-join_empty_fragments-returns-goal,
+    brand-exchange_agree_write-join-whole-requires-goal,
+    brand-exchange_agree_write-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_agree_write-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_agree_write-invariant_of-agree-goal,
+    brand-exchange_agree_write-returns-goal,
+    brand-exchange_agree_sync-join-whole-requires-goal,
+    brand-exchange_agree_sync-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_agree_sync-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_agree_sync-invariant_of-agree-goal,
+    brand-exchange_agree_sync-returns-goal,
+    brand-exchange_agree_learn-join-whole-requires-goal,
+    brand-exchange_agree_learn-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_agree_learn-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_agree_learn-invariant_of-agree-goal,
+    brand-exchange_agree_learn-returns-goal,
+    brand-exchange_agree_write2-join-requires-goal,
+    brand-exchange_agree_write2-join-whole-requires-goal,
+    brand-exchange_agree_write2-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_agree_write2-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_agree_write2-split-agree1_new-requires-clause-laws-goal,
+    brand-exchange_agree_write2-split-agree1_new-requires-clause-fits-goal,
+    brand-exchange_agree_write2-invariant_of-agree2-goal,
+    brand-exchange_agree_write2-invariant_of-agree1-goal,
+    brand-exchange_agree_write2-returns-goal,
+    brand-exchange_agree_sync2-join-requires-goal,
+    brand-exchange_agree_sync2-join-whole-requires-goal,
+    brand-exchange_agree_sync2-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_agree_sync2-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_agree_sync2-split-agree1_new-requires-clause-laws-goal,
+    brand-exchange_agree_sync2-split-agree1_new-requires-clause-fits-goal,
+    brand-exchange_agree_sync2-invariant_of-agree2-goal,
+    brand-exchange_agree_sync2-invariant_of-agree1-goal,
+    brand-exchange_agree_sync2-returns-goal,
+    brand-exchange_agree_learn2-join-requires-goal,
+    brand-exchange_agree_learn2-join-whole-requires-goal,
+    brand-exchange_agree_learn2-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_agree_learn2-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_agree_learn2-split-agree1_new-requires-clause-laws-goal,
+    brand-exchange_agree_learn2-split-agree1_new-requires-clause-fits-goal,
+    brand-exchange_agree_learn2-invariant_of-agree2-goal,
+    brand-exchange_agree_learn2-invariant_of-agree1-goal,
+    brand-exchange_agree_learn2-returns-goal,
+    brand-exchange_auth_db_write-split-auth_new-requires-clause-laws-goal,
+    brand-exchange_auth_db_write-split-auth_new-requires-clause-fits-goal,
+    brand-exchange_auth_db_write-invariant_of-result-goal,
+    brand-exchange_auth_db_write-returns-goal,
+    brand-split_agree_fragment-split-source-requires-clause-laws-goal,
+    brand-split_agree_fragment-split-source-requires-clause-fits-goal,
+    brand-split_agree_fragment-from_fragment-requires-goal,
+    brand-split_agree_fragment-returns-goal,
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-laws-goal,
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-fits-goal,
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-invariant_of-state-goal,
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-returns-goal,
+    brand-written_add-filter-preserved-goal,
+    brand-written_add-returns-goal,
+    brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires-goal,
+    brand-impl-Reservoir-B-join_pieces-invariant_of-self-goal,
+    db-build_inner-install_auth-auth_wal_token-requires-goal,
+    db-reclaim_inner-returns-clause-reclaimed-goal
 from Rattle.std.contracts use
     collections-hash_map-map-HashMap-read-Hidden,
     collections-hash_set-HashSet-read-Hidden,
     string-String-read-Hidden,
     sync-keyed_mutex-KeyedMutex-read-Hidden,
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from native.List use take_of_length-le, take-suc, get_elem?-eq-get_or
+from std.List use append-nil
 from Rattle.jomodb.crate.proofs.Algebra use
     elem_append, elem_of_get_elem, elem_take,
     encode_merge_empty,
@@ -98,9 +157,22 @@ from Rattle.jomodb.crate.proofs.Algebra use
     may_split_prepare,
     may_split_prepare_initial, may_split_split,
     may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust, valid_reservoir_part
+    is_valid_composed_encode_parts,
+    transition_reservoir_adjust, valid_agree_tail,
+    valid_auth_db_tail, valid_reservoir_part,
+    valid_session_tail, transition_agree_write,
+    transition_agree_write2, transition_agree_sync,
+    transition_agree_sync2, transition_agree_learn,
+    transition_agree_learn2, transition_auth_db_advance,
+    agree_le_auth_of_valid, valid_auth_agree_pair,
+    valid_auth_agree_triple,
+    valid_auth_db_written_pair,
+    auth_db_written_of_encode,
+    composed_reservoir_pieces, remove_nat_append, add_nat_eq,
+    remove_nat_take_suc
 from Rattle.jomodb.specs.Algebra use
-    agree_session, auth_db_session, auth_master,
+    add_nat, agree_db_written, agree_session,
+    auth_db_session, auth_master,
     auth_session, encode_part, initial_part,
     reservoir_part, tree_shape
 from Prim.Native.Nat use suc, zero
@@ -176,78 +248,6 @@ pub brand-impl-ShapeState-B-take-returns {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     brand-impl-ShapeState-B-take-returns-goal {𝓁}
 brand-impl-ShapeState-B-take-returns generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
-
-pub brand-impl-AuthWalState-B-take-with-requires-clause-allowed {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AuthWalState-B-take-with-requires-clause-allowed-goal {𝓁}
-brand-impl-AuthWalState-B-take-with-requires-clause-allowed generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
-
-pub brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key-goal {𝓁}
-brand-impl-AuthWalState-B-take-with-requires-clause-keeps_key generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
-
-pub brand-impl-AuthWalState-B-take-returns {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AuthWalState-B-take-returns-goal {𝓁}
-brand-impl-AuthWalState-B-take-returns generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
-
-pub brand-impl-AuthDbState-B-take-with-requires-clause-allowed {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AuthDbState-B-take-with-requires-clause-allowed-goal {𝓁}
-brand-impl-AuthDbState-B-take-with-requires-clause-allowed generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
-
-pub brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key-goal {𝓁}
-brand-impl-AuthDbState-B-take-with-requires-clause-keeps_key generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
-
-pub brand-impl-AuthDbState-B-take-returns {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AuthDbState-B-take-returns-goal {𝓁}
-brand-impl-AuthDbState-B-take-returns generics known =
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
@@ -361,6 +361,8 @@ brand-impl-Reservoir-B-prepare-split-exchanged-requires-clause-fits generics kno
     known.args.bound_floor known.args.old_next
     known.args.old_epoch known.args.old_bound
     known.args.old_root known.args.old_level
+    known.args.old_covered known.args.old_synced
+    known.args.old_written
     known.args.was_initial
     (grind only (known.requires))
     (grind only (known.requires))
@@ -401,9 +403,18 @@ brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-laws generics kn
 pub brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits {𝓁} : brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-shape-requires-clause-fits generics known =
   grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
+    may_split_transition, valid_reservoir_part,
+    is_valid_composed_encode_parts
+      [ tree_shape known.args.root known.args.level
+        known.args.epoch ]
+      [ auth_session known.args.base known.args.covered
+        known.args.synced,
+       auth_db_session known.args.written,
+       agree_session 0 0, agree_session 0 0 ]
+      (valid_session_tail known.args.base known.args.covered
+        known.args.synced known.args.written
+        (grind only (known)) (grind only (known))
+        (grind only (known))))
 
 pub brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-laws generics known =
@@ -417,7 +428,9 @@ brand-impl-Reservoir-B-split_pieces-split-auth_wal-requires-clause-fits generics
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
-    valid_reservoir_part)
+    valid_reservoir_part, valid_session_tail,
+    valid_auth_db_tail, valid_agree_tail,
+    is_valid_composed_encode_parts)
 
 pub brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-laws generics known =
@@ -431,7 +444,9 @@ brand-impl-Reservoir-B-split_pieces-split-auth_db-requires-clause-fits generics 
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
-    valid_reservoir_part)
+    valid_reservoir_part, valid_session_tail,
+    valid_auth_db_tail, valid_agree_tail,
+    is_valid_composed_encode_parts)
 
 pub brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-laws generics known =
@@ -445,7 +460,9 @@ brand-impl-Reservoir-B-split_pieces-split-agree_log-requires-clause-fits generic
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
-    valid_reservoir_part)
+    valid_reservoir_part, valid_session_tail,
+    valid_auth_db_tail, valid_agree_tail,
+    is_valid_composed_encode_parts)
 
 pub brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-laws generics known =
@@ -459,7 +476,9 @@ brand-impl-Reservoir-B-split_pieces-split-agree_pool-requires-clause-fits generi
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
-    valid_reservoir_part)
+    valid_reservoir_part, valid_session_tail,
+    valid_auth_db_tail, valid_agree_tail,
+    is_valid_composed_encode_parts)
 
 pub brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws {𝓁} : brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-laws generics known =
@@ -473,21 +492,17 @@ brand-impl-Reservoir-B-split_pieces-split-registry-requires-clause-fits generics
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
-    valid_reservoir_part)
+    valid_reservoir_part, valid_session_tail,
+    valid_auth_db_tail, valid_agree_tail,
+    is_valid_composed_encode_parts)
 
 pub brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires {𝓁} : brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-empty_fragments-stripes-requires generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
+  grind only (known)
 
 pub brand-impl-Reservoir-B-split_pieces-invariant_of-self {𝓁} : brand-impl-Reservoir-B-split_pieces-invariant_of-self-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-invariant_of-self generics known =
-  grind (known, is_algebra, may_split_split,
-    may_split_transition, transition_base_reservoir,
-    transition_reservoir_adjust,
-    valid_reservoir_part)
+  grind only (known)
 
 pub brand-impl-Reservoir-B-split_pieces-returns {𝓁} : brand-impl-Reservoir-B-split_pieces-returns-goal {𝓁}
 brand-impl-Reservoir-B-split_pieces-returns generics known =
@@ -788,7 +803,7 @@ db-open_existing_once-returns-in-None generics known = grind only (known.io, kno
   known.args, known.end-reservoir, known.end-diag,
   known.before)
 
-pub db-open_existing_once-build_inner-requires {𝓁} :
+pub db-open_existing_once-build_inner-requires-clause-claim {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden
       {𝓁}⦄
     → ⦃the-collections-hash_set-HashSet-read :
@@ -800,8 +815,24 @@ pub db-open_existing_once-build_inner-requires {𝓁} :
       {𝓁}⦄
     → ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
-    → db-open_existing_once-build_inner-requires-goal {𝓁}
-db-open_existing_once-build_inner-requires generics known =
+    → db-open_existing_once-build_inner-requires-clause-claim-goal {𝓁}
+db-open_existing_once-build_inner-requires-clause-claim generics known =
+  grind only (known.io, known.requires)
+
+pub db-open_existing_once-build_inner-requires-clause-unnamed-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-open_existing_once-build_inner-requires-clause-unnamed-2-goal {𝓁}
+db-open_existing_once-build_inner-requires-clause-unnamed-2 generics known =
   grind only (known.args, known.requires,
     known.before, known.seed_after_wal,
     known.in-Ok-analyze_wal, known.in-Some)
@@ -965,7 +996,7 @@ pub db-rebuild_from_log-returns {𝓁} :
 db-rebuild_from_log-returns generics known = grind only (known.io, known.requires,
   known.args, known.before)
 
-pub db-impl-Db-B-open-build_inner-inner-requires {𝓁} :
+pub db-impl-Db-B-open-build_inner-inner-requires-clause-claim {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden
       {𝓁}⦄
     → ⦃the-collections-hash_set-HashSet-read :
@@ -977,8 +1008,24 @@ pub db-impl-Db-B-open-build_inner-inner-requires {𝓁} :
       {𝓁}⦄
     → ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
-    → db-impl-Db-B-open-build_inner-inner-requires-goal {𝓁}
-db-impl-Db-B-open-build_inner-inner-requires generics known = grind only (known.io, known.requires,
+    → db-impl-Db-B-open-build_inner-inner-requires-clause-claim-goal {𝓁}
+db-impl-Db-B-open-build_inner-inner-requires-clause-claim generics known =
+  grind only (known.io, known.requires)
+
+pub db-impl-Db-B-open-build_inner-inner-requires-clause-unnamed-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-impl-Db-B-open-build_inner-inner-requires-clause-unnamed-2-goal {𝓁}
+db-impl-Db-B-open-build_inner-inner-requires-clause-unnamed-2 generics known = grind only (known.io, known.requires,
   known.args, known.before,
   known.open_or_create_files-opened, known.in_ok-opened)
 
@@ -1000,3 +1047,580 @@ pub db-open_existing-open_existing_once-in-Err-requires
 db-open_existing-open_existing_once-in-Err-requires
     generics known =
   grind only (known.args, known.requires, known.before)
+
+pub brand-exchange_agree_write-join-whole-requires {𝓁} :
+    brand-exchange_agree_write-join-whole-requires-goal {𝓁}
+brand-exchange_agree_write-join-whole-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_write-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_write-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_write-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_write-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_transition
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.agree.old.covered
+        known.args.agree_synced ]
+    [ auth_session known.args.base known.args.new_covered
+        known.args.auth_synced,
+      agree_session known.args.new_covered
+        known.args.agree_synced ]
+    [ auth_session known.args.base known.args.new_covered
+        known.args.auth_synced ]
+    [ agree_session known.args.new_covered
+        known.args.agree_synced ]
+    refl
+    (valid_auth_agree_pair known.args.base
+      known.args.new_covered known.args.auth_synced
+      known.args.new_covered known.args.agree_synced
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)))
+    (λ o ok. transition_agree_write known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.new_covered known.args.agree.old.covered
+      known.args.agree_synced (grind only (known)) o ok))
+
+pub brand-exchange_agree_write-invariant_of-agree {𝓁} :
+    brand-exchange_agree_write-invariant_of-agree-goal {𝓁}
+brand-exchange_agree_write-invariant_of-agree generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write-returns {𝓁} :
+    brand-exchange_agree_write-returns-goal {𝓁}
+brand-exchange_agree_write-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync-join-whole-requires {𝓁} :
+    brand-exchange_agree_sync-join-whole-requires-goal {𝓁}
+brand-exchange_agree_sync-join-whole-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_sync-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_sync-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_sync-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_sync-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_transition
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.agree.old.covered
+        known.args.agree.old.synced ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_covered,
+      agree_session known.args.auth_covered
+        known.args.auth_covered ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_covered ]
+    [ agree_session known.args.auth_covered
+        known.args.auth_covered ]
+    refl
+    (valid_auth_agree_pair known.args.base
+      known.args.auth_covered known.args.auth_covered
+      known.args.auth_covered known.args.auth_covered
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)))
+    (λ o ok. transition_agree_sync known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.auth_covered known.args.agree.old.covered
+      known.args.agree.old.synced o
+      (grind only (known)) (grind only (known)) ok))
+
+pub brand-exchange_agree_sync-invariant_of-agree {𝓁} :
+    brand-exchange_agree_sync-invariant_of-agree-goal {𝓁}
+brand-exchange_agree_sync-invariant_of-agree generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync-returns {𝓁} :
+    brand-exchange_agree_sync-returns-goal {𝓁}
+brand-exchange_agree_sync-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn-join-whole-requires {𝓁} :
+    brand-exchange_agree_learn-join-whole-requires-goal {𝓁}
+brand-exchange_agree_learn-join-whole-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_learn-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_learn-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_learn-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_learn-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_transition
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.agree.old.covered
+        known.args.agree.old.synced ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.auth_covered
+        known.args.auth_synced ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced ]
+    [ agree_session known.args.auth_covered
+        known.args.auth_synced ]
+    refl
+    (valid_auth_agree_pair known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.auth_covered known.args.auth_synced
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)))
+    (λ o ok. transition_agree_learn known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.agree.old.covered
+      known.args.agree.old.synced o ok))
+
+pub brand-exchange_agree_learn-invariant_of-agree {𝓁} :
+    brand-exchange_agree_learn-invariant_of-agree-goal {𝓁}
+brand-exchange_agree_learn-invariant_of-agree generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn-returns {𝓁} :
+    brand-exchange_agree_learn-returns-goal {𝓁}
+brand-exchange_agree_learn-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-join-requires {𝓁} :
+    brand-exchange_agree_write2-join-requires-goal {𝓁}
+brand-exchange_agree_write2-join-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-join-whole-requires {𝓁} :
+    brand-exchange_agree_write2-join-whole-requires-goal {𝓁}
+brand-exchange_agree_write2-join-whole-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_write2-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_write2-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_write2-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_write2-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_transition
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.agree1.old.covered
+        known.args.agree1_synced,
+      agree_session known.args.agree2.old.covered
+        known.args.agree2_synced ]
+    [ auth_session known.args.base known.args.new_covered
+        known.args.auth_synced,
+      agree_session known.args.new_covered known.args.agree1_synced,
+      agree_session known.args.new_covered known.args.agree2_synced ]
+    [ auth_session known.args.base known.args.new_covered
+        known.args.auth_synced ]
+    [ agree_session known.args.new_covered known.args.agree1_synced,
+      agree_session known.args.new_covered known.args.agree2_synced ]
+    refl
+    (valid_auth_agree_triple known.args.base
+      known.args.new_covered known.args.auth_synced
+      known.args.new_covered known.args.agree1_synced
+      known.args.new_covered known.args.agree2_synced
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known)))
+    (λ o ok. transition_agree_write2 known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.new_covered known.args.agree1.old.covered
+      known.args.agree1_synced known.args.agree2.old.covered
+      known.args.agree2_synced (grind only (known)) o ok))
+
+pub brand-exchange_agree_write2-split-agree1_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_write2-split-agree1_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_write2-split-agree1_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-split-agree1_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_write2-split-agree1_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_write2-split-agree1_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_split
+    [ agree_session known.args.new_covered known.args.agree1_synced,
+      agree_session known.args.new_covered known.args.agree2_synced ]
+    [ agree_session known.args.new_covered known.args.agree1_synced ]
+    [ agree_session known.args.new_covered known.args.agree2_synced ]
+    refl
+    (grind only (known)))
+
+pub brand-exchange_agree_write2-invariant_of-agree2 {𝓁} :
+    brand-exchange_agree_write2-invariant_of-agree2-goal {𝓁}
+brand-exchange_agree_write2-invariant_of-agree2 generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-invariant_of-agree1 {𝓁} :
+    brand-exchange_agree_write2-invariant_of-agree1-goal {𝓁}
+brand-exchange_agree_write2-invariant_of-agree1 generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_write2-returns {𝓁} :
+    brand-exchange_agree_write2-returns-goal {𝓁}
+brand-exchange_agree_write2-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-join-requires {𝓁} :
+    brand-exchange_agree_sync2-join-requires-goal {𝓁}
+brand-exchange_agree_sync2-join-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-join-whole-requires {𝓁} :
+    brand-exchange_agree_sync2-join-whole-requires-goal {𝓁}
+brand-exchange_agree_sync2-join-whole-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_sync2-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_sync2-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_sync2-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_sync2-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_transition
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.agree1.old.covered
+        known.args.agree1.old.synced,
+      agree_session known.args.agree2.old.covered
+        known.args.agree2.old.synced ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_covered,
+      agree_session known.args.auth_covered known.args.auth_covered,
+      agree_session known.args.auth_covered known.args.auth_covered ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_covered ]
+    [ agree_session known.args.auth_covered known.args.auth_covered,
+      agree_session known.args.auth_covered known.args.auth_covered ]
+    refl
+    (valid_auth_agree_triple known.args.base
+      known.args.auth_covered known.args.auth_covered
+      known.args.auth_covered known.args.auth_covered
+      known.args.auth_covered known.args.auth_covered
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known)))
+    (λ o ok. transition_agree_sync2 known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.auth_covered known.args.agree1.old.covered
+      known.args.agree1.old.synced
+      known.args.agree2.old.covered
+      known.args.agree2.old.synced o
+      (grind only (known)) (grind only (known)) ok))
+
+pub brand-exchange_agree_sync2-split-agree1_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_sync2-split-agree1_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_sync2-split-agree1_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-split-agree1_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_sync2-split-agree1_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_sync2-split-agree1_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_split
+    [ agree_session known.args.auth_covered known.args.auth_covered,
+      agree_session known.args.auth_covered known.args.auth_covered ]
+    [ agree_session known.args.auth_covered known.args.auth_covered ]
+    [ agree_session known.args.auth_covered known.args.auth_covered ]
+    refl
+    (grind only (known)))
+
+pub brand-exchange_agree_sync2-invariant_of-agree2 {𝓁} :
+    brand-exchange_agree_sync2-invariant_of-agree2-goal {𝓁}
+brand-exchange_agree_sync2-invariant_of-agree2 generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-invariant_of-agree1 {𝓁} :
+    brand-exchange_agree_sync2-invariant_of-agree1-goal {𝓁}
+brand-exchange_agree_sync2-invariant_of-agree1 generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_sync2-returns {𝓁} :
+    brand-exchange_agree_sync2-returns-goal {𝓁}
+brand-exchange_agree_sync2-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-join-requires {𝓁} :
+    brand-exchange_agree_learn2-join-requires-goal {𝓁}
+brand-exchange_agree_learn2-join-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-join-whole-requires {𝓁} :
+    brand-exchange_agree_learn2-join-whole-requires-goal {𝓁}
+brand-exchange_agree_learn2-join-whole-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_learn2-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_learn2-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_learn2-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_learn2-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_transition
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.agree1.old.covered
+        known.args.agree1.old.synced,
+      agree_session known.args.agree2.old.covered
+        known.args.agree2.old.synced ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced,
+      agree_session known.args.auth_covered known.args.auth_synced,
+      agree_session known.args.auth_covered known.args.auth_synced ]
+    [ auth_session known.args.base known.args.auth_covered
+        known.args.auth_synced ]
+    [ agree_session known.args.auth_covered known.args.auth_synced,
+      agree_session known.args.auth_covered known.args.auth_synced ]
+    refl
+    (valid_auth_agree_triple known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.auth_covered known.args.auth_synced
+      known.args.auth_covered known.args.auth_synced
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known)))
+    (λ o ok. transition_agree_learn2 known.args.base
+      known.args.auth_covered known.args.auth_synced
+      known.args.agree1.old.covered
+      known.args.agree1.old.synced
+      known.args.agree2.old.covered
+      known.args.agree2.old.synced o ok))
+
+pub brand-exchange_agree_learn2-split-agree1_new-requires-clause-laws {𝓁} :
+    brand-exchange_agree_learn2-split-agree1_new-requires-clause-laws-goal {𝓁}
+brand-exchange_agree_learn2-split-agree1_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-split-agree1_new-requires-clause-fits {𝓁} :
+    brand-exchange_agree_learn2-split-agree1_new-requires-clause-fits-goal {𝓁}
+brand-exchange_agree_learn2-split-agree1_new-requires-clause-fits generics known =
+  grind only (known,
+    may_split_split
+    [ agree_session known.args.auth_covered known.args.auth_synced,
+      agree_session known.args.auth_covered known.args.auth_synced ]
+    [ agree_session known.args.auth_covered known.args.auth_synced ]
+    [ agree_session known.args.auth_covered known.args.auth_synced ]
+    refl
+    (grind only (known)))
+
+pub brand-exchange_agree_learn2-invariant_of-agree2 {𝓁} :
+    brand-exchange_agree_learn2-invariant_of-agree2-goal {𝓁}
+brand-exchange_agree_learn2-invariant_of-agree2 generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-invariant_of-agree1 {𝓁} :
+    brand-exchange_agree_learn2-invariant_of-agree1-goal {𝓁}
+brand-exchange_agree_learn2-invariant_of-agree1 generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_agree_learn2-returns {𝓁} :
+    brand-exchange_agree_learn2-returns-goal {𝓁}
+brand-exchange_agree_learn2-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_auth_db_write-split-auth_new-requires-clause-laws {𝓁} :
+    brand-exchange_auth_db_write-split-auth_new-requires-clause-laws-goal {𝓁}
+brand-exchange_auth_db_write-split-auth_new-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-exchange_auth_db_write-split-auth_new-requires-clause-fits {𝓁} :
+    brand-exchange_auth_db_write-split-auth_new-requires-clause-fits-goal {𝓁}
+brand-exchange_auth_db_write-split-auth_new-requires-clause-fits generics known =
+  grind only (known,
+    auth_db_written_of_encode known.args.written,
+    may_split_transition
+    [ auth_db_session known.args.written ]
+    [ auth_db_session (add_nat known.args.page
+        known.args.written),
+      agree_db_written known.args.page ]
+    [ auth_db_session (add_nat known.args.page
+        known.args.written) ]
+    [ agree_db_written known.args.page ]
+    refl
+    (valid_auth_db_written_pair known.args.written
+      known.args.page (grind only (known)))
+    (λ o ok. transition_auth_db_advance known.args.written
+      known.args.page o ok))
+
+pub brand-exchange_auth_db_write-invariant_of-result {𝓁} :
+    brand-exchange_auth_db_write-invariant_of-result-goal {𝓁}
+brand-exchange_auth_db_write-invariant_of-result generics known =
+  grind (known, is_algebra,
+    auth_db_written_of_encode known.args.written)
+
+pub brand-exchange_auth_db_write-returns {𝓁} :
+    brand-exchange_auth_db_write-returns-goal {𝓁}
+brand-exchange_auth_db_write-returns generics known =
+  grind (known, is_algebra,
+    auth_db_written_of_encode known.args.written)
+
+pub brand-split_agree_fragment-split-source-requires-clause-laws {𝓁} :
+    brand-split_agree_fragment-split-source-requires-clause-laws-goal {𝓁}
+brand-split_agree_fragment-split-source-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-split_agree_fragment-split-source-requires-clause-fits {𝓁} :
+    brand-split_agree_fragment-split-source-requires-clause-fits-goal {𝓁}
+brand-split_agree_fragment-split-source-requires-clause-fits generics known =
+  grind only (known,
+    may_split_split
+    [ agree_session 0 0, agree_session 0 0 ]
+    [ agree_session 0 0 ]
+    [ agree_session 0 0 ]
+    refl
+    (grind only (known)))
+
+pub brand-split_agree_fragment-from_fragment-requires {𝓁} :
+    brand-split_agree_fragment-from_fragment-requires-goal {𝓁}
+brand-split_agree_fragment-from_fragment-requires generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-split_agree_fragment-returns {𝓁} :
+    brand-split_agree_fragment-returns-goal {𝓁}
+brand-split_agree_fragment-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-laws {𝓁} :
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-laws-goal {𝓁}
+brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-laws generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-fits {𝓁} :
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-fits-goal {𝓁}
+brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-split-source-requires-clause-fits generics known =
+  grind only (known,
+    may_split_split
+    [ agree_session 0 0, agree_session 0 0 ]
+    [ agree_session 0 0 ]
+    [ agree_session 0 0 ]
+    refl
+    (grind only (known)))
+
+pub brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-invariant_of-state generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-returns {𝓁} :
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-returns generics known =
+  grind (known, is_algebra, agree_le_auth_of_valid)
+
+pub brand-written_add-filter-preserved {𝓁} :
+    brand-written_add-filter-preserved-goal {𝓁}
+brand-written_add-filter-preserved known =
+  elim known.if-x-page.branch
+    [ inl way ↦ (omega, grind (known, way,
+        known.filter.invariant,
+        remove_nat_take_suc known.args.page
+          known.args.written.now known.filter.i
+          known.element-written.value
+          known.element-written.is))
+    | inr way ↦ (omega, grind (known, way,
+        known.filter.invariant,
+        remove_nat_take_suc known.args.page
+          known.args.written.now known.filter.i
+          known.element-written.value
+          known.element-written.is, append-nil)) ]
+
+pub brand-written_add-returns {𝓁} :
+    brand-written_add-returns-goal {𝓁}
+brand-written_add-returns known =
+  grind (known, known.filter.invariant, known.if-i-len.is,
+    add_nat_eq known.args.page known.args.written.now,
+    take_of_length-le {A = ℕ} known.args.written.now
+      {i = length known.args.written.now} (omega) )
+
+pub brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires {𝓁} :
+    brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires-goal {𝓁}
+brand-impl-Reservoir-B-join_pieces-join_empty_fragments-whole-requires generics known =
+  grind (known,
+    composed_reservoir_pieces known.args.self.old.next_tx
+      known.args.self.old.base known.args.self.old.covered
+      known.args.self.old.synced known.args.self.old.written
+      known.args.self.old.root known.args.self.old.level
+      known.args.self.old.epoch known.args.self.old.bound
+      (grind only (known)) (grind only (known))
+      (grind only (known)) (grind only (known))
+      (grind only (known)),
+    auth_db_written_of_encode known.args.self.old.written)
+
+pub brand-impl-Reservoir-B-join_pieces-invariant_of-self {𝓁} :
+    brand-impl-Reservoir-B-join_pieces-invariant_of-self-goal {𝓁}
+brand-impl-Reservoir-B-join_pieces-invariant_of-self generics known =
+  record { invariant = (grind (known),
+   λ eq. grind (known, eq),
+   grind (known), grind (known), grind (known),
+   λ eq. (known.join_empty_fragments-whole.result,
+     grind (known, eq),
+     grind (known, eq),
+     grind (known, eq,
+       composed_reservoir_pieces
+         known.args.self.old.next_tx
+         known.args.self.old.base
+         known.args.self.old.covered
+         known.args.self.old.synced
+         known.args.self.old.written
+         known.args.self.old.root
+         known.args.self.old.level
+         known.args.self.old.epoch
+         known.args.self.old.bound
+         (grind only (known)) (grind only (known))
+         (grind only (known)) (grind only (known))
+         (grind only (known)),
+       auth_db_written_of_encode
+         known.args.self.old.written),
+     grind (known, eq),
+     grind (known, eq)),
+   λ eq. grind (known, eq),
+   λ eq. grind (known, eq)) }
+
+pub db-build_inner-install_auth-auth_wal_token-requires {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-build_inner-install_auth-auth_wal_token-requires-goal {𝓁}
+db-build_inner-install_auth-auth_wal_token-requires generics known =
+  grind (known, known.prepare.ensures,
+    known.split_pieces-pieces.ensures,
+    known.at-split_pieces-pieces-requires, equal_clones)
+
+pub db-reclaim_inner-returns-clause-reclaimed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → db-reclaim_inner-returns-clause-reclaimed-goal {𝓁}
+db-reclaim_inner-returns-clause-reclaimed generics known =
+  grind (known)

@@ -654,7 +654,33 @@ semantics stay compatible; verified build green at each commit.
       with the current toolchain; brand tie is the open
       requires + owner invariants). No claim-wording
       change; no Tier B claim for the running system.
-      Phases 2-7 with gates in design/10 section 9
+      Plumbing phase 2 landed (design/10 sections 3.2,
+      5.4, 5.5, 9): AuthSession write/sync/learn meetings
+      in the WAL wrapper and AuthDbSession written-pages
+      in the DB wrapper (auth fragments in their own
+      KeyedMutexes nested inside the file mutexes -- a
+      generic state holding a File cannot sit in a
+      KeyedMutex inside a generic type), per-call scratch
+      agree fragments split from the log/pool agree
+      sources (absent-source branch returns DbClosed at
+      callers, unreachable after wiring), handle
+      AgreeSession(0,0) split from the log agree source
+      at begin (phase 3 master exchange takes over),
+      flush_exact(target, &mut AgreeSession), commit
+      ensures over the handle fragment and write-back
+      ordered ensures (literal-identity wording updated
+      in README/VERIFICATION/PROOF_ABSTRACT EN+JA for
+      commit/write-back only), retained watermark agree
+      fragment in the log manager tying log watermarks to
+      auth bounds for the flush ensures, auth
+      covered/synced/written carried monotonically in
+      the reservoir across open attempts, wal_set_len
+      removed and set_wal_end shadow reset, dyn
+      WalFlusher already absent since phase 1 (verified
+      by grep). Written-pages records meeting write_page
+      calls since wiring; pre-wiring plain initialization
+      writes are excluded. Interim known_pages empty.
+      Phases 3-7 with gates in design/10 section 9
       remain; reservoir tied/deposit reset retest is
       the phase 5 gate. Open owner decisions before
       their phases: load re-entry confirmation

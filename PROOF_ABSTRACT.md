@@ -16,11 +16,13 @@ detailed inventory in
 document and those disagree, they win.
 
 **Status note.** This file describes the state of `master`
-including the Tier B phase-0 specs delta (2026-12-21).
+including Tier B phases 1-2 (2026-12-21).
 Proof work is ongoing: the "Tier B" brand redesign
 (section 7) has a proved standalone algebra with the
-phase-0 delta and its transition helpers; its plumbing
-into the running system (phases 1-7) has not landed. This file is updated as that work lands,
+phase-0 delta and its transition helpers, and its
+plumbing into the running system has landed through
+phase 2 (brand plumbing and session fragments);
+phases 3-7 have not landed. This file is updated as that work lands,
 so some statements below will strengthen over time. Two
 terms used early: a *pinning access* is an operation that
 locks a key and observes or sets its value (section 4.4),
@@ -247,29 +249,36 @@ synced these bytes" statement.
   `base ≤ flushed ≤ written ≤ next`, and every byte of
   `[base, written)` was landed by a write in some
   WAL-opened session (the session may differ per byte).
-- `flush_exact(target)` succeeding implies the synced
-  watermark is at least `target` — a short sync errors and
-  poisons the database instead of silently clamping. Page
-  write-back calls `flush_exact(page_lsn)` before writing
-  the page, so the WAL-rule call sequence and watermark
-  bound are proved in this Tier A form; the literal
-  same-session sync-before-write statement across the two
-  sessions is not (section 7).
-- A writing commit that succeeds leaves the transaction's
-  durable-end *shadow* at the Commit record's end and its
-  synced shadow at or beyond it, with union cover up to
-  some goal at or below the durable end and some synced
-  WAL session. This is a statement about shadows and
-  union cover, not a literal proof that one identified
-  session synced the commit record's bytes.
+- `flush_exact(target, agree)` succeeding implies the
+  caller's agree fragment has `synced >= target`, with
+  the agree fragment's name equal to the brand element
+  name — a short sync errors and poisons the database
+  instead of silently clamping. Page write-back first
+  leaves its per-call scratch agree fragment with
+  `synced >= page_lsn` (scratch fragment name equal to
+  the brand element name) before the page joins the
+  historical written-pages set and an
+  `AgreeDbWritten(page)` fragment is issued. The
+  written-pages set records meeting `write_page` calls
+  since wiring, carried across open attempts;
+  pre-wiring plain initialization writes are not in it.
+- A writing commit that succeeds leaves the transaction
+  handle's agree fragment with `synced >= durable_end`
+  (the Commit record's end) and the agree fragment's
+  name equal to the brand element name, in addition to
+  the Tier A shadow/union-cover statement. A read-only
+  commit resets `durable_end` to 0. Byte contents and
+  physical durability are still not proved (section 7).
 
 *How it goes:* the claim is a predicate, not a runtime
 token, so it composes with mutexes, group commit, and
 concurrent transactions without restructuring the code.
 The design, including the exact boundary (offsets and
-coverage are proved; the *bytes* are not compared, and
-literal same-session identity is lost across plain
-mutexes above the disk layer), is in
+coverage are proved; the *bytes* are not compared; the
+commit and write-back statements above are literal
+agree-fragment statements tied to the brand element
+name since Tier B phase 2, and no other literal
+same-session identity above the disk layer is claimed), is in
 [`design/07-io-claims.md`](design/07-io-claims.md).
 
 ### 4.4 Isolation: no dirty reads, pinned keys are stable
@@ -470,7 +479,7 @@ Tier B is for.
 | Pages, split, search | [`specs/Page.antt`](crates/jomodb/specs/Page.antt), [`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | Page invariant, exact surgery effects, split partitions, search is lower bound |
 | Log analysis | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt), [`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | Longest valid prefix, committed/loser classification, true max tx id |
 | Scan/tree/recovery/rollback model | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt), [`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt), [`design/11-abstract-model.md`](design/11-abstract-model.md) | Model-level correctness; bridge to code informal |
-| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra with phase-0 specs delta proved standalone; plumbing (phases 1-7) not yet landed |
+| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra with phase-0 specs delta proved standalone; plumbing landed through phase 2 (brand plumbing, session fragments), phases 3-7 not yet landed |
 
 ## 6. Things found while formalising
 
@@ -507,21 +516,20 @@ design documents:
 
 ## 7. What is not proved (the honest boundary)
 
-- **Tier B / literal brand claims are not landed.** On
-  this master, Tier B consists of the standalone counted
-  assertion algebra with the phase-0 specs delta proved
-  (pin mode/obs, AuthKey mode class, tied page assertions,
-  AuthMaster, agree fragments, absence rule,
-  `initial_part`, and the transition helpers of
-  `design/10` section 4, with scratch mutation checks;
-  specs and proofs only, no runtime change). The
-  plumbing — a public branded API (`Db<B>`),
-  dynamic counted algebra in the running system, the
-  lock-table transition in exchange form, literal
-  same-session WAL identity, whole-tree abstract map and
-  recovery fold connected to real code — has not landed,
-  and no Tier B claim is made for the running system. A
-  session/brand prototype has been proved in scratch.
+- **Tier B phases 3-7 are not landed.** On this master,
+  Tier B consists of the standalone counted assertion
+  algebra with the phase-0 specs delta proved, plus
+  plumbing phases 1-2 in the running system: a public
+  branded API (`Db<B>`/`Tx<B>`), base/reservoir,
+  sealing, parked fragments (interim `known_pages`
+  empty), and session fragments. The literal-identity
+  statements proved for the running system are exactly
+  the commit and write-back agree-fragment statements
+  in section 4.3. The remaining plumbing — master
+  begin/end exchange, the lock-table transition in
+  exchange form, whole-tree abstract map and recovery
+  fold connected to real code — has not landed, and no
+  further Tier B claim is made for the running system.
   Design:
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md).
   Note that the status passages in

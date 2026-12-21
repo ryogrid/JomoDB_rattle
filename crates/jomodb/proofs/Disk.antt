@@ -7,6 +7,8 @@ mod Disk ⦃this_target : ThisTarget⦄ where
 -- differs.
 
 use Rattle.jomodb.crate.needs as needs
+from Rattle.jomodb.crate.proofs.Algebra use no_dup_add_nat
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.jomodb.crate.proofs.Tier2 use
     covered_added_extended, covered_adjacent, covered_append,
     covered_extended, covered_mono, db_opened_extended, did_extended,
@@ -133,17 +135,6 @@ pub disk-impl-DiskManager-B-db_file_size-metadata-requires {𝓁} :
 disk-impl-DiskManager-B-db_file_size-metadata-requires generics known =
     expected generics.File-ghosts.allows known.requires.claim
       known.in-Some.field-0.session _ λ call is. statuses _ _ is
-
-pub disk-impl-DiskManager-B-wal_set_len-set_len-requires {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_set_len-set_len-requires-goal {𝓁}
-disk-impl-DiskManager-B-wal_set_len-set_len-requires generics known =
-    expected generics.File-ghosts.allows known.requires.claim
-      known.in-Some.field-0.session _ λ call is. resizes _ _ _ is
 
 pub disk-open_or_create_files-metadata-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -617,15 +608,15 @@ disk-read_exact_at_logged-loop-filled-init generics known =
     (omega, [], extended_refl _, inl refl)
 
 -- Tier 2 wrapper invariant preservation and occupancy returns.
-pub disk-impl-DiskManager-B-wal_write_at-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_write_at-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-B-wal_write_at-invariant_of-guard generics known =
-    let inv = known.deref_mut-guard.range-invariant in
+    needs.disk-impl-DiskManager-B-wal_write_at-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
     let ext = known.write_all_at_logged.ensures.extended in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
       let old = inv.occupancy.2 _ known.in-Some-file.is in
@@ -639,15 +630,15 @@ disk-impl-DiskManager-B-wal_write_at-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced ext.1, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-B-wal_read_at-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_read_at-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_read_at-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-B-wal_read_at-invariant_of-guard generics known =
-    let inv = known.deref_mut-guard.range-invariant in
+    needs.disk-impl-DiskManager-B-wal_read_at-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-wal_read_at-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
     let ext = known.read_exact_at_logged.ensures.extended in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
       let old = inv.occupancy.2 _ known.in-Some.is in
@@ -661,15 +652,15 @@ disk-impl-DiskManager-B-wal_read_at-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced ext.1, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-B-wal_flush-invariant_of-guard {𝓁} :
+pub disk-impl-DiskManager-B-wal_flush-invariant_of-state {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_flush-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-B-wal_flush-invariant_of-guard generics known =
-    let inv = known.deref_mut-guard.range-invariant in
+    needs.disk-impl-DiskManager-B-wal_flush-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
     let ext = known.sync_all_logged.ensures.extended in
     record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
       let old = inv.occupancy.2 _ known.in-Some.is in
@@ -683,28 +674,6 @@ disk-impl-DiskManager-B-wal_flush-invariant_of-guard generics known =
              (synced_cover_extended _ _ _ _ _ synced ext.1, is,
               known.end-value)) ])) }
 
-pub disk-impl-DiskManager-B-wal_set_len-invariant_of-guard {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_set_len-invariant_of-guard-goal {𝓁}
-disk-impl-DiskManager-B-wal_set_len-invariant_of-guard generics known =
-    let inv = known.deref_mut-guard.range-invariant in
-    let did = did_extended _ _ _ _ known.set_len.ensures.value in
-    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
-      let old = inv.occupancy.2 _ known.in-Some.is in
-      (grind (wal_opened_extended _ _ _ _ old.0 did.3, is,
-         known.end-value),
-       grind (covered_extended _ _ _ _ _ old.1 did.3, is,
-         known.end-value),
-       elim old.2
-         [ inl e ↦ inl e
-         | inr synced ↦ inr (grind
-             (synced_cover_extended _ _ _ _ _ synced did.3, is,
-              known.end-value)) ])) }
-
 pub disk-impl-DiskManager-B-write_page-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
@@ -713,56 +682,22 @@ pub disk-impl-DiskManager-B-write_page-returns-clause-occupancy {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.disk-impl-DiskManager-B-write_page-returns-clause-occupancy-goal {𝓁}
 disk-impl-DiskManager-B-write_page-returns-clause-occupancy generics known =
-    λ v is. elim known.match-file.branch
-      [ inl way ↦
-          let inv = known.deref_mut-guard.range-invariant in
-          let ext = way.write_all_at_logged.ensures.extended in
-          (known.deref_mut-guard.result.old.path,
-           way.borrow-file-in-Some.new,
-           db_opened_extended _ _ _ _
-             (inv.opened _ way.in-Some-file.is) ext.1,
-           elim ext.3
-             [ inl empty ↦ grind (empty, way.index.ensures.value,
-                 known.ranges.data-length)
-             | inr made ↦ made ],
-           grind (covered_added_extended _ _ _ _ _
-               (ext.2 tt way.in_ok-write_all_at_logged.is) ext.1,
-             known.checked_mul.ensures.value, known.in-Some.is,
-             way.index.ensures.value, known.ranges.data-length))
-      | inr way ↦ grind only (is, way.value-is) ]
-
-pub disk-impl-DiskManager-B-wal_flush-invariant_of-guard-in-Some {𝓁} :
-    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_flush-invariant_of-guard-in-Some-goal {𝓁}
-disk-impl-DiskManager-B-wal_flush-invariant_of-guard-in-Some generics known =
-    let inv = known.deref_mut-guard.range-invariant in
-    let ext = known.sync_all_logged.ensures.extended in
-    record { occupancy =
-      (grind (inv.occupancy.0, inv.occupancy.1,
-         known.deref-guard.ensures.value),
-       grind (known.deref-guard.ensures.value),
-       λ f is.
-         let old = inv.occupancy.2 _ known.in-Some.is in
-         (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
-            known.end-value,
-            known.deref_mut-guard-in-Some.ensures.value),
-          grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
-            known.end-value,
-            known.deref_mut-guard-in-Some.ensures.value,
-            known.deref-guard.ensures.value),
-          inr (known.in-Some.field-0.session.calls, [], ext.0,
-            grind (ext.1.3, is, known.end-value, append-nil,
-              known.deref_mut-guard-in-Some.ensures.value),
-            grind (ext.2 tt known.in_ok-sync_all_logged.is, is,
-              known.end-value,
-              known.deref_mut-guard-in-Some.ensures.value),
-            grind (old.1, is, known.end-value,
-              known.deref_mut-guard-in-Some.ensures.value,
-              known.deref-guard.ensures.value)))) }
+    λ v is.
+      let inv = known.deref_mut-state.range-invariant in
+      let ext = known.write_all_at_logged.ensures.extended in
+      (grind (known.with.ensures.ran, is),
+       known.deref_mut-state.result.old.path,
+       known.borrow-file-in-Some.new,
+       db_opened_extended _ _ _ _
+         (inv.opened _ known.in-Some-file.is) ext.1,
+       elim ext.3
+         [ inl empty ↦ grind (empty, known.index.ensures.value,
+             known.ranges.data-length)
+         | inr made ↦ made ],
+       grind (covered_added_extended _ _ _ _ _
+           (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+         known.checked_mul.ensures.value, known.in-Some.is,
+         known.index.ensures.value, known.ranges.data-length))
 
 pub disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -772,35 +707,38 @@ pub disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     needs.disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy-goal {𝓁}
 disk-impl-DiskManager-B-wal_flush-returns-clause-occupancy generics known =
-    λ v is. elim known.match-file.branch
-      [ inl way ↦
-          let inv = known.deref_mut-guard.range-invariant in
-          let ext = way.sync_all_logged.ensures.extended in
-          let old = inv.occupancy.2 _ way.in-Some.is in
-          (known.deref_mut-guard.result.old.path,
-           way.borrow-file-in-Some.new,
-           known.deref_mut-guard.result.old.base,
-           known.deref_mut-guard.result.old.covered,
-           wal_opened_extended _ _ _ _ old.0 ext.1,
-           ext.3,
-           (way.in-Some.field-0.session.calls, ext.0, ext.1.3,
-            ext.2 tt way.in_ok-sync_all_logged.is),
-           grind (inv.occupancy.0, inv.occupancy.1),
-           (way.in-Some.field-0.session.calls, [], ext.0,
-            grind (ext.1.3, append-nil),
-            ext.2 tt way.in_ok-sync_all_logged.is,
-            grind (old.1, ext.1.0)))
-      | inr way ↦ grind only (is, way.value-is) ]
+    λ v is.
+      let inv = known.deref_mut-state.range-invariant in
+      let ext = known.sync_all_logged.ensures.extended in
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (known.deref_mut-state.result.old.path,
+       known.borrow-file-in-Some.new,
+       known.deref_mut-state.result.old.base,
+       known.deref_mut-state.result.old.covered,
+       wal_opened_extended _ _ _ _ old.0 ext.1,
+       ext.3,
+       (known.in-Some.field-0.session.calls, ext.0, ext.1.3,
+        ext.2 tt known.in_ok-sync_all_logged.is),
+       grind (inv.occupancy.0, inv.occupancy.1),
+       (known.in-Some.field-0.session.calls, [], ext.0,
+        grind (ext.1.3, append-nil),
+        ext.2 tt known.in_ok-sync_all_logged.is,
+        grind (old.1, ext.1.0)),
+       grind (known.with.ensures.ran, is),
+       grind (known.with.ensures.ran, is),
+       grind (known.with.ensures.ran, is),
+       grind (known.with.ensures.ran, is),
+       grind (known.with.ensures.ran, is))
 
-pub disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered {𝓁} :
+pub disk-impl-DiskManager-B-wal_write_at-invariant_of-state-then-end-covered {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered-goal {𝓁}
-disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered generics known =
-    let inv = known.deref_mut-guard.range-invariant in
+    needs.disk-impl-DiskManager-B-wal_write_at-invariant_of-state-then-end-covered-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-invariant_of-state-then-end-covered generics known =
+    let inv = known.deref_mut-state.range-invariant in
     let ext = known.write_all_at_logged.ensures.extended in
     record { occupancy =
       (grind (inv.occupancy.0, inv.occupancy.1,
@@ -810,32 +748,32 @@ disk-impl-DiskManager-B-wal_write_at-invariant_of-guard-then-end-covered generic
          let old = inv.occupancy.2 _ known.in-Some-file.is in
          (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
             known.end-value,
-            known.deref_mut-guard-then-end-covered.ensures.value),
-          grind (covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base known.args.offset known.in-Some.field-0
-            (grind (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base
-                known.deref_mut-guard.result.old.base known.args.offset
-                known.deref-guard.result.now.covered omega
+            known.deref_mut-state-then-end-covered.ensures.value),
+          grind (covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base known.args.offset known.in-Some.field-0
+            (grind (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base
+                known.deref_mut-state.result.old.base known.args.offset
+                known.deref-state.result.now.covered omega
                 known.if-offset-covered.is
-                (grind (known.deref-guard.range-invariant,
-                  known.end-value, known.deref-guard.ensures.value,
-                  known.deref_mut-guard.result.old.base)), is,
+                (grind (known.deref-state.range-invariant,
+                  known.end-value, known.deref-state.ensures.value,
+                  known.deref_mut-state.result.old.base)), is,
               known.end-value,
-              known.deref_mut-guard-then-end-covered.ensures.value))
+              known.deref_mut-state-then-end-covered.ensures.value))
             (grind (covered_added_extended _ _ _ _ _
                 (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
               known.checked_add.ensures.value, known.in-Some.is,
               known.len.ensures.value, is, known.end-value,
-              known.deref_mut-guard-then-end-covered.ensures.value)),
+              known.deref_mut-state-then-end-covered.ensures.value)),
             is, known.end-value,
-            known.deref_mut-guard-then-end-covered.ensures.value),
+            known.deref_mut-state-then-end-covered.ensures.value),
           elim old.2
             [ inl e ↦ grind (e, inv.occupancy.0,
                 known.if-end-covered.is)
             | inr synced ↦ inr (grind
                 (synced_cover_extended _ _ _ _ _ synced ext.1, is,
                  known.end-value,
-                 known.deref_mut-guard-then-end-covered.ensures.value,
-                 known.deref-guard.ensures.value)) ])) }
+                 known.deref_mut-state-then-end-covered.ensures.value,
+                 known.deref-state.ensures.value)) ])) }
 
 pub disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -846,7 +784,7 @@ pub disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy {𝓁} :
     needs.disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy-goal {𝓁}
 disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy generics known =
     λ v is.
-    let inv = known.deref_mut-guard.range-invariant in
+    let inv = known.deref_mut-state.range-invariant in
     let ext = known.write_all_at_logged.ensures.extended in
     let old = inv.occupancy.2 _ known.in-Some-file.is in
     let common : (path : List ℕ) × (file : OpenFile) × (base : ℕ)
@@ -856,9 +794,9 @@ disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy generics known =
         × CoveredBy file.descriptor file.session.calls
             known.args.offset
             (known.args.offset + length known.args.data.now) =
-      (known.deref_mut-guard.result.old.path,
+      (known.deref_mut-state.result.old.path,
        known.borrow-file-in-Some.new,
-       known.deref_mut-guard.result.old.base,
+       known.deref_mut-state.result.old.base,
        wal_opened_extended _ _ _ _ old.0 ext.1,
        ext.3,
        grind (covered_added_extended _ _ _ _ _
@@ -871,36 +809,650 @@ disk-impl-DiskManager-B-wal_write_at-returns-clause-occupancy generics known =
            common.3, common.4, common.5,
            grind (inv.occupancy.0, inv.occupancy.1,
              way.if-end-covered.is, is),
-           covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base known.args.offset v
-             (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-guard.result.old.base
-               known.deref_mut-guard.result.old.base known.args.offset
-               known.deref-guard.result.now.covered omega
+           covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base known.args.offset v
+             (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base
+               known.deref_mut-state.result.old.base known.args.offset
+               known.deref-state.result.now.covered omega
                way.if-offset-covered.is
-               (grind (known.deref-guard.range-invariant, known.end-value, known.deref-guard.ensures.value, is)))
+               (grind (known.deref-state.range-invariant, known.end-value, known.deref-state.ensures.value, is)))
              (grind (covered_added_extended _ _ _ _ _
                  (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
                known.checked_add.ensures.value, known.in-Some.is,
                known.len.ensures.value)),
-           inl (grind (known.checked_add.ensures.value,
-             known.in-Some.is, known.len.ensures.value, is)))
+           grind (known.checked_add.ensures.value,
+             known.in-Some.is, known.len.ensures.value, is),
+           grind (known.with-covered.ensures.ran, is),
+           grind (known.with-covered.ensures.ran, is),
+           grind (known.with-covered.ensures.ran, is),
+           grind (known.with-covered.ensures.ran, is))
       | inr way ↦ elim way.not-then-offset-covered.branch
           [ inl way2 ↦
               (common.0, common.1, common.2,
                common.3, common.4, common.5,
-               grind (known.deref-guard.range-invariant,
-                 known.end-value, known.deref-guard.ensures.value, is),
-               grind (known.deref-guard.range-invariant,
-                 known.end-value, known.deref-guard.ensures.value, is),
-               inr (grind (way2.if-offset-covered.is, is)))
+               grind (known.deref-state.range-invariant,
+                 known.end-value, known.deref-state.ensures.value, is),
+               grind (known.deref-state.range-invariant,
+                 known.end-value, known.deref-state.ensures.value, is),
+               grind (way2.if-offset-covered.is, is),
+               grind (known.with-covered.ensures.ran, is),
+               grind (known.with-covered.ensures.ran, is),
+               grind (known.with-covered.ensures.ran, is),
+               grind (known.with-covered.ensures.ran, is))
           | inr way2 ↦
               (common.0, common.1, common.2,
                common.3, common.4, common.5,
-               grind (way2.deref-guard-then-offset-covered.range-invariant,
+               grind (way2.deref-state-then-offset-covered.range-invariant,
                  known.end-value,
-                 way2.deref-guard-then-offset-covered.ensures.value, is),
-               grind (way2.deref-guard-then-offset-covered.range-invariant,
+                 way2.deref-state-then-offset-covered.ensures.value, is),
+               grind (way2.deref-state-then-offset-covered.range-invariant,
                  known.end-value,
-                 way2.deref-guard-then-offset-covered.ensures.value, is),
-               inl (grind (way2.if-end-covered.is,
+                 way2.deref-state-then-offset-covered.ensures.value, is),
+               grind (way2.if-end-covered.is,
                  known.checked_add.ensures.value, known.in-Some.is,
-                 known.len.ensures.value, is))) ] ]
+                 known.len.ensures.value, is),
+               grind (known.with-covered.ensures.ran, is),
+               grind (known.with-covered.ensures.ran, is),
+               grind (known.with-covered.ensures.ran, is),
+               grind (known.with-covered.ensures.ran, is)) ] ]
+
+pub disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-exchange_agree_learn2-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-exchange_agree_learn2-requires-goal {𝓁}
+disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-exchange_agree_learn2-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-invariant_of-auth {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-invariant_of-auth-goal {𝓁}
+disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-invariant_of-auth generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-exchange_auth_db_write-agree-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-exchange_auth_db_write-agree-requires-goal {𝓁}
+disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-exchange_auth_db_write-agree-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-index-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-index-requires-goal {𝓁}
+disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-index-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    needs.disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-invariant_of-state generics known =
+    grind (known, no_dup_add_nat)
+
+pub disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-advance-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-advance-requires-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-advance-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-invariant_of-state {𝓁} :
+    needs.disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-invariant_of-state generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-exchange_agree_write2-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-exchange_agree_write2-requires-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-exchange_agree_write2-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-invariant_of-auth {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-invariant_of-auth-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-invariant_of-auth generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-exchange_agree_write-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-exchange_agree_write-requires-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-exchange_agree_write-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-invariant_of-auth {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-invariant_of-auth-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-invariant_of-auth generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-exchange_agree_sync-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-exchange_agree_sync-requires-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-exchange_agree_sync-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-invariant_of-auth {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-invariant_of-auth-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-invariant_of-auth generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-advance-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-advance-requires-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-advance-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-invariant_of-state {𝓁} :
+    needs.disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-invariant_of-state generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-exchange_agree_sync2-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-exchange_agree_sync2-requires-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-exchange_agree_sync2-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-invariant_of-auth {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-invariant_of-auth-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-invariant_of-auth generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-returns-then-not-present {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-returns-then-not-present-goal {𝓁}
+disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-returns-then-not-present generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-exchange_agree_learn-requires {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-exchange_agree_learn-requires-goal {𝓁}
+disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-exchange_agree_learn-requires generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-invariant_of-auth {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-invariant_of-auth-goal {𝓁}
+disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-invariant_of-auth generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-returns {𝓁} :
+    needs.disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-returns-goal {𝓁}
+disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-returns generics known =
+    grind (known)
+
+pub disk-impl-DiskManager-B-install_auth-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-install_auth-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-install_auth-invariant_of-state generics known =
+    record { occupancy = (grind (known, equal_clones),
+        grind (known, equal_clones),
+        λ f is. (grind (known, equal_clones, is),
+          grind (known, equal_clones, is),
+          grind (known, equal_clones, is))) }
+
+pub disk-impl-DiskManager-B-install_auth-invariant_of-state-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-install_auth-invariant_of-state-2-goal {𝓁}
+disk-impl-DiskManager-B-install_auth-invariant_of-state-2 generics known =
+    record { occupancy = (grind (known, equal_clones),
+        grind (known, equal_clones),
+        λ f is. (grind (known, equal_clones, is),
+          grind (known, equal_clones, is),
+          grind (known, equal_clones, is))) }
+
+pub disk-impl-DiskManager-B-take_auth-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-take_auth-returns-goal {𝓁}
+disk-impl-DiskManager-B-take_auth-returns generics known =
+    grind (known, known.with-wal.ensures,
+        known.with-db.ensures)
+
+pub disk-impl-DiskManager-B-write_page_plain-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-write_page_plain-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-write_page_plain-returns-clause-occupancy generics known =
+    λ v is.
+      let inv = known.deref_mut-state.range-invariant in
+      let ext = known.write_all_at_logged.ensures.extended in
+      (known.deref_mut-state.result.old.path,
+       known.borrow-file-in-Some.new,
+       db_opened_extended _ _ _ _
+         (inv.opened _ known.in-Some-file.is) ext.1,
+       elim ext.3
+         [ inl empty ↦ grind (empty, known.index.ensures.value,
+             known.ranges.data-length)
+         | inr made ↦ made ],
+       grind (covered_added_extended _ _ _ _ _
+           (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+         known.checked_mul.ensures.value, known.in-Some.is,
+         known.index.ensures.value, known.ranges.data-length))
+
+pub disk-impl-DiskManager-B-wal_write_at2-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_write_at2-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.write_all_at_logged.ensures.extended in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some-file.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-B-wal_write_at2-invariant_of-state-then-end-covered {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_write_at2-invariant_of-state-then-end-covered-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-invariant_of-state-then-end-covered generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.write_all_at_logged.ensures.extended in
+    record { occupancy =
+      (grind (inv.occupancy.0, inv.occupancy.1,
+         known.if-end-covered.is),
+       grind (known.if-end-covered.is),
+       λ f is.
+         let old = inv.occupancy.2 _ known.in-Some-file.is in
+         (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+            known.end-value,
+            known.deref_mut-state-then-end-covered.ensures.value),
+          grind (covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base known.args.offset known.in-Some.field-0
+            (grind (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base
+                known.deref_mut-state.result.old.base known.args.offset
+                known.deref-state.result.now.covered omega
+                known.if-offset-covered.is
+                (grind (known.deref-state.range-invariant,
+                  known.end-value, known.deref-state.ensures.value,
+                  known.deref_mut-state.result.old.base)), is,
+              known.end-value,
+              known.deref_mut-state-then-end-covered.ensures.value))
+            (grind (covered_added_extended _ _ _ _ _
+                (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+              known.checked_add.ensures.value, known.in-Some.is,
+              known.len.ensures.value, is, known.end-value,
+              known.deref_mut-state-then-end-covered.ensures.value)),
+            is, known.end-value,
+            known.deref_mut-state-then-end-covered.ensures.value),
+          elim old.2
+            [ inl e ↦ grind (e, inv.occupancy.0,
+                known.if-end-covered.is)
+            | inr synced ↦ inr (grind
+                (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+                 known.end-value,
+                 known.deref_mut-state-then-end-covered.ensures.value,
+                 known.deref-state.ensures.value)) ])) }
+
+pub disk-impl-DiskManager-B-wal_write_at2-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_write_at2-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-wal_write_at2-returns-clause-occupancy generics known =
+    λ v is.
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.write_all_at_logged.ensures.extended in
+    let old = inv.occupancy.2 _ known.in-Some-file.is in
+    let common : (path : List ℕ) × (file : OpenFile) × (base : ℕ)
+        × WalOpened path file
+        × (length known.args.data.now ≡ 0
+           ⊎ HasMade file.session)
+        × CoveredBy file.descriptor file.session.calls
+            known.args.offset
+            (known.args.offset + length known.args.data.now) =
+      (known.deref_mut-state.result.old.path,
+       known.borrow-file-in-Some.new,
+       known.deref_mut-state.result.old.base,
+       wal_opened_extended _ _ _ _ old.0 ext.1,
+       ext.3,
+       grind (covered_added_extended _ _ _ _ _
+           (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+         known.checked_add.ensures.value, known.in-Some.is,
+         known.len.ensures.value)) in
+    elim known.after-if-offset-covered.branch
+      [ inl way ↦
+          (common.0, common.1, common.2,
+           common.3, common.4, common.5,
+           grind (inv.occupancy.0, inv.occupancy.1,
+             way.if-end-covered.is, is),
+           covered_adjacent known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base known.args.offset v
+             (covered_mono known.borrow-file-in-Some.new.descriptor known.borrow-file-in-Some.new.session.calls known.deref_mut-state.result.old.base
+               known.deref_mut-state.result.old.base known.args.offset
+               known.deref-state.result.now.covered omega
+               way.if-offset-covered.is
+               (grind (known.deref-state.range-invariant, known.end-value, known.deref-state.ensures.value, is)))
+             (grind (covered_added_extended _ _ _ _ _
+                 (ext.2 tt known.in_ok-write_all_at_logged.is) ext.1,
+               known.checked_add.ensures.value, known.in-Some.is,
+               known.len.ensures.value)),
+           grind (known.checked_add.ensures.value,
+             known.in-Some.is, known.len.ensures.value, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+           grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is))
+      | inr way ↦ elim way.not-then-offset-covered.branch
+          [ inl way2 ↦
+              (common.0, common.1, common.2,
+               common.3, common.4, common.5,
+               grind (known.deref-state.range-invariant,
+                 known.end-value, known.deref-state.ensures.value, is),
+               grind (known.deref-state.range-invariant,
+                 known.end-value, known.deref-state.ensures.value, is),
+               grind (way2.if-offset-covered.is, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is))
+          | inr way2 ↦
+              (common.0, common.1, common.2,
+               common.3, common.4, common.5,
+               grind (way2.deref-state-then-offset-covered.range-invariant,
+                 known.end-value,
+                 way2.deref-state-then-offset-covered.ensures.value, is),
+               grind (way2.deref-state-then-offset-covered.range-invariant,
+                 known.end-value,
+                 way2.deref-state-then-offset-covered.ensures.value, is),
+               grind (way2.if-end-covered.is,
+                 known.checked_add.ensures.value, known.in-Some.is,
+                 known.len.ensures.value, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is),
+               grind (known.with-covered.ensures.ran, known.with-covered.ensures.ran.2.lower.own, known.ranges, is)) ] ]
+
+pub disk-impl-DiskManager-B-wal_flush_plain-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush_plain-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush_plain-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-B-wal_flush_plain-invariant_of-state-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush_plain-invariant_of-state-2-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush_plain-invariant_of-state-2 generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy = (grind (known, inv.occupancy, known.end-value),
+      grind (known, inv.occupancy, known.end-value), λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       inr (known.in-Some.field-0.session.calls, [], ext.0,
+         grind (ext.1.3, append-nil),
+         grind (ext.2 tt known.in_ok-sync_all_logged.is, is,
+           known.end-value),
+         grind (old.1, ext.1.0, is, known.end-value)))) }
+
+pub disk-impl-DiskManager-B-wal_flush_plain-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush_plain-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush_plain-returns-clause-occupancy generics known =
+    λ v is.
+      let inv = known.deref_mut-state.range-invariant in
+      let ext = known.sync_all_logged.ensures.extended in
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (known.deref_mut-state.result.old.path,
+       known.borrow-file-in-Some.new,
+       known.deref_mut-state.result.old.base,
+       known.deref_mut-state.result.old.covered,
+       wal_opened_extended _ _ _ _ old.0 ext.1,
+       ext.3,
+       (known.in-Some.field-0.session.calls, ext.0, ext.1.3,
+        ext.2 tt known.in_ok-sync_all_logged.is),
+       grind (inv.occupancy.0, inv.occupancy.1),
+       (known.in-Some.field-0.session.calls, [], ext.0,
+        grind (ext.1.3, append-nil),
+        ext.2 tt known.in_ok-sync_all_logged.is,
+        grind (old.1, ext.1.0)))
+
+pub disk-impl-DiskManager-B-wal_flush-invariant_of-state-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush-invariant_of-state-2-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush-invariant_of-state-2 generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy = (grind (known, inv.occupancy, known.end-value),
+      grind (known, inv.occupancy, known.end-value), λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       inr (known.in-Some.field-0.session.calls, [], ext.0,
+         grind (ext.1.3, append-nil),
+         grind (ext.2 tt known.in_ok-sync_all_logged.is, is,
+           known.end-value),
+         grind (old.1, ext.1.0, is, known.end-value)))) }
+
+pub disk-impl-DiskManager-B-wal_flush2-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush2-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-invariant_of-state generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy = (inv.occupancy.0, inv.occupancy.1, λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       elim old.2
+         [ inl e ↦ inl e
+         | inr synced ↦ inr (grind
+             (synced_cover_extended _ _ _ _ _ synced ext.1, is,
+              known.end-value)) ])) }
+
+pub disk-impl-DiskManager-B-wal_flush2-invariant_of-state-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush2-invariant_of-state-2-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-invariant_of-state-2 generics known =
+    let inv = known.deref_mut-state.range-invariant in
+    let ext = known.sync_all_logged.ensures.extended in
+    record { occupancy = (grind (known, inv.occupancy, known.end-value),
+      grind (known, inv.occupancy, known.end-value), λ f is.
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (grind (wal_opened_extended _ _ _ _ old.0 ext.1, is,
+         known.end-value),
+       grind (covered_extended _ _ _ _ _ old.1 ext.1, is,
+         known.end-value),
+       inr (known.in-Some.field-0.session.calls, [], ext.0,
+         grind (ext.1.3, append-nil),
+         grind (ext.2 tt known.in_ok-sync_all_logged.is, is,
+           known.end-value),
+         grind (old.1, ext.1.0, is, known.end-value)))) }
+
+pub disk-impl-DiskManager-B-wal_flush2-returns-clause-occupancy {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-wal_flush2-returns-clause-occupancy-goal {𝓁}
+disk-impl-DiskManager-B-wal_flush2-returns-clause-occupancy generics known =
+    λ v is.
+      let inv = known.deref_mut-state.range-invariant in
+      let ext = known.sync_all_logged.ensures.extended in
+      let old = inv.occupancy.2 _ known.in-Some.is in
+      (known.deref_mut-state.result.old.path,
+       known.borrow-file-in-Some.new,
+       known.deref_mut-state.result.old.base,
+       known.deref_mut-state.result.old.covered,
+       wal_opened_extended _ _ _ _ old.0 ext.1,
+       ext.3,
+       (known.in-Some.field-0.session.calls, ext.0, ext.1.3,
+        ext.2 tt known.in_ok-sync_all_logged.is),
+       grind (inv.occupancy.0, inv.occupancy.1),
+       (known.in-Some.field-0.session.calls, [], ext.0,
+        grind (ext.1.3, append-nil),
+        ext.2 tt known.in_ok-sync_all_logged.is,
+        grind (old.1, ext.1.0)),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is),
+       grind (known.with.ensures.ran, known.with.ensures.ran.2.lower.own, known.ranges, is))
+
+pub disk-impl-DiskManager-B-set_wal_end-invariant_of-state {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-set_wal_end-invariant_of-state-goal {𝓁}
+disk-impl-DiskManager-B-set_wal_end-invariant_of-state generics known =
+    record { occupancy = (grind (known, equal_clones),
+        grind (known, equal_clones),
+        λ f is. (grind (known, equal_clones, is),
+          grind (known, equal_clones, is),
+          grind (known, equal_clones, is))) }
+
+pub disk-impl-DiskManager-B-set_wal_end-invariant_of-state-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.disk-impl-DiskManager-B-set_wal_end-invariant_of-state-2-goal {𝓁}
+disk-impl-DiskManager-B-set_wal_end-invariant_of-state-2 generics known =
+    record { occupancy = (grind (known, equal_clones),
+        grind (known, equal_clones),
+        λ f is. (grind (known, equal_clones, is),
+          grind (known, equal_clones, is),
+          grind (known, equal_clones, is))) }

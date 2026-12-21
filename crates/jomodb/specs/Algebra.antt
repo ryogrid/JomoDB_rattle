@@ -154,18 +154,25 @@ base_part seed base root level bound =
       agree_session 0 0 ]
 
 -- The combined fragment the open reservoir holds between
--- attempts (design/10 sections 5.7, 9 phase 1): master and
--- shape first (the reservoir adjustment helper's joined
--- whole), then both auth sessions and the two agree
+-- attempts (design/10 sections 5.7, 9 phases 1-2): master
+-- and shape first (the reservoir adjustment helper's
+-- joined whole), then both auth sessions and the two agree
 -- sources. Registry and stripe fragments are empty in
 -- phases 1-4 (known_pages and auth_keys empty), so they
--- contribute no assertion here.
-abbrev pub reservoir_part : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Part
-reservoir_part next base root level epoch bound =
+-- contribute no assertion here. Phase 2: the auth session
+-- watermarks and the written-pages set are monotone facts
+-- carried across attempts (never reset: a reset would not
+-- be MaySplit against agree assertions an earlier attempt
+-- made valid, design/10 section 5.7), so they are
+-- parameters here, seeded base/base/[] at the first wiring.
+abbrev pub reservoir_part : ℕ → ℕ → ℕ → ℕ → List ℕ
+    → ℕ → ℕ → ℕ → ℕ → Part
+reservoir_part next base covered synced written root
+        level epoch bound =
     [ auth_master next [] [] [] bound,
       tree_shape root level epoch,
-      auth_session base base base,
-      auth_db_session [],
+      auth_session base covered synced,
+      auth_db_session written,
       agree_session 0 0,
       agree_session 0 0 ]
 
@@ -1614,3 +1621,8 @@ abbrev pub auth_base_of : Part → ℕ
 auth_base_of [] = 0
 auth_base_of (auth_session base _ _ ∷ _) = base
 auth_base_of (_ ∷ rest) = auth_base_of rest
+
+abbrev pub auth_db_written_of : Part → List ℕ
+auth_db_written_of [] = []
+auth_db_written_of (auth_db_session written ∷ _) = written
+auth_db_written_of (_ ∷ rest) = auth_db_written_of rest

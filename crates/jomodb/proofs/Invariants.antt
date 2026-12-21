@@ -20,6 +20,7 @@ from Rattle.jomodb.crate.given use
     disk-read_exact_at_logged-given, disk-write_all_at_logged-given,
     log_manager-impl-LogManager-B-append-given,
     log_manager-impl-LogManager-B-flush_up_to-given,
+    log_manager-impl-LogManager-B-take_retained-given,
     buffer_pool-impl-BufferPool-B-new-given,
     buffer_pool-impl-BufferPool-B-pick_victim_locked-given,
     tree-partition_leaf-given, tree-partition_internal-given,
@@ -43,16 +44,37 @@ from Rattle.jomodb.crate.given use
 from Rattle.jomodb.crate.given use
     brand-impl-MasterState-B-take-given,
     brand-impl-ShapeState-B-take-given,
-    brand-impl-AuthWalState-B-take-given,
-    brand-impl-AuthDbState-B-take-given,
     brand-impl-AgreeSourceState-B-take-given,
     brand-impl-RegistryState-B-take-given,
     brand-impl-Reservoir-B-prepare-given,
     brand-impl-Reservoir-B-split_pieces-given,
     brand-empty_fragments-given,
-    brand-join_empty_fragments-given
+    brand-join_empty_fragments-given,
+    brand-written_add-given,
+    brand-exchange_agree_write-given,
+    brand-exchange_agree_write2-given,
+    brand-exchange_agree_sync-given,
+    brand-exchange_agree_sync2-given,
+    brand-exchange_agree_learn-given,
+    brand-exchange_agree_learn2-given,
+    brand-exchange_auth_db_write-given,
+    brand-split_agree_fragment-given,
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-given,
+    disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-given,
+    log_manager-impl-LogManager-B-take_retained_locked-given
 from Rattle.jomodb.specs.Algebra use
-    agree_session, auth_base_of, auth_db_session,
+    add_nat, agree_db_written, agree_session,
+    remove_nat,
+    auth_db_written_of, part_of_model,
+    auth_base_of, auth_db_session,
     auth_master, auth_session, encode_part, initial_part,
     master_bound_of, master_next_of, part_of_model,
     reservoir_part, shape_epoch_of, shape_level_of,
@@ -624,9 +646,20 @@ abbrev pub log_manager-impl-LogManager-B-append {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     (generics : _) → log_manager-impl-LogManager-B-append-given {𝓁, _} generics
 log_manager-impl-LogManager-B-append generics = record {
-  loop-state = λ now. now.state.debt.is_owed ≡ false;
+  append = λ now. now.state.debt.is_owed ≡ false;
 }
 
+abbrev pub log_manager-impl-LogManager-B-take_retained {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    log_manager-impl-LogManager-B-take_retained-given {𝓁, _} generics
+log_manager-impl-LogManager-B-take_retained generics = record {
+  take_retained = λ now. now.state.debt.is_owed ≡ false;
+}
 abbrev pub log_manager-impl-LogManager-B-flush_up_to {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
@@ -636,7 +669,9 @@ abbrev pub log_manager-impl-LogManager-B-flush_up_to {𝓁} :
     (generics : _) →
     log_manager-impl-LogManager-B-flush_up_to-given {𝓁, _} generics
 log_manager-impl-LogManager-B-flush_up_to generics = record {
-  loop-state = λ now. now.state.debt.is_owed ≡ false;
+  flush = λ now. now.state.debt.is_owed ≡ false
+    × now.agree.old.covered ≡ now.args.agree.old.covered
+    × now.agree.old.synced ≡ now.args.agree.old.synced;
 }
 abbrev pub buffer_pool-impl-BufferPool-B-new {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -936,28 +971,6 @@ brand-impl-ShapeState-B-take generics = record {
   new-ghosts = λ args. record { part = encode_part [] };
 }
 
-abbrev pub brand-impl-AuthWalState-B-take {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    (generics : _) →
-    brand-impl-AuthWalState-B-take-given {𝓁} generics
-brand-impl-AuthWalState-B-take generics = record {
-  new-ghosts = λ args. record { part = encode_part [] };
-}
-
-abbrev pub brand-impl-AuthDbState-B-take {𝓁} :
-    ⦃the-sync-keyed_mutex-KeyedMutex-read :
-      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
-    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
-      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    (generics : _) →
-    brand-impl-AuthDbState-B-take-given {𝓁} generics
-brand-impl-AuthDbState-B-take generics = record {
-  new-ghosts = record { part = encode_part [] };
-}
-
 abbrev pub brand-impl-AgreeSourceState-B-take {𝓁} :
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
@@ -990,7 +1003,11 @@ brand-impl-Reservoir-B-prepare generics = record {
     parts = λ part.
       (encode_part (reservoir_part
           (cond args.was_initial args.seed args.old_next)
-          args.base args.root args.level
+          args.base
+          (cond args.was_initial args.base args.old_covered)
+          (cond args.was_initial args.base args.old_synced)
+          (cond args.was_initial [] args.old_written)
+          args.root args.level
           (cond args.was_initial 0 (args.old_epoch + 1))
           (cond args.was_initial args.bound_floor
               (max args.bound_floor args.old_bound))),
@@ -1008,27 +1025,27 @@ brand-impl-Reservoir-B-split_pieces generics = record {
           [] [] [] args.bound ],
        encode_part
          [ tree_shape args.root args.level args.epoch,
-           auth_session args.base args.base args.base,
-           auth_db_session [],
+           auth_session args.base args.covered args.synced,
+           auth_db_session args.written,
            agree_session 0 0, agree_session 0 0 ]) };
   split-shape-ghosts = λ args. record {
     parts = λ part.
       (encode_part [ tree_shape args.root args.level
           args.epoch ],
        encode_part
-         [ auth_session args.base args.base args.base,
-           auth_db_session [],
+         [ auth_session args.base args.covered args.synced,
+           auth_db_session args.written,
            agree_session 0 0, agree_session 0 0 ]) };
   split-auth_wal-ghosts = λ args. record {
     parts = λ part.
-      (encode_part [ auth_session args.base args.base
-          args.base ],
+      (encode_part [ auth_session args.base args.covered
+          args.synced ],
        encode_part
-         [ auth_db_session [],
+         [ auth_db_session args.written,
            agree_session 0 0, agree_session 0 0 ]) };
   split-auth_db-ghosts = λ args. record {
     parts = λ part.
-      (encode_part [ auth_db_session [] ],
+      (encode_part [ auth_db_session args.written ],
        encode_part
          [ agree_session 0 0, agree_session 0 0 ]) };
   split-agree_log-ghosts = λ args. record {
@@ -1067,4 +1084,227 @@ brand-join_empty_fragments = record {
     × ((f : _) → Elem f now.fragments
        → f.name ≡ now.args.acc.name
          × f.part ≡ encode_part []);
+}
+
+abbrev pub brand-exchange_agree_write {𝓁} :
+    (generics : _) →
+    brand-exchange_agree_write-given {𝓁} generics
+brand-exchange_agree_write generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base
+          args.new_covered args.auth_synced ],
+       encode_part [ agree_session args.new_covered
+          args.agree_synced ]) };
+}
+
+abbrev pub brand-exchange_agree_write2 {𝓁} :
+    (generics : _) →
+    brand-exchange_agree_write2-given {𝓁} generics
+brand-exchange_agree_write2 generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base
+          args.new_covered args.auth_synced ],
+       encode_part [ agree_session args.new_covered
+            args.agree1_synced,
+          agree_session args.new_covered
+            args.agree2_synced ]) };
+  split-agree1_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ agree_session args.new_covered
+          args.agree1_synced ],
+       encode_part [ agree_session args.new_covered
+          args.agree2_synced ]) };
+}
+
+abbrev pub brand-exchange_agree_sync {𝓁} :
+    (generics : _) →
+    brand-exchange_agree_sync-given {𝓁} generics
+brand-exchange_agree_sync generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base
+          args.auth_covered args.auth_covered ],
+       encode_part [ agree_session args.auth_covered
+          args.auth_covered ]) };
+}
+
+abbrev pub brand-exchange_agree_sync2 {𝓁} :
+    (generics : _) →
+    brand-exchange_agree_sync2-given {𝓁} generics
+brand-exchange_agree_sync2 generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base
+          args.auth_covered args.auth_covered ],
+       encode_part [ agree_session args.auth_covered
+            args.auth_covered,
+          agree_session args.auth_covered
+            args.auth_covered ]) };
+  split-agree1_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ agree_session args.auth_covered
+          args.auth_covered ],
+       encode_part [ agree_session args.auth_covered
+          args.auth_covered ]) };
+}
+
+abbrev pub brand-exchange_agree_learn {𝓁} :
+    (generics : _) →
+    brand-exchange_agree_learn-given {𝓁} generics
+brand-exchange_agree_learn generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base
+          args.auth_covered args.auth_synced ],
+       encode_part [ agree_session args.auth_covered
+          args.auth_synced ]) };
+}
+
+abbrev pub brand-exchange_agree_learn2 {𝓁} :
+    (generics : _) →
+    brand-exchange_agree_learn2-given {𝓁} generics
+brand-exchange_agree_learn2 generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_session args.base
+          args.auth_covered args.auth_synced ],
+       encode_part [ agree_session args.auth_covered
+            args.auth_synced,
+          agree_session args.auth_covered
+            args.auth_synced ]) };
+  split-agree1_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ agree_session args.auth_covered
+          args.auth_synced ],
+       encode_part [ agree_session args.auth_covered
+          args.auth_synced ]) };
+}
+
+abbrev pub brand-exchange_auth_db_write {𝓁} :
+    (generics : _) →
+    brand-exchange_auth_db_write-given {𝓁} generics
+brand-exchange_auth_db_write generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  split-auth_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ auth_db_session
+          (add_nat args.page
+            (auth_db_written_of (part_of_model part))) ],
+       encode_part [ agree_db_written args.page ]) };
+}
+
+abbrev pub brand-split_agree_fragment {𝓁} :
+    (generics : _) →
+    brand-split_agree_fragment-given {𝓁} generics
+brand-split_agree_fragment generics = record {
+  split-source-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part [ agree_session 0 0 ],
+       encode_part [ agree_session 0 0 ]) };
+}
+
+abbrev pub brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-AgreeSourceState-B-split_scratch-closure-1-FnOnce-call_once generics = record {
+  split-source-ghosts = record {
+    parts = λ part.
+      (encode_part [ agree_session 0 0 ],
+       encode_part [ agree_session 0 0 ]) };
+}
+
+abbrev pub disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-learn_session2-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-write_page-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-take_auth-closure-2-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-wal_write_at2-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-wal_write_at-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-wal_flush-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-take_auth-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-wal_flush2-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once-given {𝓁} generics
+disk-impl-DiskManager-B-learn_session-closure-1-FnOnce-call_once generics = record {
+  new-fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub log_manager-impl-LogManager-B-take_retained_locked {𝓁} :
+    (generics : _) →
+    log_manager-impl-LogManager-B-take_retained_locked-given {𝓁} generics
+log_manager-impl-LogManager-B-take_retained_locked generics = record {
+  new-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-written_add {𝓁} :
+    brand-written_add-given {𝓁, _}
+brand-written_add = record {
+  filter = λ now.
+    now.i ≤ length now.args.written.now
+    × now.filtered ≡ remove_nat now.args.page
+        (take now.i now.args.written.now);
 }

@@ -23,9 +23,9 @@ use std::sync::{Arc, KeyedMutex, Mutex};
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    AgreeSourceState, DbAlgebra, DbBrand, MasterState,
-    Pieces, RegistryState, Reservoir, ReservoirState,
-    ShapeState,
+    split_agree_fragment, AgreeSourceState, DbAlgebra,
+    DbBrand, MasterState, Pieces, RegistryState, Reservoir,
+    ReservoirState, ShapeState,
 };
 
 use crate::buffer_pool::BufferPool;
@@ -310,11 +310,37 @@ impl<B: DbBrand> DbInner<B> {
             let checkpoint_lsn = self.wal.next_lsn();
             let record = LogRecord::checkpoint(checkpoint_lsn);
             let encoded = encode_log_record(&record);
+            let mut scratch = match self.wal.split_agree() {
+                Some(scratch) => scratch,
+                None => {
+                    if first_error.is_none() {
+                        first_error = Some(ErrorState::new(
+                            Error::DbClosed,
+                        ));
+                    }
+                    return match first_error {
+                        Some(e) => Err(e),
+                        None => Ok(()),
+                    };
+                }
+            };
             match self.wal.append(&encoded[..]) {
                 Ok(lsn) => {
                     match match lsn.checked_add(encoded.len() as u64) {
-                        Some(end) => match self.wal.flush_exact(end) {
-                            Ok(_) => Ok(()),
+                        Some(end) => match self.wal.flush_exact(
+                            end,
+                            &mut scratch,
+                        ) {
+                            Ok(()) => {
+                                // Final learn meeting before
+                                // close (design/10 section
+                                // 3.2): the scratch fragment
+                                // leaves with the auth
+                                // session's final bounds.
+                                self.disk.learn_session(
+                                    &mut scratch,
+                                )
+                            }
                             Err(e) => Err(e),
                         },
                         None => Err(ErrorState::corrupt()),
@@ -384,6 +410,7 @@ fn build_inner<B: DbBrand>(
     root_level: u64,
     bound_floor: u64,
 ) -> Result<DbInner<B>>
+    requires claim { specs.IsClaim File-ghosts.allows }
     requires {
         tx_seed ≥ 1
         × meta.root_page_id ≥ 1
@@ -418,7 +445,7 @@ fn build_inner<B: DbBrand>(
           × inner.tree.shape_root ≡ reservoir.new.root
           × inner.tree.shape_level ≡ reservoir.new.level
           × inner.tree.shape_epoch ≡ reservoir.new.epoch
-          × inner.disk.auth_base ≡ reservoir.new.base
+          × inner.disk.auth_wal.first.base ≡ reservoir.new.base
           × inner.locks.stripes_present ≡ true
           × count inner.master_token ≡ 0
           × inner.master_token.name
@@ -446,8 +473,9 @@ fn build_inner<B: DbBrand>(
           × inner.tree.shape.first.root ≡ reservoir.new.root
           × inner.tree.shape.first.level ≡ reservoir.new.level
           × inner.tree.shape.first.epoch ≡ reservoir.new.epoch
-          × inner.disk.auth_wal.first.auth_base
+          × inner.disk.auth_wal.first.base
             ≡ reservoir.new.base
+          × inner.disk.auth_installed ≡ true
     }
     ensures failed {
         (e : _) → result ≡ Err e
@@ -475,6 +503,7 @@ fn build_inner<B: DbBrand>(
     // never strands assertions in dropped owners.
     let was_initial =
         reservoir.state == ReservoirState::Initial;
+    let old_written = reservoir.written.clone();
     reservoir.prepare(
         tx_seed,
         log_start,
@@ -486,11 +515,18 @@ fn build_inner<B: DbBrand>(
         reservoir.bound,
         reservoir.root,
         reservoir.level,
+        reservoir.covered,
+        reservoir.synced,
+        old_written,
         was_initial,
     );
+    let written = reservoir.written.clone();
     let pieces = reservoir.split_pieces(
         reservoir.next_tx,
         reservoir.base,
+        reservoir.covered,
+        reservoir.synced,
+        written.clone(),
         reservoir.root,
         reservoir.level,
         reservoir.epoch,
@@ -505,11 +541,52 @@ fn build_inner<B: DbBrand>(
         pieces.auth_wal,
         pieces.auth_db,
         reservoir.base,
+        reservoir.covered,
+        reservoir.synced,
+        written,
     );
+    // Retained watermark fragment: split from the log
+    // agree source fragment before the log manager exists,
+    // then learned from the installed auth session so its
+    // bounds start at the auth watermarks (at least the
+    // base, which is log_start). A learn failure here is a
+    // wiring failure: reclaim by join and close, as below.
+    let (agree_log_source, mut retained) =
+        split_agree_fragment(pieces.agree_log);
+    if let Err(e) = disk.learn_session(&mut retained) {
+        let mut auth_wal_token = auth_wal_token;
+        let mut auth_db_token = auth_db_token;
+        let mut master_token = master_token;
+        let master_frag = MasterState::take(
+            &master,
+            &mut master_token,
+            reservoir.next_tx,
+            reservoir.bound,
+        );
+        let (auth_wal, auth_db, covered, synced, written) =
+            disk.take_auth(&mut auth_wal_token, &mut auth_db_token);
+        reservoir.update_auth_mirrors(covered, synced, written);
+        reservoir.join_pieces(Pieces {
+            master: master_frag,
+            shape: pieces.shape,
+            auth_wal: auth_wal,
+            auth_db: auth_db,
+            agree_log: agree_log_source,
+            agree_pool: pieces.agree_pool,
+            registry: pieces.registry,
+            stripes: pieces.stripes,
+        });
+        disk.close_files();
+        return Err(e);
+    }
     let disk = Arc::new(disk);
     let meta_alloc = Arc::new(MetaAllocator::new(meta));
-    let (wal, agree_log_token) =
-        LogManager::new(disk.clone(), log_start, pieces.agree_log);
+    let (wal, agree_log_token) = LogManager::new(
+        disk.clone(),
+        log_start,
+        agree_log_source,
+        retained,
+    );
     let wal = Arc::new(wal);
     let (pool, registry_token, agree_pool_token) =
         match BufferPool::new(
@@ -534,9 +611,13 @@ fn build_inner<B: DbBrand>(
                     reservoir.next_tx,
                     reservoir.bound,
                 );
-                let (auth_wal, auth_db) = disk.take_auth(
-                    &mut auth_wal_token,
-                    &mut auth_db_token,
+                let (auth_wal, auth_db, covered, synced, written) =
+                    disk.take_auth(
+                        &mut auth_wal_token,
+                        &mut auth_db_token,
+                    );
+                reservoir.update_auth_mirrors(
+                    covered, synced, written,
                 );
                 let agree_log = AgreeSourceState::take(
                     &wal.agree_source,
@@ -621,7 +702,7 @@ fn reclaim_inner<B: DbBrand>(
         × inner.old.tree.shape_root ≡ reservoir.old.root
         × inner.old.tree.shape_level ≡ reservoir.old.level
         × inner.old.tree.shape_epoch ≡ reservoir.old.epoch
-        × inner.old.disk.auth_base ≡ reservoir.old.base
+        × inner.old.disk.auth_wal.first.base ≡ reservoir.old.base
         × inner.old.locks.stripes_present ≡ true
         × count inner.old.master_token ≡ 0
         × inner.old.master_token.name
@@ -652,8 +733,9 @@ fn reclaim_inner<B: DbBrand>(
           ≡ reservoir.old.level
         × inner.old.tree.shape.first.epoch
           ≡ reservoir.old.epoch
-        × inner.old.disk.auth_wal.first.auth_base
+        × inner.old.disk.auth_wal.first.base
           ≡ reservoir.old.base
+        × inner.old.disk.auth_installed ≡ true
     }
     ensures reclaimed {
         reservoir.new.state
@@ -664,6 +746,8 @@ fn reclaim_inner<B: DbBrand>(
         × reservoir.new.level ≡ reservoir.old.level
         × reservoir.new.epoch ≡ reservoir.old.epoch
         × reservoir.new.bound ≡ reservoir.old.bound
+        × reservoir.new.base ≤ reservoir.new.synced
+        × reservoir.new.synced ≤ reservoir.new.covered
     }
 {
     let master = MasterState::take(
@@ -679,10 +763,15 @@ fn reclaim_inner<B: DbBrand>(
         reservoir.level,
         reservoir.epoch,
     );
-    let (auth_wal, auth_db) = inner.disk.take_auth(
-        &mut inner.auth_wal_token,
-        &mut inner.auth_db_token,
-    );
+    let (auth_wal, auth_db, covered, synced, written) =
+        inner.disk.take_auth(
+            &mut inner.auth_wal_token,
+            &mut inner.auth_db_token,
+        );
+    // Auth mirrors only grow across attempts and are never
+    // reset (design/10 section 5.7): record what this
+    // attempt left in the auth fragments before the join.
+    reservoir.update_auth_mirrors(covered, synced, written);
     let agree_log = AgreeSourceState::take(
         &inner.wal.agree_source,
         &mut inner.agree_log_token,
@@ -728,7 +817,7 @@ fn fail_after_recovery<B: DbBrand>(
         × inner.tree.shape_root ≡ reservoir.old.root
         × inner.tree.shape_level ≡ reservoir.old.level
         × inner.tree.shape_epoch ≡ reservoir.old.epoch
-        × inner.disk.auth_base ≡ reservoir.old.base
+        × inner.disk.auth_wal.first.base ≡ reservoir.old.base
         × inner.locks.stripes_present ≡ true
         × count inner.master_token ≡ 0
         × inner.master_token.name
@@ -759,8 +848,9 @@ fn fail_after_recovery<B: DbBrand>(
           ≡ reservoir.old.level
         × inner.tree.shape.first.epoch
           ≡ reservoir.old.epoch
-        × inner.disk.auth_wal.first.auth_base
+        × inner.disk.auth_wal.first.base
           ≡ reservoir.old.base
+        × inner.disk.auth_installed ≡ true
         × reservoir.old.base ≡ valid_log_end
     }
     ensures {
@@ -865,7 +955,7 @@ fn open_existing_once<B: DbBrand>(
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
-    let disk = open_existing_disk(filepath)?;
+    let mut disk = open_existing_disk(filepath)?;
     let db_size = match disk.db_file_size() {
         Ok(s) => s,
         Err(e) => {
@@ -956,7 +1046,7 @@ fn open_existing_once<B: DbBrand>(
     // The valid prefix is about to become the log manager's
     // starting watermark (written and flushed): sync the file
     // once so that claim is durable before recovery trusts it.
-    if let Err(e) = disk.wal_flush() {
+    if let Err(e) = disk.wal_flush_plain() {
         diag.analysis = Some(analysis);
         disk.close_files();
         return Err(e);
@@ -1108,7 +1198,7 @@ fn rebuild_from_log<B: DbBrand>(
     // that prefix must be durable before the rename can make
     // the rebuilt file the database, or a crash could leave a
     // rebuilt DB whose WAL prefix was lost.
-    if let Err(e) = disk.wal_flush() {
+    if let Err(e) = disk.wal_flush_plain() {
         disk.close_files();
         return Err(e);
     }
@@ -1309,6 +1399,12 @@ impl<B: DbBrand> Db<B> {
         if let Some(sticky) = self.inner.wal.sticky_error() {
             return Err(sticky);
         }
+        let agree = match self.inner.wal.split_agree() {
+            Some(agree) => agree,
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+        };
         let id = self.inner.next_tx_id.fetch_add(1, Ordering::SeqCst);
         if id == 0 {
             // Tx IDs exhausted (wrapped past u64::MAX): no fresh
@@ -1319,7 +1415,13 @@ impl<B: DbBrand> Db<B> {
         if !self.inner.try_register_tx(&state) {
             return Err(ErrorState::new(Error::DbClosed));
         }
-        Ok(Tx::from_parts(self.inner.clone(), state, id))
+        // Handle agree fragment: AgreeSession(0, 0) split
+        // from the log manager's agree source under the
+        // source mutex (design/10 section 5.5; phase 3's
+        // master begin exchange takes over later), split
+        // above before the ID is consumed so the absent
+        // source branch cannot leak a registration.
+        Ok(Tx::from_parts(self.inner.clone(), state, id, agree))
     }
 
     /// Graceful shutdown; see DbInner::shutdown. The only public

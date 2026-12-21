@@ -61,7 +61,7 @@ use crate::tree::{validate_key_arg, Tree};
 use std::marker::PhantomData;
 use std::sync::Arc as StdArc;
 
-use crate::brand::MasterState;
+use crate::brand::{AgreeSession, MasterState};
 use crate::disk::DiskManager;
 use crate::log_manager::LogManager;
 
@@ -160,11 +160,35 @@ fn make_pool<B: DbBrand>(
     }
 }
 
+// Direct fixtures install the auth fragments with fresh
+// Element fragments (unproved harness) before any log /
+// pool / tree construction, mirroring build_inner wiring.
+fn install_test_auth<B: DbBrand>(disk: &mut DiskManager<B>) {
+    disk.install_auth(
+        Element::new(),
+        Element::new(),
+        0,
+        0,
+        0,
+        Vec::new(),
+    );
+}
+
+fn make_retained<B: DbBrand>(
+    disk: &DiskManager<B>,
+) -> AgreeSession<B> {
+    let mut retained =
+        AgreeSession::from_fragment(Element::new(), 0, 0);
+    disk.learn_session(&mut retained).unwrap();
+    retained
+}
+
 fn make_wal<B: DbBrand>(
     disk: StdArc<DiskManager<B>>,
 ) -> StdArc<LogManager<B>> {
+    let retained = make_retained::<B>(&disk);
     let (wal, _token) =
-        LogManager::<B>::new(disk, 0, Element::new());
+        LogManager::<B>::new(disk, 0, Element::new(), retained);
     let _ = wal.append(&[7u8; 40][..]);
     StdArc::new(wal)
 }
@@ -419,7 +443,8 @@ fn test_disk(c: &mut Checks) {
     let _ = fs::remove_file(&wal_path[..]);
 
     // Create: meta + empty root leaf, both files exist.
-    let opened = open_or_create_files::<DiskBrand>(&db_path[..], 12345).unwrap();
+    let mut opened = open_or_create_files::<DiskBrand>(&db_path[..], 12345).unwrap();
+    install_test_auth::<DiskBrand>(&mut opened.disk);
     c.check("created flag", opened.created);
     c.check("meta root 1", opened.meta.root_page_id == 1);
     c.check("meta page_count 2", opened.meta.page_count == 2);
@@ -437,15 +462,19 @@ fn test_disk(c: &mut Checks) {
     let back = TreePage::from_image(opened.disk.read_page(5).unwrap());
     c.check("page write/read", back.leaf_cell(0).unwrap().key == b"x".to_vec());
 
-    // WAL append/write_at/read_at/flush.
-    let off0 = opened.disk.wal_append(b"hello").unwrap();
-    let off1 = opened.disk.wal_append(b"world").unwrap();
-    c.check("wal offsets", off0 == 0 && off1 == 5);
+    // WAL positioned write/read_at/flush, meeting a scratch
+    // agree fragment at the write and sync exchanges.
+    let mut agree =
+        AgreeSession::<DiskBrand>::from_fragment(Element::new(), 0, 0);
+    let off0 = opened.disk.wal_write_at(0, b"hello", &mut agree).unwrap();
+    let off1 = opened.disk.wal_write_at(5, b"world", &mut agree).unwrap();
+    c.check("wal offsets", off0 == 5 && off1 == 10);
     c.check("wal size", opened.disk.wal_size() == 10);
     let mut buf = [0u8; 10];
     opened.disk.wal_read_at(0, &mut buf[..]).unwrap();
     c.check("wal read back", &buf[..] == b"helloworld");
-    opened.disk.wal_flush().unwrap();
+    opened.disk.wal_flush(&mut agree).unwrap();
+    c.check("wal agree synced bound", agree.synced >= 10);
 
     // Allocator: sequential IDs, meta rewritten.
     let alloc = MetaAllocator::new(opened.meta);
@@ -505,7 +534,8 @@ fn pool_fixture(
     let wal_path = wal_path_for(&db_path[..]);
     let _ = fs::remove_file(&db_path[..]);
     let _ = fs::remove_file(&wal_path[..]);
-    let opened = open_or_create_files::<PoolBrand>(&db_path[..], 1).unwrap();
+    let mut opened = open_or_create_files::<PoolBrand>(&db_path[..], 1).unwrap();
+    install_test_auth::<PoolBrand>(&mut opened.disk);
     let disk = Arc::new(opened.disk);
     let wal = make_wal::<PoolBrand>(disk.clone());
     let pool = Arc::new(
@@ -770,7 +800,8 @@ fn tree_fixture(tag: &str, frame_count: usize) -> TreeFixture {
     let wal_path = wal_path_for(&db_path[..]);
     let _ = fs::remove_file(&db_path[..]);
     let _ = fs::remove_file(&wal_path[..]);
-    let opened = open_or_create_files::<TreeBrand>(&db_path[..], 1).unwrap();
+    let mut opened = open_or_create_files::<TreeBrand>(&db_path[..], 1).unwrap();
+    install_test_auth::<TreeBrand>(&mut opened.disk);
     let root = opened.meta.root_page_id;
     let disk = Arc::new(opened.disk);
     let meta = Arc::new(MetaAllocator::new(opened.meta));
@@ -1315,9 +1346,11 @@ fn test_log(c: &mut Checks) {
 
     // Log manager: spill, oversized, watermarks, sticky error.
     let db_path = phase4_db_path("log");
-    let opened = open_or_create_files::<LogBrand>(&db_path[..], 1).unwrap();
+    let mut opened = open_or_create_files::<LogBrand>(&db_path[..], 1).unwrap();
+    install_test_auth::<LogBrand>(&mut opened.disk);
     let disk = Arc::new(opened.disk);
-    let log = LogManager::<LogBrand>::new_with_capacity(disk.clone(), 0, 64, Element::new()).0;
+    let retained = make_retained::<LogBrand>(&disk);
+    let log = LogManager::<LogBrand>::new_with_capacity(disk.clone(), 0, 64, Element::new(), retained).0;
     let r1 = vec![1u8; 40];
     let r2 = vec![2u8; 40];
     let lsn1 = log.append(&r1[..]).unwrap();
@@ -1326,12 +1359,16 @@ fn test_log(c: &mut Checks) {
     let wm = log.watermarks();
     c.check("log watermarks after spill",
         wm.next == 80 && wm.written == 40 && wm.flushed == 0);
-    log.flush_up_to(80).unwrap();
+    let mut agree = log.split_agree().unwrap();
+    log.flush_up_to(80, &mut agree).unwrap();
+    c.check("log flush agree bound", agree.synced >= 80);
     let wm = log.watermarks();
     c.check("log flush watermark",
         wm.flushed == 80 && wm.written == 80 && wm.next == 80);
     // Flush past next_lsn clamps to next_lsn.
-    log.flush_up_to(1_000_000).unwrap();
+    let mut agree = log.split_agree().unwrap();
+    let goal = log.flush_up_to(1_000_000, &mut agree).unwrap();
+    c.check("log flush clamp goal", goal == 80 && agree.synced >= 80);
     c.check("log flush clamps", log.flushed_lsn() == 80);
     // Oversized record (larger than capacity) written directly.
     let big = vec![3u8; 200];
@@ -1339,21 +1376,26 @@ fn test_log(c: &mut Checks) {
     let wm = log.watermarks();
     c.check("log oversized direct write",
         lsn3 == 80 && wm.next == 280 && wm.written == 280);
-    log.flush_up_to(280).unwrap();
+    let mut agree = log.split_agree().unwrap();
+    log.flush_up_to(280, &mut agree).unwrap();
     c.check("log oversized flush", log.flushed_lsn() == 280);
     // Exact flush: Ok implies synced >= target.
-    match log.flush_exact(280) {
-        Ok(synced) => c.check("log flush_exact bound", synced >= 280),
+    let mut agree = log.split_agree().unwrap();
+    match log.flush_exact(280, &mut agree) {
+        Ok(()) => c.check("log flush_exact bound", agree.synced >= 280),
         Err(_) => c.check("log flush_exact bound", false),
     }
     // Exact flush past next_lsn errors and poisons (no clamp).
     {
         let db_path2 = phase4_db_path("logexact");
-        let opened2 = open_or_create_files::<LogBrand>(&db_path2[..], 1).unwrap();
+        let mut opened2 = open_or_create_files::<LogBrand>(&db_path2[..], 1).unwrap();
+        install_test_auth::<LogBrand>(&mut opened2.disk);
         let disk2 = Arc::new(opened2.disk);
-        let log2 = LogManager::<LogBrand>::new_with_capacity(disk2.clone(), 0, 64, Element::new()).0;
+        let retained2 = make_retained::<LogBrand>(&disk2);
+        let log2 = LogManager::<LogBrand>::new_with_capacity(disk2.clone(), 0, 64, Element::new(), retained2).0;
         let _ = log2.append(&r1[..]).unwrap();
-        match log2.flush_exact(1_000_000) {
+        let mut agree2 = log2.split_agree().unwrap();
+        match log2.flush_exact(1_000_000, &mut agree2) {
             Err(e) => c.check("log flush_exact past next Corrupt",
                 e.error == Error::Corrupt),
             Ok(_) => c.check("log flush_exact past next Corrupt", false),
@@ -1366,9 +1408,10 @@ fn test_log(c: &mut Checks) {
     // Sticky error: injected WAL flush failure poisons the log.
     disk.inject_wal_flush_failure(true);
     let _ = log.append(&r1[..]).unwrap();
-    match log.flush_up_to(log.next_lsn()) {
+    let mut agree = log.split_agree().unwrap();
+    match log.flush_up_to(log.next_lsn(), &mut agree) {
         Err(e) => c.check("log flush failure Io", e.error == Error::Io),
-        Ok(()) => c.check("log flush failure Io", false),
+        Ok(_) => c.check("log flush failure Io", false),
     }
     c.check("log sticky latched", log.sticky_error().is_some());
     match log.append(&r1[..]) {

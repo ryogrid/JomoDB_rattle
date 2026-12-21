@@ -18,10 +18,22 @@
 // `always io` and an IsDbPath precondition on the database
 // path. Phase 2 threaded the claim through every caller above
 // this layer; every library function is confined.
+//
+// Session fragments (design/10 sections 3.2, 5.5, 9 phase
+// 2): the AuthSession/AuthDbSession fragments live in the
+// WAL/DB wrapper mutexes below with their runtime mirrors,
+// and every post-wiring file method exchanges with the
+// corresponding auth fragment inside that mutex — write,
+// sync and learn meetings separate for WAL, the DB write
+// exchange maintaining the historical written-pages set.
+// Pre-publication setup (create/rebuild initialization,
+// open prefix sync) runs before wiring installs the
+// fragments and uses the plain variants; normal operation
+// never truncates the WAL and there is no wal_set_len.
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+        add_nat, agree_db_written, agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, no_dup_nat, reservoir_part, tree_shape
 };
 
 use std::cell::HasKey;
@@ -33,11 +45,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::algebra::Half;
 use std::marker::PhantomData;
 use std::sync::{KeyedMutex, Mutex};
+use std::algebra::Element;
 
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    AuthDbState, AuthWalState, DbBrand, Fragment,
+    exchange_agree_learn, exchange_agree_learn2,
+    exchange_agree_sync, exchange_agree_sync2,
+    exchange_agree_write, exchange_agree_write2,
+    exchange_auth_db_write, written_add, AgreeDbWritten,
+    AgreeSession, DbBrand, Fragment,
 };
 
 use crate::error::{Error, ErrorState, Result};
@@ -370,19 +387,186 @@ struct DiskWalFile {
     },
 }
 
+// Auth session fragments in their own keyed mutexes (design/10
+// sections 3.2, 5.5, 9 phase 2). A generic state holding a
+// File cannot sit in a KeyedMutex (the File ghost parameters
+// would be unspecified in the containing type), so the auth
+// fragment and its mirrors live beside the file mutex and
+// every meeting holds both: file mutex first, then the auth
+// mutex, with the positioned write / sync and the exchange
+// inside that nesting — no other meeting or file operation
+// interleaves between the IO and its exchange. Learn meetings
+// take the auth mutex alone (no IO). The mirrors are the
+// historical session watermarks / written-pages set: they
+// start at the reservoir values at wiring, only advance, and
+// are carried back into the reservoir at reclaim, never
+// reset across open attempts (design/10 section 5.7).
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct AuthWalState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    pub(crate) half: Half,
+    pub(crate) base: u64,
+    covered: u64,
+    synced: u64,
+    _brand: PhantomData<fn() -> B>,
+    ghost auth: {
+        base ≤ synced × synced ≤ covered
+        × (present ≡ true
+           → count half ≡ 0
+             × (f : _) × fragment ≡ Some f
+               × f.name ≡ B-DbBrand.element_name
+               × f.part ≡ specs.encode_part
+                   [ specs.auth_session base covered synced ])
+        × (present ≡ false
+           → count half ≡ 1 × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for AuthWalState<B> {
+    ghost Key = { ℕ × ℕ };
+    ghost key = { λ state. (state.base, state.half.name) };
+}
+
+impl<B: DbBrand> AuthWalState<B> {
+    fn absent(base: u64) -> KeyedMutex<AuthWalState<B>> {
+        let (mut half, mut token) = Half::pair();
+        token.advance(&mut half);
+        KeyedMutex::new(AuthWalState {
+            fragment: None,
+            present: false,
+            half: half,
+            base: base,
+            covered: base,
+            synced: base,
+            _brand: PhantomData,
+        })
+    }
+
+    fn new(
+        fragment: Fragment,
+        base: u64,
+        covered: u64,
+        synced: u64,
+    ) -> (KeyedMutex<AuthWalState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.auth_session base covered synced ]
+            × base ≤ synced × synced ≤ covered
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+            × result.0.first.base ≡ base
+            × result.0.first.covered ≡ covered
+            × result.0.first.synced ≡ synced
+        }
+    {
+        let (half, token) = Half::pair();
+        (
+            KeyedMutex::new(AuthWalState {
+                fragment: Some(fragment),
+                present: true,
+                half: half,
+                base: base,
+                covered: covered,
+                synced: synced,
+                _brand: PhantomData,
+            }),
+            token,
+        )
+    }
+}
+
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct AuthDbState<B: DbBrand> {
+    fragment: Option<Fragment>,
+    present: bool,
+    pub(crate) half: Half,
+    written: Vec<u64>,
+    _brand: PhantomData<fn() -> B>,
+    ghost auth: {
+        specs.no_dup_nat written ≡ true
+        × (present ≡ true
+           → count half ≡ 0
+             × (f : _) × fragment ≡ Some f
+               × f.name ≡ B-DbBrand.element_name
+               × f.part ≡ specs.encode_part
+                   [ specs.auth_db_session written ])
+        × (present ≡ false
+           → count half ≡ 1 × fragment ≡ None)
+    },
+}
+
+impl<B: DbBrand> HasKey for AuthDbState<B> {
+    ghost Key = { ℕ };
+    ghost key = { λ state. state.half.name };
+}
+
+impl<B: DbBrand> AuthDbState<B> {
+    fn absent() -> KeyedMutex<AuthDbState<B>> {
+        let (mut half, mut token) = Half::pair();
+        token.advance(&mut half);
+        KeyedMutex::new(AuthDbState {
+            fragment: None,
+            present: false,
+            half: half,
+            written: Vec::new(),
+            _brand: PhantomData,
+        })
+    }
+
+    fn new(
+        fragment: Fragment,
+        written: Vec<u64>,
+    ) -> (KeyedMutex<AuthDbState<B>>, Half)
+        requires {
+            fragment.name ≡ B-DbBrand.element_name
+            × fragment.part ≡ specs.encode_part
+                [ specs.auth_db_session written ]
+            × specs.no_dup_nat written ≡ true
+        }
+        ensures {
+            count result.1 ≡ 0
+            × result.1.name ≡ result.0.first.half.name
+            × result.0.first.written ≡ written
+        }
+    {
+        let (half, token) = Half::pair();
+        (
+            KeyedMutex::new(AuthDbState {
+                fragment: Some(fragment),
+                present: true,
+                half: half,
+                written: written,
+                _brand: PhantomData,
+            }),
+            token,
+        )
+    }
+}
+
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 #[keyed_by(HasKey)]
 pub(crate) struct DiskManager<B: DbBrand> {
     db_file: Mutex<DiskDbFile>,
     wal_file: Mutex<DiskWalFile>,
-    // Auth session fragments parked in the WAL/DB wrapper
-    // auth mutexes (design/10 sections 3.4, 5.5), absent
-    // until build_inner wiring installs them. auth_base is
-    // the plain mirror the WAL auth state is keyed by.
+    // Auth session fragments in the WAL/DB wrapper auth
+    // mutexes (design/10 sections 3.2, 5.5), absent until
+    // build_inner wiring installs them. auth_base is the
+    // plain mirror of the WAL auth base; auth_installed
+    // gates the meeting methods (plain pre-publication
+    // variants run before wiring).
     pub(crate) auth_wal: KeyedMutex<AuthWalState<B>>,
     pub(crate) auth_db: KeyedMutex<AuthDbState<B>>,
     pub(crate) auth_base: u64,
+    pub(crate) auth_installed: bool,
     _brand: PhantomData<fn() -> B>,
     // Tracked WAL end. Atomic because the log manager's positioned
     // writes run concurrently by design (claim write vs flush).
@@ -400,12 +584,18 @@ pub(crate) struct DiskManager<B: DbBrand> {
 impl<B: DbBrand> DiskManager<B> {
     /// Takes ownership of both files. `wal_end` is the current WAL
     /// size (0 for a fresh database, the file size when reopening).
+    /// The auth fragments are absent until install_auth at
+    /// build_inner wiring.
     pub(crate) fn new(db_path: &str, db_file: File, wal_file: File, wal_end: u64)
         -> DiskManager<B>
         requires db_opened { specs.DbOpened db_path.now db_file }
         requires wal_opened {
             specs.WalOpened (db_path.now ++ [ 46, 119, 97, 108 ])
                 wal_file
+        }
+        ensures {
+            result.auth_base ≡ wal_end
+            × result.auth_installed ≡ false
         }
     {
         DiskManager {
@@ -425,59 +615,85 @@ impl<B: DbBrand> DiskManager<B> {
             fail_wal_flush: AtomicBool::new(false),
             db_path: String::from(db_path),
             wal_path: wal_path_for(db_path),
-            auth_wal: AuthWalState::absent(),
+            auth_wal: AuthWalState::absent(wal_end),
             auth_db: AuthDbState::absent(),
-            auth_base: 0,
+            auth_base: wal_end,
+            auth_installed: false,
             _brand: PhantomData,
         }
     }
 
     /// Install the auth session fragments split from the
     /// reservoir at build_inner wiring (single-threaded,
-    /// before the DiskManager is Arc-shared). Returns the
-    /// reclaim tokens for DbInner.
+    /// before the DiskManager is Arc-shared), with the
+    /// reservoir auth mirrors. The occupancy shadows reset
+    /// to base: this session has written and synced
+    /// nothing yet, whatever an earlier attempt did.
+    /// Returns the reclaim tokens for DbInner.
     pub(crate) fn install_auth(
         &mut self,
         auth_wal: Fragment,
         auth_db: Fragment,
-        auth_base: u64,
+        base: u64,
+        covered: u64,
+        synced: u64,
+        written: Vec<u64>,
     ) -> (Half, Half)
         requires {
             auth_wal.name ≡ B-DbBrand.element_name
             × auth_wal.part ≡ specs.encode_part
-                [ specs.auth_session auth_base
-                    auth_base auth_base ]
+                [ specs.auth_session base covered synced ]
             × auth_db.name ≡ B-DbBrand.element_name
             × auth_db.part ≡ specs.encode_part
-                [ specs.auth_db_session [] ]
+                [ specs.auth_db_session written ]
+            × base ≤ synced × synced ≤ covered
+            × specs.no_dup_nat written ≡ true
         }
         ensures {
-            self.new.auth_base ≡ auth_base
+            self.new.auth_base ≡ base
+            × self.new.auth_installed ≡ true
             × count result.0 ≡ 0
             × result.0.name
               ≡ self.new.auth_wal.first.half.name
+            × self.new.auth_wal.first.base ≡ base
             × count result.1 ≡ 0
             × result.1.name
               ≡ self.new.auth_db.first.half.name
-            × self.new.auth_wal.first.auth_base ≡ auth_base
         }
     {
+        {
+            let mut state = self.wal_file.lock();
+            let file = state.file.take();
+            let path = state.path.clone();
+            *state = DiskWalFile {
+                file: file,
+                path: path,
+                base: base,
+                covered: base,
+                synced: base,
+            };
+        }
         let (wal_state, wal_token) =
-            AuthWalState::new(auth_wal, auth_base);
-        let (db_state, db_token) = AuthDbState::new(auth_db);
+            AuthWalState::new(auth_wal, base, covered, synced);
+        let (db_state, db_token) =
+            AuthDbState::new(auth_db, written);
         self.auth_wal = wal_state;
         self.auth_db = db_state;
-        self.auth_base = auth_base;
+        self.auth_base = base;
+        self.auth_installed = true;
         (wal_token, db_token)
     }
 
     /// Reclaim the auth fragments into the reservoir on a
-    /// failed open attempt (present-exact by token).
+    /// failed open attempt (present-exact by token),
+    /// returning the advanced auth mirrors with them: the
+    /// reservoir carries watermarks and written_pages
+    /// across attempts, never resetting them.
     pub(crate) fn take_auth(
         &self,
         wal_token: &mut Half,
         db_token: &mut Half,
-    ) -> (Fragment, Fragment)
+    ) -> (Fragment, Fragment, u64, u64, Vec<u64>)
         requires {
             count wal_token.old ≡ 0
             × wal_token.old.name
@@ -485,29 +701,84 @@ impl<B: DbBrand> DiskManager<B> {
             × count db_token.old ≡ 0
             × db_token.old.name
               ≡ self.now.auth_db.first.half.name
-            × self.now.auth_wal.first.auth_base
-              ≡ self.now.auth_base
         }
         ensures {
             result.0.name ≡ B-DbBrand.element_name
             × result.0.part ≡ specs.encode_part
                 [ specs.auth_session
-                    self.now.auth_base self.now.auth_base
-                    self.now.auth_base ]
+                    self.now.auth_wal.first.base result.2 result.3 ]
             × result.1.name ≡ B-DbBrand.element_name
             × result.1.part ≡ specs.encode_part
-                [ specs.auth_db_session [] ]
+                [ specs.auth_db_session result.4 ]
+            × self.now.auth_wal.first.base ≤ result.3
+            × result.3 ≤ result.2
+            × specs.no_dup_nat result.4 ≡ true
             × count wal_token.new ≡ 1
             × count db_token.new ≡ 1
         }
     {
-        let wal = AuthWalState::take(
-            &self.auth_wal,
-            wal_token,
-            self.auth_base,
+        let (wal, covered, synced) = self.auth_wal.with(
+            move |state|
+            requires {
+                count wal_token.old ≡ 0
+                × wal_token.old.name
+                  ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.base ≡ state.old.base
+                × state.new.half.name
+                  ≡ state.old.half.name
+            }
+            ensures own {
+                count wal_token.new ≡ 1
+                × (f : _) × result.0 ≡ f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.auth_session state.old.base
+                          result.1 result.2 ]
+                  × state.old.base ≤ result.2
+                  × result.2 ≤ result.1
+            }
+            {
+                wal_token.advance(&mut state.half);
+                state.present = false;
+                let fragment = match state.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+                (fragment, state.covered, state.synced)
+            },
         );
-        let db = AuthDbState::take(&self.auth_db, db_token);
-        (wal, db)
+        let (db, written) = self.auth_db.with(
+            move |state|
+            requires {
+                count db_token.old ≡ 0
+                × db_token.old.name
+                  ≡ state.old.half.name
+            }
+            ensures key {
+                state.new.half.name
+                  ≡ state.old.half.name
+            }
+            ensures own {
+                count db_token.new ≡ 1
+                × (f : _) × result.0 ≡ f
+                  × f.name ≡ B-DbBrand.element_name
+                  × f.part ≡ specs.encode_part
+                      [ specs.auth_db_session result.1 ]
+                  × specs.no_dup_nat result.1 ≡ true
+            }
+            {
+                db_token.advance(&mut state.half);
+                state.present = false;
+                let fragment = match state.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+                (fragment, std::mem::take(&mut state.written))
+            },
+        );
+        (wal, db, covered, synced, written)
     }
 
     pub(crate) fn read_page(&self, id: PageId) -> Result<PageImage>
@@ -517,23 +788,31 @@ impl<B: DbBrand> DiskManager<B> {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
+        let mut state = self.db_file.lock();
         let mut image: PageImage = [0u8; PAGE_SIZE];
-        let mut guard = self.db_file.lock();
-        match &mut guard.file {
+        match &mut state.file {
             Some(file) => {
-                // A short read (the page is wholly or partly
-                // past EOF) is Error::Corrupt, not Io: a split
-                // crash can leave a reachable PageId (meta
-                // root, right link, separator) whose page was
-                // allocated in the meta page but never written,
-                // and at open that must classify as a torn page
-                // so the WAL rebuild triggers instead of the
-                // open failing forever on Io (C1). Genuine I/O
-                // errors stay Error::Io.
-                match read_exact_at_logged(file, &mut image[..], offset as usize) {
+                // A short read (the page is wholly or
+                // partly past EOF) is Error::Corrupt,
+                // not Io: a split crash can leave a
+                // reachable PageId (meta root, right
+                // link, separator) whose page was
+                // allocated in the meta page but never
+                // written, and at open that must
+                // classify as a torn page so the WAL
+                // rebuild triggers instead of the open
+                // failing forever on Io (C1). Genuine
+                // I/O errors stay Error::Io.
+                match read_exact_at_logged(
+                    file,
+                    &mut image[..],
+                    offset as usize,
+                ) {
                     Ok(()) => Ok(image),
                     Err(e) => {
-                        if e.kind() == io::ErrorKind::UnexpectedEof {
+                        if e.kind()
+                            == io::ErrorKind::UnexpectedEof
+                        {
                             Err(ErrorState::corrupt())
                         } else {
                             Err(ErrorState::io(&e))
@@ -545,10 +824,16 @@ impl<B: DbBrand> DiskManager<B> {
         }
     }
 
-    /// Whole-page positioned write. Tier 2 ensures: on Ok, a made
-    /// session opened on the database (or rebuild) path recorded
-    /// write exchanges covering the page's byte range.
-    pub(crate) fn write_page(&self, id: PageId, data: &PageImage) -> Result<()>
+    /// Whole-page positioned write before wiring
+    /// (create/rebuild file initialization): no auth
+    /// fragment is installed yet, so no DB write exchange
+    /// and the page is not in the written-pages set.
+    /// Tier 2 ensures as write_page.
+    pub(crate) fn write_page_plain(
+        &self,
+        id: PageId,
+        data: &PageImage,
+    ) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (v : _) → result ≡ Ok v
@@ -562,19 +847,98 @@ impl<B: DbBrand> DiskManager<B> {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
-        let mut guard = self.db_file.lock();
-        match &mut guard.file {
+        let mut state = self.db_file.lock();
+        match &mut state.file {
             Some(file) => {
-                write_all_at_logged(file, &data[..], offset as usize)?;
-                Ok(())
+                write_all_at_logged(
+                    file,
+                    &data[..],
+                    offset as usize,
+                )?;
             }
-            None => Err(ErrorState::new(Error::DbClosed)),
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
         }
+        Ok(())
+    }
+
+    /// Whole-page positioned write with the DB write
+    /// exchange (design/10 section 3.2): after the write,
+    /// holding the DB file mutex and then the auth mutex,
+    /// `id` joins AuthDbSession.written_pages and the
+    /// duplicable AgreeDbWritten(id) is issued. Tier 2
+    /// ensures: on Ok, a made session opened on the
+    /// database (or rebuild) path recorded write exchanges
+    /// covering the page's byte range.
+    pub(crate) fn write_page(
+        &self,
+        id: PageId,
+        data: &PageImage,
+    ) -> Result<AgreeDbWritten<B>>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        ensures occupancy {
+            (w : _) → result ≡ Ok w
+            → w.page ≡ id
+              × (path : _) × (file : _)
+              × specs.DbOpened path file
+              × specs.HasMade file.session
+              × specs.CoveredBy file.descriptor
+                  file.session.calls
+                  (id * 4096) (id * 4096 + 4096)
+        }
+    {
+        let offset = match id.checked_mul(PAGE_SIZE as u64) {
+            Some(o) => o,
+            None => return Err(ErrorState::corrupt()),
+        };
+        let mut state = self.db_file.lock();
+        match &mut state.file {
+            Some(file) => {
+                write_all_at_logged(
+                    file,
+                    &data[..],
+                    offset as usize,
+                )?;
+            }
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+        }
+        self.auth_db.with(move |state|
+            ensures key {
+                state.new.half.name
+                  ≡ state.old.half.name
+            }
+            ensures own {
+                (w : _) → result ≡ Ok w → w.page ≡ id
+            }
+        {
+            if !state.present {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+            let written_old =
+                std::mem::take(&mut state.written);
+            state.written = written_add(&written_old[..], id);
+            let mut fragment = match state.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            let agree = exchange_auth_db_write(
+                &mut fragment,
+                written_old,
+                id,
+            );
+            state.fragment = Some(fragment);
+            Ok(agree)
+        })
     }
 
     /// Tier 2 ensures: on Ok, a made session opened on the
     /// database (or rebuild) path ends with a successful sync
     /// exchange, after every exchange recorded before it there.
+    /// DB sync has no auth assertion to advance (the
+    /// written-pages set records writes, not syncs).
     pub(crate) fn sync_db(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
@@ -584,8 +948,8 @@ impl<B: DbBrand> DiskManager<B> {
               × specs.EndsWithSync file
         }
     {
-        let mut guard = self.db_file.lock();
-        match &mut guard.file {
+        let mut state = self.db_file.lock();
+        match &mut state.file {
             Some(file) => {
                 sync_all_logged(file)?;
                 Ok(())
@@ -597,36 +961,13 @@ impl<B: DbBrand> DiskManager<B> {
     pub(crate) fn db_file_size(&self) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut guard = self.db_file.lock();
-        match &mut guard.file {
-            Some(file) => Ok(Logged::metadata(file)?.len()),
+        let mut state = self.db_file.lock();
+        match &mut state.file {
+            Some(file) => {
+                Ok(Logged::metadata(file)?.len())
+            }
             None => Err(ErrorState::new(Error::DbClosed)),
         }
-    }
-
-    /// Appends at the current end of the WAL and returns the offset
-    /// the bytes occupy (LSN = byte offset). Callers are serialized
-    /// by the log manager (Phase 4). Tier 2 ensures as
-    /// `wal_write_at`, at the returned offset.
-    pub(crate) fn wal_append(&self, data: &[u8]) -> Result<u64>
-        requires claim { specs.IsClaim File-ghosts.allows }
-        ensures occupancy {
-            (offset : _) → result ≡ Ok offset
-            → (path : _) × (file : _) × (base covered : _)
-              × specs.WalOpened path file
-              × (length data.now ≡ 0 ⊎ specs.HasMade file.session)
-              × specs.CoveredBy file.descriptor file.session.calls
-                  offset (offset + length data.now)
-              × base ≤ covered
-              × specs.CoveredBy file.descriptor file.session.calls
-                  base covered
-              × (covered ≥ offset + length data.now
-                 ⊎ covered < offset)
-        }
-    {
-        let offset = self.wal_end.load(Ordering::SeqCst);
-        self.wal_write_at(offset, data)?;
-        Ok(offset)
     }
 
     /// Test-only fault injection: make subsequent WAL writes fail
@@ -641,35 +982,56 @@ impl<B: DbBrand> DiskManager<B> {
     }
 
     /// Positioned WAL write at an explicit offset (the log
-    /// manager's claim / flush / direct writes). Advances the
-    /// tracked end if the write extends the file.
+    /// manager's claim / flush / direct writes) with the
+    /// write meeting (design/10 section 3.2): after the
+    /// write succeeds, holding the WAL file mutex and then
+    /// the auth mutex, auth covered advances to max(auth
+    /// covered, the wrapper covered watermark) and agree
+    /// covered is overwritten from auth. Advances the
+    /// tracked end if the write extends the file. A write
+    /// that does not join the covered prefix (a gap the
+    /// log manager's protocol never creates for bytes it
+    /// later flushes) fails with Corrupt and no meeting:
+    /// the caller poisons the log rather than advancing
+    /// watermarks over a hole.
     ///
-    /// Tier 2 ensures: on Ok, a session opened on the WAL path
-    /// (made, unless the write was empty) recorded write
-    /// exchanges covering [offset, offset + length data), and
-    /// covering the contiguous prefix [base, covered) for the
-    /// wrapper's base/covered watermarks, where covered reaches
-    /// the write's end unless the write started past the covered
-    /// prefix (a gap the log manager's protocol never creates
-    /// for bytes it later flushes; see design/07 section 6).
-    pub(crate) fn wal_write_at(&self, offset: u64, data: &[u8]) -> Result<u64>
+    /// Tier 2 ensures: on Ok, a session opened on the WAL
+    /// path (made, unless the write was empty) recorded
+    /// write exchanges covering [offset, offset + length
+    /// data), and covering the contiguous prefix
+    /// [base, covered) for the wrapper's base/covered
+    /// watermarks, where covered reaches the write's end.
+    pub(crate) fn wal_write_at(
+        &self,
+        offset: u64,
+        data: &[u8],
+        agree: &mut AgreeSession<B>,
+    ) -> Result<u64>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
             → e.error ≢ types.error-Error.NotFound
+              × agree.new.covered ≡ agree.old.covered
+              × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
         }
         ensures occupancy {
             (covered : _) → result ≡ Ok covered
             → (path : _) × (file : _) × (base : _)
               × specs.WalOpened path file
-              × (length data.now ≡ 0 ⊎ specs.HasMade file.session)
-              × specs.CoveredBy file.descriptor file.session.calls
+              × (length data.now ≡ 0
+                 ⊎ specs.HasMade file.session)
+              × specs.CoveredBy file.descriptor
+                  file.session.calls
                   offset (offset + length data.now)
               × base ≤ covered
-              × specs.CoveredBy file.descriptor file.session.calls
-                  base covered
-              × (covered ≥ offset + length data.now
-                 ⊎ covered < offset)
+              × specs.CoveredBy file.descriptor
+                  file.session.calls base covered
+              × covered ≥ offset + length data.now
+              × agree.new.covered ≥ covered
+              × agree.new.covered ≥ agree.old.covered
+              × agree.new.synced ≡ agree.old.synced
+              × agree.new.fragment.name ≡ B-DbBrand.element_name
         }
     {
         if self.fail_wal_writes.load(Ordering::SeqCst) {
@@ -683,28 +1045,241 @@ impl<B: DbBrand> DiskManager<B> {
         }
         let end = match offset.checked_add(data.len() as u64) {
             Some(e) => e,
-            None => return Err(ErrorState::new(Error::InvalidArgument)),
-        };
-        let covered = {
-            let mut guard = self.wal_file.lock();
-            match &mut guard.file {
-                Some(file) => {
-                    write_all_at_logged(file, data, offset as usize)?;
-                    // Occupancy shadow (see DiskWalFile): extend
-                    // the covered prefix when this write joins it.
-                    // The returned watermark is what lets the log
-                    // manager advance its written watermark in a
-                    // contract-visible way (design/07 section 6).
-                    if offset <= guard.covered && end > guard.covered {
-                        guard.covered = end;
-                    }
-                    guard.covered
-                }
-                None => return Err(ErrorState::new(Error::DbClosed)),
+            None => {
+                return Err(ErrorState::new(
+                    Error::InvalidArgument,
+                ));
             }
         };
-        // Advance the tracked end atomically: concurrent positioned
-        // writes must not lose each other's extension.
+        let covered = {
+            let mut state = self.wal_file.lock();
+            match &mut state.file {
+                Some(file) => {
+                    write_all_at_logged(
+                        file,
+                        data,
+                        offset as usize,
+                    )?;
+                }
+                None => {
+                    return Err(ErrorState::new(Error::DbClosed));
+                }
+            }
+            // Occupancy shadow: extend the covered prefix
+            // when this write joins it.
+            if offset <= state.covered && end > state.covered {
+                state.covered = end;
+            }
+            if state.covered < end {
+                return Err(ErrorState::corrupt());
+            }
+            let covered = state.covered;
+            self.auth_wal.with(move |auth|
+                ensures key {
+                    auth.new.base ≡ auth.old.base
+                    × auth.new.half.name
+                      ≡ auth.old.half.name
+                }
+                ensures own {
+                    (e : _) → result ≡ Err e
+                    → e.error ≢ types.error-Error.NotFound
+                      × agree.new.covered ≡ agree.old.covered
+                      × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+                }
+                ensures own_ok {
+                    (v : _) → result ≡ Ok v
+                    → v ≡ covered
+                      × agree.new.covered ≥ covered
+                      × agree.new.covered ≥ agree.old.covered
+                      × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+                }
+            {
+                if !auth.present {
+                    return Err(ErrorState::new(Error::DbClosed));
+                }
+                let new_covered = if auth.covered > covered {
+                    auth.covered
+                } else {
+                    covered
+                };
+                let mut fragment = match auth.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+                exchange_agree_write(
+                    &mut fragment,
+                    agree,
+                    auth.base,
+                    auth.covered,
+                    auth.synced,
+                    agree.synced,
+                    new_covered,
+                );
+                auth.fragment = Some(fragment);
+                auth.covered = new_covered;
+                Ok(covered)
+            })?
+        };
+        // Advance the tracked end atomically: concurrent
+        // positioned writes must not lose each other's
+        // extension.
+        let mut current = self.wal_end.load(Ordering::SeqCst);
+        while current < end {
+            match self.wal_end.compare_exchange_weak(
+                current,
+                end,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+        Ok(covered)
+    }
+
+    /// Two-agree form of wal_write_at: the flush copy
+    /// write meets the caller's agree fragment and the
+    /// log manager's retained watermark fragment in one
+    /// exchange.
+    pub(crate) fn wal_write_at2(
+        &self,
+        offset: u64,
+        data: &[u8],
+        agree1: &mut AgreeSession<B>,
+        agree2: &mut AgreeSession<B>,
+    ) -> Result<u64>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+              × agree1.new.covered ≡ agree1.old.covered
+              × agree1.new.synced ≡ agree1.old.synced
+              × agree2.new.covered ≡ agree2.old.covered
+              × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        }
+        ensures occupancy {
+            (covered : _) → result ≡ Ok covered
+            → (path : _) × (file : _) × (base : _)
+              × specs.WalOpened path file
+              × (length data.now ≡ 0
+                 ⊎ specs.HasMade file.session)
+              × specs.CoveredBy file.descriptor
+                  file.session.calls
+                  offset (offset + length data.now)
+              × base ≤ covered
+              × specs.CoveredBy file.descriptor
+                  file.session.calls base covered
+              × covered ≥ offset + length data.now
+              × agree1.new.covered ≥ covered
+              × agree1.new.covered ≥ agree1.old.covered
+              × agree1.new.synced ≡ agree1.old.synced
+              × agree2.new.covered ≥ covered
+              × agree2.new.covered ≥ agree2.old.covered
+              × agree2.new.synced ≡ agree2.old.synced
+              × agree1.new.fragment.name ≡ B-DbBrand.element_name
+              × agree2.new.fragment.name ≡ B-DbBrand.element_name
+        }
+    {
+        if self.fail_wal_writes.load(Ordering::SeqCst) {
+            return Err(ErrorState {
+                error: Error::Io,
+                os_error: Some(crate::error::OsError {
+                    kind: io::ErrorKind::Other,
+                    raw: None,
+                }),
+            });
+        }
+        let end = match offset.checked_add(data.len() as u64) {
+            Some(e) => e,
+            None => {
+                return Err(ErrorState::new(
+                    Error::InvalidArgument,
+                ));
+            }
+        };
+        let covered = {
+            let mut state = self.wal_file.lock();
+            match &mut state.file {
+                Some(file) => {
+                    write_all_at_logged(
+                        file,
+                        data,
+                        offset as usize,
+                    )?;
+                }
+                None => {
+                    return Err(ErrorState::new(Error::DbClosed));
+                }
+            }
+            if offset <= state.covered && end > state.covered {
+                state.covered = end;
+            }
+            if state.covered < end {
+                return Err(ErrorState::corrupt());
+            }
+            let covered = state.covered;
+            self.auth_wal.with(move |auth|
+                ensures key {
+                    auth.new.base ≡ auth.old.base
+                    × auth.new.half.name
+                      ≡ auth.old.half.name
+                }
+                ensures own {
+                    (e : _) → result ≡ Err e
+                    → e.error ≢ types.error-Error.NotFound
+                      × agree1.new.covered ≡ agree1.old.covered
+                      × agree1.new.synced ≡ agree1.old.synced
+                      × agree2.new.covered ≡ agree2.old.covered
+                      × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+                }
+                ensures own_ok {
+                    (v : _) → result ≡ Ok v
+                    → v ≡ covered
+                      × agree1.new.covered ≥ covered
+                      × agree1.new.covered ≥ agree1.old.covered
+                      × agree1.new.synced ≡ agree1.old.synced
+                      × agree2.new.covered ≥ covered
+                      × agree2.new.covered ≥ agree2.old.covered
+                      × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+                }
+            {
+                if !auth.present {
+                    return Err(ErrorState::new(Error::DbClosed));
+                }
+                let new_covered = if auth.covered > covered {
+                    auth.covered
+                } else {
+                    covered
+                };
+                let mut fragment = match auth.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+                exchange_agree_write2(
+                    &mut fragment,
+                    agree1,
+                    agree2,
+                    auth.base,
+                    auth.covered,
+                    auth.synced,
+                    agree1.synced,
+                    agree2.synced,
+                    new_covered,
+                );
+                auth.fragment = Some(fragment);
+                auth.covered = new_covered;
+                Ok(covered)
+            })?
+        };
         let mut current = self.wal_end.load(Ordering::SeqCst);
         while current < end {
             match self.wal_end.compare_exchange_weak(
@@ -726,23 +1301,25 @@ impl<B: DbBrand> DiskManager<B> {
     pub(crate) fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut guard = self.wal_file.lock();
-        match &mut guard.file {
+        let mut state = self.wal_file.lock();
+        match &mut state.file {
             Some(file) => {
-                read_exact_at_logged(file, out, offset as usize)?;
+                read_exact_at_logged(
+                    file,
+                    out,
+                    offset as usize,
+                )?;
                 Ok(())
             }
             None => Err(ErrorState::new(Error::DbClosed)),
         }
     }
 
-    /// Tier 2 ensures: on Ok, a made session opened on the WAL
-    /// path ends with a successful sync exchange, and in that
-    /// session the sync postdates writes covering the wrapper's
-    /// contiguous prefix [base, covered). Which prefix a caller
-    /// may rely on is the log manager's watermark question
-    /// (design/07 section 6 boundary).
-    pub(crate) fn wal_flush(&self) -> Result<()>
+    /// WAL sync before wiring (open prefix sync, create):
+    /// no auth fragment is installed yet; the sync is what
+    /// justifies the auth base at wiring. Tier 2 ensures
+    /// as wal_flush.
+    pub(crate) fn wal_flush_plain(&self) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -767,43 +1344,383 @@ impl<B: DbBrand> DiskManager<B> {
                 }),
             });
         }
-        let mut guard = self.wal_file.lock();
-        match &mut guard.file {
+        let mut state = self.wal_file.lock();
+        match &mut state.file {
             Some(file) => {
                 sync_all_logged(file)?;
-                guard.synced = guard.covered;
-                Ok(())
             }
-            None => Err(ErrorState::new(Error::DbClosed)),
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
         }
+        state.synced = state.covered;
+        Ok(())
     }
 
-    /// Truncates/extends the WAL file and resets the tracked end.
-    /// Used by recovery setup and tests; normal operation never
-    /// truncates the WAL.
-    pub(crate) fn wal_set_len(&self, len: u64) -> Result<()>
+    /// WAL sync with the sync meeting (design/10 section
+    /// 3.2), separate from any write meeting: after the
+    /// sync succeeds, holding the WAL file mutex and then
+    /// the auth mutex, auth synced advances to auth
+    /// covered and agree covered/synced are overwritten
+    /// from auth.
+    /// Tier 2 ensures: on Ok, a made session opened on the
+    /// WAL path ends with a successful sync exchange, and
+    /// in that session the sync postdates writes covering
+    /// the wrapper's contiguous prefix [base, covered).
+    pub(crate) fn wal_flush(
+        &self,
+        agree: &mut AgreeSession<B>,
+    ) -> Result<()>
         requires claim { specs.IsClaim File-ghosts.allows }
-    {
-        let mut guard = self.wal_file.lock();
-        match &mut guard.file {
-            Some(file) => {
-                Logged::set_len(file, len as usize)?;
-                // Reset the occupancy watermarks in one assignment
-                // so the wrapper invariant holds throughout.
-                let path = guard.path.clone();
-                let file = guard.file.take();
-                *guard = DiskWalFile {
-                    file: file,
-                    path: path,
-                    base: len,
-                    covered: len,
-                    synced: len,
-                };
-                self.wal_end.store(len, Ordering::SeqCst);
-                Ok(())
-            }
-            None => Err(ErrorState::new(Error::DbClosed)),
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+              × agree.new.covered ≡ agree.old.covered
+              × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
         }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (path : _) × (file : _) × (base covered : _)
+              × specs.WalOpened path file
+              × specs.HasMade file.session
+              × specs.EndsWithSync file
+              × base ≤ covered
+              × specs.SyncedCover file base covered
+              × agree.new.covered ≡ agree.new.synced
+              × agree.new.covered ≥ agree.old.covered
+              × agree.new.synced ≥ agree.old.synced
+              × agree.new.synced ≥ self.now.auth_wal.first.base
+              × agree.new.fragment.name ≡ B-DbBrand.element_name
+        }
+    {
+        if self.fail_wal_flush.load(Ordering::SeqCst) {
+            return Err(ErrorState {
+                error: Error::Io,
+                os_error: Some(crate::error::OsError {
+                    kind: io::ErrorKind::Other,
+                    raw: None,
+                }),
+            });
+        }
+        let mut state = self.wal_file.lock();
+        match &mut state.file {
+            Some(file) => {
+                sync_all_logged(file)?;
+            }
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+        }
+        state.synced = state.covered;
+        self.auth_wal.with(move |auth|
+            ensures key {
+                auth.new.base ≡ auth.old.base
+                × auth.new.half.name
+                  ≡ auth.old.half.name
+            }
+            ensures own {
+                (e : _) → result ≡ Err e
+                → e.error ≢ types.error-Error.NotFound
+                  × agree.new.covered ≡ agree.old.covered
+                  × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+            }
+            ensures own_ok {
+                (v : _) → result ≡ Ok v
+                → agree.new.covered ≡ agree.new.synced
+                  × agree.new.covered ≥ agree.old.covered
+                  × agree.new.synced ≥ agree.old.synced
+                  × agree.new.synced ≥ auth.old.base
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+            }
+        {
+            if !auth.present {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+            let mut fragment = match auth.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            exchange_agree_sync(
+                &mut fragment,
+                agree,
+                auth.base,
+                auth.covered,
+                auth.synced,
+            );
+            auth.fragment = Some(fragment);
+            auth.synced = auth.covered;
+            Ok(())
+        })
+    }
+
+    /// Two-agree form of wal_flush: the flush sync meets
+    /// the caller's agree fragment and the retained
+    /// watermark fragment in one exchange.
+    pub(crate) fn wal_flush2(
+        &self,
+        agree1: &mut AgreeSession<B>,
+        agree2: &mut AgreeSession<B>,
+    ) -> Result<()>
+        requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+              × agree1.new.covered ≡ agree1.old.covered
+              × agree1.new.synced ≡ agree1.old.synced
+              × agree2.new.covered ≡ agree2.old.covered
+              × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        }
+        ensures occupancy {
+            (v : _) → result ≡ Ok v
+            → (path : _) × (file : _) × (base covered : _)
+              × specs.WalOpened path file
+              × specs.HasMade file.session
+              × specs.EndsWithSync file
+              × base ≤ covered
+              × specs.SyncedCover file base covered
+              × agree1.new.covered ≡ agree1.new.synced
+              × agree1.new.covered ≥ agree1.old.covered
+              × agree1.new.synced ≥ agree1.old.synced
+              × agree1.new.synced ≥ agree2.old.covered
+              × agree1.new.synced ≥ agree2.old.synced
+              × agree2.new.covered ≡ agree2.new.synced
+              × agree2.new.covered ≥ agree2.old.covered
+              × agree2.new.synced ≥ agree2.old.synced
+              × agree2.new.synced ≥ agree1.old.covered
+              × agree2.new.synced ≥ agree1.old.synced
+              × agree1.new.fragment.name ≡ B-DbBrand.element_name
+              × agree2.new.fragment.name ≡ B-DbBrand.element_name
+        }
+    {
+        if self.fail_wal_flush.load(Ordering::SeqCst) {
+            return Err(ErrorState {
+                error: Error::Io,
+                os_error: Some(crate::error::OsError {
+                    kind: io::ErrorKind::Other,
+                    raw: None,
+                }),
+            });
+        }
+        let mut state = self.wal_file.lock();
+        match &mut state.file {
+            Some(file) => {
+                sync_all_logged(file)?;
+            }
+            None => {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+        }
+        state.synced = state.covered;
+        self.auth_wal.with(move |auth|
+            ensures key {
+                auth.new.base ≡ auth.old.base
+                × auth.new.half.name
+                  ≡ auth.old.half.name
+            }
+            ensures own {
+                (e : _) → result ≡ Err e
+                → e.error ≢ types.error-Error.NotFound
+                  × agree1.new.covered ≡ agree1.old.covered
+                  × agree1.new.synced ≡ agree1.old.synced
+                  × agree2.new.covered ≡ agree2.old.covered
+                  × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+            }
+            ensures own_ok {
+                (v : _) → result ≡ Ok v
+                → agree1.new.covered ≡ agree1.new.synced
+                  × agree1.new.covered ≥ agree1.old.covered
+                  × agree1.new.synced ≥ agree1.old.synced
+                  × agree1.new.synced ≥ agree2.old.covered
+                  × agree1.new.synced ≥ agree2.old.synced
+                  × agree2.new.covered ≡ agree2.new.synced
+                  × agree2.new.covered ≥ agree2.old.covered
+                  × agree2.new.synced ≥ agree2.old.synced
+                  × agree2.new.synced ≥ agree1.old.covered
+                  × agree2.new.synced ≥ agree1.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+            }
+        {
+            if !auth.present {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+            let mut fragment = match auth.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            exchange_agree_sync2(
+                &mut fragment,
+                agree1,
+                agree2,
+                auth.base,
+                auth.covered,
+                auth.synced,
+            );
+            auth.fragment = Some(fragment);
+            auth.synced = auth.covered;
+            Ok(())
+        })
+    }
+
+    /// Learn meeting (design/10 section 3.2): no disk
+    /// I/O; exchange with AuthSession in the auth mutex,
+    /// overwriting agree covered/synced from auth.
+    /// This is what makes the group-commit bound provable
+    /// on the already-flushed path, and it is never
+    /// skipped on the basis of the agree fragment's
+    /// existing value.
+    pub(crate) fn learn_session(
+        &self,
+        agree: &mut AgreeSession<B>,
+    ) -> Result<()>
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+              × agree.new.covered ≡ agree.old.covered
+              × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+        }
+        ensures {
+            (v : _) → result ≡ Ok v
+            → agree.new.covered ≥ agree.old.covered
+              × agree.new.synced ≥ agree.old.synced
+              × agree.new.covered ≥ self.now.auth_wal.first.base
+              × agree.new.synced ≥ self.now.auth_wal.first.base
+              × agree.new.fragment.name ≡ B-DbBrand.element_name
+        }
+    {
+        self.auth_wal.with(move |auth|
+            ensures key {
+                auth.new.base ≡ auth.old.base
+                × auth.new.half.name
+                  ≡ auth.old.half.name
+            }
+            ensures own {
+                (e : _) → result ≡ Err e
+                → e.error ≢ types.error-Error.NotFound
+                  × agree.new.covered ≡ agree.old.covered
+                  × agree.new.synced ≡ agree.old.synced
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+            }
+            ensures own_ok {
+                (v : _) → result ≡ Ok v
+                → agree.new.covered ≥ agree.old.covered
+                  × agree.new.synced ≥ agree.old.synced
+                  × agree.new.covered ≥ auth.old.base
+                  × agree.new.synced ≥ auth.old.base
+                      × agree.new.fragment.name ≡ agree.old.fragment.name
+            }
+        {
+            if !auth.present {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+            let mut fragment = match auth.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            exchange_agree_learn(
+                &mut fragment,
+                agree,
+                auth.base,
+                auth.covered,
+                auth.synced,
+            );
+            auth.fragment = Some(fragment);
+            Ok(())
+        })
+    }
+
+    /// Two-agree form of learn_session.
+    pub(crate) fn learn_session2(
+        &self,
+        agree1: &mut AgreeSession<B>,
+        agree2: &mut AgreeSession<B>,
+    ) -> Result<()>
+        ensures {
+            (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+              × agree1.new.covered ≡ agree1.old.covered
+              × agree1.new.synced ≡ agree1.old.synced
+              × agree2.new.covered ≡ agree2.old.covered
+              × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        }
+        ensures {
+            (v : _) → result ≡ Ok v
+            → agree1.new.covered ≥ agree1.old.covered
+              × agree1.new.synced ≥ agree1.old.synced
+              × agree1.new.covered ≥ agree2.old.covered
+              × agree1.new.synced ≥ agree2.old.synced
+              × agree2.new.covered ≥ agree2.old.covered
+              × agree2.new.synced ≥ agree2.old.synced
+              × agree2.new.covered ≥ agree1.old.covered
+              × agree2.new.synced ≥ agree1.old.synced
+              × agree1.new.synced ≥ self.now.auth_wal.first.base
+              × agree1.new.fragment.name ≡ B-DbBrand.element_name
+              × agree2.new.fragment.name ≡ B-DbBrand.element_name
+              × agree2.new.synced ≥ self.now.auth_wal.first.base
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+        }
+    {
+        self.auth_wal.with(move |auth|
+            ensures key {
+                auth.new.base ≡ auth.old.base
+                × auth.new.half.name
+                  ≡ auth.old.half.name
+            }
+            ensures own {
+                (e : _) → result ≡ Err e
+                → e.error ≢ types.error-Error.NotFound
+                  × agree1.new.covered ≡ agree1.old.covered
+                  × agree1.new.synced ≡ agree1.old.synced
+                  × agree2.new.covered ≡ agree2.old.covered
+                  × agree2.new.synced ≡ agree2.old.synced
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+            }
+            ensures own_ok {
+                (v : _) → result ≡ Ok v
+                → agree1.new.covered ≥ agree1.old.covered
+                  × agree1.new.synced ≥ agree1.old.synced
+                  × agree1.new.covered ≥ agree2.old.covered
+                  × agree1.new.synced ≥ agree2.old.synced
+                  × agree2.new.covered ≥ agree2.old.covered
+                  × agree2.new.synced ≥ agree2.old.synced
+                  × agree2.new.covered ≥ agree1.old.covered
+                  × agree2.new.synced ≥ agree1.old.synced
+                  × agree1.new.synced ≥ auth.old.base
+                  × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                  × agree2.new.synced ≥ auth.old.base
+                      × agree1.new.fragment.name ≡ agree1.old.fragment.name
+                      × agree2.new.fragment.name ≡ agree2.old.fragment.name
+            }
+        {
+            if !auth.present {
+                return Err(ErrorState::new(Error::DbClosed));
+            }
+            let mut fragment = match auth.fragment.take() {
+                Some(fragment) => fragment,
+                None => Element::new(),
+            };
+            exchange_agree_learn2(
+                &mut fragment,
+                agree1,
+                agree2,
+                auth.base,
+                auth.covered,
+                auth.synced,
+            );
+            auth.fragment = Some(fragment);
+            Ok(())
+        })
     }
 
     #[total]
@@ -811,11 +1728,37 @@ impl<B: DbBrand> DiskManager<B> {
         self.wal_end.load(Ordering::SeqCst)
     }
 
-    /// Resets the tracked WAL end without touching the file:
-    /// after recovery analysis, appends resume at valid_log_end
-    /// and overwrite the torn tail in place; the file is not
-    /// truncated as an operation (design/03 section 4).
-    pub(crate) fn set_wal_end(&self, end: u64) {
+    /// Resets the tracked WAL end without touching the
+    /// file: after recovery analysis, appends resume at
+    /// valid_log_end and overwrite the torn tail in place;
+    /// the file is not truncated as an operation
+    /// (design/03 section 4). Pre-publication only, before
+    /// install_auth: the wrapper base/covered/synced
+    /// shadows reset to valid_log_end so the wrapper
+    /// invariant and the auth assertion installed at
+    /// wiring agree from the first meeting (design/10
+    /// section 3.2). Normal operation never truncates the
+    /// WAL; there is no wal_set_len.
+    pub(crate) fn set_wal_end(&mut self, end: u64)
+        ensures {
+            self.new.auth_base ≡ end
+            × self.new.auth_installed ≡ false
+        }
+    {
+        {
+            let mut state = self.wal_file.lock();
+            let file = state.file.take();
+            let path = state.path.clone();
+            *state = DiskWalFile {
+                file: file,
+                path: path,
+                base: end,
+                covered: end,
+                synced: end,
+            };
+        }
+        self.auth_base = end;
+        self.auth_installed = false;
         self.wal_end.store(end, Ordering::SeqCst);
     }
 
@@ -824,17 +1767,19 @@ impl<B: DbBrand> DiskManager<B> {
     /// Closing needs no claim: the claim allows closing any open
     /// file at any time.
     pub(crate) fn close_files(&self) {
-        {
-            let mut guard = self.db_file.lock();
-            if let Some(file) = guard.file.take() {
-                let _ = file.close();
-            }
+        let db_file = {
+            let mut state = self.db_file.lock();
+            state.file.take()
+        };
+        if let Some(file) = db_file {
+            let _ = file.close();
         }
-        {
-            let mut guard = self.wal_file.lock();
-            if let Some(file) = guard.file.take() {
-                let _ = file.close();
-            }
+        let wal_file = {
+            let mut state = self.wal_file.lock();
+            state.file.take()
+        };
+        if let Some(file) = wal_file {
+            let _ = file.close();
         }
     }
 }
@@ -883,12 +1828,12 @@ pub(crate) fn open_or_create_files<B: DbBrand>(
             next_tx_id: 1,
             created_with_version: created_with_version,
         };
-        disk.write_page(0, &encode_meta_page(&meta))?;
+        disk.write_page_plain(0, &encode_meta_page(&meta))?;
         let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
         root.seal_checksum();
-        disk.write_page(1, &root.image)?;
+        disk.write_page_plain(1, &root.image)?;
         disk.sync_db()?;
-        disk.wal_flush()?;
+        disk.wal_flush_plain()?;
         sync_parent_dir(filepath)?;
         return Ok(OpenedFiles { disk: disk, meta: meta, created: true });
     }
@@ -953,10 +1898,10 @@ pub(crate) fn create_rebuild_disk<B: DbBrand>(
     let rebuild_file = open_rebuild_truncate(filepath)?;
     let wal_file = open_wal_existing(filepath)?;
     let disk = DiskManager::new(filepath, rebuild_file, wal_file, wal_end);
-    disk.write_page(0, &encode_meta_page(meta))?;
+    disk.write_page_plain(0, &encode_meta_page(meta))?;
     let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
     root.seal_checksum();
-    disk.write_page(1, &root.image)?;
+    disk.write_page_plain(1, &root.image)?;
     disk.sync_db()?;
     Ok(disk)
 }
@@ -985,7 +1930,10 @@ impl MetaAllocator {
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let meta = self.snapshot();
-        disk.write_page(0, &encode_meta_page(&meta))
+        match disk.write_page(0, &encode_meta_page(&meta)) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Allocates the next PageID: take page_count, increment,
@@ -1009,7 +1957,7 @@ impl MetaAllocator {
         // On failure the allocation did not happen: roll the
         // counter back so the ID is handed out again.
         match disk.write_page(0, &encode_meta_page(&meta)) {
-            Ok(()) => Ok(id),
+            Ok(_) => Ok(id),
             Err(e) => {
                 guard.page_count -= 1;
                 Err(e)
@@ -1027,7 +1975,7 @@ impl MetaAllocator {
         // On failure the swap did not happen (original
         // swap_root_page_id restores the meta root likewise).
         match disk.write_page(0, &encode_meta_page(&meta)) {
-            Ok(()) => Ok(()),
+            Ok(_) => Ok(()),
             Err(e) => {
                 guard.root_page_id = old_root;
                 Err(e)

@@ -3699,6 +3699,45 @@ existing ensures to make room.
   covers target (commit ensures refused). Interim
   invariant held: `known_pages = ∅`, no page assertions
   (Major 2).
+  Landed, with these implementation deviations recorded:
+  (a) the auth fragments live in their own `KeyedMutex`es
+  nested inside the file mutexes (file mutex first, then
+  auth mutex, positioned write/sync and exchange inside
+  the nesting; learn takes the auth mutex alone), because
+  a generic state holding a `File` cannot sit in a
+  `KeyedMutex` inside a generic containing type (the
+  `File` ghost parameters would be unspecified);
+  (b) the log manager additionally retains a watermark
+  agree fragment (split from the log agree source at
+  wiring, learned from auth before construction, dropped
+  with the inner) whose covered/synced lower-bound
+  shadows tie the log watermarks to auth bounds, so the
+  flush ensures are provable without a runtime
+  agree-bound check that would mask meeting-removal
+  mutations; flush meetings meet caller and retained
+  together, spill/direct completion learns retained and
+  scratch together;
+  (c) scratch splitting returns `Option<AgreeSession>`:
+  the absent-source branch is `DbClosed` at callers and
+  unreachable after wiring;
+  (d) `flush_exact` error ensures state agree synced at
+  least its old value, not unchanged, because the
+  defensive short branch may already have advanced it
+  through `flush_up_to`;
+  (e) the written-pages set records meeting `write_page`
+  calls since wiring, carried across open attempts;
+  pre-wiring plain initialization writes are excluded;
+  (f) shutdown performs the final learn meeting on its
+  scratch agree fragment; there is no final DB-auth
+  exchange at close (the written set may be empty, so no
+  `AgreeDbWritten` can be fabricated);
+  (g) the learn-meeting mutation as literally stated
+  (skip only when `agree.synced ≥ target` already holds)
+  is contract-sound for the bound alone, since the bound
+  was already learned and auth is monotone; shipped code
+  never skips learn on the basis of the agree value, and
+  the mutation evidence removes the learn meeting from
+  the already-flushed path unconditionally.
 - **Phase 3 — `AuthMaster` begin/end + `TxState` bundle
   skeleton.** Master state with runtime mirror sets,
   begin under lifecycle with master as id source

@@ -589,6 +589,7 @@ pub(crate) struct Tree<B: DbBrand> {
     pub(crate) shape_level: u64,
     pub(crate) shape_epoch: u64,
     pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
+    // Auth fragments installed before wiring; meta
     _brand: PhantomData<fn() -> B>,
 }
 

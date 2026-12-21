@@ -314,25 +314,39 @@ terms:
   byte), and once `flushed > base` some such session synced
   after covering writes. `flush_up_to(target)` succeeding
   implies union cover up to some `goal ≤ target`, with a
-  synced session once `goal > base`. `flush_exact(target)`
-  (phase 4 stage (a)) additionally runtime-checks the
-  synced watermark: Ok implies `synced ≥ target`; a short
-  sync (target past appended WAL) errors and poisons
-  instead of silently clamping.
-- **Commit.** A writing commit that succeeds leaves the
-  transaction's `durable_end` shadow at the Commit record
-  end, `synced_shadow ≥ durable_end`, with union cover up
-  to some `goal ≤ durable_end` and a synced WAL session.
-  A read-only commit leaves `durable_end = 0`.
-- **Write-back.** Frame write-back calls
-  `flush_exact(page_lsn)` before sealing/writing the page
-  (trait bound: Ok implies synced ≥ page LSN; a corrupt
-  page LSN past the WAL now fails write-back), and a
-  successful write-back implies a made DB-opened session
-  recorded writes covering the page's byte range. The
-  write-back ensures' synced component is existential
-  over the LSN; the bound's teeth are the trait contract
-  and the call sequence.
+  synced session once `goal > base`.
+  `flush_exact(target, agree)` (Tier B phase 2)
+  succeeding implies the caller's agree fragment has
+  `synced >= target`, with the agree fragment's name
+  equal to the brand element name; a short sync errors
+  and poisons instead of silently clamping, and an exact
+  target past the next LSN errors and poisons without a
+  meeting. On error the agree fragment's synced value is
+  at least its old value (the defensive short branch may
+  already have advanced it through `flush_up_to`).
+- **Commit (literal identity, Tier B phase 2).** A
+  writing commit that succeeds leaves the transaction
+  handle's agree fragment with `synced >= durable_end`
+  (the Commit record's end) and the agree fragment's
+  name equal to the brand element name, in addition to
+  the Tier A statement (`durable_end` shadow at the
+  Commit record end, `synced_shadow >= durable_end`,
+  union cover up to some `goal <= durable_end`, a synced
+  WAL session). A read-only commit leaves
+  `durable_end = 0` and makes no synced claim beyond
+  that disjunction.
+- **Write-back (literal identity, Tier B phase 2).** A
+  successful frame write-back first leaves its per-call
+  scratch agree fragment with `synced >= page_lsn`, the
+  scratch fragment's name equal to the brand element
+  name, before the page joins the historical
+  written-pages set and an `AgreeDbWritten(page)`
+  fragment for the frame's page is issued; it also
+  implies a made DB-opened session recorded writes
+  covering the page's byte range. The written-pages set
+  records meeting `write_page` calls since wiring and is
+  carried across open attempts; pre-wiring plain
+  initialization writes are not in it.
 - A successfully appended WAL record occupies
   `[lsn, lsn + size)` with `lsn + size < 2^64` and
   `size ≥ 25`, so commit/abort LSN arithmetic cannot wrap.
@@ -343,13 +357,13 @@ terms:
 - The checkpoint LSN written at shutdown is computed with
   checked addition.
 
-The boundary is precise: literal same-session identity
-is still lost across the plain mutexes (no public brand
-API was introduced), so above the disk layer cover is a
-per-byte union over any WAL-opened session and the synced
-component is "some session, some base"; what phase 4
-stage (a) adds is the proved `flush_exact` bound over
-returned watermarks. Occupancy compares
+The boundary is precise: since Tier B phase 2 the
+commit and write-back statements above are literal
+agree-fragment statements tied to the brand element
+name; no other literal same-session identity above the
+disk layer is claimed, and cover otherwise remains a
+per-byte union over any WAL-opened session with the
+synced component "some session, some base". Occupancy compares
 offsets/counts/results, never bytes, so no statement about
 the commit record's contents or WAL byte contents in the
 synced prefix is proved, and physical crash durability is

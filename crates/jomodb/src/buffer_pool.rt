@@ -8,6 +8,16 @@
 // wait on the condvar, and the dirty flag is cleared under the
 // table mutex while holding the frame read latch, after the write.
 //
+// Session fragments (design/10 sections 3.2, 5.5, 9 phase
+// 2): write-back splits a per-call scratch agree fragment
+// from the pool agree source, flushes the WAL exactly to
+// the page LSN into that fragment, and only then writes
+// the page through the DB wrapper exchange, whose
+// AgreeDbWritten fragment records the page in the
+// historical written-pages set. The ordered ensures of
+// write_back_frame state that order literally. Scratch
+// and written fragments are dropped by the caller.
+//
 // Plain rattle with contracts (D8); proofs deferred, so contracts
 // compile under --unproved and insert no runtime checks. Pin
 // counts and frame indices are bounds-checked explicitly
@@ -28,8 +38,8 @@ use std::sync::{Arc, Condvar, KeyedMutex, Mutex, RwLock,
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    AgreeSourceState, DbBrand, Fragment, MasterState,
-    RegistryState,
+    AgreeDbWritten, AgreeSession, AgreeSourceState, DbBrand,
+    Fragment, MasterState, RegistryState,
 };
 
 use crate::disk::DiskManager;
@@ -275,6 +285,19 @@ impl<B: DbBrand> BufferPool<B> {
         ))
     }
 
+    /// Split a fresh AgreeSession(0, 0) scratch fragment
+    /// from the pool agree source, under the source mutex.
+    pub(crate) fn split_agree(
+        &self,
+    ) -> Option<AgreeSession<B>>
+        ensures {
+            (a : _) → result ≡ Some a
+            → a.covered ≡ 0 × a.synced ≡ 0
+        }
+    {
+        AgreeSourceState::split_scratch(&self.agree_source)
+    }
+
     #[total]
     pub(crate) fn frame_count(&self) -> usize
         ensures { result ≥ 1 }
@@ -354,7 +377,12 @@ impl<B: DbBrand> BufferPool<B> {
                 }
             };
             if pinned {
-                match self.write_back_frame(frame) {
+                let written = match self.split_agree() {
+                    Some(mut scratch) => self
+                        .write_back_frame(frame, &mut scratch),
+                    None => Err(ErrorState::new(Error::DbClosed)),
+                };
+                match written {
                     Ok(_) => {}
                     Err(e) => {
                         if first_error.is_none() {
@@ -407,7 +435,11 @@ impl<B: DbBrand> BufferPool<B> {
         match frame {
             None => Ok(()),
             Some(frame) => {
-                let written = self.write_back_frame(frame);
+                let written = match self.split_agree() {
+                    Some(mut scratch) => self
+                        .write_back_frame(frame, &mut scratch),
+                    None => Err(ErrorState::new(Error::DbClosed)),
+                };
                 let mut state = self.state.lock();
                 if let Some(meta) = state.meta.get_mut(frame) {
                     meta.pin_count = meta.pin_count.saturating_sub(1);
@@ -465,8 +497,14 @@ impl<B: DbBrand> BufferPool<B> {
         None
     }
 
-    // Writes the frame's current page back: WAL hook, seal
-    // checksum, positioned write, clear dirty. Precondition: the
+    // Writes the frame's current page back: exact WAL flush
+    // into the caller's scratch agree fragment, seal
+    // checksum, DB wrapper write exchange, clear dirty. The
+    // ordered ensures state the WAL rule literally: the
+    // scratch fragment's synced bound reaches the page LSN
+    // before the page joins the historical written-pages
+    // set (the returned AgreeDbWritten fragment). The
+    // caller drops both fragments. Precondition: the
     // frame is pinned by the caller and its meta still names the
     // page. The copy, WAL flush, seal and disk write all happen
     // under the frame read latch, so no writer can change the
@@ -478,12 +516,25 @@ impl<B: DbBrand> BufferPool<B> {
     // under the latch is safe: no path holds the state mutex while
     // acquiring a latch (fetch pins under the mutex, latches after
     // releasing it), so latch -> state mutex has no cycle.
-    fn write_back_frame(&self, frame: usize) -> Result<u64>
+    fn write_back_frame(
+        &self,
+        frame: usize,
+        scratch: &mut AgreeSession<B>,
+    ) -> Result<AgreeDbWritten<B>>
         requires claim { specs.IsClaim File-ghosts.allows }
+        ensures {
+            (written : _) → result ≡ Ok written
+            → (id lsn : _)
+              × scratch.new.synced ≥ lsn
+              × written.page ≡ id
+              × scratch.new.fragment.name
+                ≡ B-DbBrand.element_name
+        }
         ensures occupancy {
-            (synced : _) → result ≡ Ok synced
+            (written : _) → result ≡ Ok written
             → (path : _) × (file : _) × (id : _) × (lsn : _)
-              × synced ≥ lsn
+              × scratch.new.synced ≥ lsn
+              × written.page ≡ id
               × specs.DbOpened path file
               × specs.HasMade file.session
               × specs.CoveredBy file.descriptor file.session.calls
@@ -509,11 +560,11 @@ impl<B: DbBrand> BufferPool<B> {
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
         let lsn = TreePage::from_image(copy).page_lsn();
-        let synced = self.wal.flush_exact(lsn)?;
+        self.wal.flush_exact(lsn, scratch)?;
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
-        self.disk.write_page(page_id, &copy)?;
+        let written = self.disk.write_page(page_id, &copy)?;
         {
             let mut state = self.state.lock();
             if let Some(meta) = state.meta.get_mut(frame) {
@@ -523,7 +574,7 @@ impl<B: DbBrand> BufferPool<B> {
             }
         }
         drop(read_guard);
-        Ok(synced)
+        Ok(written)
     }
 
     fn unpin(&self, frame: usize, mark_dirty: bool) {
@@ -646,7 +697,12 @@ impl<B: DbBrand> BufferPool<B> {
             // Phase B, no state mutex: write back the victim if
             // dirty (WAL rule inside write_back_frame).
             if old_page.is_some() && old_dirty {
-                match self.write_back_frame(frame) {
+                let written = match self.split_agree() {
+                    Some(mut scratch) => self
+                        .write_back_frame(frame, &mut scratch),
+                    None => Err(ErrorState::new(Error::DbClosed)),
+                };
+                match written {
                     Ok(_) => {}
                     Err(e) => {
                         // Unwind the claim; the old page stays

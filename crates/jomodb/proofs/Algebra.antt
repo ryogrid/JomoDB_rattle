@@ -11,7 +11,8 @@ from std.List use append_assoc
 from native.List use get_elem?
 from Rattle.core.specs.Threads.Algebra.Parts use IsAlgebra, MaySplit
 from Rattle.jomodb.specs.Algebra use
-    Model, composed, invalid, is_valid, AProv, AlgKey, AlgVal, Assert, Elem, Mode, ModeClass, Obs, Part, PinnedEntry, Tied, Valid, activate_normalize_internal, activate_normalize_leaf, activate_or_normalize_internal, activate_or_normalize_leaf, activate_registry_internal, activate_registry_leaf, activate_tied, add_key, add_nat, agree_db_written, agree_session, allb, and_then_option, anyb, assertion_ok, assoc_keys, auth_db_session, auth_key, auth_leaf_ok, auth_master, auth_pin_ok, auth_session, auth_view_ok, base_part, budget_ok, cap_ok, cell_agrees, cell_keys, class_eq, class_exclusive, class_none, class_of_mode, class_ok, class_shared, committed, compose_models, compose_of, composition, cons_option, cons_option_gen, count_if, dec_agree_db, dec_agree_session, dec_assert, dec_assoc, dec_auth_key, dec_bool, dec_bytes, dec_cell, dec_class, dec_db_session, dec_internal, dec_leaf, dec_list, dec_master, dec_mode, dec_nat, dec_obs, dec_opt_key, dec_opt_nat, dec_orphan, dec_pin, dec_pinned, dec_prov, dec_prov_uncommitted, dec_sep, dec_session, dec_tied, dec_tree, dec_val, dec_view, decode_part, downgrade_tied, empty_part, enc_assert, enc_assoc, enc_bool, enc_bytes, enc_cell, enc_class, enc_list, enc_mode, enc_obs, enc_opt_key, enc_opt_nat, enc_pinned, enc_prov, enc_sep, enc_tied, enc_val, encode_part, eq_model, filter_list, group_or, group_range_contains, group_ranges, group_ties_in_range, group_ties_key, high_le_low, in_range, initial_part, ins_all, insert_assert, insert_cell, internal_content, internal_internal_ok, internal_lookup_sep, internal_ties_sep, is_agree, is_exclusive, is_none_option, is_page_assertion, is_pin_for, key_eq, key_le, key_lt, keys_ascending, keys_in_range, le_model, leaf_content, leaf_leaf_ok, leaf_lookup, leaf_ties, loaded_internal, loaded_leaf, lookup_assoc, lookup_cells, lookup_group, lookup_last, lookup_pinned, lookup_sep, low_lt_high, map_list, master_vs, match_tied_remove, mem_key, mem_nat, merge, minus_keys, mode_eq, mode_exclusive, mode_shared, nat_or_zero, no_dup_keys, no_dup_nat, obs_agrees_prov, obs_eq, obs_known, obs_pending, opt_key_eq, opt_nat_eq, opt_val_eq, orphan_page, overlaps_any, page_id_eq, page_id_of, page_id_or_zero, pair_ok, pair_option, pin, pin_pin_ok, pin_view_ok, pinned_entry_eq, prov_not_uncommitted, prov_ok, prov_tx_active, range_disjoint, range_disjoint_either, range_normalize_internal, range_overlap, registry_complete, registry_page_only, remove_cell, remove_key, remove_nat, remove_pinned, replace_page, replace_registry, reset_assertion, reset_registry, reservoir_part, retain_range, root_registry, same_id, self_ok, sep_keys, sep_tie_target, sep_tie_tied, set_cell, set_pinned, set_sep, some_key_option, some_option, sort_assert, tie_normalize_leaf, tie_registry, tie_target_leaf, tie_target_tied, tied_contains, tied_full, tied_key_list, tied_keys, tied_ok, total_pins, tree_shape, tx_view, uncommitted, unknown, val_eq, valid_bool
+    Model, composed, invalid, is_valid, AProv, AlgKey, AlgVal, Assert, Elem, Mode, ModeClass, Obs, Part, PinnedEntry, Tied, Valid, activate_normalize_internal, activate_normalize_leaf, activate_or_normalize_internal, activate_or_normalize_leaf, activate_registry_internal, activate_registry_leaf, activate_tied, add_key, add_nat, agree_db_written, agree_session,
+    auth_db_written_of, part_of_model, allb, and_then_option, anyb, assertion_ok, assoc_keys, auth_db_session, auth_key, auth_leaf_ok, auth_master, auth_pin_ok, auth_session, auth_view_ok, base_part, budget_ok, cap_ok, cell_agrees, cell_keys, class_eq, class_exclusive, class_none, class_of_mode, class_ok, class_shared, committed, compose_models, compose_of, composition, cons_option, cons_option_gen, count_if, dec_agree_db, dec_agree_session, dec_assert, dec_assoc, dec_auth_key, dec_bool, dec_bytes, dec_cell, dec_class, dec_db_session, dec_internal, dec_leaf, dec_list, dec_master, dec_mode, dec_nat, dec_obs, dec_opt_key, dec_opt_nat, dec_orphan, dec_pin, dec_pinned, dec_prov, dec_prov_uncommitted, dec_sep, dec_session, dec_tied, dec_tree, dec_val, dec_view, decode_part, downgrade_tied, empty_part, enc_assert, enc_assoc, enc_bool, enc_bytes, enc_cell, enc_class, enc_list, enc_mode, enc_obs, enc_opt_key, enc_opt_nat, enc_pinned, enc_prov, enc_sep, enc_tied, enc_val, encode_part, eq_model, filter_list, group_or, group_range_contains, group_ranges, group_ties_in_range, group_ties_key, high_le_low, in_range, initial_part, ins_all, insert_assert, insert_cell, internal_content, internal_internal_ok, internal_lookup_sep, internal_ties_sep, is_agree, is_exclusive, is_none_option, is_page_assertion, is_pin_for, key_eq, key_le, key_lt, keys_ascending, keys_in_range, le_model, leaf_content, leaf_leaf_ok, leaf_lookup, leaf_ties, loaded_internal, loaded_leaf, lookup_assoc, lookup_cells, lookup_group, lookup_last, lookup_pinned, lookup_sep, low_lt_high, map_list, master_vs, match_tied_remove, mem_key, mem_nat, merge, minus_keys, mode_eq, mode_exclusive, mode_shared, nat_or_zero, no_dup_keys, no_dup_nat, obs_agrees_prov, obs_eq, obs_known, obs_pending, opt_key_eq, opt_nat_eq, opt_val_eq, orphan_page, overlaps_any, page_id_eq, page_id_of, page_id_or_zero, pair_ok, pair_option, pin, pin_pin_ok, pin_view_ok, pinned_entry_eq, prov_not_uncommitted, prov_ok, prov_tx_active, range_disjoint, range_disjoint_either, range_normalize_internal, range_overlap, registry_complete, registry_page_only, remove_cell, remove_key, remove_nat, remove_pinned, replace_page, replace_registry, reset_assertion, reset_registry, reservoir_part, retain_range, root_registry, same_id, self_ok, sep_keys, sep_tie_target, sep_tie_tied, set_cell, set_pinned, set_sep, some_key_option, some_option, sort_assert, tie_normalize_leaf, tie_registry, tie_target_leaf, tie_target_tied, tied_contains, tied_full, tied_key_list, tied_keys, tied_ok, total_pins, tree_shape, tx_view, uncommitted, unknown, val_eq, valid_bool
 from RattleOwnership.Model use number, pair
 
 -- Tier B algebra phase-0 proofs (design/10 sections 3.1-3.3,
@@ -3831,6 +3832,32 @@ pair_agree_session_of_not_auth _ _ (agree_db_written _) _ =
 -- Session fragments (design/10 section 3.2): write, sync
 -- and learn meetings are separate exchanges; a fresh agree
 -- fragment is issued at (0, 0) only.
+
+pub add_nat_eq : (page : ℕ) (written : List ℕ)
+    → add_nat page written
+      ≡ page ∷ remove_nat page written
+add_nat_eq page written = refl
+
+pub remove_nat_append : (page : ℕ) (xs ys : List ℕ)
+    → remove_nat page (xs ++ ys)
+      ≡ remove_nat page xs ++ remove_nat page ys
+remove_nat_append page [] ys = refl
+remove_nat_append page (x ∷ xs) ys =
+  elim (eqb x page)
+    [ true ↦ grind (remove_nat_append page xs ys)
+    | false ↦ grind (remove_nat_append page xs ys) ]
+
+pub remove_nat_take_suc : (page : ℕ) (xs : List ℕ)
+    (i x : ℕ)
+    → get_elem? xs i ≡ Some x
+    → remove_nat page (take (suc i) xs)
+      ≡ remove_nat page (take i xs)
+        ++ remove_nat page [ x ]
+remove_nat_take_suc page [] i x eq = grind (eq)
+remove_nat_take_suc page (y ∷ xs) zero x eq =
+  grind (eq)
+remove_nat_take_suc page (y ∷ xs) (suc i) x eq =
+  grind (eq, remove_nat_take_suc page xs i x eq)
 
 pub transition_agree_write : (base covered synced covered2
         agree_covered agree_synced : ℕ)
@@ -12575,21 +12602,259 @@ valid_swap_middle xs ys zs ws ok =
         valid_bool_sort (xs ++ zs ++ ys ++ ws),
         sort_swap_middle xs ys zs ws)
 
-pub valid_reservoir_part : (next base root level epoch
-        bound : ℕ)
+-- Two-agree meetings (phase 2): the flush paths meet the
+-- caller's agree fragment and the log manager's retained
+-- watermark agree fragment in one exchange, so the
+-- retained fragment's bounds transfer to the caller.
+-- Each is the single-agree transition applied to each
+-- agree fragment in turn (the second application keeps
+-- the auth value the first one set).
+
+pub transition_agree_write2 : (base covered synced
+        covered2 ac1 as1 ac2 as2 : ℕ)
+    → covered ≤ covered2
+    → (o : Part)
+    → Valid ([ auth_session base covered synced,
+        agree_session ac1 as1,
+        agree_session ac2 as2 ] ++ o)
+    → Valid ([ auth_session base covered2 synced,
+        agree_session covered2 as1,
+        agree_session covered2 as2 ] ++ o)
+transition_agree_write2 base covered synced covered2
+        ac1 as1 ac2 as2 covered_le o ok =
+    transition_agree_write base covered2 synced covered2
+        ac1 as1 (grind only (covered_le))
+        ([ agree_session covered2 as2 ] ++ o)
+        (valid_swap_middle
+            [ auth_session base covered2 synced ]
+            [ agree_session covered2 as2 ]
+            [ agree_session ac1 as1 ] o
+            (transition_agree_write base covered synced
+                covered2 ac2 as2 covered_le
+                ([ agree_session ac1 as1 ] ++ o)
+                (valid_swap_middle
+                    [ auth_session base covered synced ]
+                    [ agree_session ac1 as1 ]
+                    [ agree_session ac2 as2 ] o ok)))
+
+pub transition_agree_sync2 : (base covered synced synced2
+        ac1 as1 ac2 as2 : ℕ) (o : Part)
+    → synced ≤ synced2 → synced2 ≤ covered
+    → Valid ([ auth_session base covered synced,
+        agree_session ac1 as1,
+        agree_session ac2 as2 ] ++ o)
+    → Valid ([ auth_session base covered synced2,
+        agree_session covered synced2,
+        agree_session covered synced2 ] ++ o)
+transition_agree_sync2 base covered synced synced2
+        ac1 as1 ac2 as2 o synced_le synced2_le ok =
+    transition_agree_sync base covered synced2 synced2
+        ac1 as1 ([ agree_session covered synced2 ] ++ o)
+        (grind only (synced_le)) synced2_le
+        (valid_swap_middle
+            [ auth_session base covered synced2 ]
+            [ agree_session covered synced2 ]
+            [ agree_session ac1 as1 ] o
+            (transition_agree_sync base covered synced
+                synced2 ac2 as2
+                ([ agree_session ac1 as1 ] ++ o)
+                synced_le synced2_le
+                (valid_swap_middle
+                    [ auth_session base covered synced ]
+                    [ agree_session ac1 as1 ]
+                    [ agree_session ac2 as2 ] o ok)))
+
+pub transition_agree_learn2 : (base covered synced
+        ac1 as1 ac2 as2 : ℕ) (o : Part)
+    → Valid ([ auth_session base covered synced,
+        agree_session ac1 as1,
+        agree_session ac2 as2 ] ++ o)
+    → Valid ([ auth_session base covered synced,
+        agree_session covered synced,
+        agree_session covered synced ] ++ o)
+transition_agree_learn2 base covered synced ac1 as1
+        ac2 as2 o ok =
+    transition_agree_learn base covered synced ac1 as1
+        ([ agree_session covered synced ] ++ o)
+        (valid_swap_middle
+            [ auth_session base covered synced ]
+            [ agree_session covered synced ]
+            [ agree_session ac1 as1 ] o
+            (transition_agree_learn base covered synced
+                ac2 as2 ([ agree_session ac1 as1 ] ++ o)
+                (valid_swap_middle
+                    [ auth_session base covered synced ]
+                    [ agree_session ac1 as1 ]
+                    [ agree_session ac2 as2 ] o ok)))
+
+-- Agree watermarks are at most the auth watermarks in any
+-- valid whole (the pair rule): what a meeting's ensures
+-- reads off the joined fragment's validity.
+pub agree_le_auth_of_valid : (base covered synced
+        agree_covered agree_synced : ℕ) (o : Part)
+    → Valid ([ auth_session base covered synced,
+        agree_session agree_covered agree_synced ] ++ o)
+    → agree_covered ≤ covered
+      × agree_synced ≤ synced
+agree_le_auth_of_valid base covered synced
+        agree_covered agree_synced o ok =
+    grind only (pair_of_valid
+        ([ auth_session base covered synced,
+           agree_session agree_covered agree_synced ]
+         ++ o) ok
+        (auth_session base covered synced)
+        (agree_session agree_covered agree_synced)
+        (inl refl) (inr (inl refl)))
+
+
+
+pub auth_db_written_of_encode : (written : List ℕ)
+    → auth_db_written_of
+        (part_of_model
+          (encode_part [ auth_db_session written ]))
+      ≡ written
+auth_db_written_of_encode written =
+    grind only (decode_encode_part
+        [ auth_db_session written ])
+
+
+pub valid_auth_agree_pair : (base covered synced
+        agree_covered agree_synced : ℕ)
+    → base ≤ synced → synced ≤ covered
+    → agree_synced ≤ agree_covered
+    → agree_covered ≤ covered
+    → agree_synced ≤ synced
+    → Valid [ auth_session base covered synced,
+        agree_session agree_covered agree_synced ]
+valid_auth_agree_pair base covered synced
+        agree_covered agree_synced
+        base_le synced_le agree_le ac_le as_le =
+    grind only (base_le, synced_le, agree_le, ac_le, as_le)
+
+pub valid_auth_agree_triple : (base covered synced
+        ac1 as1 ac2 as2 : ℕ)
+    → base ≤ synced → synced ≤ covered
+    → as1 ≤ ac1 → ac1 ≤ covered → as1 ≤ synced
+    → as2 ≤ ac2 → ac2 ≤ covered → as2 ≤ synced
+    → Valid [ auth_session base covered synced,
+        agree_session ac1 as1, agree_session ac2 as2 ]
+valid_auth_agree_triple base covered synced
+        ac1 as1 ac2 as2
+        base_le synced_le a1_le ac1_le as1_le
+        a2_le ac2_le as2_le =
+    grind only (base_le, synced_le, a1_le, ac1_le, as1_le,
+        a2_le, ac2_le, as2_le)
+
+pub valid_auth_db_written_pair : (written : List ℕ)
+        (page : ℕ)
+    → no_dup_nat written ≡ true
+    → Valid [ auth_db_session (add_nat page written),
+        agree_db_written page ]
+valid_auth_db_written_pair written page no_dup =
+    grind only (no_dup, mem_nat_add page page written,
+        no_dup_add_nat page written no_dup)
+
+pub valid_reservoir_part : (next base covered synced
+        : ℕ) (written : List ℕ)
+        (root level epoch bound : ℕ)
     → 1 ≤ next → root < bound
-    → Valid (reservoir_part next base root level epoch
-        bound)
-valid_reservoir_part next base root level epoch bound
-        next_pos root_lt =
-    grind only (next_pos, root_lt)
+    → base ≤ synced → synced ≤ covered
+    → no_dup_nat written ≡ true
+    → Valid (reservoir_part next base covered synced
+        written root level epoch bound)
+valid_reservoir_part next base covered synced written
+        root level epoch bound next_pos root_lt
+        base_le synced_le no_dup =
+    grind only (next_pos, root_lt, base_le, synced_le,
+        no_dup)
+
+-- Valid session tails, for the reservoir split fits
+-- goals: sublists of a valid reservoir part.
+pub composed_reservoir_pieces : (next base covered synced
+        : ℕ) (written : List ℕ)
+        (root level epoch bound : ℕ)
+    → 1 ≤ next → root < bound
+    → base ≤ synced → synced ≤ covered
+    → no_dup_nat written ≡ true
+    → composed composition
+        (composed composition
+          (composed composition
+            (composed composition
+              (composed composition
+                (encode_part [ auth_master next [] [] []
+                    bound ])
+                (encode_part [ tree_shape root level
+                    epoch ]))
+              (encode_part [ auth_session base covered
+                  synced ]))
+            (encode_part [ auth_db_session written ]))
+          (encode_part [ agree_session 0 0 ]))
+        (composed composition
+          (encode_part [ agree_session 0 0 ])
+          (encode_part []))
+      ≡ encode_part (reservoir_part next base covered
+          synced written root level epoch bound)
+composed_reservoir_pieces next base covered synced written
+        root level epoch bound
+        next_pos root_lt base_le synced_le no_dup =
+    grind only (valid_reservoir_part next base covered
+        synced written root level epoch bound
+        next_pos root_lt base_le synced_le no_dup,
+      compose_encode)
+
+pub is_valid_composed_encode_parts : (xs ys : Part)
+    → Valid (xs ++ ys)
+    → is_valid (composed composition
+        (encode_part xs) (encode_part ys)) ≡ true
+is_valid_composed_encode_parts xs ys ok =
+    grind only (compose_encode xs ys ok,
+        is_valid_encode (xs ++ ys))
+
+pub valid_session_tail : (base covered synced : ℕ)
+        (written : List ℕ)
+    → base ≤ synced → synced ≤ covered
+    → no_dup_nat written ≡ true
+    → Valid [ auth_session base covered synced,
+        auth_db_session written,
+        agree_session 0 0, agree_session 0 0 ]
+valid_session_tail base covered synced written
+        base_le synced_le no_dup =
+    valid_append_right
+        [ auth_master 1 [] [] [] 2,
+          tree_shape 1 0 0 ]
+        [ auth_session base covered synced,
+          auth_db_session written,
+          agree_session 0 0, agree_session 0 0 ]
+        (valid_reservoir_part 1 base covered synced
+            written 1 0 0 2 (grind) (grind)
+            base_le synced_le no_dup)
+
+pub valid_auth_db_tail : (written : List ℕ)
+    → no_dup_nat written ≡ true
+    → Valid [ auth_db_session written,
+        agree_session 0 0, agree_session 0 0 ]
+valid_auth_db_tail written no_dup =
+    valid_append_right
+        [ auth_session 0 0 0 ]
+        [ auth_db_session written,
+          agree_session 0 0, agree_session 0 0 ]
+        (valid_session_tail 0 0 0 written
+            (grind) (grind) no_dup)
+
+pub valid_agree_tail :
+    Valid [ agree_session 0 0, agree_session 0 0 ]
+valid_agree_tail =
+    valid_append_right
+        [ auth_db_session [] ]
+        [ agree_session 0 0, agree_session 0 0 ]
+        (valid_auth_db_tail [] refl)
 
 pub transition_base_reservoir : (seed base root level
         bound : ℕ) (o : Part)
     → 1 ≤ seed → root < bound
     → Valid (initial_part ++ o)
-    → Valid (reservoir_part seed base root level 0 bound
-        ++ o)
+    → Valid (reservoir_part seed base base base []
+        root level 0 bound ++ o)
 transition_base_reservoir seed base root level bound o
         seed_pos root_lt ok =
     valid_swap_middle
@@ -12600,22 +12865,25 @@ transition_base_reservoir seed base root level bound o
         (transition_base_exchange seed base root level
             bound o seed_pos root_lt ok)
 
-pub transition_reservoir_adjust : (next base root level
-        epoch bound new_root new_level bound2 : ℕ)
+pub transition_reservoir_adjust : (next base covered
+        synced : ℕ) (written : List ℕ)
+        (root level epoch bound new_root new_level
+        bound2 : ℕ)
     (o : Part)
     → bound ≤ bound2 → new_root < bound2
-    → Valid (reservoir_part next base root level epoch
-        bound ++ o)
-    → Valid (reservoir_part next base new_root new_level
-        (epoch + 1) bound2 ++ o)
-transition_reservoir_adjust next base root level epoch
-        bound new_root new_level bound2 o bound_le
-        new_root_lt ok =
+    → Valid (reservoir_part next base covered synced
+        written root level epoch bound ++ o)
+    → Valid (reservoir_part next base covered synced
+        written new_root new_level (epoch + 1) bound2
+        ++ o)
+transition_reservoir_adjust next base covered synced
+        written root level epoch bound new_root new_level
+        bound2 o bound_le new_root_lt ok =
     grind only (transition_reservoir_shape [] [] next []
             [] bound bound2 root level epoch new_root
             new_level
-            ([ auth_session base base base,
-               auth_db_session [],
+            ([ auth_session base covered synced,
+               auth_db_session written,
                agree_session 0 0,
                agree_session 0 0 ] ++ o)
             refl refl
@@ -12627,85 +12895,115 @@ pub may_split_prepare_initial : (seed base root level
     → 1 ≤ seed → root < bound_floor
     → MaySplit composition (encode_part initial_part)
         (encode_part
-            (reservoir_part seed base root level 0
-                bound_floor),
+            (reservoir_part seed base base base []
+                root level 0 bound_floor),
          encode_part [])
 may_split_prepare_initial seed base root level bound_floor
         seed_pos root_lt =
     may_split_transition initial_part
-        (reservoir_part seed base root level 0 bound_floor)
-        (reservoir_part seed base root level 0 bound_floor)
+        (reservoir_part seed base base base [] root level
+            0 bound_floor)
+        (reservoir_part seed base base base [] root level
+            0 bound_floor)
         []
         refl
-        (valid_reservoir_part seed base root level 0
-            bound_floor seed_pos root_lt)
+        (valid_reservoir_part seed base base base [] root
+            level 0 bound_floor seed_pos root_lt
+            (grind) (grind) refl)
         (λ o ok. transition_base_reservoir seed base root
             level bound_floor o seed_pos root_lt ok)
 
-pub may_split_prepare_adjust : (base root level bound_floor
-        old_next old_epoch old_bound old_root old_level : ℕ)
+pub may_split_prepare_adjust : (base covered synced
+        : ℕ) (written : List ℕ)
+        (root level bound_floor
+        old_next old_epoch old_bound old_root old_level
+        : ℕ)
     → root < bound_floor
     → 1 ≤ old_next → old_root < old_bound
+    → base ≤ synced → synced ≤ covered
+    → no_dup_nat written ≡ true
     → MaySplit composition
         (encode_part
-            (reservoir_part old_next base old_root
-                old_level old_epoch old_bound))
+            (reservoir_part old_next base covered synced
+                written old_root old_level old_epoch
+                old_bound))
         (encode_part
-            (reservoir_part old_next base root level
-                (old_epoch + 1)
+            (reservoir_part old_next base covered synced
+                written root level (old_epoch + 1)
                 (max bound_floor old_bound)),
          encode_part [])
-may_split_prepare_adjust base root level bound_floor
-        old_next old_epoch old_bound old_root old_level
-        root_lt next_pos old_root_lt =
+may_split_prepare_adjust base covered synced written
+        root level bound_floor old_next old_epoch
+        old_bound old_root old_level root_lt next_pos
+        old_root_lt base_le synced_le no_dup =
     may_split_transition
-        (reservoir_part old_next base old_root old_level
-            old_epoch old_bound)
-        (reservoir_part old_next base root level
-            (old_epoch + 1) (max bound_floor old_bound))
-        (reservoir_part old_next base root level
-            (old_epoch + 1) (max bound_floor old_bound))
+        (reservoir_part old_next base covered synced
+            written old_root old_level old_epoch
+            old_bound)
+        (reservoir_part old_next base covered synced
+            written root level (old_epoch + 1)
+            (max bound_floor old_bound))
+        (reservoir_part old_next base covered synced
+            written root level (old_epoch + 1)
+            (max bound_floor old_bound))
         []
         refl
-        (valid_reservoir_part old_next base root level
-            (old_epoch + 1) (max bound_floor old_bound)
-            next_pos (grind only (root_lt)))
+        (valid_reservoir_part old_next base covered synced
+            written root level (old_epoch + 1)
+            (max bound_floor old_bound) next_pos
+            (grind only (root_lt)) base_le synced_le
+            no_dup)
         (λ o ok. transition_reservoir_adjust old_next base
-            old_root old_level old_epoch old_bound root
-            level (max bound_floor old_bound) o
+            covered synced written old_root old_level
+            old_epoch old_bound root level
+            (max bound_floor old_bound) o
             (grind only (root_lt)) (grind only (root_lt))
             ok)
 
 pub may_split_prepare : (seed base root level bound_floor
-        old_next old_epoch old_bound old_root old_level : ℕ)
+        old_next old_epoch old_bound old_root old_level
+        old_covered old_synced : ℕ)
+        (old_written : List ℕ)
     (was_initial : Bool)
     → 1 ≤ seed → root < bound_floor
     → (was_initial ≡ false
-       → 1 ≤ old_next × old_root < old_bound)
+       → 1 ≤ old_next × old_root < old_bound
+         × base ≤ old_synced × old_synced ≤ old_covered
+         × no_dup_nat old_written ≡ true)
     → MaySplit composition
         (encode_part
             (cond was_initial initial_part
-                (reservoir_part old_next base old_root
+                (reservoir_part old_next base old_covered
+                    old_synced old_written old_root
                     old_level old_epoch old_bound)))
         (encode_part
             (reservoir_part
                 (cond was_initial seed old_next)
-                base root level
+                base
+                (cond was_initial base old_covered)
+                (cond was_initial base old_synced)
+                (cond was_initial [] old_written)
+                root level
                 (cond was_initial 0 (old_epoch + 1))
                 (cond was_initial bound_floor
                     (max bound_floor old_bound))),
          encode_part [])
 may_split_prepare seed base root level bound_floor
         old_next old_epoch old_bound old_root old_level
-        true seed_pos root_lt ready_ok =
+        old_covered old_synced old_written true seed_pos
+        root_lt ready_ok =
     may_split_prepare_initial seed base root level
         bound_floor seed_pos root_lt
 may_split_prepare seed base root level bound_floor
         old_next old_epoch old_bound old_root old_level
-        false seed_pos root_lt ready_ok =
-    may_split_prepare_adjust base root level bound_floor
-        old_next old_epoch old_bound old_root old_level
-        root_lt (ready_ok refl).0 (ready_ok refl).1
+        old_covered old_synced old_written false seed_pos
+        root_lt ready_ok =
+    may_split_prepare_adjust base old_covered old_synced
+        old_written root level bound_floor old_next
+        old_epoch old_bound old_root old_level root_lt
+        (ready_ok refl).0 (ready_ok refl).1
+        (ready_ok refl).2 (ready_ok refl).3
+        (ready_ok refl).4
 
 
 
