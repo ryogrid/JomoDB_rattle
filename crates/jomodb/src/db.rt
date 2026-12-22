@@ -5,7 +5,9 @@
 // rebuild, begin, shutdown. Drop does no IO (design/07
 // section 4, option (b)): shutdown is the only checkpoint path.
 //
-// Plain rattle with contracts (D8); proofs deferred.
+// Plain rattle with contracts, discharged by the verified
+// build (docs/VERIFICATION.md); the plain ./build.sh build
+// compiles the same sources --unproved.
 
 ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, WalRec, max_tx };
 

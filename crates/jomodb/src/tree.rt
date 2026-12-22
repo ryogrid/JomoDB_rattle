@@ -16,14 +16,19 @@
 // values are accepted up to the per-operation limit of the leaf
 // they land in).
 //
-// Plain rattle with contracts (D8); proofs deferred. Contracts
-// state the abstract-map behaviour and B-link invariants a future
-// proof phase must discharge (design/01 section 8.1); runtime
-// bounds checks enforce them meanwhile (section 8.3). Latch
-// ordering obligations that the contract language cannot express
-// yet are stated in comments tied to design/01 section 3 rule 2:
-// never wait while holding a page latch; latch order is top-down,
-// then left-to-right; at most two pages latched at once.
+// Plain rattle with contracts, discharged by the verified
+// build (docs/VERIFICATION.md) in the tied-residency form
+// stated at each operation; the plain ./build.sh build
+// compiles the same sources --unproved. Latch ordering
+// (design/12 Phase A: audited rank discipline plus abstract
+// wait-for acyclicity, not yet contract-enforced): never
+// wait while holding a page latch except the audited
+// coupling/load waits; latch order is top-down, then
+// left-to-right; at most two pages latched at once. A
+// corrupt right_link/child naming the latched page itself
+// is rejected with Corrupt before any re-fetch, since
+// re-latching the held page in write mode would
+// self-deadlock and no rank potential orders it.
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
@@ -1258,7 +1263,10 @@ impl<B: DbBrand> Tree<B> {
                 let high = page.page().high_key()?;
                 if high.len() > 0 && compare_bytes(key, &high[..]) >= 0 {
                     let right = page.page().right_link();
-                    if right == NO_PAGE {
+                    if right == NO_PAGE || right == page_id {
+                        // Self-reference is corruption: the
+                        // move-right fetch would re-latch
+                        // the held page (design/12 s7).
                         return Err(ErrorState::corrupt());
                     }
                     page_id = right; // move right (B-link step)
@@ -1278,10 +1286,12 @@ impl<B: DbBrand> Tree<B> {
                 drop(page);
                 continue;
             }
-            page_id = child_for_key(page.page(), key, has_key)?;
-            if page_id == NO_PAGE {
+            let child = child_for_key(page.page(), key, has_key)?;
+            if child == NO_PAGE || child == page_id {
+                // Self-reference is corruption, as above.
                 return Err(ErrorState::corrupt());
             }
+            page_id = child;
             parent = Some(page);
         }
     }
@@ -3183,6 +3193,12 @@ impl<B: DbBrand> Tree<B> {
             let right = guard.page().right_link();
             if right == NO_PAGE {
                 break;
+            }
+            if right == guard.page_id() {
+                // Self-reference is corruption: coupling
+                // would re-latch the held leaf
+                // (design/12 section 7).
+                return Err(ErrorState::corrupt());
             }
             if has_end
                 && (high.len() == 0

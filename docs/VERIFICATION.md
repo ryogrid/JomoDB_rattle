@@ -522,7 +522,25 @@ parity with the C++ REPL is otherwise tested, not proved.
   serializability / snapshot isolation, whole-system /
   internal deadlock freedom, and liveness/fairness
   (including livelock/starvation under abort-and-retry
-  and the `BufferFull` abort-undo wait) are not proved.
+  and the `BufferFull` abort-undo wait) are not proved
+  for the running system. Phase A of the internal
+  deadlock-freedom program has landed
+  (`design/12-internal-deadlock-freedom.md`): the
+  abstract wait-for model is proved acyclic
+  (`specs/Deadlock.antt`, `proofs/Deadlock.antt`:
+  every wait step strictly decreases in rank class /
+  frame sub-potential, condvar reacquisition included,
+  the `BufferFull` park contributing no edge), the
+  lock/wait inventory and rank order are audited, and
+  the no-notifier log waits, oversized-write buffer
+  realignment, missing flush/take notifications, and
+  corrupt-page self-reference deadlock found by the
+  audit are fixed. The rank discipline itself is not
+  yet contract-enforced (Phase B rank-token threading),
+  so internal deadlock freedom of the running system
+  is not claimed until then; condvar predicate progress
+  and fairness remain assumptions/exclusions either
+  way.
   Phantoms are semantics. A second process on the same
   files is excluded (files are not locked). Unlevelled
   `Mutex`/`RwLock` contracts do not even state deadlock

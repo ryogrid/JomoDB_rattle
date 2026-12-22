@@ -1,7 +1,9 @@
 // Error taxonomy (design/01-architecture.md section 6,
-// design/04-api-and-repl.md section 1). Plain rattle with contracts;
-// proofs are deferred (decision D8), so contracts compile under
-// --unproved but insert no runtime checks.
+// design/04-api-and-repl.md section 1). Plain rattle with
+// contracts, discharged by the verified build
+// (docs/VERIFICATION.md); the plain ./build.sh build
+// compiles the same sources --unproved but inserts no
+// runtime checks.
 
 use std::fmt::{self, Display, Formatter};
 use std::io;

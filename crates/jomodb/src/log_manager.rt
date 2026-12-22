@@ -62,8 +62,12 @@
 // agree source (phase 3's master begin exchange takes over
 // later).
 //
-// Plain rattle with contracts (D8); proofs deferred, so contracts
-// compile under --unproved and insert no runtime checks.
+// Plain rattle with contracts, discharged by the verified
+// build (docs/VERIFICATION.md); the plain ./build.sh build
+// compiles the same sources --unproved and inserts no
+// runtime checks. Internal deadlock freedom is Phase A
+// (design/12): abstract wait-for acyclicity proved, rank
+// discipline audited, not yet contract-enforced.
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
@@ -432,7 +436,16 @@ impl<B: DbBrand> LogManager<B> {
         let mut state = self.state.lock();
         'take_retained: loop {
             if state.retained.is_some() {
-                return LogManager::take_retained_locked(&mut state);
+                let retained =
+                    LogManager::take_retained_locked(&mut state);
+                // Wake a restore_retained waiter: its
+                // predicate is retained.is_none(), which
+                // this take just made true (design/12
+                // section 7; previously no take site
+                // notified, and progress relied on
+                // retained-token uniqueness alone).
+                self.cv.notify_all();
+                return retained;
             }
             state = self.cv.wait(state);
         }
@@ -590,23 +603,51 @@ impl<B: DbBrand> LogManager<B> {
                 None => state.next_lsn,
             };
             if state.next_lsn > buffer_end {
-                // Defensive geometry guard, as below.
-                state = self.cv.wait(state);
-                continue;
+                // Defensive geometry guard (design/12
+                // section 7): unreachable in reachable
+                // states with nothing in flight, and no
+                // notifier could ever clear it, so poison
+                // with sticky Corrupt instead of waiting
+                // forever.
+                let e = ErrorState::corrupt();
+                if state.sticky.is_none() {
+                    state.sticky = Some(e);
+                }
+                self.cv.notify_all();
+                return Err(e);
             }
             if state.buffer_base_lsn > state.written_lsn {
-                // Defensive: reachable states with nothing in
-                // flight have buffer_base <= written; wait rather
-                // than claim past the written prefix.
-                state = self.cv.wait(state);
-                continue;
+                // Defensive: reachable states with nothing
+                // in flight have buffer_base <= written.
+                // Defensive geometry guard (design/12
+                // section 7): unreachable in reachable
+                // states with nothing in flight, and no
+                // notifier could ever clear it, so poison
+                // with sticky Corrupt instead of waiting
+                // forever.
+                let e = ErrorState::corrupt();
+                if state.sticky.is_none() {
+                    state.sticky = Some(e);
+                }
+                self.cv.notify_all();
+                return Err(e);
             }
             if state.buffer.len() == 0 && state.written_lsn < state.next_lsn {
-                // Defensive: reachable states have written == next
-                // here (buffer drained, nothing in flight); wait
-                // rather than reserve past the written prefix.
-                state = self.cv.wait(state);
-                continue;
+                // Defensive: reachable states have written
+                // == next here (buffer drained, nothing in
+                // flight).
+                // Defensive geometry guard (design/12
+                // section 7): unreachable in reachable
+                // states with nothing in flight, and no
+                // notifier could ever clear it, so poison
+                // with sticky Corrupt instead of waiting
+                // forever.
+                let e = ErrorState::corrupt();
+                if state.sticky.is_none() {
+                    state.sticky = Some(e);
+                }
+                self.cv.notify_all();
+                return Err(e);
             }
             if state.buffer.len() == 0 {
                 // Oversized record, buffer already drained:
@@ -672,6 +713,24 @@ impl<B: DbBrand> LogManager<B> {
                                     min_lsn(end, state.next_lsn),
                                     state.retained_covered_lb,
                                 ),
+                            );
+                        }
+                        // Realign the buffer base past the
+                        // direct-written record, as the file
+                        // header promises: records appended
+                        // during the direct write sit in the
+                        // buffer starting at `end`, so a base
+                        // left at `lsn` misaligns every later
+                        // flush copy (design/12 section 7).
+                        // Clamped to the advanced written
+                        // prefix, which the retained bound
+                        // reaches in reachable states.
+                        if state.buffer_base_lsn == lsn
+                            && lsn <= state.written_lsn
+                        {
+                            state.buffer_base_lsn = min_lsn(
+                                end,
+                                state.written_lsn,
                             );
                         }
                         state.write_in_flight = false;
@@ -855,6 +914,9 @@ impl<B: DbBrand> LogManager<B> {
                 }
                 let mut retained =
                     LogManager::take_retained_locked(&mut state);
+                // Wake restore_retained waiters (predicate
+                // retained.is_none(); design/12 section 7).
+                self.cv.notify_all();
                 drop(state);
                 let result =
                     self.disk.learn_session2(agree, &mut retained);
@@ -881,6 +943,7 @@ impl<B: DbBrand> LogManager<B> {
                 }
                 let mut retained =
                     LogManager::take_retained_locked(&mut state);
+                self.cv.notify_all();
                 drop(state);
                 let result = self.disk.wal_flush2(agree, &mut retained);
                 match result {
@@ -900,6 +963,10 @@ impl<B: DbBrand> LogManager<B> {
                         state.flushed_lsn =
                             max_lsn(state.flushed_lsn, covered);
                         drop_flushed_prefix(&mut state);
+                        // Wake waiters on the advanced
+                        // flushed prefix (design/12
+                        // section 7).
+                        self.cv.notify_all();
                         return Ok(goal);
                     }
                     Err(e) => {
@@ -929,14 +996,29 @@ impl<B: DbBrand> LogManager<B> {
                     state.buffer.len() - offset
                 }
             };
-            if (state.write_in_flight
+            if state.write_in_flight
                 && state.in_flight_begin < goal
-                && state.in_flight_end > state.flushed_lsn)
-                || state.buffer_base_lsn > state.written_lsn
-                || (buffered_from_written as u64) < goal - state.written_lsn
+                && state.in_flight_end > state.flushed_lsn
             {
                 state = self.cv.wait(state);
                 continue 'flush;
+            }
+            if state.buffer_base_lsn > state.written_lsn
+                || (buffered_from_written as u64) < goal - state.written_lsn
+            {
+                // Defensive geometry guard (design/12
+                // section 7): with no intersecting write
+                // in flight, reachable states have
+                // buffer_base <= written and the buffer
+                // holding [written, goal); no notifier
+                // could clear this, so poison with sticky
+                // Corrupt instead of waiting forever.
+                let e = ErrorState::corrupt();
+                if state.sticky.is_none() {
+                    state.sticky = Some(e);
+                }
+                self.cv.notify_all();
+                return Err(e);
             }
             if state.retained.is_none() {
                 state = self.cv.wait(state);
@@ -955,12 +1037,19 @@ impl<B: DbBrand> LogManager<B> {
             if bytes.len() != copy_len {
                 // Unreachable for a well-formed slice; the
                 // check makes the copy length contract-visible
-                // for the written advance below.
-                state = self.cv.wait(state);
-                continue 'flush;
+                // for the written advance below. Poison
+                // rather than wait: nothing could notify
+                // this clear (design/12 section 7).
+                let e = ErrorState::corrupt();
+                if state.sticky.is_none() {
+                    state.sticky = Some(e);
+                }
+                self.cv.notify_all();
+                return Err(e);
             }
             let mut retained =
                 LogManager::take_retained_locked(&mut state);
+            self.cv.notify_all();
             drop(state);
             let result = self.disk.wal_write_at2(
                 copy_base,
@@ -1015,6 +1104,7 @@ impl<B: DbBrand> LogManager<B> {
             );
             state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
             drop_flushed_prefix(&mut state);
+            self.cv.notify_all();
             return Ok(goal);
         }
     }

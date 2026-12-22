@@ -18,10 +18,14 @@
 // write_back_frame state that order literally. Scratch
 // and written fragments are dropped by the caller.
 //
-// Plain rattle with contracts (D8); proofs deferred, so contracts
-// compile under --unproved and insert no runtime checks. Pin
-// counts and frame indices are bounds-checked explicitly
-// (design/01 section 8.3).
+// Plain rattle with contracts, discharged by the verified
+// build (docs/VERIFICATION.md); the plain ./build.sh build
+// compiles the same sources --unproved and inserts no
+// runtime checks. Pin counts and frame indices are
+// bounds-checked explicitly (design/01 section 8.3).
+// Internal deadlock freedom is Phase A (design/12):
+// abstract wait-for acyclicity proved, rank discipline
+// audited, not yet contract-enforced.
 
 ghost {
     from Rattle.jomodb.specs.Algebra use

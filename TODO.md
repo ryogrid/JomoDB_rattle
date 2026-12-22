@@ -921,3 +921,61 @@ semantics stay compatible; verified build green at each commit.
       Docs: `docs/VERIFICATION.md`, design/03 section 1,
       design/08 sections 2.3/3, design/10 boundary,
       README, PROOF_ABSTRACT EN+JA; evidence re-captured.
+
+## Internal deadlock freedom
+
+Commissioned: prove deadlock-freedom including internal
+Mutex/RwLock/KeyedMutex/Condvar waits and the BufferFull
+abort-undo park-retry. Design: design/12. The toolchain's
+leveled locks + total-main theorem do not apply (I/O
+under leveled guard forbidden, KeyedMutex has no leveled
+form, Condvar wait requires an unleveled guard); the
+program is rank-token contract enforcement + abstract
+wait-for acyclicity + sealing audit + informal bridge,
+in the abstract-trace style.
+
+- [x] Phase A: foundation. Lock/wait inventory and rank
+      order (close > lifecycle > TxState > frame >
+      stripe > registry > shape > master > root > meta >
+      pool_state > agree > test > flush > log_state >
+      wal_file > auth_wal > db_file > auth_db; frame one
+      class with structural sub-potential: descent,
+      scan/move-right, split sibling, eviction victim)
+      audited and recorded in design/12; abstract proof
+      specs/Deadlock.antt + proofs/Deadlock.antt
+      (path_decreases by induction, no_wait_cycle,
+      no_closing_step; condvar reacquire as rank edge;
+      BufferFull park as no-outgoing-edge, deadline-
+      bounded step); hang fixes: oversized direct-write
+      completion advances buffer_base_lsn, notify_all on
+      flush advance and on every retained take, log
+      geometry defensive waits -> sticky Corrupt instead
+      of no-notifier infinite wait, locate/scan
+      self-reference (right_link/child == latched page)
+      -> Corrupt; small-capacity oversized append+flush
+      regression test. Claim boundary: Phase A does NOT
+      claim the running system deadlock-free; rank
+      discipline is audited, not contract-enforced.
+      Condvar predicate progress and scheduler fairness
+      are assumptions/exclusions; livelock/starvation
+      (incl. BufferFull retry success) not claimed.
+      Gates: verified build //crates/jomodb:all +
+      //crates/jomodb-cli:jomodb_cli +
+      //crates/jomodb-test-helper:jomodb_test_helper
+      exit 0, no axioms, no new Owns/unconfined (only
+      pre-existing test-helper unconfined), run-all
+      green (304 unit incl. oversized regression, repl,
+      crash, stress, C++ compat both directions);
+      scratch mutation reversing the WaitEdge
+      inequality refused (exit 1), reverted byte-exact.
+      Module headers buffer_pool/log_manager/recovery/
+      tree/tx/db/error updated from proofs-deferred to
+      verified-build wording in the same commit.
+- [ ] Phase B: rank-token threading through every lock
+      site (design/12 section 8), sealing audit over
+      lock/wait sites, mutation check (reversed
+      acquisition refused), then the conditional claim
+      of design/12 section 5 for the running system.
+      BufferFull park explicitly: token at TxState/close
+      level across park_timeout, bounded exit per entry,
+      no wait-for edge, success not guaranteed.

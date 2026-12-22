@@ -18,9 +18,15 @@
 //      transaction; rollback undoes the write set including this
 //      operation's before-image (put atomicity, design/03 s3).
 //
-// Plain rattle with contracts (D8); proofs deferred. Contracts
-// state validation, liveness (design/04 section 1.1) and the
+// Plain rattle with contracts, discharged by the verified
+// build (docs/VERIFICATION.md); the plain ./build.sh build
+// compiles the same sources --unproved. Contracts state
+// validation, liveness (design/04 section 1.1) and the
 // abstract-state transition; runtime checks enforce them.
+// The BufferFull abort-undo park-retry below is part of
+// the internal deadlock-freedom claim shape (design/12
+// section 6): bounded exit per entry, no wait-for edge,
+// retry success not claimed.
 
 ghost {
     from Rattle.jomodb.specs.Algebra use

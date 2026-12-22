@@ -1420,11 +1420,20 @@ fn test_log(c: &mut Checks) {
     let big = vec![3u8; 200];
     let lsn3 = log.append(&big[..]).unwrap();
     let wm = log.watermarks();
+    // Completion realigns buffer_base past the direct
+    // record (design/12 section 7): a base left at 80
+    // misaligns the next append/flush and used to hang
+    // the flush geometry wait with no notifier.
     c.check("log oversized direct write",
-        lsn3 == 80 && wm.next == 280 && wm.written == 280);
+        lsn3 == 80 && wm.next == 280 && wm.written == 280
+            && wm.buffer_base == 280);
+    // Append after the oversized record, then flush across
+    // both: the regression shape for the geometry hang.
+    let lsn4 = log.append(&r1[..]).unwrap();
+    c.check("log append after oversized", lsn4 == 280);
     let mut agree = log.split_agree().unwrap();
-    log.flush_up_to(280, &mut agree).unwrap();
-    c.check("log oversized flush", log.flushed_lsn() == 280);
+    log.flush_up_to(320, &mut agree).unwrap();
+    c.check("log oversized flush", log.flushed_lsn() == 320);
     // Exact flush: Ok implies synced >= target.
     let mut agree = log.split_agree().unwrap();
     match log.flush_exact(280, &mut agree) {

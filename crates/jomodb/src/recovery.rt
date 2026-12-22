@@ -13,7 +13,9 @@
 // harmless: the next open runs the same three phases over the
 // same WAL (idempotence).
 //
-// Plain rattle with contracts (D8); proofs deferred. All offset
+// Plain rattle with contracts, discharged by the verified
+// build (docs/VERIFICATION.md); the plain ./build.sh build
+// compiles the same sources --unproved. All offset
 // arithmetic on file-derived values is checked (section 8.3
 // discipline): a length field that would wrap or run past the
 // file is the torn tail, never a huge allocation.

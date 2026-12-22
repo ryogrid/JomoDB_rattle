@@ -1,0 +1,163 @@
+-- Internal deadlock-freedom vocabulary (Phase A of the
+-- internal deadlock-freedom program,
+-- design/12-internal-deadlock-freedom.md). This is an
+-- abstract wait-for model in the same sense as the
+-- abstract trace model (specs/Lib.antt KeyStep/KeyTrace):
+-- what is machine-checked is that a finite wait-for path
+-- whose every step goes to a strictly smaller node cannot
+-- close into a cycle. The correspondence between a real
+-- thread blocked on a Mutex/RwLock/Condvar and a WaitStep
+-- below is documented in design/12, not contracted: no
+-- contract in the crate quantifies over other threads'
+-- lock holds, and Phase A does not change that. Phase B
+-- (rank-token threading through the real lock sites) is
+-- what would tie each real acquisition to a step here.
+--
+-- A wait node is a pair (rank class, sub-potential). The
+-- rank class is the linear lock order of design/12
+-- section 3 (close highest, auth_db lowest); every lock
+-- class except frame latches uses sub-potential 0. Frame
+-- latches share one rank class, and their structural
+-- order (descent parent -> child, scan/move-right left
+-- -> right, split -> unpublished sibling, eviction ->
+-- pin-claimed victim) is the sub-potential: an abstract
+-- natural that strictly decreases along each of those
+-- edges. The model does not define the sub-potential
+-- from page ids or tree shape; that each real frame edge
+-- admits such a potential is part of the informal bridge
+-- (design/12 section 4), and the self-reference runtime
+-- checks in tree.rt remove the one structural case
+-- (right_link/child naming the latched page itself) that
+-- no potential could order.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- Rank classes, design/12 section 3. Higher is taken
+-- earlier (held while acquiring lower). The gaps leave
+-- room for Phase B to insert a class without renumbering
+-- the whole order.
+abbrev pub rank_close : ℕ
+rank_close = 180
+abbrev pub rank_lifecycle : ℕ
+rank_lifecycle = 170
+abbrev pub rank_tx_state : ℕ
+rank_tx_state = 160
+abbrev pub rank_frame : ℕ
+rank_frame = 150
+abbrev pub rank_stripe : ℕ
+rank_stripe = 140
+abbrev pub rank_registry : ℕ
+rank_registry = 130
+abbrev pub rank_shape : ℕ
+rank_shape = 120
+abbrev pub rank_master : ℕ
+rank_master = 110
+abbrev pub rank_root : ℕ
+rank_root = 100
+abbrev pub rank_meta : ℕ
+rank_meta = 90
+abbrev pub rank_pool_state : ℕ
+rank_pool_state = 80
+abbrev pub rank_agree : ℕ
+rank_agree = 70
+abbrev pub rank_test : ℕ
+rank_test = 60
+abbrev pub rank_flush : ℕ
+rank_flush = 50
+abbrev pub rank_log_state : ℕ
+rank_log_state = 40
+abbrev pub rank_wal_file : ℕ
+rank_wal_file = 30
+abbrev pub rank_auth_wal : ℕ
+rank_auth_wal = 20
+abbrev pub rank_db_file : ℕ
+rank_db_file = 15
+abbrev pub rank_auth_db : ℕ
+rank_auth_db = 10
+
+-- A wait node: (rank class, sub-potential). Only frame
+-- latches use a nonzero sub-potential.
+abbrev pub WaitNode : Type 0
+WaitNode = ℕ × ℕ
+
+-- Lexicographic order on wait nodes: a smaller class, or
+-- the same class with a smaller sub-potential.
+abbrev pub NodeLt : WaitNode → WaitNode → Type 0
+NodeLt a b = a.0 < b.0 ⊎ (a.0 ≡ b.0 × a.1 < b.1)
+
+-- One wait-for edge: a thread holding `held` (its highest
+-- held node, in the bridge reading) blocks acquiring
+-- `waited`, which must be strictly smaller.
+abbrev pub WaitEdge : WaitNode → WaitNode → Type 0
+WaitEdge held waited = NodeLt waited held
+
+-- The steps a blocked thread can contribute to a wait-for
+-- path. There are exactly three shapes, and the BufferFull
+-- park is deliberately not one of them (see ParkEdge
+-- below): a park-retry thread waits on no lock holder, so
+-- it contributes no edge.
+pub data WaitStep : WaitNode → WaitNode → Type 0 where
+  -- Ordinary blocking acquisition of a Mutex/RwLock (or a
+  -- KeyedMutex, which has no leveled form) while holding
+  -- a higher node.
+  acquire_step : (held waited : WaitNode)
+      → WaitEdge held waited
+      → WaitStep held waited
+  -- Condvar wait reacquisition: the wait releases the
+  -- condvar's mutex (`waited`, reacquired on wake) while
+  -- the thread may retain higher locks (`held`, e.g.
+  -- flush_mutex across a log cv wait, a leaf latch across
+  -- a load_cv fetch wait). Reacquisition is an ordinary
+  -- rank edge from the retained node; the predicate
+  -- progress that eventually wakes the waiter is an
+  -- assumption of the claim (design/12 section 5), not
+  -- part of this step.
+  condvar_reacquire_step : (held waited : WaitNode)
+      → WaitEdge held waited
+      → WaitStep held waited
+  -- Frame-latch structural edge within the frame class:
+  -- descent, scan/move-right coupling, split to the
+  -- unpublished sibling, eviction write-back of the
+  -- pin-claimed victim. Each is modelled by a strictly
+  -- decreasing abstract sub-potential.
+  frame_step : (held_pot waited_pot : ℕ)
+      → waited_pot < held_pot
+      → WaitStep (rank_frame, held_pot)
+          (rank_frame, waited_pot)
+
+-- A finite wait-for path: one step, or a path extended by
+-- one step. A deadlock cycle is a path from a node back
+-- to itself (or a path plus a closing step);
+-- proofs/Deadlock.antt proves neither exists.
+pub data WaitPath : WaitNode → WaitNode → Type 0 where
+  path_step : (a b : WaitNode)
+      → WaitStep a b
+      → WaitPath a b
+  path_extend : (a b c : WaitNode)
+      → WaitPath a b
+      → WaitStep b c
+      → WaitPath a c
+
+-- The BufferFull abort-undo park (tx.rt park_timeout):
+-- modelled as contributing no wait-for edge at all. The
+-- parked thread holds its TxState mutex and key locks
+-- (and close_mutex on the shutdown path) but blocks on
+-- no holder; it wakes by timeout (no unpark in
+-- production) and retries or exits at its per-entry
+-- deadline. ParkEdge is therefore empty by definition,
+-- and ParkStepOk states the bounded-exit shape: a park
+-- step is taken only strictly before the deadline, with
+-- the backoff capped. That the real loop checks the
+-- deadline before each park and caps the backoff at
+-- 2 ms is call-site inspection (design/12 section 6),
+-- not an ensures; success of the retry is not claimed
+-- (starvation/livelock boundary).
+abbrev pub ParkEdge : WaitNode → WaitNode → Type 0
+ParkEdge _ _ = ⊥
+
+abbrev pub ParkStepOk : ℕ → ℕ → ℕ → Type 0
+ParkStepOk deadline now backoff_us =
+    now < deadline × backoff_us ≤ 2000

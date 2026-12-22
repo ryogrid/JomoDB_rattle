@@ -418,7 +418,7 @@ Notes:
 ```
 
 Runs, in order: the sealing audit
-(`tests/sealing-audit.sh`), the unit suite (303 checks:
+(`tests/sealing-audit.sh`), the unit suite (304 checks:
 page surgery, CRC
 vectors, buffer pool, tree model tests, lock/log/tx/db,
 recovery), the REPL transcript suite, the crash harness
