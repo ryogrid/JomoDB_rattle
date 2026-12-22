@@ -2359,3 +2359,35 @@ pos_pairs_of_ids (pg ∷ rest) rev =
 abbrev pub val_bytes_or_empty : Option (List ℕ) → List ℕ
 val_bytes_or_empty (Some v) = v
 val_bytes_or_empty None = []
+
+-- Phase 5 chunk 2 (design/10 sections 3.3, 3.4, 5.3, 5.4):
+-- mirror lookup by page id (guard snapshots, exchange
+-- target lookup) and the affected-pair candidate check.
+-- A candidate registry is exchanged only after the runtime
+-- checks affected_ok over the changed page ids: canonical
+-- and self_ok for changed mirrors, and pair_cond of every
+-- changed assertion against every candidate assertion.
+-- Unchanged pairs keep the old registry_pairwise fact, so
+-- this plus the old invariant gives registry_ok of the
+-- candidate (registry_ok_create / registry_ok_map in
+-- proofs/Algebra.antt). The check is over the changed
+-- mirrors against the candidate, never a whole-registry
+-- pairwise recomputation.
+abbrev pub lookup_mirror : List PageMirror → ℕ
+    → Option PageMirror
+lookup_mirror [] _ = None
+lookup_mirror (m ∷ rest) pg =
+    cond (eqb (mirror_pg m) pg) (Some m)
+        (lookup_mirror rest pg)
+
+abbrev pub canonical_affected : List ℕ
+    → List PageMirror → Bool
+canonical_affected changed mirrors =
+    allb (λ m. cond (mem_nat (mirror_pg m) changed)
+        (mirror_canonical m) true) mirrors
+
+abbrev pub affected_ok : List ℕ → List PageMirror → Bool
+affected_ok changed mirrors =
+    canonical_affected changed mirrors
+    && self_affected changed mirrors
+    && pairwise_affected changed (registry_part mirrors)

@@ -46,7 +46,9 @@ use crate::brand::{
 use crate::disk::DiskManager;
 use crate::log_manager::LogManager;
 use crate::error::{Error, ErrorState, Result};
-use crate::page::{Lsn, PageId, TreePage, PAGE_SIZE};
+use crate::brand::clone_page_mirror;
+use crate::page::{Lsn, PageId, PageType, TreePage,
+    PAGE_SIZE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LatchMode {
@@ -114,6 +116,14 @@ pub(crate) struct PageGuard<'a, B: DbBrand> {
     read: Option<RwLockReadGuard<'a, TreePage>>,
     write: Option<RwLockWriteGuard<'a, TreePage>>,
     dirty_requested: bool,
+    // Registry mirror snapshot taken after latch
+    // acquisition (design/10 section 5.4): historical
+    // for read guards (another page normalization may
+    // relax the current assertion while held); write
+    // guards refresh it after their own registry
+    // exchanges. None when the page is unknown to the
+    // registry or the registry is absent.
+    snapshot: Option<PageMirrorRt>,
 }
 
 impl<'a, B: DbBrand> PageGuard<'a, B> {
@@ -168,6 +178,32 @@ impl<'a, B: DbBrand> PageGuard<'a, B> {
         ensures { self.new.mode ≡ self.old.mode }
     {
         self.dirty_requested = true;
+    }
+
+    /// The registry snapshot taken at latch acquisition
+    /// (or last refresh). If Some, its page id is this
+    /// guard's page.
+    pub(crate) fn snapshot(&self) -> Option<PageMirrorRt> {
+        match &self.snapshot {
+            Some(m) => Some(clone_page_mirror(m)),
+            None => None,
+        }
+    }
+
+    /// Refresh the snapshot from the registry, under
+    /// the held latch (latch -> registry lock order).
+    /// Write guards call this after a registry exchange
+    /// they performed so ensures quantify over the
+    /// refreshed snapshot.
+    pub(crate) fn refresh_snapshot(&mut self)
+        ensures { self.new.mode ≡ self.old.mode }
+        ensures {
+            (m : _) → self.new.snapshot ≡ Some m
+            → m.0.1 ≡ self.new.page_id
+        }
+    {
+        self.snapshot = RegistryState::snapshot(
+            &self.pool.registry, self.page_id);
     }
 }
 
@@ -385,6 +421,41 @@ impl<B: DbBrand> BufferPool<B> {
             return Err(ErrorState::new(Error::InvalidArgument));
         }
         self.get_frame(page_id, mode, true)
+    }
+
+    /// Orphan creation exchange after a successful page
+    /// allocation (design/10 sections 5.3, 5.4):
+    /// registry -> master join, known_pages insert,
+    /// OrphanPage assertion, bound raise. False is the
+    /// exact conditional fallback; the caller proceeds
+    /// exactly either way.
+    pub(crate) fn create_orphan(&self, page_id: PageId)
+        -> bool
+    {
+        RegistryState::create_orphan(
+            &self.registry, &self.master, page_id)
+    }
+
+    /// Create/rebuild root assertion (design/10 section
+    /// 5.7), feasible only on the empty registry of a
+    /// fresh wiring; false is the exact fallback.
+    pub(crate) fn create_root(
+        &self, page_id: PageId, lsn: Lsn, dirty: bool,
+    ) -> bool {
+        RegistryState::create_root(
+            &self.registry, &self.master, page_id, lsn,
+            dirty)
+    }
+
+    /// Separator tie exchange on posting into an
+    /// internal page, under its write latch (design/10
+    /// sections 5.3, 5.4). False is the exact fallback.
+    pub(crate) fn sep_tie(
+        &self, page_id: PageId, key: &[u8], child: PageId,
+    ) -> bool {
+        RegistryState::sep_tie(
+            &self.registry, &self.master, page_id, key,
+            child)
     }
 
     /// Writes back every dirty frame (shutdown; rebuild).
@@ -732,6 +803,19 @@ impl<B: DbBrand> BufferPool<B> {
                 None => continue, // waited on loading/evicting; retry
             };
 
+            // Claim-time tied reset (design/10 sections
+            // 3.3, 5.3): pool state released, before victim
+            // write-back, reset a known target assertion
+            // to tied-empty so a failed load cannot leave
+            // stale tied claims. fetch_new (create) changes
+            // no assertion. If write-back fails and the
+            // claim unwinds, the reset stands (it only
+            // relaxed the assertion).
+            if !create {
+                RegistryState::claim_reset(
+                    &self.registry, &self.master, page_id);
+            }
+
             // Phase B, no state mutex: write back the victim if
             // dirty (WAL rule inside write_back_frame).
             if old_page.is_some() && old_dirty {
@@ -778,6 +862,8 @@ impl<B: DbBrand> BufferPool<B> {
             // Phase C, no state mutex: fill the frame under its
             // write latch (no guard for this page has been handed
             // out; concurrent fetches wait on the loading flag).
+            let mut loaded_mirror: Option<PageMirrorRt> =
+                None;
             let loaded: Result<()> = if create {
                 match self.frames.get(frame) {
                     Some(frame_ref) => {
@@ -800,6 +886,9 @@ impl<B: DbBrand> BufferPool<B> {
                         if page.verify_checksum()
                             && page.validate().is_ok()
                         {
+                            loaded_mirror =
+                                loaded_mirror_of(
+                                    &page, page_id);
                             match self.frames.get(frame) {
                                 Some(frame_ref) => {
                                     let mut write_guard =
@@ -817,6 +906,22 @@ impl<B: DbBrand> BufferPool<B> {
                     Err(e) => Err(e),
                 }
             };
+            // Lazy creation / load transition (design/10
+            // sections 3.3, 5.3): after successful load
+            // and validation, before clearing loading,
+            // join registry -> master. Unknown page:
+            // lazy tied-empty assertion; known page:
+            // transition to the loaded tied-empty
+            // variant. Load failure or mirror
+            // construction failure: no exchange, exact
+            // fallback.
+            if !create && loaded.is_ok() {
+                if let Some(mirror) = loaded_mirror {
+                    RegistryState::load_or_create(
+                        &self.registry, &self.master,
+                        mirror);
+                }
+            }
             {
                 let mut state = self.state.lock();
                 match &loaded {
@@ -861,25 +966,123 @@ impl<B: DbBrand> BufferPool<B> {
             // Unreachable: callers pin a frame the pool allocated.
             None => panic!("latch_guard frame out of range"),
         };
+        // Latch first, then the registry snapshot under
+        // the latch (latch -> registry; no pool state
+        // held).
         match mode {
-            LatchMode::Read => PageGuard {
-                pool: self,
-                frame: frame,
-                page_id: page_id,
-                mode: mode,
-                read: Some(frame_ref.latch.read()),
-                write: None,
-                dirty_requested: false,
-            },
-            LatchMode::Write => PageGuard {
-                pool: self,
-                frame: frame,
-                page_id: page_id,
-                mode: mode,
-                read: None,
-                write: Some(frame_ref.latch.write()),
-                dirty_requested: false,
-            },
+            LatchMode::Read => {
+                let read = frame_ref.latch.read();
+                let snapshot = RegistryState::snapshot(
+                    &self.registry, page_id);
+                PageGuard {
+                    pool: self,
+                    frame: frame,
+                    page_id: page_id,
+                    mode: mode,
+                    read: Some(read),
+                    write: None,
+                    dirty_requested: false,
+                    snapshot: snapshot,
+                }
+            }
+            LatchMode::Write => {
+                let write = frame_ref.latch.write();
+                let snapshot = RegistryState::snapshot(
+                    &self.registry, page_id);
+                PageGuard {
+                    pool: self,
+                    frame: frame,
+                    page_id: page_id,
+                    mode: mode,
+                    read: None,
+                    write: Some(write),
+                    dirty_requested: false,
+                    snapshot: snapshot,
+                }
+            }
         }
+    }
+}
+
+
+/// Loaded-image mirror for the lazy/load exchange
+/// (design/10 section 5.3): tied-empty Keys(empty),
+/// header_tied false, range_known false, deposits from
+/// the validated image claiming nothing. Low bound is
+/// unknown from the image (None); high from the high
+/// key (None when empty/rightmost); right link None
+/// when 0. Any read failure returns None and the
+/// exchange is skipped exactly.
+fn loaded_mirror_of(
+    page: &TreePage,
+    page_id: PageId,
+) -> Option<PageMirrorRt>
+    ensures {
+        (m : _) → result ≡ Some m → m.0.1 ≡ page_id
+    }
+{
+    let high = match page.high_key() {
+        Ok(k) => {
+            if k.is_empty() {
+                None
+            } else {
+                Some(k)
+            }
+        }
+        Err(_) => return None,
+    };
+    let right = if page.right_link() == 0 {
+        None
+    } else {
+        Some(page.right_link())
+    };
+    let lsn = page.page_lsn();
+    match page.page_type() {
+        Ok(PageType::Leaf) => {
+            let mut cells: Vec<(Vec<u8>, Vec<u8>)> =
+                Vec::new();
+            let mut i = 0usize;
+            while i < page.cell_count() as usize {
+                match page.leaf_cell(i) {
+                    Ok(cell) => {
+                        cells.push((cell.key, cell.value));
+                    }
+                    Err(_) => return None,
+                }
+                i += 1;
+            }
+            Some((
+                (0, page_id, 0, None, high, right, None),
+                (cells, Vec::new(), lsn, false, false,
+                 false, 0, Vec::new()),
+            ))
+        }
+        Ok(PageType::Internal) => {
+            if page.cell_count() == 0 {
+                return None;
+            }
+            let leftmost = match page.internal_cell(0) {
+                Ok(cell) => Some(cell.child),
+                Err(_) => return None,
+            };
+            let mut seps: Vec<(Vec<u8>, u64)> = Vec::new();
+            let mut i = 1usize;
+            while i < page.cell_count() as usize {
+                match page.internal_cell(i) {
+                    Ok(cell) => {
+                        seps.push((cell.key, cell.child));
+                    }
+                    Err(_) => return None,
+                }
+                i += 1;
+            }
+            Some((
+                (1, page_id, page.level() as u64, None,
+                 high, right, leftmost),
+                (Vec::new(), seps, lsn, false, false,
+                 false, 0, Vec::new()),
+            ))
+        }
+        Err(_) => None,
     }
 }

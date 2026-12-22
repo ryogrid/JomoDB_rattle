@@ -12,7 +12,7 @@ from native.List use get_elem?, set
 from Rattle.core.specs.Threads.Algebra.Parts use IsAlgebra, MaySplit
 from Rattle.jomodb.specs.Algebra use
     Model, composed, invalid, is_valid, AProv, AlgKey, AlgVal, Assert, Elem, Mode, ModeClass, Obs, Part, PinnedEntry, Tied, Valid, activate_normalize_internal, activate_normalize_leaf, activate_or_normalize_internal, activate_or_normalize_leaf, activate_registry_internal, activate_registry_leaf, activate_tied, add_key, add_nat, agree_db_written, agree_session,
-    auth_db_written_of, part_of_model, allb, and_then_option, anyb, assertion_ok, assoc_keys, auth_db_session, auth_key, auth_leaf_ok, auth_master, auth_pin_ok, auth_session, auth_view_ok, base_part, budget_ok, cap_ok, cell_agrees, cell_keys, class_eq, class_exclusive, class_none, class_of_mode, class_ok, class_shared, committed, compose_models, compose_of, composition, cons_option, cons_option_gen, count_if, dec_agree_db, dec_agree_session, dec_assert, dec_assoc, dec_auth_key, dec_bool, dec_bytes, dec_cell, dec_class, dec_db_session, dec_internal, dec_leaf, dec_list, dec_master, dec_mode, dec_nat, dec_obs, dec_opt_key, dec_opt_nat, dec_orphan, dec_pin, dec_pinned, dec_prov, dec_prov_uncommitted, dec_sep, dec_session, dec_tied, dec_tree, dec_val, dec_view, decode_part, downgrade_tied, empty_part, enc_assert, enc_assoc, enc_bool, enc_bytes, enc_cell, enc_class, enc_list, enc_mode, enc_obs, enc_opt_key, enc_opt_nat, enc_pinned, enc_prov, enc_sep, enc_tied, enc_val, encode_part, eq_model, filter_list, group_or, group_range_contains, group_ranges, group_ties_in_range, group_ties_key, high_le_low, in_range, initial_part, ins_all, insert_assert, insert_cell, internal_content, internal_internal_ok, internal_lookup_sep, internal_ties_sep, is_agree, is_exclusive, is_none_option, is_page_assertion, is_pin_for, key_eq, key_le, key_lt, keys_ascending, keys_in_range, le_model, leaf_content, leaf_leaf_ok, leaf_lookup, leaf_ties, loaded_internal, loaded_leaf, lookup_assoc, lookup_cells, lookup_group, lookup_last, lookup_pinned, lookup_sep, low_lt_high, map_list, master_next, master_vs, match_tied_remove, mem_key, mem_nat, merge, minus_keys, mode_eq, mode_exclusive, mode_shared, nat_or_zero, next_after_seed, no_dup_keys, no_dup_nat, obs_agrees_prov, obs_eq, obs_known, obs_pending, opt_key_eq, opt_nat_eq, opt_val_eq, orphan_page, overlaps_any, page_id_eq, page_id_of, page_id_or_zero, pair_ok, pair_option, pin, pin_pin_ok, pin_view_ok, pinned_entry_eq, prov_not_uncommitted, prov_ok, prov_tx_active, range_disjoint, range_disjoint_either, range_normalize_internal, range_overlap, registry_complete, registry_page_only, remove_cell, remove_key, remove_nat, remove_pinned, replace_page, replace_registry, reset_assertion, reset_registry, reservoir_part, reservoir_part_mirrors, retain_range, root_registry, same_id, self_ok, sep_keys, sep_tie_target, sep_tie_tied, set_cell, set_pinned, set_sep, some_key_option, some_option, sort_assert, tie_normalize_leaf, tie_registry, tie_target_leaf, PinMirror, AuthMirror, mode_of_bool, obs_of_opt, pinned_of_mirrors, pins_of_mirrors, bundle_part, pin_mirror_keys, lookup_pin_mirror, remove_pin_mirror, set_pin_mirror, prov_of_mirror, class_of_kind, auth_assert_of, auth_asserts_of, auth_mirror_keys, auth_mirror_self_ok, lookup_auth_mirror, remove_auth_mirror, set_auth_mirror, stripe_fragments_ok, all_mirrors_empty, reverse_list, PageMirror, TiedIndexEntry, RangeIndexEntry, tied_of_mirror, page_assert_of, registry_part, mirror_pg, page_ids_of, mirror_canonical, orphan_mirror, assert_to_mirror, tied_is_full, leaf_tied_disjoint, range_pair_ok, registry_pairwise, registry_ok, registry_lookup_ok, registry_ties_value, tied_pairs_of_mirror, tied_pairs_of, range_entry_of_mirror, range_entries_of, mem_tied_pair, mem_range_entry, tied_index_sorted, low_le_opt, range_entry_le, range_index_sorted, pos_index_sorted, mem_pos_pair, pos_pairs_of, index_ok, mirror_map_assert, mirror_tie_registry, mirror_activate_leaf, mirror_activate_internal, mirror_root_registry, mirror_replace, mirror_reset_all, mirror_sep_tie, mirror_claim_reset, deposits_of, deposit_keys_of, deposits_ok, reservoir_part_full, auth_lookup, tied_lookup, map_of_prov, map_lookup, pair_cond, pairwise_affected, self_affected, tied_pair_le, tied_pair_eq, range_entry_eq, pos_pair_le, pos_pair_eq, insert_le, remove_eq, insert_all_le, remove_all_eq, mem_eq, sorted_le, filter_mirrors_changed, pos_pairs_of_ids, obs_pending, obs_known, mode_shared, mode_exclusive, class_none, class_shared, class_exclusive, unknown, committed, uncommitted, tie_target_tied, tied_contains, tied_full, tied_key_list, tied_keys, tied_ok, total_pins, tree_shape, tx_view, uncommitted, unknown, val_eq, valid_bool, val_bytes_or_empty
+    auth_db_written_of, part_of_model, allb, and_then_option, anyb, assertion_ok, assoc_keys, auth_db_session, auth_key, auth_leaf_ok, auth_master, auth_pin_ok, auth_session, auth_view_ok, base_part, budget_ok, cap_ok, cell_agrees, cell_keys, class_eq, class_exclusive, class_none, class_of_mode, class_ok, class_shared, committed, compose_models, compose_of, composition, cons_option, cons_option_gen, count_if, dec_agree_db, dec_agree_session, dec_assert, dec_assoc, dec_auth_key, dec_bool, dec_bytes, dec_cell, dec_class, dec_db_session, dec_internal, dec_leaf, dec_list, dec_master, dec_mode, dec_nat, dec_obs, dec_opt_key, dec_opt_nat, dec_orphan, dec_pin, dec_pinned, dec_prov, dec_prov_uncommitted, dec_sep, dec_session, dec_tied, dec_tree, dec_val, dec_view, decode_part, downgrade_tied, empty_part, enc_assert, enc_assoc, enc_bool, enc_bytes, enc_cell, enc_class, enc_list, enc_mode, enc_obs, enc_opt_key, enc_opt_nat, enc_pinned, enc_prov, enc_sep, enc_tied, enc_val, encode_part, eq_model, filter_list, group_or, group_range_contains, group_ranges, group_ties_in_range, group_ties_key, high_le_low, in_range, initial_part, ins_all, insert_assert, insert_cell, internal_content, internal_internal_ok, internal_lookup_sep, internal_ties_sep, is_agree, is_exclusive, is_none_option, is_page_assertion, is_pin_for, key_eq, key_le, key_lt, keys_ascending, keys_in_range, le_model, leaf_content, leaf_leaf_ok, leaf_lookup, leaf_ties, loaded_internal, loaded_leaf, lookup_assoc, lookup_cells, lookup_group, lookup_last, lookup_pinned, lookup_sep, low_lt_high, map_list, master_next, master_vs, match_tied_remove, mem_key, mem_nat, merge, minus_keys, mode_eq, mode_exclusive, mode_shared, nat_or_zero, next_after_seed, no_dup_keys, no_dup_nat, obs_agrees_prov, obs_eq, obs_known, obs_pending, opt_key_eq, opt_nat_eq, opt_val_eq, orphan_page, overlaps_any, page_id_eq, page_id_of, page_id_or_zero, pair_ok, pair_option, pin, pin_pin_ok, pin_view_ok, pinned_entry_eq, prov_not_uncommitted, prov_ok, prov_tx_active, range_disjoint, range_disjoint_either, range_normalize_internal, range_overlap, registry_complete, registry_page_only, remove_cell, remove_key, remove_nat, remove_pinned, replace_page, replace_registry, reset_assertion, reset_registry, reservoir_part, reservoir_part_mirrors, retain_range, root_registry, same_id, self_ok, sep_keys, sep_tie_target, sep_tie_tied, set_cell, set_pinned, set_sep, some_key_option, some_option, sort_assert, tie_normalize_leaf, tie_registry, tie_target_leaf, PinMirror, AuthMirror, mode_of_bool, obs_of_opt, pinned_of_mirrors, pins_of_mirrors, bundle_part, pin_mirror_keys, lookup_pin_mirror, remove_pin_mirror, set_pin_mirror, prov_of_mirror, class_of_kind, auth_assert_of, auth_asserts_of, auth_mirror_keys, auth_mirror_self_ok, lookup_auth_mirror, remove_auth_mirror, set_auth_mirror, stripe_fragments_ok, all_mirrors_empty, reverse_list, PageMirror, TiedIndexEntry, RangeIndexEntry, tied_of_mirror, page_assert_of, registry_part, mirror_pg, page_ids_of, mirror_canonical, orphan_mirror, assert_to_mirror, tied_is_full, leaf_tied_disjoint, range_pair_ok, registry_pairwise, registry_ok, registry_lookup_ok, registry_ties_value, tied_pairs_of_mirror, tied_pairs_of, range_entry_of_mirror, range_entries_of, mem_tied_pair, mem_range_entry, tied_index_sorted, low_le_opt, range_entry_le, range_index_sorted, pos_index_sorted, mem_pos_pair, pos_pairs_of, index_ok, mirror_map_assert, mirror_tie_registry, mirror_activate_leaf, mirror_activate_internal, mirror_root_registry, mirror_replace, mirror_reset_all, mirror_sep_tie, mirror_claim_reset, deposits_of, deposit_keys_of, deposits_ok, reservoir_part_full, auth_lookup, tied_lookup, map_of_prov, map_lookup, pair_cond, pairwise_affected, self_affected, tied_pair_le, tied_pair_eq, range_entry_eq, pos_pair_le, pos_pair_eq, insert_le, remove_eq, insert_all_le, remove_all_eq, mem_eq, sorted_le, filter_mirrors_changed, pos_pairs_of_ids, obs_pending, obs_known, mode_shared, mode_exclusive, class_none, class_shared, class_exclusive, unknown, committed, uncommitted, tie_target_tied, tied_contains, tied_full, tied_key_list, tied_keys, tied_ok, total_pins, tree_shape, tx_view, uncommitted, unknown, val_eq, valid_bool, val_bytes_or_empty, lookup_mirror, canonical_affected, affected_ok
 from RattleOwnership.Model use number, pair
 
 -- Tier B algebra phase-0 proofs (design/10 sections 3.1-3.3,
@@ -17978,3 +17978,2621 @@ registry_lookup_ok_take_suc mirrors i m k v ok elem ok_eq =
     grind only (take_suc_append_elem mirrors i m elem,
         registry_lookup_ok_append_single (take i mirrors) m
             k v ok ok_eq)
+
+-- Phase 5 chunk 2 (design/10 sections 3.3, 3.4, 5.3, 5.4,
+-- 9): registry+master exchange support. Candidate mirrors
+-- are checked by affected_ok over the changed page ids and
+-- candidate indexes are maintained incrementally (remove
+-- the changed mirrors' old entries, insert their new
+-- entries); the lemmas below turn those runtime checks and
+-- updates into registry_ok / index_ok of the candidate, so
+-- no exchange ever recomputes whole-registry pairwise or
+-- index membership. Orphan/lazy/load/claim/separator
+-- exchanges are tied-empty or separator-only in this chunk;
+-- writer tie, split activation and root publication are
+-- later chunks and are not claimed here.
+
+pub key_le_of_lt : (a b : AlgKey)
+    → key_lt a b ≡ true → key_le a b ≡ true
+key_le_of_lt a b lt = grind only (lt)
+
+pub key_le_refl : (a : AlgKey) → key_le a a ≡ true
+key_le_refl a = grind only (key_eq_refl a)
+
+pub key_lt_eq_trans : (a b c : AlgKey)
+    → key_lt a b ≡ true → key_eq b c ≡ true
+    → key_lt a c ≡ true
+key_lt_eq_trans [] [] c lt eq = grind only (lt)
+key_lt_eq_trans [] (y ∷ ys) [] lt eq = grind only (eq)
+key_lt_eq_trans [] (y ∷ ys) (z ∷ zs) lt eq = refl
+key_lt_eq_trans (x ∷ xs) [] c lt eq = grind only (lt)
+key_lt_eq_trans (x ∷ xs) (y ∷ ys) [] lt eq =
+    grind only (eq)
+key_lt_eq_trans (x ∷ xs) (y ∷ ys) (z ∷ zs) lt eq =
+    grind only (lt, eq,
+        key_lt_eq_trans xs ys zs)
+
+pub key_eq_lt_trans : (a b c : AlgKey)
+    → key_eq a b ≡ true → key_lt b c ≡ true
+    → key_lt a c ≡ true
+key_eq_lt_trans [] [] c eq lt = lt
+key_eq_lt_trans [] (y ∷ ys) c eq lt = grind only (eq)
+key_eq_lt_trans (x ∷ xs) [] c eq lt = grind only (eq)
+key_eq_lt_trans (x ∷ xs) (y ∷ ys) [] eq lt =
+    grind only (lt)
+key_eq_lt_trans (x ∷ xs) (y ∷ ys) (z ∷ zs) eq lt =
+    grind only (eq, lt,
+        key_eq_lt_trans xs ys zs)
+
+pub key_le_trans : (a b c : AlgKey)
+    → key_le a b ≡ true → key_le b c ≡ true
+    → key_le a c ≡ true
+key_le_trans a b c ab bc =
+    let cases : key_lt a b ≡ true ⊎ key_eq a b ≡ true =
+        grind only (ab) in
+    elim cases
+      [ inl lt_ab ↦
+          let cases2 : key_lt b c ≡ true
+              ⊎ key_eq b c ≡ true = grind only (bc) in
+          elim cases2
+            [ inl lt_bc ↦
+                key_le_of_lt a c
+                    (key_lt_trans a b c lt_ab lt_bc)
+            | inr eq_bc ↦
+                key_le_of_lt a c
+                    (key_lt_eq_trans a b c lt_ab eq_bc) ]
+      | inr eq_ab ↦
+          let cases2 : key_lt b c ≡ true
+              ⊎ key_eq b c ≡ true = grind only (bc) in
+          elim cases2
+            [ inl lt_bc ↦
+                key_le_of_lt a c
+                    (key_eq_lt_trans a b c eq_ab lt_bc)
+            | inr eq_bc ↦
+                grind only (key_eq_trans a b c eq_ab
+                    eq_bc) ] ]
+
+pub key_le_total : (a b : AlgKey)
+    → key_le a b ≡ true ⊎ key_le b a ≡ true
+key_le_total a b =
+    let cases = key_order_cases a b in
+    elim cases
+      [ inl eq ↦ inl (grind only (eq))
+      | inr rest ↦ elim rest
+          [ inl lt ↦ inl (key_le_of_lt a b lt)
+          | inr lt ↦ inr (key_le_of_lt b a lt) ] ]
+
+pub mem_eq_insert_le : {A : Type 0}
+    (le eq : A → A → Bool) (p q : A) (xs : List A)
+    → mem_eq eq q (insert_le le p xs)
+        ≡ (eq q p || mem_eq eq q xs)
+mem_eq_insert_le le eq p q [] = refl
+mem_eq_insert_le le eq p q (x ∷ xs) =
+    let cases : le p x ≡ true ⊎ le p x ≡ false = grind in
+    elim cases
+      [ inl le_px ↦ grind only (le_px)
+      | inr le_px ↦ grind only (le_px,
+            mem_eq_insert_le le eq p q xs) ]
+
+pub mem_eq_insert_all_le : {A : Type 0}
+    (le eq : A → A → Bool) (news : List A) (q : A)
+    (xs : List A)
+    → mem_eq eq q (insert_all_le le news xs)
+        ≡ (mem_eq eq q news || mem_eq eq q xs)
+mem_eq_insert_all_le le eq [] q xs = refl
+mem_eq_insert_all_le le eq (p ∷ news) q xs =
+    grind only (mem_eq_insert_all_le le eq news q
+            (insert_le le p xs),
+        mem_eq_insert_le le eq p q xs)
+
+pub mem_eq_remove_eq : {A : Type 0}
+    (eq : A → A → Bool) (p q : A) (xs : List A)
+    → ((x y : A) → eq x y ≡ eq y x)
+    → ((x y z : A) → eq x y ≡ true → eq y z ≡ true
+        → eq x z ≡ true)
+    → mem_eq eq q (remove_eq eq p xs)
+        ≡ (mem_eq eq q xs && not (eq q p))
+mem_eq_remove_eq eq p q [] _ _ = refl
+mem_eq_remove_eq eq p q (x ∷ xs) sym trans =
+    let cases : eq x p ≡ true ⊎ eq x p ≡ false = grind in
+    elim cases
+      [ inl eq_xp ↦
+          let cases2 : eq q x ≡ true
+              ⊎ eq q x ≡ false = grind in
+          elim cases2
+            [ inl eq_qx ↦ grind only (eq_xp, eq_qx,
+                trans q x p eq_qx eq_xp,
+                mem_eq_remove_eq eq p q xs sym trans)
+            | inr eq_qx ↦ grind only (eq_xp, eq_qx,
+                mem_eq_remove_eq eq p q xs sym trans) ]
+      | inr eq_xp ↦
+          let cases2 : eq q p ≡ true
+              ⊎ eq q p ≡ false = grind in
+          elim cases2
+            [ inl eq_qp ↦
+                let cases3 : eq q x ≡ true
+                    ⊎ eq q x ≡ false = grind in
+                elim cases3
+                  [ inl eq_qx ↦
+                      grind only (eq_xp,
+                          trans x q p
+                              (grind only (eq_qx,
+                                  sym q x))
+                              eq_qp,
+                          mem_eq_remove_eq eq p q xs
+                              sym trans)
+                  | inr eq_qx ↦ grind only (eq_xp, eq_qx,
+                        eq_qp,
+                        mem_eq_remove_eq eq p q xs
+                            sym trans) ]
+            | inr eq_qp ↦ grind only (eq_xp, eq_qp,
+                  mem_eq_remove_eq eq p q xs sym trans) ] ]
+
+pub mem_eq_remove_all_eq : {A : Type 0}
+    (eq : A → A → Bool) (olds : List A) (q : A)
+    (xs : List A)
+    → ((x y : A) → eq x y ≡ eq y x)
+    → ((x y z : A) → eq x y ≡ true → eq y z ≡ true
+        → eq x z ≡ true)
+    → mem_eq eq q (remove_all_eq eq olds xs)
+        ≡ (mem_eq eq q xs && not (mem_eq eq q olds))
+mem_eq_remove_all_eq eq [] q xs _ _ = grind
+mem_eq_remove_all_eq eq (p ∷ olds) q xs sym trans =
+    grind only (mem_eq_remove_all_eq eq olds q
+            (remove_eq eq p xs) sym trans,
+        mem_eq_remove_eq eq p q xs sym trans)
+
+pub sorted_le_cons_elim : {A : Type 0}
+    (le : A → A → Bool) (x : A) (xs : List A)
+    → sorted_le le (x ∷ xs) ≡ true
+    → sorted_le le xs ≡ true
+sorted_le_cons_elim le x [] _ = refl
+sorted_le_cons_elim le x (_ ∷ _) ok = grind only (ok)
+
+pub sorted_le_head : {A : Type 0}
+    (le : A → A → Bool) (x y : A) (xs : List A)
+    → sorted_le le (x ∷ y ∷ xs) ≡ true
+    → le x y ≡ true
+sorted_le_head le x y xs ok = grind only (ok)
+
+pub elem_insert_le : {A : Type 0}
+    (le : A → A → Bool) (p y : A) (xs : List A)
+    → Elem y (insert_le le p xs)
+    → (y ≡ p) ⊎ Elem y xs
+elem_insert_le le p y [] elem = elim elem
+  [ inl eq ↦ inl eq | inr rest ↦ elim rest [ ] ]
+elem_insert_le le p y (x ∷ xs) elem =
+    let cases : le p x ≡ true ⊎ le p x ≡ false = grind in
+    elim cases
+      [ inl le_px ↦ grind only (le_px, elem)
+      | inr le_px ↦
+          let elem2 : Elem y (x ∷ insert_le le p xs) =
+              grind only (le_px, elem) in
+          elim elem2
+            [ inl eq ↦ inr (inl eq)
+            | inr rest ↦
+                let w = elem_insert_le le p y xs rest in
+                elim w
+                  [ inl eq ↦ inl eq
+                  | inr elem_xs ↦ inr (inr elem_xs) ] ] ]
+
+pub elem_filter_list : {A : Type 0}
+    (f : A → Bool) (y : A) (xs : List A)
+    → Elem y (filter_list f xs) → Elem y xs
+elem_filter_list f y [] elem = elim elem [ ]
+elem_filter_list f y (x ∷ xs) elem =
+    let cases : f x ≡ true ⊎ f x ≡ false = grind in
+    elim cases
+      [ inl fx ↦
+          let elem2 : Elem y (x ∷ filter_list f xs) =
+              grind only (fx, elem) in
+          elim elem2
+            [ inl eq ↦ inl eq
+            | inr rest ↦
+                inr (elem_filter_list f y xs rest) ]
+      | inr fx ↦
+          inr (elem_filter_list f y xs
+              (grind only (fx, elem))) ]
+
+pub sorted_le_all_head : {A : Type 0}
+    (le : A → A → Bool) (x : A) (xs : List A)
+    → ((a b c : A) → le a b ≡ true → le b c ≡ true
+        → le a c ≡ true)
+    → sorted_le le (x ∷ xs) ≡ true
+    → allb (le x) xs ≡ true
+sorted_le_all_head le x [] _ _ = refl
+sorted_le_all_head le x [ y ] _ ok = grind only (ok)
+sorted_le_all_head le x (y ∷ z ∷ xs) trans ok =
+    let all_y = sorted_le_all_head le y (z ∷ xs) trans
+        (sorted_le_cons_elim le x (y ∷ z ∷ xs) ok) in
+    allb_intro (le x) (y ∷ z ∷ xs)
+        (λ w elem_w. elim elem_w
+          [ inl eq ↦ grind only (eq, ok)
+          | inr elem_rest ↦
+              trans x y w (grind only (ok))
+                  (allb_elim (le y) (z ∷ xs) w all_y
+                      elem_rest) ])
+
+pub sorted_le_intro_cons : {A : Type 0}
+    (le : A → A → Bool) (x : A) (xs : List A)
+    → allb (le x) xs ≡ true
+    → sorted_le le xs ≡ true
+    → sorted_le le (x ∷ xs) ≡ true
+sorted_le_intro_cons le x [] _ _ = refl
+sorted_le_intro_cons le x (y ∷ xs) all_le ok =
+    grind only (all_le, ok)
+
+pub sorted_le_insert_le : {A : Type 0}
+    (le : A → A → Bool) (p : A) (xs : List A)
+    → ((x y : A) → le x y ≡ true ⊎ le y x ≡ true)
+    → ((x y z : A) → le x y ≡ true → le y z ≡ true
+        → le x z ≡ true)
+    → sorted_le le xs ≡ true
+    → sorted_le le (insert_le le p xs) ≡ true
+sorted_le_insert_le le p [] _ _ _ = refl
+sorted_le_insert_le le p (x ∷ xs) total trans ok =
+    let cases : le p x ≡ true ⊎ le p x ≡ false = grind in
+    elim cases
+      [ inl le_px ↦
+          grind only (le_px,
+          sorted_le_intro_cons le p (x ∷ xs)
+              (allb_intro (le p) (x ∷ xs)
+                  (λ y elem_y. elim elem_y
+                    [ inl eq ↦ grind only (eq, le_px)
+                    | inr elem_xs ↦
+                        trans p x y le_px
+                            (allb_elim (le x) xs y
+                                (sorted_le_all_head le x xs
+                                    trans ok)
+                                elem_xs) ]))
+              ok)
+      | inr le_px ↦
+          let total_px = total p x in
+          elim total_px
+            [ inl le_px2 ↦ grind only (le_px, le_px2)
+            | inr le_xp ↦
+                grind only (le_px,
+                sorted_le_intro_cons le x
+                    (insert_le le p xs)
+                    (allb_intro (le x)
+                        (insert_le le p xs)
+                        (λ y elem_y.
+                            let w = elem_insert_le le p y
+                                xs elem_y in
+                            elim w
+                              [ inl eq ↦
+                                  grind only (eq, le_xp)
+                              | inr elem_xs ↦
+                                  allb_elim (le x) xs y
+                                      (sorted_le_all_head
+                                          le x xs trans
+                                          ok)
+                                      elem_xs ]))
+                    (sorted_le_insert_le le p xs total
+                        trans
+                        (sorted_le_cons_elim le x xs
+                            ok)))
+            ] ]
+
+pub sorted_le_insert_all_le : {A : Type 0}
+    (le : A → A → Bool) (news : List A) (xs : List A)
+    → ((x y : A) → le x y ≡ true ⊎ le y x ≡ true)
+    → ((x y z : A) → le x y ≡ true → le y z ≡ true
+        → le x z ≡ true)
+    → sorted_le le xs ≡ true
+    → sorted_le le (insert_all_le le news xs) ≡ true
+sorted_le_insert_all_le le [] xs _ _ ok = ok
+sorted_le_insert_all_le le (p ∷ news) xs total trans ok =
+    sorted_le_insert_all_le le news (insert_le le p xs)
+        total trans
+        (sorted_le_insert_le le p xs total trans ok)
+
+pub sorted_le_filter : {A : Type 0}
+    (le : A → A → Bool) (f : A → Bool) (xs : List A)
+    → ((x y z : A) → le x y ≡ true → le y z ≡ true
+        → le x z ≡ true)
+    → sorted_le le xs ≡ true
+    → sorted_le le (filter_list f xs) ≡ true
+sorted_le_filter le f [] _ _ = refl
+sorted_le_filter le f (x ∷ xs) trans ok =
+    let cases : f x ≡ true ⊎ f x ≡ false = grind in
+    elim cases
+      [ inl fx ↦
+          grind only (fx,
+          sorted_le_intro_cons le x (filter_list f xs)
+              (allb_intro (le x) (filter_list f xs)
+                  (λ y elem_y.
+                      allb_elim (le x) xs y
+                          (sorted_le_all_head le x xs
+                              trans ok)
+                          (elem_filter_list f y xs
+                              elem_y)))
+              (sorted_le_filter le f xs trans
+                  (sorted_le_cons_elim le x xs ok)))
+      | inr fx ↦
+          grind only (fx,
+              sorted_le_filter le f xs trans
+                  (sorted_le_cons_elim le x xs ok)) ]
+
+pub sorted_le_remove_eq : {A : Type 0}
+    (le eq : A → A → Bool) (p : A) (xs : List A)
+    → ((x y z : A) → le x y ≡ true → le y z ≡ true
+        → le x z ≡ true)
+    → sorted_le le xs ≡ true
+    → sorted_le le (remove_eq eq p xs) ≡ true
+sorted_le_remove_eq le eq p xs trans ok =
+    sorted_le_filter le (λ x. not (eq x p)) xs trans ok
+
+pub sorted_le_remove_all_eq : {A : Type 0}
+    (le eq : A → A → Bool) (olds : List A) (xs : List A)
+    → ((x y z : A) → le x y ≡ true → le y z ≡ true
+        → le x z ≡ true)
+    → sorted_le le xs ≡ true
+    → sorted_le le (remove_all_eq eq olds xs) ≡ true
+sorted_le_remove_all_eq le eq [] xs _ ok = ok
+sorted_le_remove_all_eq le eq (p ∷ olds) xs trans ok =
+    sorted_le_remove_all_eq le eq olds
+        (remove_eq eq p xs) trans
+        (sorted_le_remove_eq le eq p xs trans ok)
+
+pub opt_key_eq_sym : (a b : Option AlgKey)
+    → opt_key_eq a b ≡ opt_key_eq b a
+opt_key_eq_sym None None = refl
+opt_key_eq_sym None (Some _) = refl
+opt_key_eq_sym (Some _) None = refl
+opt_key_eq_sym (Some a) (Some b) =
+    grind only (key_eq_sym a b)
+
+pub opt_key_eq_trans : (a b c : Option AlgKey)
+    → opt_key_eq a b ≡ true → opt_key_eq b c ≡ true
+    → opt_key_eq a c ≡ true
+opt_key_eq_trans None None c _ bc = bc
+opt_key_eq_trans None (Some b) c ab _ = grind only (ab)
+opt_key_eq_trans (Some a) None c ab _ = grind only (ab)
+opt_key_eq_trans (Some a) (Some b) None _ bc =
+    grind only (bc)
+opt_key_eq_trans (Some a) (Some b) (Some c) ab bc =
+    grind only (key_eq_trans a b c (grind only (ab))
+        (grind only (bc)))
+
+pub tied_pair_eq_sym : (p q : TiedIndexEntry)
+    → tied_pair_eq p q ≡ tied_pair_eq q p
+tied_pair_eq_sym p q = grind only (key_eq_sym p.0 q.0)
+
+pub tied_pair_eq_trans : (p q r : TiedIndexEntry)
+    → tied_pair_eq p q ≡ true
+    → tied_pair_eq q r ≡ true
+    → tied_pair_eq p r ≡ true
+tied_pair_eq_trans p q r pq qr =
+    grind only (pq, qr,
+        key_eq_trans p.0 q.0 r.0 (grind only (pq))
+            (grind only (qr)))
+
+pub range_entry_eq_sym : (e f : RangeIndexEntry)
+    → range_entry_eq e f ≡ range_entry_eq f e
+range_entry_eq_sym e f =
+    grind only (opt_key_eq_sym e.2 f.2,
+        opt_key_eq_sym e.3 f.3)
+
+pub range_entry_eq_trans : (e f g : RangeIndexEntry)
+    → range_entry_eq e f ≡ true
+    → range_entry_eq f g ≡ true
+    → range_entry_eq e g ≡ true
+range_entry_eq_trans e f g ef fg =
+    grind only (ef, fg,
+        opt_key_eq_trans e.2 f.2 g.2 (grind only (ef))
+            (grind only (fg)),
+        opt_key_eq_trans e.3 f.3 g.3 (grind only (ef))
+            (grind only (fg)))
+
+pub pos_pair_eq_sym : (p q : ℕ × ℕ)
+    → pos_pair_eq p q ≡ pos_pair_eq q p
+pos_pair_eq_sym p q = grind
+
+pub pos_pair_eq_trans : (p q r : ℕ × ℕ)
+    → pos_pair_eq p q ≡ true → pos_pair_eq q r ≡ true
+    → pos_pair_eq p r ≡ true
+pos_pair_eq_trans p q r pq qr = grind only (pq, qr)
+
+pub key_lt_eq_false : (a b : AlgKey)
+    → key_lt a b ≡ true → key_eq a b ≡ true → ⊥
+key_lt_eq_false a b lt eq =
+    let lt_aa : key_lt a a ≡ true =
+        key_lt_eq_trans a b a lt
+            (grind only (eq, key_eq_sym a b)) in
+    grind only (lt_aa, key_lt_irrefl a)
+
+pub tied_pair_le_total : (p q : TiedIndexEntry)
+    → tied_pair_le p q ≡ true
+      ⊎ tied_pair_le q p ≡ true
+tied_pair_le_total p q =
+    let cases = key_order_cases p.0 q.0 in
+    elim cases
+      [ inl eq ↦
+          let cases2 : leb p.1 q.1 ≡ true
+              ⊎ leb q.1 p.1 ≡ true = grind in
+          elim cases2
+            [ inl le ↦ inl (grind only (eq, le))
+            | inr le ↦ inr (grind only (eq, le,
+                key_eq_sym p.0 q.0)) ]
+      | inr rest ↦ elim rest
+          [ inl lt ↦ inl (grind only (lt))
+          | inr lt ↦ inr (grind only (lt)) ] ]
+
+pub tied_pair_le_trans : (p q r : TiedIndexEntry)
+    → tied_pair_le p q ≡ true
+    → tied_pair_le q r ≡ true
+    → tied_pair_le p r ≡ true
+tied_pair_le_trans p q r pq qr =
+    let cases : key_lt p.0 q.0 ≡ true
+        ⊎ key_eq p.0 q.0 ≡ true = grind only (pq) in
+    elim cases
+      [ inl lt_pq ↦
+          let cases2 : key_lt q.0 r.0 ≡ true
+              ⊎ key_eq q.0 r.0 ≡ true =
+              grind only (qr) in
+          elim cases2
+            [ inl lt_qr ↦ grind only
+                (key_lt_trans p.0 q.0 r.0 lt_pq lt_qr)
+            | inr eq_qr ↦ grind only
+                (key_lt_eq_trans p.0 q.0 r.0 lt_pq
+                    eq_qr) ]
+      | inr eq_pq ↦
+          let cases2 : key_lt q.0 r.0 ≡ true
+              ⊎ key_eq q.0 r.0 ≡ true =
+              grind only (qr) in
+          elim cases2
+            [ inl lt_qr ↦ grind only
+                (key_eq_lt_trans p.0 q.0 r.0 eq_pq
+                    lt_qr)
+            | inr eq_qr ↦
+                let le_pq : leb p.1 q.1 ≡ true =
+                    grind only (pq, eq_pq,
+                        key_lt_eq_false p.0 q.0) in
+                let le_qr : leb q.1 r.1 ≡ true =
+                    grind only (qr, eq_qr,
+                        key_lt_eq_false q.0 r.0) in
+                grind only (le_pq, le_qr,
+                    key_eq_trans p.0 q.0 r.0 eq_pq
+                        eq_qr) ] ]
+
+pub low_le_opt_total : (a b : Option AlgKey)
+    → low_le_opt a b ≡ true ⊎ low_le_opt b a ≡ true
+low_le_opt_total None b = inl refl
+low_le_opt_total (Some a) None = inr refl
+low_le_opt_total (Some a) (Some b) =
+    let cases = key_le_total a b in
+    elim cases
+      [ inl le ↦ inl le | inr le ↦ inr le ]
+
+pub low_le_opt_trans : (a b c : Option AlgKey)
+    → low_le_opt a b ≡ true → low_le_opt b c ≡ true
+    → low_le_opt a c ≡ true
+low_le_opt_trans None b c _ _ = refl
+low_le_opt_trans (Some a) None c ab _ = grind only (ab)
+low_le_opt_trans (Some a) (Some b) None _ bc =
+    grind only (bc)
+low_le_opt_trans (Some a) (Some b) (Some c) ab bc =
+    key_le_trans a b c ab bc
+
+pub low_le_opt_antisymm_key_eq
+    : (a b : Option AlgKey)
+    → low_le_opt a b ≡ true → low_le_opt b a ≡ true
+    → opt_key_eq a b ≡ true
+low_le_opt_antisymm_key_eq None None _ _ = refl
+low_le_opt_antisymm_key_eq None (Some b) _ ba =
+    grind only (ba)
+low_le_opt_antisymm_key_eq (Some a) None ab _ =
+    grind only (ab)
+low_le_opt_antisymm_key_eq (Some a) (Some b) ab ba =
+    let cases = key_order_cases a b in
+    elim cases
+      [ inl eq ↦ grind only (eq)
+      | inr rest ↦ elim rest
+          [ inl lt ↦
+              let eq_ba : key_eq b a ≡ true =
+                  grind only (ba, lt,
+                      key_lt_asym a b lt) in
+              grind only (eq_ba, key_eq_sym b a)
+          | inr lt ↦
+              let eq_ab : key_eq a b ≡ true =
+                  grind only (ab, lt,
+                      key_lt_asym b a lt) in
+              grind only (eq_ab) ] ]
+
+pub range_entry_le_total : (e f : RangeIndexEntry)
+    → range_entry_le e f ≡ true
+      ⊎ range_entry_le f e ≡ true
+range_entry_le_total e f =
+    let cases : ltb e.0 f.0 ≡ true
+        ⊎ eqb e.0 f.0 ≡ true ⊎ ltb f.0 e.0 ≡ true =
+        grind in
+    elim cases
+      [ inl lt ↦ inl (grind only (lt))
+      | inr rest ↦ elim rest
+          [ inl eq0 ↦
+              let cases2 : ltb e.1 f.1 ≡ true
+                  ⊎ eqb e.1 f.1 ≡ true
+                  ⊎ ltb f.1 e.1 ≡ true = grind in
+              elim cases2
+                [ inl lt1 ↦
+                    inl (grind only (eq0, lt1))
+                | inr rest2 ↦ elim rest2
+                    [ inl eq1 ↦
+                        let cases3 =
+                            low_le_opt_total e.2 f.2 in
+                        elim cases3
+                          [ inl low_le ↦
+                              let cases4 :
+                                  low_le_opt f.2 e.2
+                                      ≡ true
+                                  ⊎ low_le_opt f.2 e.2
+                                      ≡ false = grind in
+                              elim cases4
+                                [ inl low_le2 ↦
+                                    let cases5 :
+                                        leb e.4 f.4 ≡ true
+                                        ⊎ leb f.4 e.4
+                                            ≡ true =
+                                        grind in
+                                    elim cases5
+                                      [ inl le4 ↦
+                                          inl (grind only
+                                              (eq0, eq1,
+                                               low_le,
+                                               low_le2,
+                                               le4))
+                                      | inr le4 ↦
+                                          inr (grind only
+                                              (eq0, eq1,
+                                               low_le,
+                                               low_le2,
+                                               le4)) ]
+                                | inr low_le2 ↦
+                                    inl (grind only
+                                        (eq0, eq1, low_le,
+                                         low_le2)) ]
+                          | inr low_le ↦
+                              let cases4 :
+                                  low_le_opt e.2 f.2
+                                      ≡ true
+                                  ⊎ low_le_opt e.2 f.2
+                                      ≡ false = grind in
+                              elim cases4
+                                [ inl low_le2 ↦
+                                    let cases5 :
+                                        leb e.4 f.4 ≡ true
+                                        ⊎ leb f.4 e.4
+                                            ≡ true =
+                                        grind in
+                                    elim cases5
+                                      [ inl le4 ↦
+                                          inl (grind only
+                                              (eq0, eq1,
+                                               low_le,
+                                               low_le2,
+                                               le4))
+                                      | inr le4 ↦
+                                          inr (grind only
+                                              (eq0, eq1,
+                                               low_le,
+                                               low_le2,
+                                               le4)) ]
+                                | inr low_le2 ↦
+                                    inr (grind only
+                                        (eq0, eq1, low_le,
+                                         low_le2)) ] ]
+                    | inr lt1 ↦
+                        inr (grind only (eq0, lt1)) ] ]
+          | inr lt ↦ inr (grind only (lt)) ] ]
+
+pub range_entry_le_trans : (e f g : RangeIndexEntry)
+    → range_entry_le e f ≡ true
+    → range_entry_le f g ≡ true
+    → range_entry_le e g ≡ true
+range_entry_le_trans e f g ef fg =
+    let cases0 : ltb e.0 f.0 ≡ true
+        ⊎ eqb e.0 f.0 ≡ true = grind only (ef) in
+    elim cases0
+      [ inl lt0 ↦ grind only (ef, fg, lt0)
+      | inr eq0 ↦
+          let cases0b : ltb f.0 g.0 ≡ true
+              ⊎ eqb f.0 g.0 ≡ true =
+              grind only (fg) in
+          elim cases0b
+            [ inl lt0b ↦ grind only (ef, fg, eq0, lt0b)
+            | inr eq0b ↦
+                let cases1 : ltb e.1 f.1 ≡ true
+                    ⊎ eqb e.1 f.1 ≡ true =
+                    grind only (ef, eq0) in
+                elim cases1
+                  [ inl lt1 ↦
+                      grind only (ef, fg, eq0, eq0b,
+                          lt1)
+                  | inr eq1 ↦
+                      let cases1b : ltb f.1 g.1 ≡ true
+                          ⊎ eqb f.1 g.1 ≡ true =
+                          grind only (fg, eq0b) in
+                      elim cases1b
+                        [ inl lt1b ↦
+                            grind only (ef, fg, eq0,
+                                eq0b, eq1, lt1b)
+                        | inr eq1b ↦
+                            let low_ef :
+                                low_le_opt e.2 f.2
+                                    ≡ true =
+                                grind only (ef, eq0,
+                                    eq1) in
+                            let low_fg :
+                                low_le_opt f.2 g.2
+                                    ≡ true =
+                                grind only (fg, eq0b,
+                                    eq1b) in
+                            let low_eg :
+                                low_le_opt e.2 g.2
+                                    ≡ true =
+                                low_le_opt_trans e.2
+                                    f.2 g.2 low_ef
+                                    low_fg in
+                            let cases :
+                                low_le_opt g.2 e.2
+                                    ≡ true
+                                ⊎ low_le_opt g.2 e.2
+                                    ≡ false = grind in
+                            elim cases
+                              [ inl low_ge ↦
+                                  let low_fe :
+                                      low_le_opt f.2
+                                          e.2 ≡ true =
+                                      low_le_opt_trans
+                                          f.2 g.2 e.2
+                                          low_fg low_ge in
+                                  let low_gf :
+                                      low_le_opt g.2
+                                          f.2 ≡ true =
+                                      low_le_opt_trans
+                                          g.2 e.2 f.2
+                                          low_ge low_ef in
+                                  let le_ef :
+                                      leb e.4 f.4
+                                          ≡ true =
+                                      grind only (ef,
+                                          eq0, eq1,
+                                          low_fe) in
+                                  let le_fg :
+                                      leb f.4 g.4
+                                          ≡ true =
+                                      grind only (fg,
+                                          eq0b, eq1b,
+                                          low_gf) in
+                                  grind only (eq0, eq0b,
+                                      eq1, eq1b, low_eg,
+                                      low_ge, le_ef,
+                                      le_fg)
+                              | inr low_ge ↦
+                                  grind only (eq0, eq0b,
+                                      eq1, eq1b, low_eg,
+                                      low_ge) ] ] ] ]
+      ]
+
+pub pos_pair_le_total : (p q : ℕ × ℕ)
+    → pos_pair_le p q ≡ true ⊎ pos_pair_le q p ≡ true
+pos_pair_le_total p q = grind
+
+pub pos_pair_le_trans : (p q r : ℕ × ℕ)
+    → pos_pair_le p q ≡ true → pos_pair_le q r ≡ true
+    → pos_pair_le p r ≡ true
+pos_pair_le_trans p q r pq qr = grind only (pq, qr)
+
+pub mem_tied_pair_eq : (p : TiedIndexEntry)
+    (xs : List TiedIndexEntry)
+    → mem_tied_pair p xs ≡ mem_eq tied_pair_eq p xs
+mem_tied_pair_eq p [] = refl
+mem_tied_pair_eq p (q ∷ xs) =
+    grind only (mem_tied_pair_eq p xs)
+
+pub mem_range_entry_eq : (e : RangeIndexEntry)
+    (xs : List RangeIndexEntry)
+    → mem_range_entry e xs ≡ mem_eq range_entry_eq e xs
+mem_range_entry_eq e [] = refl
+mem_range_entry_eq e (f ∷ xs) =
+    grind only (mem_range_entry_eq e xs)
+
+pub mem_pos_pair_eq : (p : ℕ × ℕ) (xs : List (ℕ × ℕ))
+    → mem_pos_pair p xs ≡ mem_eq pos_pair_eq p xs
+mem_pos_pair_eq p [] = refl
+mem_pos_pair_eq p (q ∷ xs) =
+    grind only (mem_pos_pair_eq p xs)
+
+pub tied_index_sorted_eq : (xs : List TiedIndexEntry)
+    → tied_index_sorted xs
+        ≡ sorted_le tied_pair_le xs
+tied_index_sorted_eq [] = refl
+tied_index_sorted_eq [ _ ] = refl
+tied_index_sorted_eq (p ∷ q ∷ xs) =
+    grind only (tied_index_sorted_eq (q ∷ xs))
+
+pub range_index_sorted_eq : (xs : List RangeIndexEntry)
+    → range_index_sorted xs
+        ≡ sorted_le range_entry_le xs
+range_index_sorted_eq [] = refl
+range_index_sorted_eq [ _ ] = refl
+range_index_sorted_eq (e ∷ f ∷ xs) =
+    grind only (range_index_sorted_eq (f ∷ xs))
+
+pub pos_index_sorted_eq : (xs : List (ℕ × ℕ))
+    → pos_index_sorted xs ≡ sorted_le pos_pair_le xs
+pos_index_sorted_eq [] = refl
+pos_index_sorted_eq [ _ ] = refl
+pos_index_sorted_eq (p ∷ q ∷ xs) =
+    grind only (pos_index_sorted_eq (q ∷ xs))
+
+pub opt_key_eq_refl : (a : Option AlgKey)
+    → opt_key_eq a a ≡ true
+opt_key_eq_refl None = refl
+opt_key_eq_refl (Some a) = key_eq_refl a
+
+pub mem_eq_congr : {A : Type 0} (eq : A → A → Bool)
+    (p q : A) (xs : List A)
+    → ((x y : A) → eq x y ≡ eq y x)
+    → ((x y z : A) → eq x y ≡ true → eq y z ≡ true
+        → eq x z ≡ true)
+    → eq p q ≡ true
+    → mem_eq eq p xs ≡ mem_eq eq q xs
+mem_eq_congr eq p q [] _ _ _ = refl
+mem_eq_congr eq p q (x ∷ xs) sym trans eq_pq =
+    let cases : eq p x ≡ true ⊎ eq p x ≡ false = grind in
+    elim cases
+      [ inl eq_px ↦ grind only (eq_px,
+            trans q p x (grind only (eq_pq, sym p q))
+                eq_px)
+      | inr eq_px ↦
+          let cases2 : eq q x ≡ true
+              ⊎ eq q x ≡ false = grind in
+          elim cases2
+            [ inl eq_qx ↦ grind only (eq_px,
+                  trans p q x eq_pq eq_qx)
+            | inr eq_qx ↦ grind only (eq_px, eq_qx,
+                  mem_eq_congr eq p q xs sym trans
+                      eq_pq) ] ]
+
+pub elem_of_mem_eq : {A : Type 0} (eq : A → A → Bool)
+    (p : A) (xs : List A)
+    → mem_eq eq p xs ≡ true
+    → (q : A) × Elem q xs × (eq p q ≡ true)
+elem_of_mem_eq eq p [] mem = grind only (mem)
+elem_of_mem_eq eq p (x ∷ xs) mem =
+    let cases : eq p x ≡ true ⊎ eq p x ≡ false = grind in
+    elim cases
+      [ inl eq_px ↦ (x, inl refl, eq_px)
+      | inr eq_px ↦
+          let w = elem_of_mem_eq eq p xs
+              (grind only (mem, eq_px)) in
+          (w.0, inr w.1, w.2) ]
+
+pub tied_pair_eq_refl : (p : TiedIndexEntry)
+    → tied_pair_eq p p ≡ true
+tied_pair_eq_refl p = grind only (key_eq_refl p.0)
+
+pub range_entry_eq_refl : (e : RangeIndexEntry)
+    → range_entry_eq e e ≡ true
+range_entry_eq_refl e =
+    grind only (opt_key_eq_refl e.2, opt_key_eq_refl e.3)
+
+pub pos_pair_eq_refl : (p : ℕ × ℕ)
+    → pos_pair_eq p p ≡ true
+pos_pair_eq_refl p = grind
+
+pub mem_tied_pair_of_elem : (p : TiedIndexEntry)
+    (xs : List TiedIndexEntry)
+    → Elem p xs → mem_tied_pair p xs ≡ true
+mem_tied_pair_of_elem p [] elem = elim elem [ ]
+mem_tied_pair_of_elem p (q ∷ xs) elem =
+    elim elem
+      [ inl eq ↦ grind only (eq, key_eq_refl p.0)
+      | inr rest ↦ grind only
+            (mem_tied_pair_of_elem p xs rest) ]
+
+pub mem_range_entry_of_elem : (e : RangeIndexEntry)
+    (xs : List RangeIndexEntry)
+    → Elem e xs → mem_range_entry e xs ≡ true
+mem_range_entry_of_elem e [] elem = elim elem [ ]
+mem_range_entry_of_elem e (f ∷ xs) elem =
+    elim elem
+      [ inl eq ↦ grind only (eq, opt_key_eq_refl e.2,
+            opt_key_eq_refl e.3)
+      | inr rest ↦ grind only
+            (mem_range_entry_of_elem e xs rest) ]
+
+pub mem_pos_pair_of_elem : (p : ℕ × ℕ)
+    (xs : List (ℕ × ℕ))
+    → Elem p xs → mem_pos_pair p xs ≡ true
+mem_pos_pair_of_elem p [] elem = elim elem [ ]
+mem_pos_pair_of_elem p (q ∷ xs) elem =
+    elim elem
+      [ inl eq ↦ grind only (eq)
+      | inr rest ↦ grind only
+            (mem_pos_pair_of_elem p xs rest) ]
+
+pub mem_tied_pair_append : (p : TiedIndexEntry)
+    (xs ys : List TiedIndexEntry)
+    → mem_tied_pair p (xs ++ ys)
+        ≡ (mem_tied_pair p xs || mem_tied_pair p ys)
+mem_tied_pair_append p [] ys = refl
+mem_tied_pair_append p (q ∷ xs) ys =
+    grind only (mem_tied_pair_append p xs ys)
+
+pub mem_range_entry_append : (e : RangeIndexEntry)
+    (xs ys : List RangeIndexEntry)
+    → mem_range_entry e (xs ++ ys)
+        ≡ (mem_range_entry e xs
+            || mem_range_entry e ys)
+mem_range_entry_append e [] ys = refl
+mem_range_entry_append e (f ∷ xs) ys =
+    grind only (mem_range_entry_append e xs ys)
+
+pub mem_pos_pair_append : (p : ℕ × ℕ)
+    (xs ys : List (ℕ × ℕ))
+    → mem_pos_pair p (xs ++ ys)
+        ≡ (mem_pos_pair p xs || mem_pos_pair p ys)
+mem_pos_pair_append p [] ys = refl
+mem_pos_pair_append p (q ∷ xs) ys =
+    grind only (mem_pos_pair_append p xs ys)
+
+
+pub mem_tied_pair_index_of_pairs
+    : (mirrors : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ)) (p : TiedIndexEntry)
+    → index_ok mirrors tied range pos_index ≡ true
+    → mem_tied_pair p (tied_pairs_of mirrors) ≡ true
+    → mem_tied_pair p tied ≡ true
+unfolding index_ok
+mem_tied_pair_index_of_pairs mirrors tied range pos_index
+        p ok mem =
+    let w = elem_of_mem_eq tied_pair_eq p
+        (tied_pairs_of mirrors)
+        (grind only (mem, mem_tied_pair_eq p
+            (tied_pairs_of mirrors))) in
+    grind only (ok, w.2,
+        allb_elim (λ q. mem_tied_pair q tied)
+            (tied_pairs_of mirrors) w.0
+            (grind only (ok)) w.1,
+        mem_eq_congr tied_pair_eq p w.0 tied
+            tied_pair_eq_sym tied_pair_eq_trans w.2,
+        mem_tied_pair_eq p tied,
+        mem_tied_pair_eq w.0 tied)
+
+pub mem_tied_pair_pairs_of_index
+    : (mirrors : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ)) (p : TiedIndexEntry)
+    → index_ok mirrors tied range pos_index ≡ true
+    → mem_tied_pair p tied ≡ true
+    → mem_tied_pair p (tied_pairs_of mirrors) ≡ true
+unfolding index_ok
+mem_tied_pair_pairs_of_index mirrors tied range pos_index
+        p ok mem =
+    let w = elem_of_mem_eq tied_pair_eq p tied
+        (grind only (mem, mem_tied_pair_eq p tied)) in
+    grind only (ok, w.2,
+        allb_elim (λ q. mem_tied_pair q
+                (tied_pairs_of mirrors)) tied w.0
+            (grind only (ok)) w.1,
+        mem_eq_congr tied_pair_eq p w.0
+            (tied_pairs_of mirrors) tied_pair_eq_sym
+            tied_pair_eq_trans w.2,
+        mem_tied_pair_eq p (tied_pairs_of mirrors),
+        mem_tied_pair_eq w.0 (tied_pairs_of mirrors))
+
+pub mem_range_entry_index_of_entries
+    : (mirrors : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ)) (e : RangeIndexEntry)
+    → index_ok mirrors tied range pos_index ≡ true
+    → mem_range_entry e (range_entries_of mirrors)
+        ≡ true
+    → mem_range_entry e range ≡ true
+unfolding index_ok
+mem_range_entry_index_of_entries mirrors tied range
+        pos_index e ok mem =
+    let w = elem_of_mem_eq range_entry_eq e
+        (range_entries_of mirrors)
+        (grind only (mem, mem_range_entry_eq e
+            (range_entries_of mirrors))) in
+    grind only (ok, w.2,
+        allb_elim (λ f. mem_range_entry f range)
+            (range_entries_of mirrors) w.0
+            (grind only (ok)) w.1,
+        mem_eq_congr range_entry_eq e w.0 range
+            range_entry_eq_sym range_entry_eq_trans w.2,
+        mem_range_entry_eq e range,
+        mem_range_entry_eq w.0 range)
+
+pub mem_range_entry_entries_of_index
+    : (mirrors : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ)) (e : RangeIndexEntry)
+    → index_ok mirrors tied range pos_index ≡ true
+    → mem_range_entry e range ≡ true
+    → mem_range_entry e (range_entries_of mirrors)
+        ≡ true
+unfolding index_ok
+mem_range_entry_entries_of_index mirrors tied range
+        pos_index e ok mem =
+    let w = elem_of_mem_eq range_entry_eq e range
+        (grind only (mem, mem_range_entry_eq e range)) in
+    grind only (ok, w.2,
+        allb_elim (λ f. mem_range_entry f
+                (range_entries_of mirrors)) range w.0
+            (grind only (ok)) w.1,
+        mem_eq_congr range_entry_eq e w.0
+            (range_entries_of mirrors) range_entry_eq_sym
+            range_entry_eq_trans w.2,
+        mem_range_entry_eq e (range_entries_of mirrors),
+        mem_range_entry_eq w.0 (range_entries_of mirrors))
+
+pub mem_pos_pair_index_of_pairs
+    : (mirrors : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ)) (p : ℕ × ℕ)
+    → index_ok mirrors tied range pos_index ≡ true
+    → mem_pos_pair p
+            (pos_pairs_of mirrors (length mirrors - 1))
+        ≡ true
+    → mem_pos_pair p pos_index ≡ true
+unfolding index_ok
+mem_pos_pair_index_of_pairs mirrors tied range pos_index
+        p ok mem =
+    let w = elem_of_mem_eq pos_pair_eq p
+        (pos_pairs_of mirrors (length mirrors - 1))
+        (grind only (mem, mem_pos_pair_eq p
+            (pos_pairs_of mirrors
+                (length mirrors - 1)))) in
+    grind only (ok, w.2,
+        allb_elim (λ q. mem_pos_pair q pos_index)
+            (pos_pairs_of mirrors (length mirrors - 1))
+            w.0 (grind only (ok)) w.1,
+        mem_eq_congr pos_pair_eq p w.0 pos_index
+            pos_pair_eq_sym pos_pair_eq_trans w.2,
+        mem_pos_pair_eq p pos_index,
+        mem_pos_pair_eq w.0 pos_index)
+
+pub mem_pos_pair_pairs_of_index
+    : (mirrors : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ)) (p : ℕ × ℕ)
+    → index_ok mirrors tied range pos_index ≡ true
+    → mem_pos_pair p pos_index ≡ true
+    → mem_pos_pair p
+            (pos_pairs_of mirrors (length mirrors - 1))
+        ≡ true
+unfolding index_ok
+mem_pos_pair_pairs_of_index mirrors tied range pos_index
+        p ok mem =
+    let w = elem_of_mem_eq pos_pair_eq p pos_index
+        (grind only (mem, mem_pos_pair_eq p
+            pos_index)) in
+    grind only (ok, w.2,
+        allb_elim (λ q. mem_pos_pair q
+                (pos_pairs_of mirrors
+                    (length mirrors - 1))) pos_index w.0
+            (grind only (ok)) w.1,
+        mem_eq_congr pos_pair_eq p w.0
+            (pos_pairs_of mirrors (length mirrors - 1))
+            pos_pair_eq_sym pos_pair_eq_trans w.2,
+        mem_pos_pair_eq p
+            (pos_pairs_of mirrors (length mirrors - 1)),
+        mem_pos_pair_eq w.0
+            (pos_pairs_of mirrors (length mirrors - 1)))
+
+-- Incremental index maintenance: candidate indexes remove
+-- the changed mirrors' old entries and insert their new
+-- entries. The three membership hypotheses are exactly
+-- what create (prepend) and map (replace/reset/separator)
+-- candidates satisfy; sortedness is the generic
+-- insert/remove preservation above.
+pub index_ok_update : (mirrors candidate : List PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ))
+    (new_tied old_tied : List TiedIndexEntry)
+    (new_range old_range : List RangeIndexEntry)
+    (new_pos old_pos : List (ℕ × ℕ))
+    → index_ok mirrors tied range pos_index ≡ true
+    → ((p : TiedIndexEntry)
+        → mem_tied_pair p (tied_pairs_of candidate)
+            ≡ (mem_tied_pair p new_tied
+                || (mem_tied_pair p
+                        (tied_pairs_of mirrors)
+                    && not (mem_tied_pair p
+                        old_tied))))
+    → ((e : RangeIndexEntry)
+        → mem_range_entry e (range_entries_of candidate)
+            ≡ (mem_range_entry e new_range
+                || (mem_range_entry e
+                        (range_entries_of mirrors)
+                    && not (mem_range_entry e
+                        old_range))))
+    → ((p : ℕ × ℕ)
+        → mem_pos_pair p
+                (pos_pairs_of candidate
+                    (length candidate - 1))
+            ≡ (mem_pos_pair p new_pos
+                || (mem_pos_pair p
+                        (pos_pairs_of mirrors
+                            (length mirrors - 1))
+                    && not (mem_pos_pair p old_pos))))
+    → index_ok candidate
+        (insert_all_le tied_pair_le new_tied
+            (remove_all_eq tied_pair_eq old_tied tied))
+        (insert_all_le range_entry_le new_range
+            (remove_all_eq range_entry_eq old_range range))
+        (insert_all_le pos_pair_le new_pos
+            (remove_all_eq pos_pair_eq old_pos pos_index))
+        ≡ true
+unfolding index_ok
+index_ok_update mirrors candidate tied range pos_index
+        new_tied old_tied new_range old_range new_pos
+        old_pos ok tied_mem range_mem pos_mem =
+    grind only (ok,
+        tied_index_sorted_eq tied,
+        tied_index_sorted_eq
+            (insert_all_le tied_pair_le new_tied
+                (remove_all_eq tied_pair_eq old_tied
+                    tied)),
+        sorted_le_insert_all_le tied_pair_le new_tied
+            (remove_all_eq tied_pair_eq old_tied tied)
+            tied_pair_le_total tied_pair_le_trans
+            (sorted_le_remove_all_eq tied_pair_le
+                tied_pair_eq old_tied tied
+                tied_pair_le_trans
+                (grind only (ok,
+                    tied_index_sorted_eq tied))),
+        range_index_sorted_eq range,
+        range_index_sorted_eq
+            (insert_all_le range_entry_le new_range
+                (remove_all_eq range_entry_eq old_range
+                    range)),
+        sorted_le_insert_all_le range_entry_le new_range
+            (remove_all_eq range_entry_eq old_range
+                range)
+            range_entry_le_total range_entry_le_trans
+            (sorted_le_remove_all_eq range_entry_le
+                range_entry_eq old_range range
+                range_entry_le_trans
+                (grind only (ok,
+                    range_index_sorted_eq range))),
+        pos_index_sorted_eq pos_index,
+        pos_index_sorted_eq
+            (insert_all_le pos_pair_le new_pos
+                (remove_all_eq pos_pair_eq old_pos
+                    pos_index)),
+        sorted_le_insert_all_le pos_pair_le new_pos
+            (remove_all_eq pos_pair_eq old_pos pos_index)
+            pos_pair_le_total pos_pair_le_trans
+            (sorted_le_remove_all_eq pos_pair_le
+                pos_pair_eq old_pos pos_index
+                pos_pair_le_trans
+                (grind only (ok,
+                    pos_index_sorted_eq pos_index))),
+        allb_intro (λ p. mem_tied_pair p
+                (insert_all_le tied_pair_le new_tied
+                    (remove_all_eq tied_pair_eq old_tied
+                        tied)))
+            (tied_pairs_of candidate)
+            (λ p elem_p. grind only (ok, tied_mem p,
+                mem_tied_pair_of_elem p
+                    (tied_pairs_of candidate) elem_p,
+                mem_tied_pair_eq p
+                    (insert_all_le tied_pair_le new_tied
+                        (remove_all_eq tied_pair_eq
+                            old_tied tied)),
+                mem_eq_insert_all_le tied_pair_le
+                    tied_pair_eq new_tied p
+                    (remove_all_eq tied_pair_eq old_tied
+                        tied),
+                mem_eq_remove_all_eq tied_pair_eq
+                    old_tied p tied tied_pair_eq_sym
+                    tied_pair_eq_trans,
+                mem_tied_pair_eq p new_tied,
+                mem_tied_pair_eq p old_tied,
+                mem_tied_pair_eq p tied,
+                mem_tied_pair_index_of_pairs mirrors
+                    tied range pos_index p ok,
+                mem_tied_pair_pairs_of_index mirrors
+                    tied range pos_index p ok)),
+        allb_intro (λ p. mem_tied_pair p
+                (tied_pairs_of candidate))
+            (insert_all_le tied_pair_le new_tied
+                (remove_all_eq tied_pair_eq old_tied
+                    tied))
+            (λ p elem_p. grind only (ok, tied_mem p,
+                mem_tied_pair_of_elem p
+                    (insert_all_le tied_pair_le new_tied
+                        (remove_all_eq tied_pair_eq
+                            old_tied tied))
+                    elem_p,
+                mem_tied_pair_eq p
+                    (insert_all_le tied_pair_le new_tied
+                        (remove_all_eq tied_pair_eq
+                            old_tied tied)),
+                mem_eq_insert_all_le tied_pair_le
+                    tied_pair_eq new_tied p
+                    (remove_all_eq tied_pair_eq old_tied
+                        tied),
+                mem_eq_remove_all_eq tied_pair_eq
+                    old_tied p tied tied_pair_eq_sym
+                    tied_pair_eq_trans,
+                mem_tied_pair_eq p new_tied,
+                mem_tied_pair_eq p old_tied,
+                mem_tied_pair_eq p tied,
+                mem_tied_pair_index_of_pairs mirrors
+                    tied range pos_index p ok,
+                mem_tied_pair_pairs_of_index mirrors
+                    tied range pos_index p ok)),
+        allb_intro (λ e. mem_range_entry e
+                (insert_all_le range_entry_le new_range
+                    (remove_all_eq range_entry_eq
+                        old_range range)))
+            (range_entries_of candidate)
+            (λ e elem_e. grind only (ok, range_mem e,
+                mem_range_entry_of_elem e
+                    (range_entries_of candidate) elem_e,
+                mem_range_entry_eq e
+                    (insert_all_le range_entry_le
+                        new_range
+                        (remove_all_eq range_entry_eq
+                            old_range range)),
+                mem_eq_insert_all_le range_entry_le
+                    range_entry_eq new_range e
+                    (remove_all_eq range_entry_eq
+                        old_range range),
+                mem_eq_remove_all_eq range_entry_eq
+                    old_range e range range_entry_eq_sym
+                    range_entry_eq_trans,
+                mem_range_entry_eq e new_range,
+                mem_range_entry_eq e old_range,
+                mem_range_entry_eq e range,
+                mem_range_entry_index_of_entries
+                    mirrors tied range pos_index e ok,
+                mem_range_entry_entries_of_index
+                    mirrors tied range pos_index e
+                    ok)),
+        allb_intro (λ e. mem_range_entry e
+                (range_entries_of candidate))
+            (insert_all_le range_entry_le new_range
+                (remove_all_eq range_entry_eq old_range
+                    range))
+            (λ e elem_e. grind only (ok, range_mem e,
+                mem_range_entry_of_elem e
+                    (insert_all_le range_entry_le
+                        new_range
+                        (remove_all_eq range_entry_eq
+                            old_range range))
+                    elem_e,
+                mem_range_entry_eq e
+                    (insert_all_le range_entry_le
+                        new_range
+                        (remove_all_eq range_entry_eq
+                            old_range range)),
+                mem_eq_insert_all_le range_entry_le
+                    range_entry_eq new_range e
+                    (remove_all_eq range_entry_eq
+                        old_range range),
+                mem_eq_remove_all_eq range_entry_eq
+                    old_range e range range_entry_eq_sym
+                    range_entry_eq_trans,
+                mem_range_entry_eq e new_range,
+                mem_range_entry_eq e old_range,
+                mem_range_entry_eq e range,
+                mem_range_entry_index_of_entries
+                    mirrors tied range pos_index e ok,
+                mem_range_entry_entries_of_index
+                    mirrors tied range pos_index e
+                    ok)),
+        allb_intro (λ p. mem_pos_pair p
+                (insert_all_le pos_pair_le new_pos
+                    (remove_all_eq pos_pair_eq old_pos
+                        pos_index)))
+            (pos_pairs_of candidate
+                (length candidate - 1))
+            (λ p elem_p. grind only (ok, pos_mem p,
+                mem_pos_pair_of_elem p
+                    (pos_pairs_of candidate
+                        (length candidate - 1)) elem_p,
+                mem_pos_pair_eq p
+                    (insert_all_le pos_pair_le new_pos
+                        (remove_all_eq pos_pair_eq
+                            old_pos pos_index)),
+                mem_eq_insert_all_le pos_pair_le
+                    pos_pair_eq new_pos p
+                    (remove_all_eq pos_pair_eq old_pos
+                        pos_index),
+                mem_eq_remove_all_eq pos_pair_eq
+                    old_pos p pos_index pos_pair_eq_sym
+                    pos_pair_eq_trans,
+                mem_pos_pair_eq p new_pos,
+                mem_pos_pair_eq p old_pos,
+                mem_pos_pair_eq p pos_index,
+                mem_pos_pair_index_of_pairs mirrors
+                    tied range pos_index p ok,
+                mem_pos_pair_pairs_of_index mirrors
+                    tied range pos_index p ok)),
+        allb_intro (λ p. mem_pos_pair p
+                (pos_pairs_of candidate
+                    (length candidate - 1)))
+            (insert_all_le pos_pair_le new_pos
+                (remove_all_eq pos_pair_eq old_pos
+                    pos_index))
+            (λ p elem_p. grind only (ok, pos_mem p,
+                mem_pos_pair_of_elem p
+                    (insert_all_le pos_pair_le new_pos
+                        (remove_all_eq pos_pair_eq
+                            old_pos pos_index))
+                    elem_p,
+                mem_pos_pair_eq p
+                    (insert_all_le pos_pair_le new_pos
+                        (remove_all_eq pos_pair_eq
+                            old_pos pos_index)),
+                mem_eq_insert_all_le pos_pair_le
+                    pos_pair_eq new_pos p
+                    (remove_all_eq pos_pair_eq old_pos
+                        pos_index),
+                mem_eq_remove_all_eq pos_pair_eq
+                    old_pos p pos_index pos_pair_eq_sym
+                    pos_pair_eq_trans,
+                mem_pos_pair_eq p new_pos,
+                mem_pos_pair_eq p old_pos,
+                mem_pos_pair_eq p pos_index,
+                mem_pos_pair_index_of_pairs mirrors
+                    tied range pos_index p ok,
+                mem_pos_pair_pairs_of_index mirrors
+                    tied range pos_index p ok)))
+
+pub lookup_mirror_pg : (mirrors : List PageMirror)
+    (pg : ℕ) (m : PageMirror)
+    → lookup_mirror mirrors pg ≡ Some m
+    → mirror_pg m ≡ pg
+lookup_mirror_pg [] pg m eq = grind only (eq)
+lookup_mirror_pg (n ∷ rest) pg m eq =
+    let cases : eqb (mirror_pg n) pg ≡ true
+        ⊎ eqb (mirror_pg n) pg ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦ grind only (eq, eq_pg)
+      | inr eq_pg ↦ lookup_mirror_pg rest pg m
+            (grind only (eq, eq_pg)) ]
+
+pub lookup_mirror_elem : (mirrors : List PageMirror)
+    (pg : ℕ) (m : PageMirror)
+    → lookup_mirror mirrors pg ≡ Some m
+    → Elem m mirrors
+lookup_mirror_elem [] pg m eq = grind only (eq)
+lookup_mirror_elem (n ∷ rest) pg m eq =
+    let cases : eqb (mirror_pg n) pg ≡ true
+        ⊎ eqb (mirror_pg n) pg ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦ grind only (eq, eq_pg)
+      | inr eq_pg ↦ inr (lookup_mirror_elem rest pg m
+            (grind only (eq, eq_pg))) ]
+
+pub lookup_mirror_none_of_not_mem
+    : (mirrors : List PageMirror) (pg : ℕ)
+    → mem_nat pg (page_ids_of mirrors) ≡ false
+    → lookup_mirror mirrors pg ≡ None
+lookup_mirror_none_of_not_mem [] pg _ = refl
+lookup_mirror_none_of_not_mem (m ∷ rest) pg not_mem =
+    grind only (not_mem,
+        lookup_mirror_none_of_not_mem rest pg
+            (grind only (not_mem)))
+
+pub mem_nat_page_ids_of_lookup_some
+    : (mirrors : List PageMirror) (pg : ℕ)
+    (m : PageMirror)
+    → lookup_mirror mirrors pg ≡ Some m
+    → mem_nat pg (page_ids_of mirrors) ≡ true
+mem_nat_page_ids_of_lookup_some [] pg m eq =
+    grind only (eq)
+mem_nat_page_ids_of_lookup_some (n ∷ rest) pg m eq =
+    let cases : eqb (mirror_pg n) pg ≡ true
+        ⊎ eqb (mirror_pg n) pg ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦ grind only (eq_pg)
+      | inr eq_pg ↦ grind only (eq_pg,
+            mem_nat_page_ids_of_lookup_some rest pg m
+                (grind only (eq, eq_pg))) ]
+
+pub mem_nat_page_ids_of_elem : (mirrors : List PageMirror)
+    (m : PageMirror)
+    → Elem m mirrors
+    → mem_nat (mirror_pg m) (page_ids_of mirrors)
+        ≡ true
+mem_nat_page_ids_of_elem [] m elem = elim elem [ ]
+mem_nat_page_ids_of_elem (n ∷ rest) m elem =
+    elim elem
+      [ inl eq ↦ grind only (eq)
+      | inr rest_elem ↦ grind only
+            (mem_nat_page_ids_of_elem rest m rest_elem) ]
+
+pub lookup_mirror_unique : (mirrors : List PageMirror)
+    (pg : ℕ) (m n : PageMirror)
+    → no_dup_nat (page_ids_of mirrors) ≡ true
+    → lookup_mirror mirrors pg ≡ Some m
+    → Elem n mirrors → mirror_pg n ≡ pg
+    → n ≡ m
+lookup_mirror_unique [] pg m n _ eq _ _ = grind only (eq)
+lookup_mirror_unique (x ∷ rest) pg m n no_dup eq elem
+        pg_n =
+    let cases : eqb (mirror_pg x) pg ≡ true
+        ⊎ eqb (mirror_pg x) pg ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦
+          elim elem
+            [ inl eq_x ↦ grind only (eq, eq_pg, eq_x)
+            | inr elem_rest ↦
+                let mem_pg : mem_nat pg
+                        (page_ids_of rest) ≡ true =
+                    grind only (pg_n,
+                        mem_nat_page_ids_of_elem rest n
+                            elem_rest) in
+                grind only (no_dup, eq_pg, mem_pg) ]
+      | inr eq_pg ↦
+          elim elem
+            [ inl eq_x ↦ grind only (eq_x, pg_n, eq_pg)
+            | inr elem_rest ↦
+                lookup_mirror_unique rest pg m n
+                    (grind only (no_dup))
+                    (grind only (eq, eq_pg)) elem_rest
+                    pg_n ] ]
+
+pub mirror_pg_assert_to_mirror : (a : Assert)
+    → is_page_assertion a ≡ true
+    → mirror_pg (assert_to_mirror a)
+        ≡ page_id_or_zero a
+mirror_pg_assert_to_mirror
+    (leaf_content pg _ _ _ _ _ _ _ _ (tied_keys _)) _ =
+    refl
+mirror_pg_assert_to_mirror
+    (leaf_content pg _ _ _ _ _ _ _ _ tied_full) _ = refl
+mirror_pg_assert_to_mirror
+    (internal_content pg _ _ _ _ _ _ _ _ _ _
+        (tied_keys _)) _ = refl
+mirror_pg_assert_to_mirror
+    (internal_content pg _ _ _ _ _ _ _ _ _ _ tied_full)
+    _ = refl
+mirror_pg_assert_to_mirror (orphan_page pg) _ = refl
+mirror_pg_assert_to_mirror (auth_key _ _ _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (pin _ _ _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (tree_shape _ _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (tx_view _ _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (auth_master _ _ _ _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (auth_session _ _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (auth_db_session _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (agree_session _ _) page =
+    grind only (page)
+mirror_pg_assert_to_mirror (agree_db_written _) page =
+    grind only (page)
+
+pub length_mirror_map_assert : (f : Assert → Assert)
+    (mirrors : List PageMirror)
+    → length (mirror_map_assert f mirrors)
+        ≡ length mirrors
+length_mirror_map_assert f [] = refl
+length_mirror_map_assert f (_ ∷ rest) =
+    grind only (length_mirror_map_assert f rest)
+
+pub page_ids_mirror_map_assert : (f : Assert → Assert)
+    (mirrors : List PageMirror)
+    → ((m : PageMirror) → Elem m mirrors
+        → is_page_assertion
+                (f (page_assert_of m)) ≡ true
+            × (page_id_or_zero (f (page_assert_of m))
+                ≡ mirror_pg m))
+    → page_ids_of (mirror_map_assert f mirrors)
+        ≡ page_ids_of mirrors
+page_ids_mirror_map_assert f [] _ = refl
+page_ids_mirror_map_assert f (m ∷ rest) facts =
+    grind only (facts m (inl refl),
+        mirror_pg_assert_to_mirror
+            (f (page_assert_of m))
+            (facts m (inl refl)).0,
+        page_ids_mirror_map_assert f rest
+            (λ n elem. facts n (inr elem)))
+
+pub pos_pairs_of_ids_eq : (mirrors : List PageMirror)
+    (rev : ℕ)
+    → pos_pairs_of mirrors rev
+        ≡ pos_pairs_of_ids (page_ids_of mirrors) rev
+pos_pairs_of_ids_eq [] rev = refl
+pos_pairs_of_ids_eq (m ∷ rest) rev =
+    grind only (pos_pairs_of_ids_eq rest (rev - 1))
+
+pub registry_part_mirror_replace : (pg : ℕ)
+    (replacement : PageMirror)
+    (mirrors : List PageMirror)
+    → registry_part (mirror_replace pg replacement
+            mirrors)
+        ≡ map_list (replace_page pg
+                (page_assert_of replacement))
+            (registry_part mirrors)
+registry_part_mirror_replace pg replacement mirrors =
+    registry_part_mirror_map
+        (replace_page pg (page_assert_of replacement))
+        mirrors
+        (λ a elem. let cases : page_id_eq a pg ≡ true
+                ⊎ page_id_eq a pg ≡ false = grind in
+            elim cases
+              [ inl eq_pg ↦ grind only (eq_pg)
+              | inr eq_pg ↦ grind only (eq_pg,
+                    elem_registry_is_page mirrors a
+                        elem) ])
+
+pub registry_part_mirror_claim_reset : (pg : ℕ)
+    (mirrors : List PageMirror)
+    → registry_part (mirror_claim_reset pg mirrors)
+        ≡ map_list (λ a. cond (page_id_eq a pg)
+                (reset_assertion a) a)
+            (registry_part mirrors)
+registry_part_mirror_claim_reset pg mirrors =
+    registry_part_mirror_map
+        (λ a. cond (page_id_eq a pg)
+            (reset_assertion a) a)
+        mirrors
+        (λ a elem. let cases : page_id_eq a pg ≡ true
+                ⊎ page_id_eq a pg ≡ false = grind in
+            elim cases
+              [ inl eq_pg ↦ grind only (eq_pg,
+                    is_page_reset_of_page a
+                        (elem_registry_is_page mirrors a
+                            elem))
+              | inr eq_pg ↦ grind only (eq_pg,
+                    elem_registry_is_page mirrors a
+                        elem) ])
+
+-- Membership of candidate index entries, create form:
+-- candidate prepends the new mirror.
+pub tied_pairs_mem_create : (m : PageMirror)
+    (mirrors : List PageMirror) (p : TiedIndexEntry)
+    → mem_tied_pair p (tied_pairs_of (m ∷ mirrors))
+        ≡ (mem_tied_pair p (tied_pairs_of_mirror m)
+            || (mem_tied_pair p (tied_pairs_of mirrors)
+                && not (mem_tied_pair p [])))
+tied_pairs_mem_create m mirrors p =
+    grind only (mem_tied_pair_append p
+        (tied_pairs_of_mirror m) (tied_pairs_of mirrors))
+
+pub range_entries_mem_create : (m : PageMirror)
+    (mirrors : List PageMirror) (e : RangeIndexEntry)
+    → mem_range_entry e (range_entries_of (m ∷ mirrors))
+        ≡ (mem_range_entry e (range_entry_of_mirror m)
+            || (mem_range_entry e
+                    (range_entries_of mirrors)
+                && not (mem_range_entry e [])))
+range_entries_mem_create m mirrors e =
+    grind only (mem_range_entry_append e
+        (range_entry_of_mirror m)
+        (range_entries_of mirrors))
+
+pub pos_pairs_mem_create : (m : PageMirror)
+    (mirrors : List PageMirror) (p : ℕ × ℕ)
+    → mem_pos_pair p
+            (pos_pairs_of (m ∷ mirrors)
+                (length (m ∷ mirrors) - 1))
+        ≡ (mem_pos_pair p
+                [ (mirror_pg m, length mirrors) ]
+            || (mem_pos_pair p
+                    (pos_pairs_of mirrors
+                        (length mirrors - 1))
+                && not (mem_pos_pair p [])))
+pos_pairs_mem_create m mirrors p = grind
+
+pub mem_tied_pair_map_keys : (pg : ℕ)
+    (keys : List AlgKey) (p : TiedIndexEntry)
+    → mem_tied_pair p (map_list (λ k. (k, pg)) keys)
+        ≡ true
+    → p.1 ≡ pg
+mem_tied_pair_map_keys pg [] p mem = grind only (mem)
+mem_tied_pair_map_keys pg (k ∷ keys) p mem =
+    let cases : tied_pair_eq p (k, pg) ≡ true
+        ⊎ tied_pair_eq p (k, pg) ≡ false = grind in
+    elim cases
+      [ inl eq ↦ grind only (eq)
+      | inr eq ↦ mem_tied_pair_map_keys pg keys p
+            (grind only (mem, eq,
+                mem_tied_pair_eq p
+                    (map_list (λ k2. (k2, pg))
+                        (k ∷ keys)))) ]
+
+pub tied_pairs_of_mirror_pg : (m : PageMirror)
+    (p : TiedIndexEntry)
+    → mem_tied_pair p (tied_pairs_of_mirror m) ≡ true
+    → p.1 ≡ mirror_pg m
+tied_pairs_of_mirror_pg
+    ((kind, pg, level, low, high, right, leftmost),
+        (cells, seps, lsn, dirty, header_tied,
+        range_known, tied_kind, tkeys)) p mem =
+    grind only (mem, mem_tied_pair_map_keys pg tkeys p)
+
+-- Membership of candidate index entries, map form: the
+-- changed page's mirror becomes new_target, every other
+-- mirror is unchanged, and the changed mirror is unique.
+pub tied_pairs_mem_map : (f : Assert → Assert)
+    (mirrors : List PageMirror) (pg : ℕ)
+    (old_target new_target : PageMirror)
+    (p : TiedIndexEntry)
+    → mirror_pg old_target ≡ pg
+    → mirror_pg new_target ≡ pg
+    → ((m : PageMirror) → Elem m mirrors
+        → mirror_pg m ≡ pg → m ≡ old_target)
+    → ((m : PageMirror) → Elem m mirrors
+        → mirror_pg m ≡ pg
+        → assert_to_mirror (f (page_assert_of m))
+            ≡ new_target)
+    → ((m : PageMirror) → Elem m mirrors
+        → (mirror_pg m ≡ pg → ⊥)
+        → assert_to_mirror (f (page_assert_of m))
+            ≡ m)
+    → mem_tied_pair p
+            (tied_pairs_of
+                (mirror_map_assert f mirrors))
+        ≡ ((mem_tied_pair p
+                    (tied_pairs_of_mirror new_target)
+                && mem_nat pg (page_ids_of mirrors))
+            || (mem_tied_pair p (tied_pairs_of mirrors)
+                && not (mem_tied_pair p
+                    (tied_pairs_of_mirror
+                        old_target))))
+tied_pairs_mem_map f [] pg old_target new_target p
+        _ _ _ _ _ = grind
+tied_pairs_mem_map f (m ∷ rest) pg old_target new_target
+        p pg_old pg_new unique changed unchanged =
+    let cases : mirror_pg m ≡ pg
+        ⊎ (mirror_pg m ≡ pg → ⊥) = grind in
+    elim cases
+      [ inl eq_pg ↦
+          grind only (eq_pg,
+              unique m (inl refl) eq_pg,
+              changed m (inl refl) eq_pg,
+              mem_tied_pair_append p
+                  (tied_pairs_of_mirror new_target)
+                  (tied_pairs_of
+                      (mirror_map_assert f rest)),
+              mem_tied_pair_append p
+                  (tied_pairs_of_mirror m)
+                  (tied_pairs_of rest),
+              tied_pairs_mem_map f rest pg old_target
+                  new_target p pg_old pg_new
+                  (λ n elem. unique n (inr elem))
+                  (λ n elem. changed n (inr elem))
+                  (λ n elem. unchanged n (inr elem)))
+      | inr ne_pg ↦
+          grind only (ne_pg, pg_old, pg_new,
+              unchanged m (inl refl) ne_pg,
+              mem_tied_pair_append p
+                  (tied_pairs_of_mirror m)
+                  (tied_pairs_of
+                      (mirror_map_assert f rest)),
+              mem_tied_pair_append p
+                  (tied_pairs_of_mirror m)
+                  (tied_pairs_of rest),
+              tied_pairs_mem_map f rest pg old_target
+                  new_target p pg_old pg_new
+                  (λ n elem. unique n (inr elem))
+                  (λ n elem. changed n (inr elem))
+                  (λ n elem. unchanged n (inr elem)),
+              tied_pairs_of_mirror_pg m p,
+              tied_pairs_of_mirror_pg old_target p,
+              tied_pairs_of_mirror_pg new_target p) ]
+
+pub range_entry_of_mirror_pg : (m : PageMirror)
+    (e : RangeIndexEntry)
+    → mem_range_entry e (range_entry_of_mirror m)
+        ≡ true
+    → e.4 ≡ mirror_pg m
+range_entry_of_mirror_pg
+    ((kind, pg, level, low, high, right, leftmost),
+        (cells, seps, lsn, dirty, header_tied,
+        range_known, tied_kind, tkeys)) e mem =
+    grind only (mem)
+
+pub range_entries_mem_map : (f : Assert → Assert)
+    (mirrors : List PageMirror) (pg : ℕ)
+    (old_target new_target : PageMirror)
+    (e : RangeIndexEntry)
+    → mirror_pg old_target ≡ pg
+    → mirror_pg new_target ≡ pg
+    → ((m : PageMirror) → Elem m mirrors
+        → mirror_pg m ≡ pg → m ≡ old_target)
+    → ((m : PageMirror) → Elem m mirrors
+        → mirror_pg m ≡ pg
+        → assert_to_mirror (f (page_assert_of m))
+            ≡ new_target)
+    → ((m : PageMirror) → Elem m mirrors
+        → (mirror_pg m ≡ pg → ⊥)
+        → assert_to_mirror (f (page_assert_of m))
+            ≡ m)
+    → mem_range_entry e
+            (range_entries_of
+                (mirror_map_assert f mirrors))
+        ≡ ((mem_range_entry e
+                    (range_entry_of_mirror new_target)
+                && mem_nat pg (page_ids_of mirrors))
+            || (mem_range_entry e
+                    (range_entries_of mirrors)
+                && not (mem_range_entry e
+                    (range_entry_of_mirror
+                        old_target))))
+range_entries_mem_map f [] pg old_target new_target e
+        _ _ _ _ _ = grind
+range_entries_mem_map f (m ∷ rest) pg old_target
+        new_target e pg_old pg_new unique changed
+        unchanged =
+    let cases : mirror_pg m ≡ pg
+        ⊎ (mirror_pg m ≡ pg → ⊥) = grind in
+    elim cases
+      [ inl eq_pg ↦
+          grind only (eq_pg,
+              unique m (inl refl) eq_pg,
+              changed m (inl refl) eq_pg,
+              mem_range_entry_append e
+                  (range_entry_of_mirror new_target)
+                  (range_entries_of
+                      (mirror_map_assert f rest)),
+              mem_range_entry_append e
+                  (range_entry_of_mirror m)
+                  (range_entries_of rest),
+              range_entries_mem_map f rest pg old_target
+                  new_target e pg_old pg_new
+                  (λ n elem. unique n (inr elem))
+                  (λ n elem. changed n (inr elem))
+                  (λ n elem. unchanged n (inr elem)))
+      | inr ne_pg ↦
+          grind only (ne_pg, pg_old, pg_new,
+              unchanged m (inl refl) ne_pg,
+              mem_range_entry_append e
+                  (range_entry_of_mirror m)
+                  (range_entries_of
+                      (mirror_map_assert f rest)),
+              mem_range_entry_append e
+                  (range_entry_of_mirror m)
+                  (range_entries_of rest),
+              range_entries_mem_map f rest pg old_target
+                  new_target e pg_old pg_new
+                  (λ n elem. unique n (inr elem))
+                  (λ n elem. changed n (inr elem))
+                  (λ n elem. unchanged n (inr elem)),
+              range_entry_of_mirror_pg m e,
+              range_entry_of_mirror_pg old_target e,
+              range_entry_of_mirror_pg new_target e) ]
+
+pub pos_pairs_mem_map : (f : Assert → Assert)
+    (mirrors : List PageMirror) (p : ℕ × ℕ)
+    → ((m : PageMirror) → Elem m mirrors
+        → is_page_assertion
+                (f (page_assert_of m)) ≡ true
+            × (page_id_or_zero (f (page_assert_of m))
+                ≡ mirror_pg m))
+    → mem_pos_pair p
+            (pos_pairs_of (mirror_map_assert f mirrors)
+                (length (mirror_map_assert f mirrors)
+                    - 1))
+        ≡ (mem_pos_pair p []
+            || (mem_pos_pair p
+                    (pos_pairs_of mirrors
+                        (length mirrors - 1))
+                && not (mem_pos_pair p [])))
+pos_pairs_mem_map f mirrors p facts =
+    grind only (length_mirror_map_assert f mirrors,
+        pos_pairs_of_ids_eq
+            (mirror_map_assert f mirrors)
+            (length mirrors - 1),
+        pos_pairs_of_ids_eq mirrors
+            (length mirrors - 1),
+        page_ids_mirror_map_assert f mirrors facts)
+
+pub page_id_or_zero_page_assert_of : (m : PageMirror)
+    → page_id_or_zero (page_assert_of m) ≡ mirror_pg m
+page_id_or_zero_page_assert_of
+    ((kind, pg, level, low, high, right, leftmost),
+        (cells, seps, lsn, dirty, header_tied,
+        range_known, tied_kind, tkeys)) = grind
+
+pub canonical_affected_elim : (changed : List ℕ)
+    (mirrors : List PageMirror) (m : PageMirror)
+    → affected_ok changed mirrors ≡ true
+    → Elem m mirrors
+    → mem_nat (mirror_pg m) changed ≡ true
+    → mirror_canonical m ≡ true
+unfolding affected_ok canonical_affected
+canonical_affected_elim changed mirrors m ok elem mem =
+    grind only (ok, mem,
+        allb_elim (λ n. cond (mem_nat (mirror_pg n)
+                changed) (mirror_canonical n) true)
+            mirrors m (grind only (ok)) elem)
+
+pub self_affected_elim : (changed : List ℕ)
+    (mirrors : List PageMirror) (m : PageMirror)
+    → affected_ok changed mirrors ≡ true
+    → Elem m mirrors
+    → mem_nat (mirror_pg m) changed ≡ true
+    → self_ok (page_assert_of m) ≡ true
+unfolding affected_ok self_affected
+self_affected_elim changed mirrors m ok elem mem =
+    grind only (ok, mem,
+        allb_elim (λ n. cond (mem_nat (mirror_pg n)
+                changed)
+                (self_ok (page_assert_of n)) true)
+            mirrors m (grind only (ok)) elem)
+
+pub pairwise_affected_elim : (changed : List ℕ)
+    (mirrors : List PageMirror) (a b : Assert)
+    → affected_ok changed mirrors ≡ true
+    → Elem a (registry_part mirrors)
+    → mem_nat (page_id_or_zero a) changed ≡ true
+    → Elem b (registry_part mirrors)
+    → pair_cond a b ≡ true
+unfolding affected_ok pairwise_affected
+pairwise_affected_elim changed mirrors a b ok elem_a mem
+        elem_b =
+    let h = allb_elim (λ x. cond (mem_nat
+                (page_id_or_zero x) changed)
+                (allb (pair_cond x)
+                    (registry_part mirrors)) true)
+            (registry_part mirrors) a
+            (grind only (ok)) elem_a in
+    grind only (ok, mem, h,
+        allb_elim (pair_cond a) (registry_part mirrors) b
+            (grind only (h, mem)) elem_b)
+
+pub registry_pairwise_intro : (part : Part)
+    → ((a b : Assert) → Elem a part → Elem b part
+        → pair_cond a b ≡ true)
+    → registry_pairwise part ≡ true
+unfolding registry_pairwise pair_cond
+registry_pairwise_intro [] _ = refl
+registry_pairwise_intro (a ∷ rest) pairs =
+    grind only (registry_pairwise_intro rest
+            (λ x y elem_x elem_y. pairs x y
+                (inr elem_x) (inr elem_y)),
+        allb_intro (λ b. page_id_eq a
+                (page_id_or_zero b)
+                || (leaf_tied_disjoint a b
+                    && range_pair_ok a b)) rest
+            (λ b elem_b. pairs a b (inl refl)
+                (inr elem_b)))
+
+pub registry_ok_create : (m : PageMirror)
+    (mirrors : List PageMirror) (known : List ℕ)
+    (bound bound2 : ℕ)
+    → registry_ok known bound mirrors ≡ true
+    → known ≡ page_ids_of mirrors
+    → mem_nat (mirror_pg m) known ≡ false
+    → bound ≤ bound2
+    → mirror_pg m < bound2
+    → affected_ok [ mirror_pg m ] (m ∷ mirrors) ≡ true
+    → registry_ok (add_nat (mirror_pg m) known) bound2
+        (m ∷ mirrors) ≡ true
+unfolding registry_ok
+registry_ok_create m mirrors known bound bound2 ok
+        known_eq not_mem bound_le pg_lt affected =
+    grind only (ok, known_eq, not_mem, bound_le, pg_lt,
+        canonical_affected_elim [ mirror_pg m ]
+            (m ∷ mirrors) m affected (inl refl) grind,
+        self_affected_elim [ mirror_pg m ]
+            (m ∷ mirrors) m affected (inl refl) grind,
+        registry_pairwise_intro
+            (registry_part (m ∷ mirrors))
+            (λ a b elem_a elem_b.
+                elim elem_a
+                  [ inl eq_a ↦
+                      pairwise_affected_elim
+                          [ mirror_pg m ]
+                          (m ∷ mirrors) a b affected
+                          (inl eq_a)
+                          (grind only (eq_a,
+                              page_id_or_zero_page_assert_of
+                                  m))
+                          elem_b
+                  | inr rest_a ↦ elim elem_b
+                      [ inl eq_b ↦ pair_cond_sym b a
+                            (pairwise_affected_elim
+                                [ mirror_pg m ]
+                                (m ∷ mirrors) b a
+                                affected (inl eq_b)
+                                (grind only (eq_b,
+                                    page_id_or_zero_page_assert_of
+                                        m))
+                                (inr rest_a))
+                      | inr rest_b ↦
+                          registry_pairwise_elim
+                              (registry_part mirrors)
+                              a b
+                              (registry_ok_pairwise known
+                                  bound mirrors ok)
+                              rest_a rest_b ] ]),
+        no_dup_add_nat (mirror_pg m) known
+            (grind only (ok)),
+        allb_intro (λ pg. ltb pg bound2)
+            (add_nat (mirror_pg m) known)
+            (λ pg elem_pg.
+                let mem_pg : mem_nat pg
+                        (add_nat (mirror_pg m) known)
+                        ≡ true =
+                    mem_nat_of_elem pg
+                        (add_nat (mirror_pg m) known)
+                        elem_pg in
+                let cases : eqb pg (mirror_pg m)
+                        ≡ true
+                    ⊎ eqb pg (mirror_pg m) ≡ false
+                    = grind in
+                elim cases
+                  [ inl eq_pg ↦ grind only (eq_pg,
+                        pg_lt)
+                  | inr ne_pg ↦ grind only (mem_pg,
+                        ne_pg, bound_le,
+                        mem_nat_add pg (mirror_pg m)
+                            known,
+                        allb_elim (λ q. ltb q bound)
+                            known pg (grind only (ok))
+                            (elem_of_mem_nat pg known
+                                (grind only (mem_pg,
+                                    ne_pg,
+                                    mem_nat_add pg
+                                        (mirror_pg m)
+                                        known)))) ]))
+
+pub elem_mirror_map_assert : (f : Assert → Assert)
+    (mirrors : List PageMirror) (n : PageMirror)
+    → Elem n (mirror_map_assert f mirrors)
+    → (m : PageMirror) × Elem m mirrors
+        × (n ≡ assert_to_mirror
+            (f (page_assert_of m)))
+elem_mirror_map_assert f [] n elem = elim elem [ ]
+elem_mirror_map_assert f (m ∷ rest) n elem =
+    elim elem
+      [ inl eq ↦ (m, inl refl, eq)
+      | inr rest_elem ↦
+          let w = elem_mirror_map_assert f rest n
+              rest_elem in
+          (w.0, inr w.1, w.2) ]
+
+pub elem_registry_of_mirror : (mirrors : List PageMirror)
+    (m : PageMirror)
+    → Elem m mirrors
+    → Elem (page_assert_of m) (registry_part mirrors)
+elem_registry_of_mirror [] m elem = elim elem [ ]
+elem_registry_of_mirror (n ∷ rest) m elem =
+    elim elem
+      [ inl eq ↦ grind only (eq)
+      | inr rest_elem ↦ inr
+            (elem_registry_of_mirror rest m rest_elem) ]
+
+pub registry_ok_map : (f : Assert → Assert)
+    (mirrors : List PageMirror) (known : List ℕ)
+    (bound : ℕ) (changed : List ℕ)
+    → registry_ok known bound mirrors ≡ true
+    → known ≡ page_ids_of mirrors
+    → ((m : PageMirror) → Elem m mirrors
+        → mem_nat (mirror_pg m) changed ≡ false
+        → assert_to_mirror (f (page_assert_of m)) ≡ m)
+    → ((m : PageMirror) → Elem m mirrors
+        → is_page_assertion
+                (f (page_assert_of m)) ≡ true
+            × (page_id_or_zero (f (page_assert_of m))
+                ≡ mirror_pg m))
+    → affected_ok changed (mirror_map_assert f mirrors)
+        ≡ true
+    → registry_ok known bound
+        (mirror_map_assert f mirrors) ≡ true
+unfolding registry_ok
+registry_ok_map f mirrors known bound changed ok known_eq
+        unchanged facts affected =
+    grind only (ok, known_eq,
+        allb_intro mirror_canonical
+            (mirror_map_assert f mirrors)
+            (λ n elem_n.
+                let w = elem_mirror_map_assert f mirrors
+                    n elem_n in
+                let cases : mem_nat (mirror_pg w.0)
+                        changed ≡ true
+                    ⊎ mem_nat (mirror_pg w.0) changed
+                        ≡ false = grind in
+                elim cases
+                  [ inl mem_changed ↦ grind only (w.2,
+                        canonical_affected_elim changed
+                            (mirror_map_assert f mirrors)
+                            n affected elem_n
+                            (grind only (w.2, mem_changed,
+                                mirror_pg_assert_to_mirror
+                                    (f (page_assert_of
+                                        w.0))
+                                    (facts w.0 w.1).0,
+                                (facts w.0 w.1).1)))
+                  | inr not_changed ↦ grind only (ok,
+                        w.2,
+                        unchanged w.0 w.1 not_changed,
+                        allb_elim mirror_canonical
+                            mirrors w.0
+                            (grind only (ok)) w.1) ]),
+        allb_intro (λ n. self_ok (page_assert_of n))
+            (mirror_map_assert f mirrors)
+            (λ n elem_n.
+                let w = elem_mirror_map_assert f mirrors
+                    n elem_n in
+                let cases : mem_nat (mirror_pg w.0)
+                        changed ≡ true
+                    ⊎ mem_nat (mirror_pg w.0) changed
+                        ≡ false = grind in
+                elim cases
+                  [ inl mem_changed ↦ grind only (w.2,
+                        self_affected_elim changed
+                            (mirror_map_assert f mirrors)
+                            n affected elem_n
+                            (grind only (w.2, mem_changed,
+                                mirror_pg_assert_to_mirror
+                                    (f (page_assert_of
+                                        w.0))
+                                    (facts w.0 w.1).0,
+                                (facts w.0 w.1).1)))
+                  | inr not_changed ↦ grind only (ok,
+                        w.2,
+                        unchanged w.0 w.1 not_changed,
+                        allb_elim (λ m. self_ok
+                                (page_assert_of m))
+                            mirrors w.0
+                            (grind only (ok)) w.1) ]),
+        registry_pairwise_intro
+            (registry_part (mirror_map_assert f mirrors))
+            (λ a b elem_a elem_b.
+                let cases_a : mem_nat
+                        (page_id_or_zero a) changed
+                        ≡ true
+                    ⊎ mem_nat (page_id_or_zero a)
+                        changed ≡ false = grind in
+                elim cases_a
+                  [ inl mem_a ↦
+                      pairwise_affected_elim changed
+                          (mirror_map_assert f mirrors)
+                          a b affected elem_a mem_a
+                          elem_b
+                  | inr not_a ↦
+                      let cases_b : mem_nat
+                              (page_id_or_zero b)
+                              changed ≡ true
+                          ⊎ mem_nat (page_id_or_zero b)
+                              changed ≡ false = grind in
+                      elim cases_b
+                        [ inl mem_b ↦ pair_cond_sym b a
+                              (pairwise_affected_elim
+                                  changed
+                                  (mirror_map_assert f
+                                      mirrors)
+                                  b a affected elem_b
+                                  mem_b elem_a)
+                        | inr not_b ↦
+                            let wa = elem_registry_mirror
+                                (mirror_map_assert f
+                                    mirrors) a elem_a in
+                            let wb = elem_registry_mirror
+                                (mirror_map_assert f
+                                    mirrors) b elem_b in
+                            let va = elem_mirror_map_assert
+                                f mirrors wa.0 wa.1 in
+                            let vb = elem_mirror_map_assert
+                                f mirrors wb.0 wb.1 in
+                            grind only (not_a, not_b,
+                                wa.2, wb.2, va.2, vb.2,
+                                unchanged va.0 va.1
+                                    (grind only (not_a,
+                                        wa.2, va.2,
+                                        mirror_pg_assert_to_mirror
+                                            (f (page_assert_of
+                                                va.0))
+                                            (facts va.0
+                                                va.1).0,
+                                        (facts va.0
+                                            va.1).1,
+                                        page_id_or_zero_page_assert_of
+                                            wa.0)),
+                                unchanged vb.0 vb.1
+                                    (grind only (not_b,
+                                        wb.2, vb.2,
+                                        mirror_pg_assert_to_mirror
+                                            (f (page_assert_of
+                                                vb.0))
+                                            (facts vb.0
+                                                vb.1).0,
+                                        (facts vb.0
+                                            vb.1).1,
+                                        page_id_or_zero_page_assert_of
+                                            wb.0)),
+                                registry_pairwise_elim
+                                    (registry_part
+                                        mirrors)
+                                    a b
+                                    (registry_ok_pairwise
+                                        known bound
+                                        mirrors ok)
+                                    (grind only (wa.2,
+                                        va.2,
+                                        unchanged va.0
+                                            va.1
+                                            (grind only
+                                                (not_a,
+                                                    wa.2,
+                                                    va.2,
+                                                    mirror_pg_assert_to_mirror
+                                                        (f (page_assert_of
+                                                            va.0))
+                                                        (facts
+                                                            va.0
+                                                            va.1).0,
+                                                    (facts
+                                                        va.0
+                                                        va.1).1,
+                                                    page_id_or_zero_page_assert_of
+                                                        wa.0)),
+                                        elem_registry_of_mirror
+                                            mirrors va.0
+                                            va.1))
+                                    (grind only (wb.2,
+                                        vb.2,
+                                        unchanged vb.0
+                                            vb.1
+                                            (grind only
+                                                (not_b,
+                                                    wb.2,
+                                                    vb.2,
+                                                    mirror_pg_assert_to_mirror
+                                                        (f (page_assert_of
+                                                            vb.0))
+                                                        (facts
+                                                            vb.0
+                                                            vb.1).0,
+                                                    (facts
+                                                        vb.0
+                                                        vb.1).1,
+                                                    page_id_or_zero_page_assert_of
+                                                        wb.0)),
+                                        elem_registry_of_mirror
+                                            mirrors vb.0
+                                            vb.1))) ] ]))
+
+-- Whole joined registry+master validity from the registry
+-- invariant alone: every page assertion is known and below
+-- the bound, which is exactly master_vs for a page.
+pub valid_registry_master : (next : ℕ)
+    (active : List ℕ) (auth_keys : List AlgKey)
+    (known : List ℕ) (bound : ℕ)
+    (mirrors : List PageMirror)
+    → registry_ok known bound mirrors ≡ true
+    → known ≡ page_ids_of mirrors
+    → self_ok (auth_master next active auth_keys known
+            bound) ≡ true
+    → Valid (registry_part mirrors
+        ++ [ auth_master next active auth_keys known
+            bound ])
+valid_registry_master next active auth_keys known bound
+        mirrors ok known_eq master_self =
+    let h = valid_registry_tail known bound mirrors
+            [ auth_master next active auth_keys known
+                bound ] ok known_eq
+            (grind only (master_self))
+            (λ b elem_b. grind only (elem_b))
+            (λ a b elem_a elem_b. grind only (ok,
+                known_eq, elem_b,
+                elem_registry_is_page mirrors a elem_a,
+                mem_page_id_of_elem mirrors a elem_a,
+                allb_elim (λ pg. ltb pg bound) known
+                    (page_id_or_zero a)
+                    (grind only (ok))
+                    (elem_of_mem_nat (page_id_or_zero a)
+                        known
+                        (grind only (known_eq,
+                            mem_page_id_of_elem mirrors
+                                a elem_a))))) in
+    grind only (valid_swap_append
+        [ auth_master next active auth_keys known bound ]
+        (registry_part mirrors) []
+        (grind only (h, append_nil)),
+        append_nil)
+
+pub allb_append_single_gen : {A : Type 0} (f : A → Bool)
+    (xs : List A) (x : A)
+    → allb f (xs ++ [ x ]) ≡ (allb f xs && f x)
+allb_append_single_gen f [] x = grind
+allb_append_single_gen f (y ∷ ys) x =
+    grind only (allb_append_single_gen f ys x)
+
+pub allb_take_suc : {A : Type 0} (f : A → Bool)
+    (xs : List A) (i : ℕ) (x : A)
+    → get_elem? xs i ≡ Some x
+    → allb f (take (i + 1) xs)
+        ≡ (allb f (take i xs) && f x)
+allb_take_suc f xs i x eq =
+    grind only (take_suc_append_elem xs i x eq,
+        allb_append_single_gen f (take i xs) x)
+
+pub lookup_mirror_drop_suc : (mirrors : List PageMirror)
+    (i pg : ℕ) (m : PageMirror)
+    → get_elem? mirrors i ≡ Some m
+    → lookup_mirror (drop i mirrors) pg
+        ≡ cond (eqb (mirror_pg m) pg) (Some m)
+            (lookup_mirror (drop (i + 1) mirrors) pg)
+lookup_mirror_drop_suc mirrors i pg m eq =
+    grind only (drop_cons_of_get_elem mirrors i m eq)
+
+pub mirror_replace_take_suc : (pg : ℕ)
+    (replacement : PageMirror)
+    (mirrors : List PageMirror) (i : ℕ)
+    (m : PageMirror)
+    → get_elem? mirrors i ≡ Some m
+    → mirror_replace pg replacement
+            (take (i + 1) mirrors)
+        ≡ mirror_replace pg replacement
+                (take i mirrors)
+            ++ [ assert_to_mirror
+                (replace_page pg
+                    (page_assert_of replacement)
+                    (page_assert_of m)) ]
+mirror_replace_take_suc pg replacement mirrors i m eq =
+    grind only (take_suc_append_elem mirrors i m eq,
+        mirror_map_assert_append_single
+            (replace_page pg
+                (page_assert_of replacement))
+            (take i mirrors) m)
+
+pub mirror_claim_reset_take_suc : (pg : ℕ)
+    (mirrors : List PageMirror) (i : ℕ)
+    (m : PageMirror)
+    → get_elem? mirrors i ≡ Some m
+    → mirror_claim_reset pg (take (i + 1) mirrors)
+        ≡ mirror_claim_reset pg (take i mirrors)
+            ++ [ assert_to_mirror
+                (cond (page_id_eq (page_assert_of m) pg)
+                    (reset_assertion
+                        (page_assert_of m))
+                    (page_assert_of m)) ]
+mirror_claim_reset_take_suc pg mirrors i m eq =
+    grind only (take_suc_append_elem mirrors i m eq,
+        mirror_map_assert_append_single
+            (λ a. cond (page_id_eq a pg)
+                (reset_assertion a) a)
+            (take i mirrors) m)
+
+pub keys_ascending_drop_suc : (keys : List AlgKey)
+    (i : ℕ) (a b : AlgKey)
+    → get_elem? keys i ≡ Some a
+    → get_elem? keys (i + 1) ≡ Some b
+    → keys_ascending (drop i keys)
+        ≡ (key_lt a b
+            && keys_ascending (drop (i + 1) keys))
+keys_ascending_drop_suc keys i a b eq_a eq_b =
+    grind only (drop_cons_of_get_elem keys i a eq_a,
+        drop_cons_of_get_elem keys (i + 1) b eq_b)
+
+pub allb_not_key_eq_mem : (a : AlgKey)
+    (xs : List AlgKey)
+    → allb (λ o. not (key_eq a o)) xs
+        ≡ not (mem_key a xs)
+allb_not_key_eq_mem a [] = refl
+allb_not_key_eq_mem a (x ∷ xs) =
+    grind only (allb_not_key_eq_mem a xs,
+        key_eq_sym a x)
+
+pub no_dup_keys_drop_suc : (keys : List AlgKey)
+    (i : ℕ) (a : AlgKey)
+    → get_elem? keys i ≡ Some a
+    → no_dup_keys (drop i keys)
+        ≡ (not (mem_key a (drop (i + 1) keys))
+            && no_dup_keys (drop (i + 1) keys))
+no_dup_keys_drop_suc keys i a eq =
+    grind only (drop_cons_of_get_elem keys i a eq,
+        allb_not_key_eq_mem a (drop (i + 1) keys))
+
+pub canonical_affected_take_suc : (pg : ℕ)
+    (mirrors : List PageMirror) (i : ℕ)
+    (m : PageMirror)
+    → get_elem? mirrors i ≡ Some m
+    → canonical_affected [ pg ]
+            (take (i + 1) mirrors)
+        ≡ (canonical_affected [ pg ]
+                (take i mirrors)
+            && cond (mem_nat (mirror_pg m) [ pg ])
+                (mirror_canonical m) true)
+canonical_affected_take_suc pg mirrors i m eq =
+    allb_take_suc
+        (λ n. cond (mem_nat (mirror_pg n) [ pg ])
+            (mirror_canonical n) true)
+        mirrors i m eq
+
+pub self_affected_take_suc : (pg : ℕ)
+    (mirrors : List PageMirror) (i : ℕ)
+    (m : PageMirror)
+    → get_elem? mirrors i ≡ Some m
+    → self_affected [ pg ] (take (i + 1) mirrors)
+        ≡ (self_affected [ pg ] (take i mirrors)
+            && cond (mem_nat (mirror_pg m) [ pg ])
+                (self_ok (page_assert_of m)) true)
+self_affected_take_suc pg mirrors i m eq =
+    allb_take_suc
+        (λ n. cond (mem_nat (mirror_pg n) [ pg ])
+            (self_ok (page_assert_of n)) true)
+        mirrors i m eq
+
+pub registry_part_take_suc : (mirrors : List PageMirror)
+    (i : ℕ) (m : PageMirror)
+    → get_elem? mirrors i ≡ Some m
+    → registry_part (take (i + 1) mirrors)
+        ≡ registry_part (take i mirrors)
+            ++ [ page_assert_of m ]
+registry_part_take_suc mirrors i m eq =
+    grind only (take_suc_append_elem mirrors i m eq,
+        registry_part_append_single (take i mirrors) m)
+
+pub length_drop_le : {A : Type 0} (xs : List A) (i : ℕ)
+    → length (drop i xs) ≤ length xs
+length_drop_le [] i = grind
+length_drop_le (x ∷ xs) zero = grind
+length_drop_le (x ∷ xs) (suc i) =
+    grind only (length_drop_le xs i)
+
+pub keys_ascending_drop_short : (keys : List AlgKey)
+    (i : ℕ)
+    → length keys ≤ i + 1
+    → keys_ascending (drop i keys) ≡ true
+keys_ascending_drop_short [] i _ = grind
+keys_ascending_drop_short [ a ] zero _ = grind
+keys_ascending_drop_short (a ∷ b ∷ rest) zero len =
+    grind only (len)
+keys_ascending_drop_short (a ∷ keys) (suc i) len =
+    keys_ascending_drop_short keys i (grind only (len))
+
+pub replace_mirror_elem : (pg : ℕ)
+    (replacement m : PageMirror)
+    → mirror_canonical replacement ≡ true
+    → mirror_canonical m ≡ true
+    → assert_to_mirror (replace_page pg
+            (page_assert_of replacement)
+            (page_assert_of m))
+        ≡ cond (eqb (mirror_pg m) pg) replacement m
+replace_mirror_elem pg replacement m canon_r canon_m =
+    let cases : eqb (mirror_pg m) pg ≡ true
+        ⊎ eqb (mirror_pg m) pg ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦ grind only (eq_pg, canon_r,
+            assert_to_mirror_page_assert_of replacement
+                canon_r)
+      | inr ne_pg ↦ grind only (ne_pg, canon_m,
+            assert_to_mirror_page_assert_of m canon_m) ]
+
+pub claim_reset_elem : (pg : ℕ) (m : PageMirror)
+    → mirror_canonical m ≡ true
+    → assert_to_mirror
+            (cond (page_id_eq (page_assert_of m) pg)
+                (reset_assertion (page_assert_of m))
+                (page_assert_of m))
+        ≡ cond (eqb (mirror_pg m) pg)
+            (assert_to_mirror
+                (reset_assertion (page_assert_of m)))
+            m
+claim_reset_elem pg m canon_m =
+    let cases : eqb (mirror_pg m) pg ≡ true
+        ⊎ eqb (mirror_pg m) pg ≡ false = grind in
+    elim cases
+      [ inl eq_pg ↦ grind only (eq_pg)
+      | inr ne_pg ↦ grind only (ne_pg, canon_m,
+            assert_to_mirror_page_assert_of m canon_m) ]
+
+pub insert_all_le_append : {A : Type 0}
+    (le : A → A → Bool) (xs ys zs : List A)
+    → insert_all_le le (xs ++ ys) zs
+        ≡ insert_all_le le ys (insert_all_le le xs zs)
+insert_all_le_append le [] ys zs = refl
+insert_all_le_append le (x ∷ xs) ys zs =
+    insert_all_le_append le xs ys (insert_le le x zs)
+
+pub remove_all_eq_append : {A : Type 0}
+    (eq : A → A → Bool) (xs ys zs : List A)
+    → remove_all_eq eq (xs ++ ys) zs
+        ≡ remove_all_eq eq ys (remove_all_eq eq xs zs)
+remove_all_eq_append eq [] ys zs = refl
+remove_all_eq_append eq (x ∷ xs) ys zs =
+    remove_all_eq_append eq xs ys (remove_eq eq x zs)
+
+pub insert_le_drop_suc : {A : Type 0}
+    (le : A → A → Bool) (p : A) (xs : List A)
+    (i : ℕ) (x : A)
+    → get_elem? xs i ≡ Some x
+    → insert_le le p (drop i xs)
+        ≡ cond (le p x) (p ∷ x ∷ drop (i + 1) xs)
+            (x ∷ insert_le le p (drop (i + 1) xs))
+insert_le_drop_suc le p xs i x eq =
+    grind only (drop_cons_of_get_elem xs i x eq)
+
+pub filter_append_single : {A : Type 0}
+    (f : A → Bool) (xs : List A) (x : A)
+    → filter_list f (xs ++ [ x ])
+        ≡ filter_list f xs ++ cond (f x) [ x ] []
+filter_append_single f [] x = grind
+filter_append_single f (y ∷ ys) x =
+    grind only (filter_append_single f ys x)
+
+pub remove_eq_take_suc : {A : Type 0}
+    (eq : A → A → Bool) (p : A) (xs : List A)
+    (i : ℕ) (x : A)
+    → get_elem? xs i ≡ Some x
+    → remove_eq eq p (take (i + 1) xs)
+        ≡ remove_eq eq p (take i xs)
+            ++ cond (eq x p) [] [ x ]
+remove_eq_take_suc eq p xs i x eq_x =
+    grind only (take_suc_append_elem xs i x eq_x,
+        filter_append_single (λ y. not (eq y p))
+            (take i xs) x)
+
+pub insert_all_le_take_suc : {A : Type 0}
+    (le : A → A → Bool) (entries index : List A)
+    (i : ℕ) (x : A)
+    → get_elem? entries i ≡ Some x
+    → insert_all_le le (take (i + 1) entries) index
+        ≡ insert_le le x
+            (insert_all_le le (take i entries) index)
+insert_all_le_take_suc le entries index i x eq =
+    grind only (take_suc_append_elem entries i x eq,
+        insert_all_le_append le (take i entries) [ x ]
+            index)
+
+pub remove_all_eq_take_suc : {A : Type 0}
+    (eq : A → A → Bool) (entries index : List A)
+    (i : ℕ) (x : A)
+    → get_elem? entries i ≡ Some x
+    → remove_all_eq eq (take (i + 1) entries) index
+        ≡ remove_eq eq x
+            (remove_all_eq eq (take i entries) index)
+remove_all_eq_take_suc eq entries index i x eq_x =
+    grind only (take_suc_append_elem entries i x eq_x,
+        remove_all_eq_append eq (take i entries) [ x ]
+            index)
+
+pub remove_nat_of_not_mem : (pg : ℕ) (known : List ℕ)
+    → mem_nat pg known ≡ false
+    → remove_nat pg known ≡ known
+remove_nat_of_not_mem pg [] _ = refl
+remove_nat_of_not_mem pg (x ∷ xs) not_mem =
+    grind only (not_mem,
+        remove_nat_of_not_mem pg xs
+            (grind only (not_mem)))
+
+pub add_nat_page_ids_create : (m : PageMirror)
+    (mirrors : List PageMirror) (known : List ℕ)
+    → known ≡ page_ids_of mirrors
+    → mem_nat (mirror_pg m) known ≡ false
+    → add_nat (mirror_pg m) known
+        ≡ page_ids_of (m ∷ mirrors)
+add_nat_page_ids_create m mirrors known known_eq not_mem =
+    grind only (known_eq,
+        remove_nat_of_not_mem (mirror_pg m) known
+            not_mem)
+
+-- Create transitions append the new page assertion before
+-- the master; the candidate registry prepends the mirror.
+pub valid_create_prepend : (m : PageMirror)
+    (mirrors : List PageMirror) (tail o : Part)
+    (a : Assert)
+    → page_assert_of m ≡ a
+    → Valid ((registry_part mirrors
+            ++ (a ∷ tail)) ++ o)
+    → Valid ((registry_part (m ∷ mirrors) ++ tail)
+        ++ o)
+valid_create_prepend m mirrors tail o a eq ok =
+    grind only (eq, valid_swap_middle []
+        (registry_part mirrors) [ page_assert_of m ]
+        (tail ++ o)
+        (grind only (eq, ok, append_assoc)), append_assoc)
+
+pub page_ids_mirror_replace : (pg : ℕ)
+    (replacement : PageMirror)
+    (mirrors : List PageMirror)
+    → mirror_pg replacement ≡ pg
+    → page_ids_of (mirror_replace pg replacement
+            mirrors)
+        ≡ page_ids_of mirrors
+page_ids_mirror_replace pg replacement mirrors eq =
+    grind only (eq,
+        page_ids_mirror_map_assert
+            (replace_page pg
+                (page_assert_of replacement))
+            mirrors
+            (λ m elem. grind only (eq)))
+
+pub page_ids_mirror_claim_reset : (pg : ℕ)
+    (mirrors : List PageMirror)
+    → page_ids_of (mirror_claim_reset pg mirrors)
+        ≡ page_ids_of mirrors
+page_ids_mirror_claim_reset pg mirrors =
+    grind only (page_ids_mirror_map_assert
+        (λ a. cond (page_id_eq a pg)
+            (reset_assertion a) a)
+        mirrors
+        (λ m elem. grind))
+
+-- Combined candidate facts for the registry exchanges:
+-- registry_ok, index_ok, and known = page_ids of the
+-- candidate, in one lemma per candidate shape so the
+-- closure goals fit a single lemma.
+pub candidate_create_ok : (m : PageMirror)
+    (mirrors : List PageMirror)
+    (known : List ℕ) (bound bound2 : ℕ)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ))
+    → registry_ok known bound mirrors ≡ true
+    → known ≡ page_ids_of mirrors
+    → mem_nat (mirror_pg m) known ≡ false
+    → bound ≤ bound2
+    → mirror_pg m < bound2
+    → affected_ok [ mirror_pg m ] (m ∷ mirrors)
+        ≡ true
+    → index_ok mirrors tied range pos_index ≡ true
+    → registry_ok (add_nat (mirror_pg m) known)
+            bound2 (m ∷ mirrors) ≡ true
+        × index_ok (m ∷ mirrors)
+            (insert_all_le tied_pair_le
+                (tied_pairs_of_mirror m)
+                (remove_all_eq tied_pair_eq [] tied))
+            (insert_all_le range_entry_le
+                (range_entry_of_mirror m)
+                (remove_all_eq range_entry_eq []
+                    range))
+            (insert_all_le pos_pair_le
+                [ (mirror_pg m, length mirrors) ]
+                (remove_all_eq pos_pair_eq []
+                    pos_index))
+            ≡ true
+        × add_nat (mirror_pg m) known
+            ≡ page_ids_of (m ∷ mirrors)
+candidate_create_ok m mirrors known bound bound2 tied
+        range pos_index ok known_eq not_mem bound_le
+        pg_lt affected index_ok_old =
+    (registry_ok_create m mirrors known bound bound2
+        ok known_eq not_mem bound_le pg_lt affected,
+     index_ok_update mirrors (m ∷ mirrors) tied range
+        pos_index (tied_pairs_of_mirror m) []
+        (range_entry_of_mirror m) []
+        [ (mirror_pg m, length mirrors) ] []
+        index_ok_old
+        (tied_pairs_mem_create m mirrors)
+        (range_entries_mem_create m mirrors)
+        (pos_pairs_mem_create m mirrors),
+     add_nat_page_ids_create m mirrors known known_eq
+        not_mem)
+
+pub candidate_map_ok : (f : Assert → Assert)
+    (mirrors : List PageMirror)
+    (known : List ℕ) (bound pg : ℕ)
+    (old_target new_target : PageMirror)
+    (tied : List TiedIndexEntry)
+    (range : List RangeIndexEntry)
+    (pos_index : List (ℕ × ℕ))
+    → registry_ok known bound mirrors ≡ true
+    → known ≡ page_ids_of mirrors
+    → lookup_mirror mirrors pg ≡ Some old_target
+    → mirror_pg old_target ≡ pg
+    → mirror_pg new_target ≡ pg
+    → ((m : PageMirror) → Elem m mirrors
+        → mirror_pg m ≡ pg → m ≡ old_target)
+    → ((m : PageMirror) → Elem m mirrors
+        → (mirror_pg m ≡ pg
+            → assert_to_mirror
+                (f (page_assert_of m))
+                ≡ new_target)
+            × ((mirror_pg m ≡ pg → ⊥)
+                → assert_to_mirror
+                    (f (page_assert_of m)) ≡ m)
+            × is_page_assertion
+                (f (page_assert_of m)) ≡ true
+            × page_id_or_zero
+                (f (page_assert_of m))
+                ≡ mirror_pg m)
+    → affected_ok [ pg ]
+            (mirror_map_assert f mirrors) ≡ true
+    → index_ok mirrors tied range pos_index ≡ true
+    → registry_ok known bound
+            (mirror_map_assert f mirrors) ≡ true
+        × index_ok (mirror_map_assert f mirrors)
+            (insert_all_le tied_pair_le
+                (tied_pairs_of_mirror new_target)
+                (remove_all_eq tied_pair_eq
+                    (tied_pairs_of_mirror old_target)
+                    tied))
+            (insert_all_le range_entry_le
+                (range_entry_of_mirror new_target)
+                (remove_all_eq range_entry_eq
+                    (range_entry_of_mirror old_target)
+                    range))
+            (insert_all_le pos_pair_le []
+                (remove_all_eq pos_pair_eq []
+                    pos_index))
+            ≡ true
+        × known ≡ page_ids_of
+            (mirror_map_assert f mirrors)
+candidate_map_ok f mirrors known bound pg old_target
+        new_target tied range pos_index ok known_eq
+        lookup_eq old_pg new_pg unique facts affected
+        index_ok_old =
+    (registry_ok_map f mirrors known bound [ pg ] ok
+        known_eq
+        (λ m elem ne. grind only (facts m elem, ne))
+        (λ m elem. grind only (facts m elem))
+        affected,
+     index_ok_update mirrors
+        (mirror_map_assert f mirrors) tied range
+        pos_index (tied_pairs_of_mirror new_target)
+        (tied_pairs_of_mirror old_target)
+        (range_entry_of_mirror new_target)
+        (range_entry_of_mirror old_target) [] []
+        index_ok_old
+        (λ p. grind only (
+            tied_pairs_mem_map f mirrors pg old_target
+                new_target p old_pg new_pg unique
+                (λ m elem eq. grind only (facts m elem, eq))
+                (λ m elem ne. grind only (facts m elem, ne)),
+            lookup_eq,
+            mem_nat_page_ids_of_lookup_some mirrors pg
+                old_target lookup_eq))
+        (λ e. grind only (
+            range_entries_mem_map f mirrors pg
+                old_target new_target e old_pg new_pg
+                unique
+                (λ m elem eq. grind only (facts m elem, eq))
+                (λ m elem ne. grind only (facts m elem, ne)),
+            lookup_eq,
+            mem_nat_page_ids_of_lookup_some mirrors pg
+                old_target lookup_eq))
+        (λ p. pos_pairs_mem_map f mirrors p
+            (λ m elem. grind only (facts m elem))),
+     grind only (known_eq,
+        page_ids_mirror_map_assert f mirrors
+            (λ m elem. grind only (facts m elem))))
+
+pub bound_of_mem_known : (known : List ℕ)
+    (bound : ℕ) (mirrors : List PageMirror) (pg : ℕ)
+    → registry_ok known bound mirrors ≡ true
+    → mem_nat pg known ≡ true
+    → pg < bound
+unfolding registry_ok
+bound_of_mem_known known bound mirrors pg ok mem =
+    grind only (ok, allb_elim (λ x. ltb x bound) known
+        pg (grind only (ok))
+        (elem_of_mem_nat pg known mem))
+
+
+pub canonical_of_elem : (mirrors : List PageMirror)
+    (m : PageMirror)
+    → allb mirror_canonical mirrors ≡ true
+    → Elem m mirrors
+    → mirror_canonical m ≡ true
+canonical_of_elem mirrors m ok elem =
+    allb_elim mirror_canonical mirrors m ok elem
+
+pub not_mem_of_lookup_none : (mirrors : List PageMirror)
+    (pg : ℕ)
+    → lookup_mirror mirrors pg ≡ None
+    → mem_nat pg (page_ids_of mirrors) ≡ false
+not_mem_of_lookup_none [] pg eq = grind only (eq)
+not_mem_of_lookup_none (m ∷ rest) pg eq =
+    grind only (eq,
+        not_mem_of_lookup_none rest pg (grind only (eq)))

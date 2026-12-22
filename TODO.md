@@ -718,26 +718,40 @@ semantics stay compatible; verified build green at each commit.
       deferred phase 5 and not claimed. Gate: verified
       build, audit, run-all with C++ compat, sealing audit,
       four scratch mutations refused and reverted.
-      Phase 5 partially landed (working tree,
-      uncommitted): registry fragment/mirrors/indexes in
-      a shared registry mutex (pool/tree/locks),
-      completeness + leaf tied-disjoint + range-disjoint
-      + index invariants, reservoir carries mirrors/
-      deposits and prepare resets tied/deposits/auth_keys
-      (final attempt auth_keys empty; epoch cap
-      u64::MAX - 1 fails wiring before exchange),
-      learn/every mark join bundle+stripe+registry+master
-      with master/registry agreement and tied-lookup
-      checks and exact conditional fallback. Not yet:
-      create/rebuild-root, orphan, lazy, load, claim-reset,
-      writer/recovery/undo tie, split activation,
-      separator tie, root publication, guard snapshots,
-      section 6.2 ensures/abstract-map theorems, phase-5
-      stress/mutation gate; running registry mirrors and
-      known_pages remain empty and tied residency is not
-      claimed. Load/learn boundary: learn exchange is
-      claimed only under the tied-lookup check above;
-      load transition is not performed yet.
+      Phase 5 chunk 2 landed (working tree,
+      uncommitted): orphan creation after allocation,
+      lazy creation on routed fetch load of an unknown
+      page, load transition (any old variant to loaded
+      tied-empty leaf/internal), claim-time tied reset
+      at victim reservation with pool state released
+      before victim write-back (reset stands on claim
+      unwind), separator tie on posting under the
+      internal write latch (separator-only; header/
+      header_tied/range_known unchanged), each joining
+      registry+master with affected-pair candidate
+      checks and incremental tied/range/position index
+      maintenance; bound raise max(bound, pg + 1) with
+      pg == u64::MAX refused; create/rebuild root
+      assertion wired after build_inner, landing only
+      on the empty registry of a fresh wiring (carried
+      known pages exact fallback); guard snapshots
+      after latch acquisition, historical for read
+      guards, refreshed by write guards after their
+      own exchanges; exact conditional fallback on
+      absent/disagreement/already-known (incl. reused
+      allocated id after rebuild retaining its reset
+      assertion)/unknown target/bound overflow/
+      separator out of range/mirror construction or
+      candidate failure, runtime proceeding exactly
+      with no exchange claim. Not yet: writer/recovery/
+      undo tie, split activation (incl. separator tie
+      when posting splits), root publication, section
+      6.2 ensures/abstract-map theorems, phase-5
+      stress/mutation gate; tied residency and full
+      Tier B for the running system not claimed.
+      Load/learn boundary: learn claimed only under
+      the tied-lookup check; load transition resets
+      tied state to empty.
       Phases 5-7 with gates in design/10 section 9
       remain; reservoir tied/deposit reset retest is
       the phase 5 gate. Open owner decisions before

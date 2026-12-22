@@ -541,12 +541,55 @@ pin したトランザクションを決して解放しない有限トレース�
   持つことを確認します。registry が無い、一致が失敗する、または
   tied lookup が食い違う場合は、同じ正確な条件付きフォールバック
   （bundle を破棄し、その操作については交換を主張しない）になります。
-  load 遷移はまだ実行系では行われていません。allocation、routed
-  fetch、load、claim、writer／recovery／undo tie、split activation、
-  separator posting、root installation のいずれでも page 表明は
-  まだ作られないため、実行系では registry ミラーは空のままで、
-  `known_pages` も空のままです。tied residency、木全体の抽象写像、
-  第6.2節の locate／get／put／erase／scan ensures は主張しません。設計は
+  フェーズ5の chunk 2 もこの作業ツリーに実装済みです。
+allocation 成功後の orphan 作成、未知ページの routed fetch
+load における lazy な page 表明作成、既知ページ（旧 variant
+を問わない）の loaded leaf／internal variant への load 遷移、
+pool state を解放した victim reservation 時点（victim
+write-back の前。claim が巻き戻っても reset は残ります）の
+claim-time tied reset、write latch 下で internal ページへ
+posting する際の separator tie は、いずれもその順序で
+registry+master を join し、candidate ミラーは affected-pair
+条件（変更ミラーの canonical 性と self-ok、全 candidate 表明
+に対する pair 条件。変更されていない pair は旧来の pairwise
+事実を保持）で検査され、tied／range／position index は
+増分的に維持されます（変更ミラーの旧エントリを除去し新
+エントリを挿入。作成時は position エントリも挿入）。loaded
+表明と claim-reset 表明は tied-empty の `Keys(empty)` で、
+header_tied と range_known は false、deposit は何も主張
+しません。separator tie は separator-only です（deposit
+エントリが posting された child になり、`Keys(S)` は
+`Keys(S + {key})` になり、`FullRange` は不変で、header
+フィールド、header_tied、range_known は不変）。作成時は
+bound を `max(bound, pg + 1)` へ引き上げます。
+`pg == u64::MAX` では表現可能な bound が存在しないため
+交換は拒否されます。create／rebuild root 表明（fresh root
+leaf page 1、tied `FullRange`、空 cells）は create／rebuild
+の `build_inner` 後に配線され、fresh wiring の空 registry
+（ミラー、known_pages、master auth_keys が空）の場合にのみ
+成立し、引き継がれた known pages がある場合は正確な
+フォールバックになります。guard snapshot は latch 取得後
+（latch -> registry）に取られ、read guard では履歴的で、
+write guard は自身の registry 交換後に refresh します。
+上記の各交換には同じ正確な条件付きフォールバックがあります。
+registry／master が無い、master／registry の
+known-pages／bound が一致しない、作成 id が既知である
+（rebuild 後に再利用された allocated id を含み、その場合は
+reset 表明が保持されます）、該当する場合に load／claim／
+separator の対象が未知である、bound overflow、range_known
+時に separator key が表明範囲外または image high key の
+外にある、loaded ミラー構築が失敗する、または candidate
+検査が失敗する場合は、ミラー、index、断片は不変で、
+runtime 操作は正確に続行し、その操作には交換の主張は
+付きません。writer／recovery／undo tie、split activation
+（posting で internal node が split する場合の separator tie
+を含む）、root publication、tied residency、木全体の抽象
+写像、第6.2節の locate／get／put／erase／scan ensures は
+主張せず、実行系に対する完全な Tier B の主張もありません。
+load／learn の境界として、learn は上記の tied-lookup 検査の
+下でのみ主張され、load 遷移は tied 状態を空へリセットする
+ため、claim／load サイクル前に学習された tied 主張は
+それを越えて存続しません。設計は
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
   なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)

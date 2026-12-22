@@ -495,15 +495,63 @@ value (learn: the learned value; marks: the before/prev/
 new value stated for that mark), with the same exact
 conditional fallback (drop the bundle, no exchange claim
 for that operation) when the registry is absent, the
-agreement fails, or the tied lookup disagrees. The load
-transition is not yet performed by the running system:
-no page assertion is created on allocation, routed
-fetch, load, claim, writer/recovery/undo tie, split
-activation, separator posting, or root installation yet,
-so in the running system the registry mirrors remain
-empty, `known_pages` remains empty, and tied residency,
-the whole-tree abstract map, and the section 6.2
-locate/get/put/erase/scan ensures are not claimed.
+agreement fails, or the tied lookup disagrees. Chunk 2 of phase 5 is also landed in this working
+tree: orphan creation after successful allocation,
+lazy page-assertion creation on routed fetch load of
+an unknown page, the load transition of a known page
+(any old variant) to the loaded leaf/internal variant,
+claim-time tied reset at victim reservation with pool
+state released (before victim write-back; the reset
+stands if the claim unwinds), and the separator tie
+on posting into an internal page under its write
+latch each join registry+master in that lock order,
+with candidate mirrors checked by the affected-pair
+condition (changed mirror canonical and self-ok,
+pair condition against every candidate assertion;
+unchanged pairs retain the old pairwise fact) and
+tied/range/position indexes maintained incrementally
+(remove the changed mirror's old entries, insert its
+new entries; creation also inserts its position
+entry). Loaded and claim-reset assertions are
+tied-empty `Keys(empty)` with header_tied and
+range_known false and deposits claiming nothing; the
+separator tie is separator-only (deposit entry becomes
+the posted child, `Keys(S)` becomes `Keys(S + {key})`,
+`FullRange` stays, header fields, header_tied, and
+range_known unchanged). Creation raises the bound to
+`max(bound, pg + 1)`; at `pg == u64::MAX` no
+representable bound exists, so the exchange is
+refused. Create/rebuild root assertion (fresh root
+leaf page 1, tied `FullRange`, empty cells) is wired
+after create/rebuild `build_inner` and lands only on
+the empty registry of a fresh wiring (empty mirrors,
+known_pages, and master auth_keys); carried known
+pages take the exact fallback. Guard snapshots are
+taken after latch acquisition (latch -> registry):
+historical for read guards, refreshed by write guards
+after their own registry exchanges. Every exchange
+above has the same exact conditional fallback: absent
+registry/master, master/registry known-pages/bound
+disagreement, already-known creation id (including an
+allocated id reused after rebuild, which retains its
+reset assertion), unknown load/claim/separator target
+where applicable, bound overflow, separator key
+outside the assertion range when range_known or
+outside the image high key, loaded-mirror
+construction failure, or a failed candidate check
+leaves mirrors, indexes, and fragments unchanged, the
+runtime operation proceeds exactly, and no exchange
+claim attaches to that operation. Writer/recovery/
+undo tie, split activation (including the separator
+tie when posting splits the internal node), root
+publication, tied residency, the whole-tree abstract
+map, and the section 6.2 locate/get/put/erase/scan
+ensures are not claimed, and there is no full Tier B
+claim for the running system. Load/learn boundary:
+learn is claimed only under the tied-lookup check
+above; the load transition now resets tied state to
+empty, so a tied claim learned before a claim/load
+cycle does not survive it.
   latch ordering, and deadlock freedom. The temporal statement now proved is the
   handle-shadow form (section 3): successive operations
   on one `Tx` handle compose through its pinned shadow,

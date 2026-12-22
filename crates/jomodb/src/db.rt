@@ -1339,6 +1339,12 @@ fn rebuild_from_log<B: DbBrand>(
         0,
         2,
     )?;
+    // Rebuild root assertion (design/10 section 5.7):
+    // fresh root leaf page 1, tied FullRange, on the
+    // empty registry of this wiring. Carried known
+    // pages take the exact fallback; replay proceeds
+    // exactly either way.
+    inner.pool.create_root(1, 0, false);
     let replayed = replay_committed(&inner.tree, &inner.disk, analysis);
     if let Err(e) = replayed {
         // Reclaim fragments, then drop inner (closes the
@@ -1500,6 +1506,11 @@ impl<B: DbBrand> Db<B> {
             0,
             2,
         )?;
+        // Create root assertion (design/10 section
+        // 5.7): fresh root leaf page 1, tied FullRange,
+        // empty cells, on the empty registry. Exact
+        // fallback preserves behavior.
+        inner.pool.create_root(1, 0, false);
         Ok(Db {
             inner: Arc::new(inner),
             _brand: PhantomData,

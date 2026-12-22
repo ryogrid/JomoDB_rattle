@@ -1047,6 +1047,10 @@ impl<B: DbBrand> Tree<B> {
         if sibling_id == 0 {
             return Err(ErrorState::corrupt());
         }
+        // Orphan creation exchange after successful
+        // allocation (design/10 section 5.3); exact
+        // fallback leaves behavior unchanged.
+        self.pool.create_orphan(sibling_id);
         let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
 
         // The right sibling: upper half, the old high key and
@@ -1127,7 +1131,12 @@ impl<B: DbBrand> Tree<B> {
         ids.push(leaf_id);
         let mut g = 1usize;
         while g < groups {
-            ids.push(self.meta.allocate_page(&self.disk)?);
+            let allocated_id =
+                self.meta.allocate_page(&self.disk)?;
+            if allocated_id != 0 {
+                self.pool.create_orphan(allocated_id);
+            }
+            ids.push(allocated_id);
             g += 1;
         }
         // Build the siblings one guard at a time (pins: the leaf
@@ -1315,6 +1324,24 @@ impl<B: DbBrand> Tree<B> {
             new_page,
         )? {
             stamp_dirty(&mut guard, stamp);
+            // Separator tie exchange under the write
+            // latch (design/10 sections 5.3, 5.4):
+            // deposit entry becomes new_page, tied set
+            // gains split_key; header/range unchanged.
+            // Runtime range check: split_key below the
+            // image high key when present; the registry
+            // method checks the assertion range. Exact
+            // fallback preserves the posting result.
+            let high = guard.page().high_key()?;
+            if high.is_empty()
+                || compare_bytes(&split_key[..], &high[..])
+                    < 0
+            {
+                self.pool.sep_tie(
+                    guard.page_id(), &split_key[..],
+                    new_page);
+                guard.refresh_snapshot();
+            }
             return Ok(());
         }
         seps.insert(idx, SepData { key: split_key, child: new_page });
@@ -1365,6 +1392,10 @@ impl<B: DbBrand> Tree<B> {
         if sibling_id == 0 {
             return Err(ErrorState::corrupt());
         }
+        // Orphan creation exchange after successful
+        // allocation (design/10 section 5.3); exact
+        // fallback leaves behavior unchanged.
+        self.pool.create_orphan(sibling_id);
         let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
 
         // The right sibling: separators after the one that moves
@@ -1441,7 +1472,12 @@ impl<B: DbBrand> Tree<B> {
         ids.push(node_id);
         let mut g = 1usize;
         while g < groups {
-            ids.push(self.meta.allocate_page(&self.disk)?);
+            let allocated_id =
+                self.meta.allocate_page(&self.disk)?;
+            if allocated_id != 0 {
+                self.pool.create_orphan(allocated_id);
+            }
+            ids.push(allocated_id);
             g += 1;
         }
         // Sibling group g: leftmost child is the child of the cut
@@ -1604,6 +1640,10 @@ impl<B: DbBrand> Tree<B> {
         if root_id == 0 {
             return Err(ErrorState::corrupt());
         }
+        // Orphan creation exchange after successful
+        // allocation (design/10 section 5.3); exact
+        // fallback leaves behavior unchanged.
+        self.pool.create_orphan(root_id);
         let mut guard = self.pool.fetch_new(root_id, LatchMode::Write)?;
         *guard.page_mut() =
             TreePage::init(PageType::Internal, split_level + 1, &[])?;
