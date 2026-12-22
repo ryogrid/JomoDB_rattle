@@ -244,14 +244,14 @@ pub log_manager-impl-LogManager-B-take_retained_locked-returns {𝓁} :
 log_manager-impl-LogManager-B-take_retained_locked-returns generics known =
     grind (known)
 
-pub log_manager-impl-LogManager-B-take_retained-wait-state-requires {𝓁} :
+pub log_manager-impl-LogManager-B-take_retained-wait_at-waited-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    needs.log_manager-impl-LogManager-B-take_retained-wait-state-requires-goal {𝓁}
-log_manager-impl-LogManager-B-take_retained-wait-state-requires generics known =
+    needs.log_manager-impl-LogManager-B-take_retained-wait_at-waited-requires-goal {𝓁}
+log_manager-impl-LogManager-B-take_retained-wait_at-waited-requires generics known =
     grind (known)
 
 pub log_manager-impl-LogManager-B-restore_retained-invariant_of-state {𝓁} :
@@ -454,3 +454,27 @@ log_manager-impl-LogManager-B-flush_up_to-invariant_of-state-6 generics known =
         grind (known), grind (known),
         grind (known), grind (known),
         grind (known)) }
+
+pub log_manager-impl-LogManager-B-append-invariant_of-state-then-buffer_base_lsn-end {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    needs.log_manager-impl-LogManager-B-append-invariant_of-state-then-buffer_base_lsn-end-goal {𝓁}
+log_manager-impl-LogManager-B-append-invariant_of-state-then-buffer_base_lsn-end generics known =
+    let inv =
+        known.deref_mut-state-then-buffer_base_lsn-end.range-invariant in
+    record { watermarks = grind (known, inv);
+             retained_bounds = (grind (known, inv), grind (known, inv),
+               grind (known, inv), grind (known, inv),
+               grind (known, inv),
+               λ a is. grind (known, inv, is),
+               grind (known, inv), grind (known, inv));
+      sticky_kind = grind (known, inv);
+      tier2 = (grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv), grind (known, inv),
+        grind (known, inv)) }
+

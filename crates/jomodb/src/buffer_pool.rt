@@ -48,6 +48,10 @@ use crate::brand::{
 };
 
 use crate::disk::DiskManager;
+use crate::rank::{
+    lock_at, unlock_at, wait_at, RankToken, RANK_FRAME,
+    RANK_POOL_STATE,
+};
 use crate::log_manager::LogManager;
 use crate::error::{Error, ErrorState, Result};
 use crate::brand::clone_page_mirror;
@@ -223,7 +227,18 @@ impl<B: DbBrand> Drop for PageGuard<'_, B> {
         // unpin (and the dirty mark applied with it).
         self.read = None;
         self.write = None;
-        self.pool.unpin(self.frame, self.dirty_requested);
+        // Drop cannot take a token (no precondition, the
+        // design/07 section 4 shape): mint the interim
+        // boundary at frame rank, the minimum rank this
+        // guard's latch represented and a conservative
+        // bound for any other guard the thread holds;
+        // pool_state (80) nests below it. TODO(B2): the
+        // guard carries its save/token once frame latches
+        // are token-threaded, and this mint is removed.
+        let mut rank_token = RankToken::boundary(RANK_FRAME);
+        self.pool.unpin(
+            self.frame, self.dirty_requested,
+            &mut rank_token);
         self.dirty_requested = false;
     }
 }
@@ -373,13 +388,19 @@ impl<B: DbBrand> BufferPool<B> {
     /// from the pool agree source, under the source mutex.
     pub(crate) fn split_agree(
         &self,
+        rank_token: &mut RankToken,
     ) -> Option<AgreeSession<B>>
+        requires { rank_token.old.level > 70 }
         ensures {
             (a : _) → result ≡ Some a
             → a.covered ≡ 0 × a.synced ≡ 0
         }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
     {
-        AgreeSourceState::split_scratch(&self.agree_source)
+        AgreeSourceState::split_scratch(
+            &self.agree_source, rank_token)
     }
 
     #[total]
@@ -407,9 +428,18 @@ impl<B: DbBrand> BufferPool<B> {
     /// torn-page rebuild trigger, design/03 section 5).
     // TODO(proof): ensures Ok guard names page_id and the frame is
     // pinned for the guard's whole lifetime (ghost pin count).
-    pub(crate) fn fetch(&self, page_id: PageId, mode: LatchMode)
-        -> Result<PageGuard<'_, B>>
-        requires { page_id ≥ 1 }
+    pub(crate) fn fetch(
+        &self,
+        page_id: PageId,
+        mode: LatchMode,
+        rank_token: &mut RankToken,
+    ) -> Result<PageGuard<'_, B>>
+        requires {
+            page_id ≥ 1 × rank_token.old.level > 80
+        }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         ensures {
             (v : _) → result ≡ Ok v → v.page_id ≡ page_id
@@ -418,16 +448,25 @@ impl<B: DbBrand> BufferPool<B> {
         }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        self.get_frame(page_id, mode, false)
+        self.get_frame(page_id, mode, false, rank_token)
     }
 
     /// Like `fetch`, but skips the disk read: the frame is
     /// zero-filled and starts dirty; the caller is about to
     /// overwrite the page (split allocation). Write latch only —
     /// any other mode is `Error::InvalidArgument`.
-    pub(crate) fn fetch_new(&self, page_id: PageId, mode: LatchMode)
-        -> Result<PageGuard<'_, B>>
-        requires { page_id ≥ 1 }
+    pub(crate) fn fetch_new(
+        &self,
+        page_id: PageId,
+        mode: LatchMode,
+        rank_token: &mut RankToken,
+    ) -> Result<PageGuard<'_, B>>
+        requires {
+            page_id ≥ 1 × rank_token.old.level > 80
+        }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         ensures {
@@ -440,7 +479,7 @@ impl<B: DbBrand> BufferPool<B> {
         if mode != LatchMode::Write {
             return Err(ErrorState::new(Error::InvalidArgument));
         }
-        self.get_frame(page_id, mode, true)
+        self.get_frame(page_id, mode, true, rank_token)
     }
 
     /// Orphan creation exchange after a successful page
@@ -498,15 +537,24 @@ impl<B: DbBrand> BufferPool<B> {
     /// Attempts all frames; returns the first error encountered.
     /// Frames being loaded or evicted are skipped: their write-back
     /// is owned by the fetch in progress.
-    pub(crate) fn flush_all_dirty(&self) -> Result<()>
+    pub(crate) fn flush_all_dirty(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 80 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut first_error: Option<ErrorState> = None;
         let mut frame = 0usize;
         while frame < self.frames.len() {
             let pinned = {
-                let mut state = self.state.lock();
-                match state.meta.get_mut(frame) {
+                let (mut state, save_state) = lock_at(
+                    rank_token, RANK_POOL_STATE,
+                    &self.state);
+                let pinned = match state.meta.get_mut(frame) {
                     Some(meta) => {
                         if meta.page_id.is_some() && meta.dirty
                             && !meta.loading && !meta.evicting
@@ -519,12 +567,15 @@ impl<B: DbBrand> BufferPool<B> {
                         }
                     }
                     None => false,
-                }
+                };
+                unlock_at(rank_token, state, save_state);
+                pinned
             };
             if pinned {
-                let written = match self.split_agree() {
+                let written = match self.split_agree(rank_token) {
                     Some(mut scratch) => self
-                        .write_back_frame(frame, &mut scratch),
+                        .write_back_frame(
+                            frame, &mut scratch, rank_token),
                     None => Err(ErrorState::new(Error::DbClosed)),
                 };
                 match written {
@@ -535,10 +586,13 @@ impl<B: DbBrand> BufferPool<B> {
                         }
                     }
                 }
-                let mut state = self.state.lock();
+                let (mut state, save_state) = lock_at(
+                    rank_token, RANK_POOL_STATE,
+                    &self.state);
                 if let Some(meta) = state.meta.get_mut(frame) {
                     meta.pin_count = meta.pin_count.saturating_sub(1);
                 }
+                unlock_at(rank_token, state, save_state);
             }
             frame += 1;
         }
@@ -555,12 +609,21 @@ impl<B: DbBrand> BufferPool<B> {
     /// page durable before the meta page is persisted pointing
     /// at it (C1 ordering). The WAL rule applies inside
     /// write_back_frame as usual.
-    pub(crate) fn flush_page(&self, page_id: PageId) -> Result<()>
+    pub(crate) fn flush_page(
+        &self,
+        page_id: PageId,
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 80 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let frame = {
-            let mut state = self.state.lock();
-            match state.table.get(&page_id) {
+            let (mut state, save_state) = lock_at(
+                rank_token, RANK_POOL_STATE, &self.state);
+            let frame = match state.table.get(&page_id) {
                 Some(&frame) => match state.meta.get_mut(frame) {
                     Some(meta) => {
                         if meta.dirty && !meta.loading && !meta.evicting
@@ -575,20 +638,26 @@ impl<B: DbBrand> BufferPool<B> {
                     None => None,
                 },
                 None => None,
-            }
+            };
+            unlock_at(rank_token, state, save_state);
+            frame
         };
         match frame {
             None => Ok(()),
             Some(frame) => {
-                let written = match self.split_agree() {
+                let written = match self.split_agree(rank_token) {
                     Some(mut scratch) => self
-                        .write_back_frame(frame, &mut scratch),
+                        .write_back_frame(
+                            frame, &mut scratch, rank_token),
                     None => Err(ErrorState::new(Error::DbClosed)),
                 };
-                let mut state = self.state.lock();
+                let (mut state, save_state) = lock_at(
+                    rank_token, RANK_POOL_STATE,
+                    &self.state);
                 if let Some(meta) = state.meta.get_mut(frame) {
                     meta.pin_count = meta.pin_count.saturating_sub(1);
                 }
+                unlock_at(rank_token, state, save_state);
                 match written {
                     Ok(_) => Ok(()),
                     Err(e) => Err(e),
@@ -643,11 +712,17 @@ impl<B: DbBrand> BufferPool<B> {
     /// pool agree source, log flush/WAL wrapper, DB
     /// wrapper, pool state.
     pub(crate) fn flush_guard(
-        &self, guard: &mut PageGuard<'_, B>,
+        &self,
+        guard: &mut PageGuard<'_, B>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         requires {
             guard.old.mode
               ≡ types.buffer_pool-LatchMode.Write
+            × rank_token.old.level > 80
+        }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
         }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures { guard.new.mode ≡ guard.old.mode }
@@ -656,7 +731,7 @@ impl<B: DbBrand> BufferPool<B> {
             → guard.new.dirty_requested ≡ false
         }
     {
-        let mut scratch = match self.split_agree() {
+        let mut scratch = match self.split_agree(rank_token) {
             Some(scratch) => scratch,
             None => {
                 return Err(ErrorState::new(
@@ -667,19 +742,24 @@ impl<B: DbBrand> BufferPool<B> {
         let frame = guard.frame;
         let mut copy = guard.page().image;
         let lsn = TreePage::from_image(copy).page_lsn();
-        self.wal.flush_exact(lsn, &mut scratch)?;
+        self.wal.flush_exact(lsn, &mut scratch, rank_token)?;
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
-        let _written =
-            self.disk.write_page(page_id, &copy)?;
+        let _written = self.disk.write_page(
+            page_id, &copy, rank_token)?;
         {
-            let mut state = self.state.lock();
+            // pool_state (80) under the held frame latch:
+            // token level is the caller's frame-class
+            // boundary in B1 (TODO(B2) frame threading).
+            let (mut state, save_state) = lock_at(
+                rank_token, RANK_POOL_STATE, &self.state);
             if let Some(meta) = state.meta.get_mut(frame) {
                 if meta.page_id == Some(page_id) {
                     meta.dirty = false;
                 }
             }
+            unlock_at(rank_token, state, save_state);
         }
         guard.dirty_requested = false;
         Ok(())
@@ -753,7 +833,12 @@ impl<B: DbBrand> BufferPool<B> {
         &self,
         frame: usize,
         scratch: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<AgreeDbWritten<B>>
+        requires { rank_token.old.level > 80 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (written : _) → result ≡ Ok written
@@ -775,12 +860,18 @@ impl<B: DbBrand> BufferPool<B> {
         }
     {
         let page_id = {
-            let state = self.state.lock();
-            match state.meta.get(frame) {
+            let (state, save_state) = lock_at(
+                rank_token, RANK_POOL_STATE, &self.state);
+            let page_id = match state.meta.get(frame) {
                 Some(meta) => match meta.page_id {
-                    Some(id) => id,
-                    None => return Err(ErrorState::corrupt()),
+                    Some(id) => Some(id),
+                    None => None,
                 },
+                None => None,
+            };
+            unlock_at(rank_token, state, save_state);
+            match page_id {
+                Some(id) => id,
                 None => return Err(ErrorState::corrupt()),
             }
         };
@@ -788,30 +879,53 @@ impl<B: DbBrand> BufferPool<B> {
             Some(f) => f,
             None => return Err(ErrorState::corrupt()),
         };
+        // Frame read latch: B2 token threading; in B1 the
+        // token level stays at the caller's level across
+        // it, and the B1 acquisitions below (agree via
+        // flush_exact's test/flush/log/file chain, then
+        // pool_state for the dirty clear) are checked
+        // below that level. The pin protocol makes this
+        // latch non-blocking in the eviction case
+        // (design/12 section 3): the victim is pin-claimed
+        // and unpinned frames have no latch holder.
         let read_guard = frame_ref.latch.read();
         let mut copy = read_guard.image;
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
         let lsn = TreePage::from_image(copy).page_lsn();
-        self.wal.flush_exact(lsn, scratch)?;
+        self.wal.flush_exact(lsn, scratch, rank_token)?;
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
-        let written = self.disk.write_page(page_id, &copy)?;
+        let written = self.disk.write_page(
+            page_id, &copy, rank_token)?;
         {
-            let mut state = self.state.lock();
+            let (mut state, save_state) = lock_at(
+                rank_token, RANK_POOL_STATE, &self.state);
             if let Some(meta) = state.meta.get_mut(frame) {
                 if meta.page_id == Some(page_id) {
                     meta.dirty = false;
                 }
             }
+            unlock_at(rank_token, state, save_state);
         }
         drop(read_guard);
         Ok(written)
     }
 
-    fn unpin(&self, frame: usize, mark_dirty: bool) {
-        let mut state = self.state.lock();
+    fn unpin(
+        &self,
+        frame: usize,
+        mark_dirty: bool,
+        rank_token: &mut RankToken,
+    )
+        requires { rank_token.old.level > 80 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (mut state, save_state) = lock_at(
+            rank_token, RANK_POOL_STATE, &self.state);
         if let Some(meta) = state.meta.get_mut(frame) {
             if mark_dirty {
                 meta.dirty = true;
@@ -822,10 +936,20 @@ impl<B: DbBrand> BufferPool<B> {
             assert!(meta.pin_count > 0);
             meta.pin_count = meta.pin_count.saturating_sub(1);
         }
+        unlock_at(rank_token, state, save_state);
     }
 
-    fn get_frame(&self, page_id: PageId, mode: LatchMode, create: bool)
-        -> Result<PageGuard<'_, B>>
+    fn get_frame(
+        &self,
+        page_id: PageId,
+        mode: LatchMode,
+        create: bool,
+        rank_token: &mut RankToken,
+    ) -> Result<PageGuard<'_, B>>
+        requires { rank_token.old.level > 80 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         ensures {
             (v : _) → result ≡ Ok v → v.page_id ≡ page_id
@@ -834,18 +958,26 @@ impl<B: DbBrand> BufferPool<B> {
         }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        loop {
+        'get_frame: loop {
             // Phase A, under the state mutex: hit, wait, or claim.
             // Frame indices from the table/victim pick are checked
             // at each use (see PoolState invariant note); a missing
             // meta entry is Corrupt, never an unchecked index.
             let claimed: Option<(usize, Option<PageId>, bool)> = {
-                let mut state = self.state.lock();
-                match state.table.get(&page_id) {
+                let (mut state, mut save_state) = lock_at(
+                    rank_token, RANK_POOL_STATE,
+                    &self.state);
+                let claimed = match state.table.get(&page_id) {
                     Some(&frame) => {
                         let busy = match state.meta.get(frame) {
                             Some(meta) => meta.loading || meta.evicting,
-                            None => return Err(ErrorState::corrupt()),
+                            None => {
+                                unlock_at(
+                                    rank_token, state,
+                                    save_state);
+                                return Err(
+                                    ErrorState::corrupt());
+                            }
                         };
                         if busy {
                             // Another fetch is loading this page (or
@@ -853,7 +985,17 @@ impl<B: DbBrand> BufferPool<B> {
                             // then start over — the frame may have
                             // been remapped meanwhile. A second load
                             // of the same page must never start (F1).
-                            let _state = self.load_cv.wait(state);
+                            // load_cv wait: pool_state (80)
+                            // released, retained caller locks
+                            // (frame/TxState boundary level)
+                            // stay held; reacquisition is
+                            // below them (wait_at).
+                            let waited = wait_at(
+                                rank_token, RANK_POOL_STATE,
+                                &self.load_cv, state,
+                                save_state);
+                            state = waited.0;
+                            save_state = waited.1;
                             None
                         } else {
                             if create {
@@ -865,11 +1007,17 @@ impl<B: DbBrand> BufferPool<B> {
                                 // page would silently destroy live
                                 // data, so this is Corrupt, never a
                                 // defensive overwrite.
+                                unlock_at(
+                                    rank_token, state,
+                                    save_state);
                                 return Err(ErrorState::corrupt());
                             }
                             match state.meta.get_mut(frame) {
                                 Some(meta) => {
                                     if meta.pin_count >= u32::MAX {
+                                        unlock_at(
+                                            rank_token, state,
+                                            save_state);
                                         return Err(ErrorState::new(
                                             Error::BufferFull,
                                         ));
@@ -878,12 +1026,17 @@ impl<B: DbBrand> BufferPool<B> {
                                     meta.ref_bit = true;
                                 }
                                 None => {
+                                    unlock_at(
+                                        rank_token, state,
+                                        save_state);
                                     return Err(ErrorState::corrupt());
                                 }
                             }
                             // Pin precedes latch; the state mutex is
-                            // released before latching.
-                            drop(state);
+                            // released before latching. Frame
+                            // latch itself is B2.
+                            unlock_at(
+                                rank_token, state, save_state);
                             let guard = self.latch_guard(frame, page_id, mode);
                             return Ok(guard);
                         }
@@ -903,6 +1056,9 @@ impl<B: DbBrand> BufferPool<B> {
                         // now finds the claim and waits.
                         match Self::pick_victim_locked(&mut state) {
                             None => {
+                                unlock_at(
+                                    rank_token, state,
+                                    save_state);
                                 return Err(ErrorState::new(Error::BufferFull));
                             }
                             Some(frame) => {
@@ -915,6 +1071,9 @@ impl<B: DbBrand> BufferPool<B> {
                                             old
                                         }
                                         None => {
+                                            unlock_at(
+                                                rank_token, state,
+                                                save_state);
                                             return Err(
                                                 ErrorState::corrupt(),
                                             );
@@ -925,7 +1084,9 @@ impl<B: DbBrand> BufferPool<B> {
                             }
                         }
                     }
-                }
+                };
+                unlock_at(rank_token, state, save_state);
+                claimed
             };
             let (frame, old_page, old_dirty) = match claimed {
                 Some(c) => c,
@@ -948,9 +1109,10 @@ impl<B: DbBrand> BufferPool<B> {
             // Phase B, no state mutex: write back the victim if
             // dirty (WAL rule inside write_back_frame).
             if old_page.is_some() && old_dirty {
-                let written = match self.split_agree() {
+                let written = match self.split_agree(rank_token) {
                     Some(mut scratch) => self
-                        .write_back_frame(frame, &mut scratch),
+                        .write_back_frame(
+                            frame, &mut scratch, rank_token),
                     None => Err(ErrorState::new(Error::DbClosed)),
                 };
                 match written {
@@ -958,13 +1120,15 @@ impl<B: DbBrand> BufferPool<B> {
                     Err(e) => {
                         // Unwind the claim; the old page stays
                         // mapped and dirty, waiters wake to retry.
-                        let mut state = self.state.lock();
+                        let (mut state, save_state) = lock_at(
+                            rank_token, RANK_POOL_STATE,
+                            &self.state);
                         state.table.remove(&page_id);
                         if let Some(meta) = state.meta.get_mut(frame) {
                             meta.evicting = false;
                             meta.pin_count = 0;
                         }
-                        drop(state);
+                        unlock_at(rank_token, state, save_state);
                         self.load_cv.notify_all();
                         return Err(e);
                     }
@@ -974,7 +1138,9 @@ impl<B: DbBrand> BufferPool<B> {
             // Remap: drop the old mapping, meta now names the new
             // page in loading state.
             {
-                let mut state = self.state.lock();
+                let (mut state, save_state) = lock_at(
+                    rank_token, RANK_POOL_STATE,
+                    &self.state);
                 if let Some(old) = old_page {
                     state.table.remove(&old);
                 }
@@ -986,6 +1152,7 @@ impl<B: DbBrand> BufferPool<B> {
                     meta.dirty = false;
                     meta.ref_bit = false;
                 }
+                unlock_at(rank_token, state, save_state);
             }
 
             // Phase C, no state mutex: fill the frame under its
@@ -1004,7 +1171,7 @@ impl<B: DbBrand> BufferPool<B> {
                     None => Err(ErrorState::corrupt()),
                 }
             } else {
-                match self.disk.read_page(page_id) {
+                match self.disk.read_page(page_id, rank_token) {
                     Ok(image) => {
                         let page = TreePage::from_image(image);
                         // Checksum AND structure: a checksum-valid
@@ -1052,7 +1219,9 @@ impl<B: DbBrand> BufferPool<B> {
                 }
             }
             {
-                let mut state = self.state.lock();
+                let (mut state, save_state) = lock_at(
+                    rank_token, RANK_POOL_STATE,
+                    &self.state);
                 match &loaded {
                     Ok(()) => {
                         if let Some(meta) = state.meta.get_mut(frame) {
@@ -1074,7 +1243,7 @@ impl<B: DbBrand> BufferPool<B> {
                         }
                     }
                 }
-                drop(state);
+                unlock_at(rank_token, state, save_state);
                 self.load_cv.notify_all();
             }
             match loaded {

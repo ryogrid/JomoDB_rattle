@@ -1,0 +1,283 @@
+// Rank-token enforcement of the internal lock order
+// (design/12-internal-deadlock-freedom.md sections 3, 8;
+// Phase B1: leaf/lower locks). The token is a linear
+// (non-Copy, non-Clone) value whose contract-visible
+// `level` is the minimum rank class of every lock the
+// thread currently holds through the token discipline,
+// or RANK_ENTRY when it holds none. Acquiring a lock at
+// rank `r` requires `r < token.level` — strictly below
+// *every* held lock, not merely below the highest — and
+// sets the level to `r` for the held region; releasing
+// restores exactly the previous level through the linear
+// RankSave issued at acquisition. A reversed acquisition
+// (at or above any held rank) is therefore refused by
+// the verified build, while I/O under a guard stays
+// legal (unlike the toolchain's leveled locks, design/12
+// section 1).
+//
+// Minting is restricted: `entry` is for public-entry /
+// Drop / test-driver points that hold no internal lock
+// (each such site states why), and `boundary` is the
+// interim B1 mint at a not-yet-tokenized caller
+// (frame / TxState / lifecycle / close paths, Phases
+// B2/B3), with the level set to that caller's minimum
+// held rank class. Every boundary site is marked
+// TODO(B2/B3) and enumerated in design/12 section 8 and
+// TODO.md; the sealing audit greps both mints. There is
+// no Default and no other constructor: the level field
+// is private and only enter/exit (through the lock
+// helpers below, or directly around a KeyedMutex::with
+// closure) change it.
+//
+// Stack discipline: RankSave is linear and exit requires
+// the saved level to exceed the current level, so saves
+// must be consumed in reverse acquisition order, each
+// immediately after its guard is dropped (unlock_at and
+// friends fuse the two). Exiting out of order strands
+// the inner save: its level no longer exceeds the token
+// level, so the verified build refuses the second exit.
+//
+// B1 does not claim the running system deadlock-free:
+// frame/TxState/lifecycle/close/stripe/registry/shape/
+// master acquisitions are not yet token-threaded
+// (B2/B3), and boundary levels are audited assertions
+// about the caller, not yet contract-proved.
+
+use std::sync::{
+    Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard,
+    RwLockWriteGuard,
+};
+
+/// Rank classes, design/12 section 3 (mirrors
+/// specs/Deadlock.antt rank_*). Higher is taken earlier
+/// (held while acquiring lower).
+pub(crate) const RANK_CLOSE: u64 = 180;
+pub(crate) const RANK_LIFECYCLE: u64 = 170;
+pub(crate) const RANK_TX_STATE: u64 = 160;
+pub(crate) const RANK_FRAME: u64 = 150;
+pub(crate) const RANK_STRIPE: u64 = 140;
+pub(crate) const RANK_REGISTRY: u64 = 130;
+pub(crate) const RANK_SHAPE: u64 = 120;
+pub(crate) const RANK_MASTER: u64 = 110;
+pub(crate) const RANK_ROOT: u64 = 100;
+pub(crate) const RANK_META: u64 = 90;
+pub(crate) const RANK_POOL_STATE: u64 = 80;
+pub(crate) const RANK_AGREE: u64 = 70;
+pub(crate) const RANK_TEST: u64 = 60;
+pub(crate) const RANK_FLUSH: u64 = 50;
+pub(crate) const RANK_LOG_STATE: u64 = 40;
+pub(crate) const RANK_WAL_FILE: u64 = 30;
+pub(crate) const RANK_AUTH_WAL: u64 = 20;
+pub(crate) const RANK_DB_FILE: u64 = 15;
+pub(crate) const RANK_AUTH_DB: u64 = 10;
+
+/// Level of a token holding no internal lock: above
+/// every rank class, so any first acquisition is legal.
+pub(crate) const RANK_ENTRY: u64 = 1000;
+
+/// The rank token. Linear: not Copy/Clone, no Default,
+/// private level, minted only by entry/boundary below.
+#[derive(Drop)]
+pub(crate) struct RankToken {
+    level: u64,
+}
+
+/// The previous level, issued by enter/lock helpers and
+/// consumed by exit/unlock helpers. Linear for the same
+/// reason as the token: a save cannot be replayed to
+/// raise the level twice.
+#[derive(Drop)]
+pub(crate) struct RankSave {
+    level: u64,
+}
+
+impl RankToken {
+    /// Mint at a point holding no internal lock (public
+    /// entry, Drop entry, test driver, pre-publication
+    /// wiring). Call sites state the justification; the
+    /// sealing audit greps this mint.
+    pub(crate) fn entry() -> RankToken
+        ensures { result.level ≡ 1000 }
+    {
+        RankToken { level: RANK_ENTRY }
+    }
+
+    /// Interim B1 mint at a not-yet-tokenized caller:
+    /// `level` is the minimum rank class the caller is
+    /// audited to hold at this point (conservatively
+    /// lower is sound; higher would be an unproved claim
+    /// and is not used). Every site is marked TODO(B2/B3)
+    /// and enumerated in design/12 section 8; B2/B3
+    /// replace each with a threaded token.
+    pub(crate) fn boundary(level: u64) -> RankToken
+        ensures { result.level ≡ level }
+    {
+        RankToken { level: level }
+    }
+
+    /// Enter the held region of a lock at `rank`:
+    /// requires the rank strictly below every held lock
+    /// (the token level is their minimum), sets the
+    /// level to `rank`, and issues the save that exit
+    /// consumes to restore the previous level. Used
+    /// directly only around KeyedMutex::with closures
+    /// (whose closure may thread the token for nested
+    /// acquisitions); Mutex/RwLock/Condvar sites use the
+    /// fused helpers below.
+    pub(crate) fn enter(
+        &mut self,
+        rank: u64,
+    ) -> RankSave
+        requires { rank < self.old.level }
+        ensures {
+            self.new.level ≡ rank
+            × result.level ≡ self.old.level
+        }
+    {
+        let save = RankSave { level: self.level };
+        self.level = rank;
+        save
+    }
+
+    /// Leave a held region, restoring exactly the level
+    /// saved at acquisition. Requires the saved level
+    /// above the current level, which is what makes
+    /// out-of-order exits unprovable (see header).
+    pub(crate) fn exit(&mut self, save: RankSave)
+        requires { save.level > self.old.level }
+        ensures { self.new.level ≡ save.level }
+    {
+        self.level = save.level;
+    }
+}
+
+/// Acquire a Mutex at `rank` under the token discipline:
+/// rank strictly below every held lock; token level is
+/// `rank` while the guard is held.
+pub(crate) fn lock_at<'a, T>(
+    token: &mut RankToken,
+    rank: u64,
+    mutex: &'a Mutex<T>,
+) -> (MutexGuard<'a, T>, RankSave)
+    requires { rank < token.old.level }
+    ensures {
+        token.new.level ≡ rank
+        × result.1.level ≡ token.old.level
+        × result.0.debt.is_owed ≡ false
+    }
+{
+    let save = token.enter(rank);
+    let guard = mutex.lock();
+    (guard, save)
+}
+
+/// Release a Mutex guard acquired by lock_at, restoring
+/// the token level saved at acquisition.
+pub(crate) fn unlock_at<'a, T>(
+    token: &mut RankToken,
+    guard: MutexGuard<'a, T>,
+    save: RankSave,
+)
+    requires { save.level > token.old.level }
+    ensures { token.new.level ≡ save.level }
+{
+    drop(guard);
+    token.exit(save);
+}
+
+/// Acquire an RwLock read guard at `rank` (root latch
+/// read side in B1; frame latches are B2).
+pub(crate) fn read_at<'a, T>(
+    token: &mut RankToken,
+    rank: u64,
+    lock: &'a RwLock<T>,
+) -> (RwLockReadGuard<'a, T>, RankSave)
+    requires { rank < token.old.level }
+    ensures {
+        token.new.level ≡ rank
+        × result.1.level ≡ token.old.level
+    }
+{
+    let save = token.enter(rank);
+    let guard = lock.read();
+    (guard, save)
+}
+
+/// Release an RwLock read guard, restoring the level.
+pub(crate) fn unlock_read_at<'a, T>(
+    token: &mut RankToken,
+    guard: RwLockReadGuard<'a, T>,
+    save: RankSave,
+)
+    requires { save.level > token.old.level }
+    ensures { token.new.level ≡ save.level }
+{
+    drop(guard);
+    token.exit(save);
+}
+
+/// Acquire an RwLock write guard at `rank` (root latch
+/// write side in B1; frame latches are B2). Explicit
+/// unlock, never drop-release: dropping the guard
+/// without unlock_write_at strands the token at `rank`,
+/// which the caller's restored-level ensures refuse.
+pub(crate) fn write_at<'a, T>(
+    token: &mut RankToken,
+    rank: u64,
+    lock: &'a RwLock<T>,
+) -> (RwLockWriteGuard<'a, T>, RankSave)
+    requires { rank < token.old.level }
+    ensures {
+        token.new.level ≡ rank
+        × result.1.level ≡ token.old.level
+    }
+{
+    let save = token.enter(rank);
+    let guard = lock.write();
+    (guard, save)
+}
+
+/// Release an RwLock write guard, restoring the level.
+pub(crate) fn unlock_write_at<'a, T>(
+    token: &mut RankToken,
+    guard: RwLockWriteGuard<'a, T>,
+    save: RankSave,
+)
+    requires { save.level > token.old.level }
+    ensures { token.new.level ≡ save.level }
+{
+    drop(guard);
+    token.exit(save);
+}
+
+/// Condvar wait under the token discipline. The caller
+/// holds the condvar's mutex at `rank` (token level is
+/// `rank`, save level is the minimum retained rank
+/// above it); the wait releases only that mutex, and
+/// reacquisition on wake is an ordinary rank edge from
+/// every retained lock — already discharged by the
+/// original acquisition's `rank < save.level`, which
+/// this helper re-states as a requires so the edge is
+/// contract-visible at the wait site. Token level is
+/// `rank` again on return, with the same save.
+pub(crate) fn wait_at<'a, T>(
+    token: &mut RankToken,
+    rank: u64,
+    cv: &Condvar,
+    guard: MutexGuard<'a, T>,
+    save: RankSave,
+) -> (MutexGuard<'a, T>, RankSave)
+    requires {
+        token.old.level ≡ rank
+        × save.level > rank
+        × guard.debt.is_owed ≡ false
+    }
+    ensures {
+        token.new.level ≡ rank
+        × result.1.level ≡ save.level
+        × result.0.debt.is_owed ≡ false
+    }
+{
+    let guard = cv.wait(guard);
+    (guard, save)
+}

@@ -84,6 +84,10 @@ ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 use crate::brand::{AgreeSession, AgreeSourceState, DbBrand, Fragment};
 
 use crate::disk::DiskManager;
+use crate::rank::{
+    lock_at, unlock_at, wait_at, RankToken, RANK_AGREE,
+    RANK_FLUSH, RANK_LOG_STATE, RANK_TEST,
+};
 use crate::error::{Error, ErrorState, Result};
 use crate::page::Lsn;
 
@@ -394,13 +398,19 @@ impl<B: DbBrand> LogManager<B> {
     /// (design/10 section 5.5 lock graph).
     pub(crate) fn split_agree(
         &self,
+        rank_token: &mut RankToken,
     ) -> Option<AgreeSession<B>>
+        requires { rank_token.old.level > 70 }
         ensures {
             (a : _) → result ≡ Some a
             → a.covered ≡ 0 × a.synced ≡ 0
         }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
     {
-        AgreeSourceState::split_scratch(&self.agree_source)
+        AgreeSourceState::split_scratch(
+            &self.agree_source, rank_token)
     }
 
     // Take the retained watermark fragment out of a locked
@@ -430,10 +440,18 @@ impl<B: DbBrand> LogManager<B> {
     // (spill/direct completion: a flush may hold it across
     // its sync; the flush never waits on this completion
     // once it holds the fragment, so no cycle).
-    fn take_retained(&self) -> AgreeSession<B>
+    fn take_retained(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Option<AgreeSession<B>>
+        requires { rank_token.old.level > 40 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut state = self.state.lock();
+        let (mut state, mut save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
         'take_retained: loop {
             if state.retained.is_some() {
                 let retained =
@@ -445,9 +463,25 @@ impl<B: DbBrand> LogManager<B> {
                 // notified, and progress relied on
                 // retained-token uniqueness alone).
                 self.cv.notify_all();
-                return retained;
+                unlock_at(rank_token, state, save_state);
+                return Some(retained);
             }
-            state = self.cv.wait(state);
+            if state.sticky.is_some() {
+                // Poisoned and no retained fragment will
+                // be restored (restore_retained's bounded
+                // learn exit, design/12 section 6): return
+                // None instead of waiting for a notifier
+                // that cannot come. The caller completion
+                // then clears its claim and fails with
+                // the sticky error.
+                unlock_at(rank_token, state, save_state);
+                return None;
+            }
+            let waited = wait_at(
+                rank_token, RANK_LOG_STATE, &self.cv,
+                state, save_state);
+            state = waited.0;
+            save_state = waited.1;
         }
     }
 
@@ -466,21 +500,58 @@ impl<B: DbBrand> LogManager<B> {
         &self,
         mut retained: AgreeSession<B>,
         sticky: Option<ErrorState>,
+        rank_token: &mut RankToken,
     ) -> ()
+        requires { rank_token.old.level > 40 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         requires {
             (e : _) → sticky ≡ Some e
             → e.error ≢ types.error-Error.NotFound
         }
     {
+        // Bounded learn retry (design/12 section 6): in
+        // reachable states the bounds check passes on the
+        // first hold and no learn runs (retained
+        // uniqueness: the fragment equalled the taken
+        // bounds at take and meetings only advance it, and
+        // taken_* cannot change while it is out). The
+        // learn loop is the defensive shape; it must not
+        // spin unboundedly holding flush_mutex (the flush
+        // caller) if learn keeps failing or auth bounds
+        // never reach the taken bounds. On learn error, or
+        // after 8 learns without the bounds being met,
+        // poison the log sticky, wake every waiter, and
+        // drop the retained fragment: take_retained and
+        // the flush waits then exit on the sticky error
+        // instead of waiting for a restore that will not
+        // come. Installing a fragment below the taken
+        // bounds would break the retained-bounds
+        // invariant, so the poison exit does not install.
+        let mut attempts = 0u64;
         'restore: loop {
-            let mut state = self.state.lock();
+            let (mut state, save_state) = lock_at(
+                rank_token, RANK_LOG_STATE, &self.state);
             if state.retained.is_some() {
+                if state.sticky.is_some() {
+                    // Poisoned: another fragment is
+                    // installed and no take may come;
+                    // drop ours rather than wait.
+                    unlock_at(rank_token, state, save_state);
+                    return;
+                }
                 // Another meeting restored a fragment while
                 // this one was out; wait for it to be taken
                 // again so the shadows always describe the
-                // installed fragment.
-                state = self.cv.wait(state);
+                // installed fragment. Every take site
+                // notifies (design/12 section 7).
+                let waited = wait_at(
+                    rank_token, RANK_LOG_STATE, &self.cv,
+                    state, save_state);
+                unlock_at(
+                    rank_token, waited.0, waited.1);
                 continue 'restore;
             }
             if retained.covered >= state.taken_covered_lb
@@ -499,10 +570,38 @@ impl<B: DbBrand> LogManager<B> {
                     }
                 }
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
                 return;
             }
-            drop(state);
-            let _ = self.disk.learn_session(&mut retained);
+            unlock_at(rank_token, state, save_state);
+            attempts += 1;
+            if attempts > 8 {
+                let (mut state, save_state) = lock_at(
+                    rank_token, RANK_LOG_STATE, &self.state);
+                if state.sticky.is_none() {
+                    state.sticky =
+                        Some(ErrorState::corrupt());
+                }
+                self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
+                return;
+            }
+            match self.disk.learn_session(
+                &mut retained, rank_token)
+            {
+                Ok(()) => {}
+                Err(e) => {
+                    let (mut state, save_state) = lock_at(
+                        rank_token, RANK_LOG_STATE,
+                        &self.state);
+                    if state.sticky.is_none() {
+                        state.sticky = Some(e);
+                    }
+                    self.cv.notify_all();
+                    unlock_at(rank_token, state, save_state);
+                    return;
+                }
+            }
         }
     }
 
@@ -527,7 +626,15 @@ impl<B: DbBrand> LogManager<B> {
     // TODO(proof): Ok(lsn) implies the record occupies
     // [lsn, lsn + record.len()) and next_lsn advanced past it
     // (ghost buffer contents under the mutex).
-    pub(crate) fn append(&self, record: &[u8]) -> Result<Lsn>
+    pub(crate) fn append(
+        &self,
+        record: &[u8],
+        rank_token: &mut RankToken,
+    ) -> Result<Lsn>
+        requires { rank_token.old.level > 70 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -539,15 +646,17 @@ impl<B: DbBrand> LogManager<B> {
               × specs.UnionCoverAny base written
         }
     {
-        let mut scratch = match self.split_agree() {
+        let mut scratch = match self.split_agree(rank_token) {
             Some(scratch) => scratch,
             None => {
                 return Err(ErrorState::new(Error::DbClosed));
             }
         };
-        let mut state = self.state.lock();
+        let (mut state, mut save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
         'append: loop {
             if let Some(e) = state.sticky {
+                unlock_at(rank_token, state, save_state);
                 return Err(e);
             }
             if state.buffer.len() <= self.capacity
@@ -558,6 +667,8 @@ impl<B: DbBrand> LogManager<B> {
                 let end = match lsn.checked_add(record.len() as u64) {
                     Some(e) => e,
                     None => {
+                        unlock_at(
+                            rank_token, state, save_state);
                         return Err(ErrorState::new(Error::InvalidArgument));
                     }
                 };
@@ -584,6 +695,7 @@ impl<B: DbBrand> LogManager<B> {
                     taken_covered_lb: state.taken_covered_lb,
                     taken_synced_lb: state.taken_synced_lb,
                 };
+                unlock_at(rank_token, state, save_state);
                 return Ok(lsn);
             }
             if state.write_in_flight {
@@ -592,7 +704,11 @@ impl<B: DbBrand> LogManager<B> {
                 // retry from the sticky check. Fitting records
                 // above never wait: they copy into the fresh
                 // buffer while a spill is in flight.
-                state = self.cv.wait(state);
+                let waited = wait_at(
+                    rank_token, RANK_LOG_STATE, &self.cv,
+                    state, save_state);
+                state = waited.0;
+                save_state = waited.1;
                 continue;
             }
             let buffer_end = match state
@@ -614,6 +730,7 @@ impl<B: DbBrand> LogManager<B> {
                     state.sticky = Some(e);
                 }
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
                 return Err(e);
             }
             if state.buffer_base_lsn > state.written_lsn {
@@ -630,6 +747,7 @@ impl<B: DbBrand> LogManager<B> {
                     state.sticky = Some(e);
                 }
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
                 return Err(e);
             }
             if state.buffer.len() == 0 && state.written_lsn < state.next_lsn {
@@ -647,6 +765,7 @@ impl<B: DbBrand> LogManager<B> {
                     state.sticky = Some(e);
                 }
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
                 return Err(e);
             }
             if state.buffer.len() == 0 {
@@ -659,6 +778,8 @@ impl<B: DbBrand> LogManager<B> {
                 let end = match lsn.checked_add(record.len() as u64) {
                     Some(e) => e,
                     None => {
+                        unlock_at(
+                            rank_token, state, save_state);
                         return Err(ErrorState::new(Error::InvalidArgument));
                     }
                 };
@@ -681,9 +802,9 @@ impl<B: DbBrand> LogManager<B> {
                     taken_covered_lb: state.taken_covered_lb,
                     taken_synced_lb: state.taken_synced_lb,
                 };
-                drop(state);
-                let result =
-                    self.disk.wal_write_at(lsn, record, &mut scratch);
+                unlock_at(rank_token, state, save_state);
+                let result = self.disk.wal_write_at(
+                    lsn, record, &mut scratch, rank_token);
                 match result {
                     Ok(_covered) => {
                         // Completion: learn the retained
@@ -693,13 +814,61 @@ impl<B: DbBrand> LogManager<B> {
                         // meeting), restore it, then advance
                         // written clamped to the restored bound
                         // and clear the claim in one lock hold.
-                        let mut retained = self.take_retained();
-                        let _ = self.disk.learn_session2(
-                            &mut retained,
-                            &mut scratch,
-                        );
-                        self.restore_retained(retained, None);
-                        state = self.state.lock();
+                        let mut retained = match self
+                            .take_retained(rank_token)
+                        {
+                            Some(retained) => retained,
+                            None => {
+                                // Poisoned while the
+                                // retained fragment was
+                                // out: clear the claim and
+                                // fail with the sticky
+                                // error (design/12 s6).
+                                let relocked = lock_at(
+                                    rank_token,
+                                    RANK_LOG_STATE,
+                                    &self.state);
+                                state = relocked.0;
+                                save_state = relocked.1;
+                                state.write_in_flight =
+                                    false;
+                                self.cv.notify_all();
+                                let e = match state.sticky {
+                                    Some(e) => e,
+                                    None => {
+                                        ErrorState::corrupt()
+                                    }
+                                };
+                                unlock_at(
+                                    rank_token, state,
+                                    save_state);
+                                return Err(e);
+                            }
+                        };
+                        // Learn result is not discarded: a
+                        // failed learn poisons via
+                        // restore_retained's sticky, and the
+                        // written-advance check below then
+                        // fails the append instead of silently
+                        // misaligning the buffer base
+                        // (design/12 section 6).
+                        let learn_sticky =
+                            match self.disk.learn_session2(
+                                &mut retained,
+                                &mut scratch,
+                                rank_token,
+                            ) {
+                                Ok(()) => None,
+                                Err(e) => Some(e),
+                            };
+                        self.restore_retained(
+                            retained, learn_sticky,
+                            rank_token);
+                        let relocked = lock_at(
+                            rank_token, RANK_LOG_STATE,
+                            &self.state);
+                        state = relocked.0;
+                        save_state = relocked.1;
                         state.taken_written = state.written_lsn;
                         state.taken_flushed = state.flushed_lsn;
                         state.taken_covered_lb =
@@ -722,26 +891,48 @@ impl<B: DbBrand> LogManager<B> {
                         // buffer starting at `end`, so a base
                         // left at `lsn` misaligns every later
                         // flush copy (design/12 section 7).
-                        // Clamped to the advanced written
-                        // prefix, which the retained bound
-                        // reaches in reachable states.
-                        if state.buffer_base_lsn == lsn
-                            && lsn <= state.written_lsn
-                        {
-                            state.buffer_base_lsn = min_lsn(
-                                end,
-                                state.written_lsn,
-                            );
+                        // The base moves to `end` once
+                        // the written prefix reached it; if
+                        // the written
+                        // prefix did not reach `end` (the
+                        // retained bound lagged, e.g. the
+                        // learn above failed), that is a
+                        // geometry state no later flush could
+                        // copy from, so poison sticky and
+                        // fail instead of clamping the base
+                        // into silent misalignment.
+                        if state.buffer_base_lsn < end {
+                            if state.written_lsn < end {
+                                let e =
+                                    ErrorState::corrupt();
+                                if state.sticky.is_none() {
+                                    state.sticky = Some(e);
+                                }
+                                state.write_in_flight =
+                                    false;
+                                self.cv.notify_all();
+                                unlock_at(
+                                    rank_token, state,
+                                    save_state);
+                                return Err(e);
+                            }
+                            state.buffer_base_lsn = end;
                         }
                         state.write_in_flight = false;
                         self.cv.notify_all();
+                        unlock_at(rank_token, state, save_state);
                         return Ok(lsn);
                     }
                     Err(e) => {
-                        state = self.state.lock();
+                        let relocked = lock_at(
+                            rank_token, RANK_LOG_STATE,
+                            &self.state);
+                        state = relocked.0;
+                        save_state = relocked.1;
                         state.sticky = Some(e);
                         state.write_in_flight = false;
                         self.cv.notify_all();
+                        unlock_at(rank_token, state, save_state);
                         return Err(e);
                     }
                 }
@@ -757,6 +948,7 @@ impl<B: DbBrand> LogManager<B> {
             {
                 Some(e) => e,
                 None => {
+                    unlock_at(rank_token, state, save_state);
                     return Err(ErrorState::new(Error::InvalidArgument));
                 }
             };
@@ -784,11 +976,12 @@ impl<B: DbBrand> LogManager<B> {
                 taken_covered_lb: state.taken_covered_lb,
                 taken_synced_lb: state.taken_synced_lb,
             };
-            drop(state);
+            unlock_at(rank_token, state, save_state);
             let result = self.disk.wal_write_at(
                 claim_begin,
                 &claimed[..],
                 &mut scratch,
+                rank_token,
             );
             match result {
                 Ok(_covered) => {
@@ -796,13 +989,47 @@ impl<B: DbBrand> LogManager<B> {
                     // retained + scratch, restore, then advance
                     // written clamped to the restored bound and
                     // clear the claim in one lock hold.
-                    let mut retained = self.take_retained();
-                    let _ = self.disk.learn_session2(
-                        &mut retained,
-                        &mut scratch,
-                    );
-                    self.restore_retained(retained, None);
-                    state = self.state.lock();
+                    let mut retained = match self
+                        .take_retained(rank_token)
+                    {
+                        Some(retained) => retained,
+                        None => {
+                            // Poisoned while the retained
+                            // fragment was out: clear the
+                            // claim and fail with the
+                            // sticky error (design/12 s6).
+                            let relocked = lock_at(
+                                rank_token, RANK_LOG_STATE,
+                                &self.state);
+                            state = relocked.0;
+                            save_state = relocked.1;
+                            state.write_in_flight = false;
+                            self.cv.notify_all();
+                            let e = match state.sticky {
+                                Some(e) => e,
+                                None => ErrorState::corrupt(),
+                            };
+                            unlock_at(
+                                rank_token, state, save_state);
+                            return Err(e);
+                        }
+                    };
+                    let learn_sticky =
+                        match self.disk.learn_session2(
+                            &mut retained,
+                            &mut scratch,
+                            rank_token,
+                        ) {
+                            Ok(()) => None,
+                            Err(e) => Some(e),
+                        };
+                    self.restore_retained(
+                        retained, learn_sticky, rank_token);
+                    let relocked = lock_at(
+                        rank_token, RANK_LOG_STATE,
+                        &self.state);
+                    state = relocked.0;
+                    save_state = relocked.1;
                     state.taken_written = state.written_lsn;
                     state.taken_flushed = state.flushed_lsn;
                     state.taken_covered_lb =
@@ -822,6 +1049,23 @@ impl<B: DbBrand> LogManager<B> {
                             ),
                         );
                     }
+                    if state.written_lsn < claim_end {
+                        // Retained bound lagged the landed
+                        // claim (e.g. learn failed): the
+                        // buffer base already names
+                        // claim_end, so geometry is
+                        // misaligned for every later copy.
+                        // Poison and fail, as in the direct
+                        // path, instead of retrying into a
+                        // defensive geometry wait/poison.
+                        let e = ErrorState::corrupt();
+                        if state.sticky.is_none() {
+                            state.sticky = Some(e);
+                        }
+                        self.cv.notify_all();
+                        unlock_at(rank_token, state, save_state);
+                        return Err(e);
+                    }
                     self.cv.notify_all();
                     // Retry: the record now fits, or is oversized
                     // against the empty buffer, or another write
@@ -829,10 +1073,15 @@ impl<B: DbBrand> LogManager<B> {
                     continue 'append;
                 }
                 Err(e) => {
-                    state = self.state.lock();
+                    let relocked = lock_at(
+                        rank_token, RANK_LOG_STATE,
+                        &self.state);
+                    state = relocked.0;
+                    save_state = relocked.1;
                     state.sticky = Some(e);
                     state.write_in_flight = false;
                     self.cv.notify_all();
+                    unlock_at(rank_token, state, save_state);
                     return Err(e);
                 }
             }
@@ -866,7 +1115,12 @@ impl<B: DbBrand> LogManager<B> {
         &self,
         target: Lsn,
         agree: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<Lsn>
+        requires { rank_token.old.level > 50 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -893,14 +1147,24 @@ impl<B: DbBrand> LogManager<B> {
         // (which release only the append mutex), as in the
         // original: flushers are fully serialized, appends are
         // not blocked by a sync.
-        let _flush_guard = self.flush_mutex.lock();
-        let mut state = self.state.lock();
+        // flush (50) held for the whole call; log_state
+        // (40) nests below it and is the condvar mutex:
+        // reacquisition after a wait is below the retained
+        // flush rank (wait_at states the edge).
+        let (flush_guard, save_flush) = lock_at(
+            rank_token, RANK_FLUSH, &self.flush_mutex);
+        let (mut state, mut save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
         if let Some(e) = state.sticky {
+            unlock_at(rank_token, state, save_state);
+            unlock_at(rank_token, flush_guard, save_flush);
             return Err(e);
         }
         let goal = min_lsn(target, state.next_lsn);
         'flush: loop {
             if let Some(e) = state.sticky {
+                unlock_at(rank_token, state, save_state);
+                unlock_at(rank_token, flush_guard, save_flush);
                 return Err(e);
             }
             if goal <= state.flushed_lsn {
@@ -909,7 +1173,11 @@ impl<B: DbBrand> LogManager<B> {
                 // flushed_lsn, and the two-agree learn transfers
                 // it to the caller's fragment.
                 if state.retained.is_none() {
-                    state = self.cv.wait(state);
+                    let waited = wait_at(
+                        rank_token, RANK_LOG_STATE, &self.cv,
+                        state, save_state);
+                    state = waited.0;
+                    save_state = waited.1;
                     continue 'flush;
                 }
                 let mut retained =
@@ -917,16 +1185,24 @@ impl<B: DbBrand> LogManager<B> {
                 // Wake restore_retained waiters (predicate
                 // retained.is_none(); design/12 section 7).
                 self.cv.notify_all();
-                drop(state);
-                let result =
-                    self.disk.learn_session2(agree, &mut retained);
+                unlock_at(rank_token, state, save_state);
+                let result = self.disk.learn_session2(
+                    agree, &mut retained, rank_token);
                 match result {
                     Ok(()) => {
-                        self.restore_retained(retained, None);
+                        self.restore_retained(
+                            retained, None, rank_token);
+                        unlock_at(
+                            rank_token, flush_guard,
+                            save_flush);
                         return Ok(goal);
                     }
                     Err(e) => {
-                        self.restore_retained(retained, Some(e));
+                        self.restore_retained(
+                            retained, Some(e), rank_token);
+                        unlock_at(
+                            rank_token, flush_guard,
+                            save_flush);
                         return Err(e);
                     }
                 }
@@ -938,18 +1214,28 @@ impl<B: DbBrand> LogManager<B> {
                 // written_lsn, hence at least the goal, and the
                 // two-agree sync transfers it.
                 if state.retained.is_none() {
-                    state = self.cv.wait(state);
+                    let waited = wait_at(
+                        rank_token, RANK_LOG_STATE, &self.cv,
+                        state, save_state);
+                    state = waited.0;
+                    save_state = waited.1;
                     continue 'flush;
                 }
                 let mut retained =
                     LogManager::take_retained_locked(&mut state);
                 self.cv.notify_all();
-                drop(state);
-                let result = self.disk.wal_flush2(agree, &mut retained);
+                unlock_at(rank_token, state, save_state);
+                let result = self.disk.wal_flush2(
+                    agree, &mut retained, rank_token);
                 match result {
                     Ok(()) => {
-                        self.restore_retained(retained, None);
-                        state = self.state.lock();
+                        self.restore_retained(
+                            retained, None, rank_token);
+                        let relocked = lock_at(
+                            rank_token, RANK_LOG_STATE,
+                            &self.state);
+                        state = relocked.0;
+                        save_state = relocked.1;
                         state.taken_written = state.written_lsn;
                         state.taken_flushed = state.flushed_lsn;
                         state.taken_covered_lb =
@@ -967,10 +1253,19 @@ impl<B: DbBrand> LogManager<B> {
                         // flushed prefix (design/12
                         // section 7).
                         self.cv.notify_all();
+                        unlock_at(
+                            rank_token, state, save_state);
+                        unlock_at(
+                            rank_token, flush_guard,
+                            save_flush);
                         return Ok(goal);
                     }
                     Err(e) => {
-                        self.restore_retained(retained, Some(e));
+                        self.restore_retained(
+                            retained, Some(e), rank_token);
+                        unlock_at(
+                            rank_token, flush_guard,
+                            save_flush);
                         return Err(e);
                     }
                 }
@@ -1000,7 +1295,11 @@ impl<B: DbBrand> LogManager<B> {
                 && state.in_flight_begin < goal
                 && state.in_flight_end > state.flushed_lsn
             {
-                state = self.cv.wait(state);
+                let waited = wait_at(
+                    rank_token, RANK_LOG_STATE, &self.cv,
+                    state, save_state);
+                state = waited.0;
+                save_state = waited.1;
                 continue 'flush;
             }
             if state.buffer_base_lsn > state.written_lsn
@@ -1018,10 +1317,16 @@ impl<B: DbBrand> LogManager<B> {
                     state.sticky = Some(e);
                 }
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
+                unlock_at(rank_token, flush_guard, save_flush);
                 return Err(e);
             }
             if state.retained.is_none() {
-                state = self.cv.wait(state);
+                let waited = wait_at(
+                    rank_token, RANK_LOG_STATE, &self.cv,
+                    state, save_state);
+                state = waited.0;
+                save_state = waited.1;
                 continue 'flush;
             }
             // Copy out the buffered prefix [written, goal),
@@ -1045,35 +1350,48 @@ impl<B: DbBrand> LogManager<B> {
                     state.sticky = Some(e);
                 }
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
+                unlock_at(rank_token, flush_guard, save_flush);
                 return Err(e);
             }
             let mut retained =
                 LogManager::take_retained_locked(&mut state);
             self.cv.notify_all();
-            drop(state);
+            unlock_at(rank_token, state, save_state);
             let result = self.disk.wal_write_at2(
                 copy_base,
                 &bytes[..],
                 agree,
                 &mut retained,
+                rank_token,
             );
             let covered = match result {
                 Ok(covered) => covered,
                 Err(e) => {
-                    self.restore_retained(retained, Some(e));
+                    self.restore_retained(
+                        retained, Some(e), rank_token);
+                    unlock_at(
+                        rank_token, flush_guard, save_flush);
                     return Err(e);
                 }
             };
-            let result = self.disk.wal_flush2(agree, &mut retained);
+            let result = self.disk.wal_flush2(
+                agree, &mut retained, rank_token);
             match result {
                 Ok(()) => {}
                 Err(e) => {
-                    self.restore_retained(retained, Some(e));
+                    self.restore_retained(
+                        retained, Some(e), rank_token);
+                    unlock_at(
+                        rank_token, flush_guard, save_flush);
                     return Err(e);
                 }
             }
-            self.restore_retained(retained, None);
-            state = self.state.lock();
+            self.restore_retained(retained, None, rank_token);
+            let relocked = lock_at(
+                rank_token, RANK_LOG_STATE, &self.state);
+            state = relocked.0;
+            save_state = relocked.1;
             state.taken_written = state.written_lsn;
             state.taken_flushed = state.flushed_lsn;
             state.taken_covered_lb =
@@ -1105,6 +1423,8 @@ impl<B: DbBrand> LogManager<B> {
             state.flushed_lsn = max_lsn(state.flushed_lsn, covered);
             drop_flushed_prefix(&mut state);
             self.cv.notify_all();
+            unlock_at(rank_token, state, save_state);
+            unlock_at(rank_token, flush_guard, save_flush);
             return Ok(goal);
         }
     }
@@ -1128,7 +1448,12 @@ impl<B: DbBrand> LogManager<B> {
         &self,
         target: Lsn,
         agree: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level > 60 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -1150,34 +1475,59 @@ impl<B: DbBrand> LogManager<B> {
               × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)
         }
     {
-        self.test_flush_calls.lock().push(target);
-        if *self.test_flush_fail.lock() {
-            return Err(ErrorState::new(Error::Io));
+        // Test mutexes (60) are token-threaded like every
+        // other B1 lock, taken sequentially and never
+        // held across another acquisition (design/12
+        // section 3); flush (50) nests below them in
+        // rank, after they are released.
+        {
+            let (mut calls, save) = lock_at(
+                rank_token, RANK_TEST,
+                &self.test_flush_calls);
+            calls.push(target);
+            unlock_at(rank_token, calls, save);
         }
         {
-            let mut state = self.state.lock();
+            let (fail, save) = lock_at(
+                rank_token, RANK_TEST,
+                &self.test_flush_fail);
+            let failed = *fail;
+            unlock_at(rank_token, fail, save);
+            if failed {
+                return Err(ErrorState::new(Error::Io));
+            }
+        }
+        {
+            let (mut state, save_state) = lock_at(
+                rank_token, RANK_LOG_STATE, &self.state);
             if let Some(e) = state.sticky {
+                unlock_at(rank_token, state, save_state);
                 return Err(e);
             }
             if target > state.next_lsn {
                 let e = ErrorState::corrupt();
                 state.sticky = Some(e);
                 self.cv.notify_all();
+                unlock_at(rank_token, state, save_state);
                 return Err(e);
             }
+            unlock_at(rank_token, state, save_state);
         }
-        let _goal = self.flush_up_to(target, agree)?;
+        let _goal =
+            self.flush_up_to(target, agree, rank_token)?;
         if agree.synced < target {
             // Defensive: reachable only if next_lsn moved
             // backwards across the lock release, which the
             // protocol never does; poison rather than report
             // a short exact flush.
             let e = ErrorState::corrupt();
-            let mut state = self.state.lock();
+            let (mut state, save_state) = lock_at(
+                rank_token, RANK_LOG_STATE, &self.state);
             if state.sticky.is_none() {
                 state.sticky = Some(e);
             }
             self.cv.notify_all();
+            unlock_at(rank_token, state, save_state);
             return Err(e);
         }
         Ok(())
@@ -1185,43 +1535,94 @@ impl<B: DbBrand> LogManager<B> {
 
     /// The sticky I/O error poisoning the log, if any. The Db
     /// layer checks this to refuse new work until reopened.
-    pub(crate) fn sticky_error(&self) -> Option<ErrorState>
+    pub(crate) fn sticky_error(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Option<ErrorState>
+        requires { rank_token.old.level > 40 }
         ensures {
             (e : _) → result ≡ Some e
             → e.error ≢ types.error-Error.NotFound
         }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
     {
-        let state = self.state.lock();
-        state.sticky
+        let (state, save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
+        let sticky = state.sticky;
+        unlock_at(rank_token, state, save_state);
+        sticky
     }
 
     /// The LSN the next appended record will start at.
-    pub(crate) fn next_lsn(&self) -> Lsn {
-        let state = self.state.lock();
-        state.next_lsn
+    pub(crate) fn next_lsn(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Lsn
+        requires { rank_token.old.level > 40 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (state, save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
+        let value = state.next_lsn;
+        unlock_at(rank_token, state, save_state);
+        value
     }
 
     /// The contiguous prefix known written to the WAL file (not
     /// necessarily synced).
-    pub(crate) fn written_lsn(&self) -> Lsn {
-        let state = self.state.lock();
-        state.written_lsn
+    pub(crate) fn written_lsn(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Lsn
+        requires { rank_token.old.level > 40 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (state, save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
+        let value = state.written_lsn;
+        unlock_at(rank_token, state, save_state);
+        value
     }
 
     /// The contiguous prefix known synced to durable storage.
-    pub(crate) fn flushed_lsn(&self) -> Lsn {
-        let state = self.state.lock();
-        state.flushed_lsn
+    pub(crate) fn flushed_lsn(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Lsn
+        requires { rank_token.old.level > 40 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (state, save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
+        let value = state.flushed_lsn;
+        unlock_at(rank_token, state, save_state);
+        value
     }
 
     /// A consistent snapshot of all position state, under one
     /// hold of the append mutex.
-    pub(crate) fn watermarks(&self) -> Watermarks
+    pub(crate) fn watermarks(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Watermarks
+        requires { rank_token.old.level > 40 }
         ensures { result.flushed ≤ result.written }
         ensures { result.written ≤ result.next }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
     {
-        let state = self.state.lock();
-        Watermarks {
+        let (state, save_state) = lock_at(
+            rank_token, RANK_LOG_STATE, &self.state);
+        let marks = Watermarks {
             flushed: state.flushed_lsn,
             written: state.written_lsn,
             next: state.next_lsn,
@@ -1229,17 +1630,43 @@ impl<B: DbBrand> LogManager<B> {
             write_in_flight: state.write_in_flight,
             in_flight_begin: state.in_flight_begin,
             in_flight_end: state.in_flight_end,
-        }
+        };
+        unlock_at(rank_token, state, save_state);
+        marks
     }
 }
 
 
 impl<B: DbBrand> LogManager<B> {
-    pub(crate) fn test_flush_calls(&self) -> Vec<u64> {
-        self.test_flush_calls.lock().clone()
+    pub(crate) fn test_flush_calls(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Vec<u64>
+        requires { rank_token.old.level > 60 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (calls, save) = lock_at(
+            rank_token, RANK_TEST, &self.test_flush_calls);
+        let snapshot = calls.clone();
+        unlock_at(rank_token, calls, save);
+        snapshot
     }
 
-    pub(crate) fn test_set_flush_fail(&self, fail: bool) {
-        *self.test_flush_fail.lock() = fail;
+    pub(crate) fn test_set_flush_fail(
+        &self,
+        fail: bool,
+        rank_token: &mut RankToken,
+    )
+        requires { rank_token.old.level > 60 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (mut flag, save) = lock_at(
+            rank_token, RANK_TEST, &self.test_flush_fail);
+        *flag = fail;
+        unlock_at(rank_token, flag, save);
     }
 }

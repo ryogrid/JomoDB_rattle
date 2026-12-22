@@ -112,6 +112,8 @@ use std::sync::{Arc, KeyedMutex};
 
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
+use crate::rank::{RankToken, RANK_AGREE};
+
 /// One brand type serves one Db instance for the life of
 /// the program, reopen and failed-open retry included
 /// (design/10 section 7.1): element_name is instantiated
@@ -1549,12 +1551,21 @@ impl<B: DbBrand> AgreeSourceState<B> {
     /// exists so the entry point is total.
     pub(crate) fn split_scratch(
         state: &KeyedMutex<AgreeSourceState<B>>,
+        rank_token: &mut RankToken,
     ) -> Option<AgreeSession<B>>
+        requires { rank_token.old.level > 70 }
         ensures {
             (a : _) → result ≡ Some a
             → a.covered ≡ 0 × a.synced ≡ 0
         }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
     {
+        // Agree source is a leaf lock (rank 70, design/12
+        // section 3): enter/exit around the KeyedMutex
+        // closure, which acquires nothing nested.
+        let save = rank_token.enter(RANK_AGREE);
         let scratch = state.with(move |state|
             ensures key {
                 state.new.half.name ≡ state.old.half.name
@@ -1576,6 +1587,7 @@ impl<B: DbBrand> AgreeSourceState<B> {
                 None => None,
             }
         });
+        rank_token.exit(save);
         match scratch {
             Some(fragment) => Some(
                 AgreeSession::from_fragment(fragment, 0, 0),
@@ -1587,19 +1599,23 @@ impl<B: DbBrand> AgreeSourceState<B> {
     pub(crate) fn take(
         state: &KeyedMutex<AgreeSourceState<B>>,
         token: &mut Half,
+        rank_token: &mut RankToken,
     ) -> Fragment
         requires {
             count token.old ≡ 0
             × token.old.name ≡ state.now.first.half.name
+            × rank_token.old.level > 70
         }
         ensures {
             result.name ≡ B-DbBrand.element_name
             × result.part ≡ specs.encode_part
                 [ specs.agree_session 0 0 ]
             × count token.new ≡ 1
+            × rank_token.new.level ≡ rank_token.old.level
         }
     {
-        match state.with(move |state|
+        let save = rank_token.enter(RANK_AGREE);
+        let taken = state.with(move |state|
             requires {
                 count token.old ≡ 0
                 × token.old.name ≡ state.old.half.name
@@ -1618,7 +1634,9 @@ impl<B: DbBrand> AgreeSourceState<B> {
             token.advance(&mut state.half);
             state.present = false;
             state.fragment.take()
-        }) {
+        });
+        rank_token.exit(save);
+        match taken {
             Some(fragment) => fragment,
             None => Element::new(),
         }

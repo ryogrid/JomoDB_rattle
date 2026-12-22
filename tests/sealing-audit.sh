@@ -46,6 +46,7 @@ for f in crates/jomodb/src/brand.rt \
          crates/jomodb/src/log_manager.rt \
          crates/jomodb/src/log_record.rt \
          crates/jomodb/src/page.rt \
+         crates/jomodb/src/rank.rt \
          crates/jomodb/src/recovery.rt \
          crates/jomodb/src/tree.rt; do
     # bare pub not followed by (crate), excluding the
@@ -56,6 +57,88 @@ for f in crates/jomodb/src/brand.rt \
         | grep -vE 'pub (key|value):' || true)"
     [ -z "$BAD" ] || fail "bare pub in $f: $BAD"
 done
+
+
+# 3b. Rank-token discipline (design/12 Phase B1): every
+# B1 lock acquisition (agree sources, auth_wal/auth_db,
+# db_file/wal_file, meta, root latch, pool state +
+# load_cv, log state/flush/test mutexes + log cv) goes
+# through the rank helpers in rank.rt or an enter/exit
+# pair around a KeyedMutex::with closure. Raw
+# .lock()/.read()/.write()/.wait() sites outside rank.rt
+# must be exactly the not-yet-tokenized B2/B3 classes:
+# frame latches (buffer_pool latch.*), stripe
+# (lock_manager), TxState (tx, db registry), lifecycle
+# and close (db). Anything else fails.
+RAW="$(grep -rnE '\.(lock|read|write|wait)\(' \
+    crates/jomodb/src/brand.rt \
+    crates/jomodb/src/buffer_pool.rt \
+    crates/jomodb/src/db.rt \
+    crates/jomodb/src/disk.rt \
+    crates/jomodb/src/lock_manager.rt \
+    crates/jomodb/src/log_manager.rt \
+    crates/jomodb/src/recovery.rt \
+    crates/jomodb/src/tree.rt \
+    crates/jomodb/src/tx.rt \
+    | grep -vE 'buffer_pool\.rt:[0-9]+:.*latch\.(read|write)\(' \
+    | grep -vE 'db\.rt:[0-9]+:.*(lifecycle|close_mutex|registry\[i\]|snapshot\[i\])\.lock\(' \
+    | grep -vE 'lock_manager\.rt:[0-9]+:.*stripes.*\.lock\(' \
+    | grep -vE 'tx\.rt:[0-9]+:.*state\.lock\(' \
+    | grep -vE 'options\.(read|write)\(' || true)"
+[ -z "$RAW" ] || fail "raw lock site outside rank discipline: $RAW"
+
+# KeyedMutex::with in the B1 modules: disk.rt sites are
+# the auth meetings, each inside an enter/exit pair
+# (counts must match); brand.rt agree-source sites are
+# the split_scratch/take enter/exit pairs (the remaining
+# brand .with sites are master/shape/registry, B2).
+DISK_WITH="$(grep -c '\.with(' crates/jomodb/src/disk.rt)"
+DISK_ENTER="$(grep -c 'enter(RANK_AUTH' crates/jomodb/src/disk.rt)"
+[ "$DISK_WITH" = "$DISK_ENTER" ] \
+    || fail "disk auth .with/enter count drift: $DISK_WITH/$DISK_ENTER"
+AGREE_ENTER="$(grep -c 'enter(RANK_AGREE' crates/jomodb/src/brand.rt)"
+[ "$AGREE_ENTER" = "2" ] \
+    || fail "brand agree enter count drift: $AGREE_ENTER"
+
+# Token mints: boundary only at the enumerated interim
+# B2/B3 caller sites (tree frame, db close/lifecycle,
+# tx TxState, buffer_pool PageGuard Drop); entry only
+# at pre-publication/public-entry/test-driver sites.
+# No mint inside the B1-internal modules (log_manager,
+# brand) and no boundary in disk/recovery.
+if grep -rn 'RankToken::boundary' \
+    crates/jomodb/src/brand.rt \
+    crates/jomodb/src/disk.rt \
+    crates/jomodb/src/log_manager.rt \
+    crates/jomodb/src/recovery.rt; then
+    fail "boundary mint inside B1-internal module"
+fi
+if grep -rn 'RankToken::entry' \
+    crates/jomodb/src/brand.rt \
+    crates/jomodb/src/buffer_pool.rt \
+    crates/jomodb/src/log_manager.rt \
+    crates/jomodb/src/tree.rt \
+    crates/jomodb/src/tx.rt; then
+    fail "entry mint at non-entry site"
+fi
+# Every boundary site carries its TODO(B2/B3) marker in
+# the preceding comment block: count markers >= sites
+# in each file that mints boundary tokens.
+for f in crates/jomodb/src/buffer_pool.rt \
+         crates/jomodb/src/db.rt \
+         crates/jomodb/src/tree.rt \
+         crates/jomodb/src/tx.rt; do
+    SITES="$(grep -c 'RankToken::boundary' "$f" || true)"
+    MARKS="$(grep -c 'TODO(B[23]' "$f" || true)"
+    [ "$MARKS" -ge "$SITES" ] \
+        || fail "boundary site without TODO(B2/B3) in $f: $SITES sites, $MARKS markers"
+done
+
+# BufferFull park: only tx.rt (B3 token threading).
+if grep -rln 'park_timeout' crates/jomodb/src/ \
+    | grep -v 'tx\.rt' | grep -v 'test_helper\.rt'; then
+    fail "park_timeout outside tx.rt"
+fi
 
 # 4. Scratch crates against the built library surface.
 RATTLE_HOME="${RATTLE_HOME:-/home/ryo/work/rattle/rattle}"
@@ -86,7 +169,7 @@ build_scratch() {
 
 # 4a. Each internal module path must be refused.
 for m in brand buffer_pool crc32c db disk lock_manager \
-         log_manager log_record page recovery tree tx; do
+         log_manager log_record page rank recovery tree tx; do
     cat > "$TMP/bad_$m.rt" <<EOF
 #![targets("x86_64-linux")]
 use jomodb::$m::*;

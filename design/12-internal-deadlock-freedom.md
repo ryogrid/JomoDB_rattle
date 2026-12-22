@@ -1,18 +1,26 @@
-# 12. Internal deadlock freedom (Phase A)
+# 12. Internal deadlock freedom (Phases A + B1)
 
-Status: Phase A landed. The abstract wait-for acyclicity
-theorem is proved (`specs/Deadlock.antt`,
-`proofs/Deadlock.antt`), the lock/wait inventory and rank
-order below are audited against the code, and the real
-hang risks the audit found are fixed (section 7). **The
-running system is not yet claimed deadlock-free**: no
-contract ties a real `Mutex`/`RwLock`/`Condvar`
-acquisition to the abstract model. That tie is Phase B
-(rank-token threading, section 8). Until Phase B lands,
-internal deadlock freedom remains a design property
-audited against this document plus stress tests, now with
-a machine-checked acyclicity core and the known
-no-notifier waits removed.
+Status: Phase A and Phase B1 landed. The abstract
+wait-for acyclicity theorem is proved
+(`specs/Deadlock.antt`, `proofs/Deadlock.antt`), the
+lock/wait inventory and rank order below are audited
+against the code, and the real hang risks the audit
+found are fixed (section 7). Phase B1 (section 8)
+contract-enforces the rank discipline for the
+leaf/lower locks — agree sources, auth_wal/auth_db,
+db_file/wal_file, meta, root latch, pool state +
+`load_cv`, log state/flush/test mutexes + log cv — via
+the rank token in `src/rank.rt`. **The running system
+is still not claimed deadlock-free**: frame, stripe,
+registry, shape, master, TxState, lifecycle and close
+acquisitions are not yet token-threaded (Phases B2/B3),
+and the B1 boundary tokens at those callers assert the
+caller's minimum held rank by audit, not yet by
+contract. Until B2/B3 land, internal deadlock freedom
+remains a design property audited against this
+document plus stress tests, now with a machine-checked
+acyclicity core, the known no-notifier waits removed,
+and the lower-lock rank order machine-enforced.
 
 This extends, and does not replace, the key-lock claim:
 No-Wait key locking already proves no wait-for edge
@@ -106,13 +114,20 @@ close > lifecycle > TxState > frame > stripe > registry
 Notes on the non-obvious placements:
 
 - **Frame is one class with a structural sub-order**,
-  not a set of classes: descent parent → child, scan /
-  move-right coupling left → right, split → unpublished
-  sibling (freshly allocated, uncontended), eviction
-  write-back → pin-claimed victim (claimed under pool
-  state, never a page the holder has latched). In the
-  abstract model this is the sub-potential of the wait
-  node (section 4). The prepared-root write latch held
+  not a set of classes: descent parent → child and scan /
+  move-right coupling left → right are the sub-potential
+  edges of the abstract model (section 4). Split →
+  unpublished sibling (freshly allocated, uncontended)
+  and eviction/load frame latches are **not**
+  sub-potential edges: they are non-blocking by the pin
+  protocol. A victim is pin-claimed under pool state
+  with pin_count 0, so no guard — hence no latch holder
+  — exists for it when write-back takes its read latch;
+  a loading frame's write latch is taken before any
+  guard for the page is handed out, and concurrent
+  fetches wait on `load_cv`, not on the latch. No
+  wait-for edge is contributed by either. The
+  prepared-root write latch held
   through flush/swap/publication (design/10 Critical 2)
   is a frame-class hold whose outgoing edges (agree,
   flush, wal/auth, db/auth, pool state, root, meta,
@@ -184,13 +199,27 @@ reversing the decrease in `WaitEdge` makes
 refuses it. Recorded in TODO.md with the phase evidence.
 
 The bridge is informal, exactly as for the abstract
-trace model: a real blocked thread is read as holding
-its highest held node and waiting on the node it blocks
-for; frame sub-potentials are asserted to exist per
-structural edge kind (descent decreases level, coupling
-moves right along the sibling chain, split sibling is
-unpublished, eviction victim is pin-claimed and not
-self-held), not defined from page ids. Phase B replaces
+trace model. A wait step's source is **any** lock
+instance the blocked thread holds, not only its highest:
+a thread holding frame + flush that blocks on log_state
+contributes an edge from each held node, and acyclicity
+needs the waited node below *every* held node. That is
+why the Phase B token level is the **minimum** held
+rank, acquisition requires the new rank strictly below
+that minimum, and release restores exactly the previous
+minimum through the linear save issued at acquisition
+(stack discipline contract-enforced by the save's
+linearity and the exit requires; section 8). A single
+current level is sound only under that reading.
+Condvar reacquisition is likewise below every retained
+lock, which the original acquisition already discharged
+and `wait_at` re-states. Frame sub-potentials are
+asserted to exist per structural edge kind (descent
+decreases level, coupling moves right along the sibling
+chain with strictly increasing high key — both now
+runtime-guarded, section 7), not defined from page ids;
+split-sibling and eviction/load latches contribute no
+edge at all (pin protocol, section 3). Phase B replaces
 the audit half of this bridge with token contracts; the
 frame sub-potential existence and the thread-to-step
 reading remain documented bridge, not contracted.
@@ -221,6 +250,23 @@ starve, and BufferFull retry success is not guaranteed
 (section 6). A second process on the same files remains
 excluded, as everywhere in this crate.
 
+Named bridge assumptions the claim rests on, beyond
+(i)–(iv): **structural validity** of the B-link shape
+the sub-potential reads (descent child exactly one level
+below parent, move-right/scan high keys strictly
+increasing — runtime-guarded since B1, section 7, so a
+violation is `Corrupt`, not a hang); the **pin protocol**
+(eviction victim pin-claimed with no latch holder, load
+latch taken before any guard exists — section 3);
+**retained-fragment uniqueness** (one retained watermark
+fragment; its holder never waits on a restore waiter,
+and the restore learn retry is bounded with a poison
+exit — section 6); **RwLock fairness excluded** (a
+reader stream may starve a writer; the claim is
+deadlock, not starvation, freedom); and **I/O
+completion** (a positioned write/sync eventually returns
+success or error; a hung device is outside the claim).
+
 ## 6. Wait inventory
 
 Condvar waits (all release only the named mutex;
@@ -232,6 +278,8 @@ retained higher locks are the reacquire edge's source):
 | log `cv`: in-flight write (append) | no write in flight | spill/direct completion and error | TxState / close as caller holds |
 | log `cv`: retained absent (take/flush) | retained present | `restore_retained` install | flush (flush path) |
 | log `cv`: restore wait | retained absent | every take site (Phase A fix) | none in log layer |
+| restore learn retry (not a cv wait) | retained bounds ≥ taken bounds | auth monotonicity via learn; bounded: learn error or 8 learns without bounds → sticky poison, fragment dropped, waiters exit on sticky (B1 fix) | flush (flush caller) / caller locks |
+| take_retained on poisoned log | retained present or sticky set | restore poison exit notifies; `None` returned instead of waiting, caller clears its claim and fails with the sticky error (B1 fix) | caller locks |
 | log `cv`: flush intersecting write | no intersecting in-flight write | spill/direct completion and error | flush |
 | log `cv`: sticky/geometry | — | removed in Phase A: sticky `Corrupt` instead of waiting (section 7) | — |
 
@@ -299,40 +347,154 @@ Behaviour-preserving except hang → error:
    sibling fetches name freshly allocated ids and need
    no check.
 
-## 8. Phase B design (rank-token threading)
+Found by the independent Phase A review, fixed in B1:
 
-- A zero-size token type carrying a contract-visible
-  level (natural). Each lock site's helper takes the
-  token at level `L`, requires the lock's rank class
-  `< L`, and ensures the token returns at `L` (guard
-  scope) or at the lock's class for the held region,
-  in the shape the prototype proved: reversed order is
-  refused, I/O under the guard is allowed.
-- Threading order: leaf locks first (agree, auth,
-  file), then log/flush, pool state, meta/root, master/
-  shape/registry/stripe, frame (with sub-potential as a
-  second token component at coupling/descent sites),
-  TxState, lifecycle, close. Condvar waits take the
-  token at the retained level and reacquire at the
-  condvar mutex's class.
-- Sealing audit: extend `tests/sealing-audit.sh` to
-  grep every `.lock()`/`.read()`/`.write()`/`.wait()`
-  site and require each to be inside a token-taking
-  helper or on the audited exception list (test-helper
-  and CLI mutexes, test flush mutexes).
-- BufferFull park: token level at TxState (or close on
-  the shutdown path) across the park, with the deadline
-  shape stated as ensures where the clock contract
-  allows; otherwise call-site inspection, labelled.
-- Gate: verified build exit 0, no axioms, no new
-  `Owns`/`#[unconfined]`, run-all green, mutation check
-  (one reversed acquisition in scratch refused),
-  claim wording updated in docs/VERIFICATION.md,
-  README, PROOF_ABSTRACT EN+JA.
+5. **Oversized direct-write buffer-base clamp could
+   silently misalign.** Completion clamped the realigned
+   base to the written prefix; if the retained bound
+   lagged (the completion learn result was discarded at
+   both append completion sites), the base stayed below
+   the buffered records' start and every later flush
+   copy was misaligned into the geometry poison. The
+   base now moves to the record end once the written
+   prefix reached it; a written prefix short of it
+   poisons sticky and fails the append without moving
+   the base (the poisoned geometry is never copied
+   from: every later append/flush fails on the sticky
+   error first), the spill completion checks the same
+   short-advance, and learn failures are threaded into
+   `restore_retained`'s sticky instead of discarded.
+6. **`restore_retained` learn loop was an unbounded
+   spin** holding `flush_mutex` on the flush path if
+   learn kept failing or auth bounds never reached the
+   taken bounds. It is now bounded (learn error, or 8
+   learns without the bounds met): poison sticky, notify
+   all, drop the fragment without installing it below
+   the taken bounds; `take_retained` and the flush waits
+   exit on the sticky error. Reachable states never
+   learn at all (retained uniqueness, section 6).
+7. **Corrupt cycles beyond self-reference** (ancestor
+   child links, right-link rings) looped forever.
+   `locate` now guards descent child level exactly one
+   below the parent, move-right same level with strictly
+   increasing high key; scan guards leaf level 0,
+   strictly increasing high keys, and an empty high key
+   with a right link. Violations return `Corrupt`.
+   Valid structure under concurrent splits satisfies the
+   guards (levels immutable; a right sibling's high key
+   exceeds the held page's, and the held latch prevents
+   the held page splitting mid-coupling).
+
+## 8. Phase B: rank-token threading
+
+### B1 (landed): token infrastructure + leaf/lower locks
+
+`src/rank.rt` (sealed, `pub(crate)`): `RankToken` is
+linear (not Copy/Clone, no Default, private level
+field), minted only by `entry()` (no internal lock held:
+public entry, pre-publication wiring/recovery, test
+driver — each site states why) and `boundary(level)`
+(interim mint at a not-yet-tokenized caller, level =
+audited minimum held rank, conservative). The level is
+the minimum held rank (section 4): `enter(rank)`
+requires `rank < level`, sets the level to `rank`, and
+issues a linear `RankSave`; `exit(save)` requires the
+saved level above the current level and restores it
+exactly, so out-of-order exits strand the inner save
+and are refused. Fused helpers: `lock_at`/`unlock_at`
+(Mutex), `read_at`/`unlock_read_at`,
+`write_at`/`unlock_write_at` (RwLock — explicit unlock,
+never drop-release; a dropped guard strands the token
+at the lock's rank and the caller's restored-level
+ensures refuse it), `wait_at` (Condvar: token at the
+condvar mutex's rank, save above it re-stating the
+reacquire edge below every retained lock). KeyedMutex
+sites use enter/exit around the `.with` closure; the
+closure can capture `&mut RankToken` for nested
+acquisitions when B2 needs it (agree/auth closures are
+leaves and do not). Every token-taking function states
+`requires level > <highest rank acquired>` and
+`ensures level restored`, so a reversed acquisition —
+at or above any held rank — is refused by the verified
+build, while I/O under a guard stays legal.
+
+Converted in B1 (75 acquisition sites): agree sources
+(split_scratch/take, enter/exit), auth_wal/auth_db
+(enter/exit nested inside wal_file/db_file holds and
+standalone learn/take), db_file/wal_file, meta
+(allocate/set_root hold meta across the write_page
+chain), root latch read/write (set_root nests below the
+root write hold), pool state + `load_cv` wait, log
+state/flush/test mutexes + log cv waits (flush held
+across waits, log_state reacquire below it; test
+mutexes token-threaded, no exception). Token threaded
+through B1-internal call chains (flush → disk
+write/flush/learn → auth; write-back → flush_exact →
+log → WAL → auth; meta → write_page → auth_db;
+append → agree/log/WAL/auth). Sealing audit extended
+(`tests/sealing-audit.sh` section 3b): raw
+`.lock()/.read()/.write()/.wait()` outside `rank.rt`
+must be exactly the B2/B3 classes (frame latch, stripe,
+TxState, lifecycle, close); disk auth `.with` count
+equals its enter count; boundary/entry mints only at
+the enumerated sites, each boundary with a TODO(B2/B3)
+marker; `park_timeout` only in tx.rt.
+
+Interim boundary tokens (18 sites, to be removed by
+B2/B3 — the level is an audited assertion about the
+caller, not yet contract-proved):
+
+- tree frame rank (12): root_page_id, swap_root_page_id,
+  locate fetch, scan coupling fetch, split allocate_page
+  ×5, split-chain fetch_new ×2, root-install
+  flush_guard/sync_db. (fetch_new after allocate reuses
+  that site's token.)
+- PageGuard Drop frame rank (1): Drop cannot take a
+  token; the guard's latch rank is the conservative
+  bound for unpin's pool_state acquisition. B2: the
+  guard carries its save/token.
+- db close rank (1): shutdown, close guard held for the
+  whole protocol, token threaded through its B1 calls.
+- db lifecycle rank (1): begin's sticky_error under the
+  lifecycle guard.
+- tx TxState rank (3): append_record, check_usable,
+  commit flush_exact, each under the TxState mutex.
+
+Entry tokens (8 library sites): disk open/create and
+rebuild initialization, recovery analysis read, db
+build_inner/reclaim_inner/open_existing_once/
+rebuild_from_log wiring and open paths, Db::open
+close_files — all pre-publication or public-entry with
+no internal lock held. Test-driver entry tokens are in
+the unproved test helper only.
+
+B1 explicitly does **not** claim running-system
+deadlock freedom: the B2/B3 classes above are still
+audited, not enforced, and boundary levels are audited
+assertions.
+
+### B2/B3 (remaining)
+
+- B2: frame latches (with sub-potential as a second
+  token component at coupling/descent sites; PageGuard
+  carries save/token so Drop unpin is threaded, guards
+  escaping into scan visitor closures included), stripe,
+  registry, shape, master. Registry snapshot under a
+  held latch and claim-time registry → master are the
+  known nested shapes.
+- B3: TxState, lifecycle, close; BufferFull park token
+  at TxState (or close on the shutdown force-abort
+  path) across `park_timeout`, bounded exit per entry,
+  no wait-for edge, success not guaranteed.
+- Then: remove every boundary mint, sealing audit over
+  all lock/wait/park/Drop sites with no exception list,
+  mutation check, and the conditional claim of section
+  5 in docs/VERIFICATION.md, README, PROOF_ABSTRACT
+  EN+JA.
 
 ## 9. Trusted base
 
-Phase A adds no axioms, no user `Owns`, no
+Phases A and B1 add no axioms, no user `Owns`, no
 `#[unconfined]` to the library or CLI. The abstract
 theorem trusts only the existing base (rattle compiler,
 std contracts, AnTT). The audit half trusts the

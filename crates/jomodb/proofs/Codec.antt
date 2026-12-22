@@ -29,7 +29,8 @@ from std.Path use ap, subst, sym, ◌∙◌
 -- Manual goal answers: exact-bytes compositions the default
 -- tactic does not combine on its own.
 from Rattle.jomodb.crate.needs use
-    buffer_pool-impl-BufferPool-B-write_back_frame-returns-goal
+    buffer_pool-impl-BufferPool-B-write_back_frame-returns-goal,
+    buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-unnamed-2-goal
 from Rattle.jomodb.crate.needs use
     page-impl-TreePage-leaf_cell-returns-then-k-len-clause-of_encoding-goal
 from Rattle.jomodb.crate.needs use
@@ -2722,7 +2723,7 @@ buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy
       let occ = known.write_page-written.ensures.occupancy
           known.in_ok-written.field-0
           known.in_ok-written.is in
-      (occ.1, occ.2, known.in-Some-page_id.field-0,
+      (occ.1, occ.2, known.in-Some-page_id-2.field-0,
        known.page_lsn-lsn.result,
        grind (known.flush_exact.ensures, result-eq,
          known.in_ok-written.is),
@@ -2803,8 +2804,20 @@ pub buffer_pool-impl-BufferPool-B-write_back_frame-returns {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
     → buffer_pool-impl-BufferPool-B-write_back_frame-returns-goal {𝓁}
 buffer_pool-impl-BufferPool-B-write_back_frame-returns generics known =
+  grind (known)
+pub buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-unnamed-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_map-map-HashMap-read
+       : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-unnamed-2-goal {𝓁}
+buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-unnamed-2
+    generics known =
   λ written is.
-    (known.in-Some-page_id.field-0,
+    (known.in-Some-page_id-2.field-0,
      known.page_lsn-lsn.result,
      grind only (known.flush_exact.ensures,
        known.in_ok-flush_exact.is, is),

@@ -714,8 +714,8 @@ from Rattle.jomodb.crate.needs use
     brand-impl-ShapeState-B-take-with-taken-requires-clause-allowed-goal,
     brand-impl-ShapeState-B-take-with-taken-requires-clause-keeps_key-goal,
     brand-impl-ShapeState-B-take-returns-goal,
-    brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed-goal,
-    brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key-goal,
+    brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-allowed-goal,
+    brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-keeps_key-goal,
     brand-impl-AgreeSourceState-B-take-returns-goal,
     brand-impl-RegistryState-B-take-with-taken-requires-clause-allowed-goal,
     brand-impl-RegistryState-B-take-with-taken-requires-clause-keeps_key-goal,
@@ -1415,25 +1415,25 @@ brand-impl-ShapeState-B-take-returns generics known =
     transition_reservoir_adjust,
     valid_reservoir_part)
 
-pub brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed {𝓁} :
+pub brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-allowed {𝓁} :
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed-goal {𝓁}
-brand-impl-AgreeSourceState-B-take-with-requires-clause-allowed generics known =
+    brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-allowed-goal {𝓁}
+brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-allowed generics known =
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,
     valid_reservoir_part)
 
-pub brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key {𝓁} :
+pub brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-keeps_key {𝓁} :
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
-    brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key-goal {𝓁}
-brand-impl-AgreeSourceState-B-take-with-requires-clause-keeps_key generics known =
+    brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-keeps_key-goal {𝓁}
+brand-impl-AgreeSourceState-B-take-with-taken-requires-clause-keeps_key generics known =
   grind (known, is_algebra, may_split_split,
     may_split_transition, transition_base_reservoir,
     transition_reservoir_adjust,

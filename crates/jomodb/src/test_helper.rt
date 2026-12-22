@@ -24,6 +24,7 @@ mod lock_manager;
 mod log_manager;
 mod log_record;
 mod page;
+mod rank;
 mod recovery;
 mod tree;
 mod tx;
@@ -66,6 +67,7 @@ use std::sync::Arc as StdArc;
 use crate::brand::{AgreeSession, MasterState};
 use crate::disk::DiskManager;
 use crate::log_manager::LogManager;
+use crate::rank::RankToken;
 
 // One brand type per suite/mode (design/10 section 9
 // phase 1). Ghost element_name is a placeholder: this
@@ -206,6 +208,7 @@ fn make_pool<B: DbBrand>(
 // Element fragments (unproved harness) before any log /
 // pool / tree construction, mirroring build_inner wiring.
 fn install_test_auth<B: DbBrand>(disk: &mut DiskManager<B>) {
+    let mut rank_token = RankToken::entry();
     disk.install_auth(
         Element::new(),
         Element::new(),
@@ -213,25 +216,30 @@ fn install_test_auth<B: DbBrand>(disk: &mut DiskManager<B>) {
         0,
         0,
         Vec::new(),
+        &mut rank_token,
     );
 }
 
 fn make_retained<B: DbBrand>(
     disk: &DiskManager<B>,
 ) -> AgreeSession<B> {
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     let mut retained =
         AgreeSession::from_fragment(Element::new(), 0, 0);
-    disk.learn_session(&mut retained).unwrap();
+    disk.learn_session(&mut retained, &mut rank_token).unwrap();
     retained
 }
 
 fn make_wal<B: DbBrand>(
     disk: StdArc<DiskManager<B>>,
 ) -> StdArc<LogManager<B>> {
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     let retained = make_retained::<B>(&disk);
     let (wal, _token) =
         LogManager::<B>::new(disk, 0, Element::new(), retained);
-    let _ = wal.append(&[7u8; 40][..]);
+    let _ = wal.append(&[7u8; 40][..], &mut rank_token);
     StdArc::new(wal)
 }
 
@@ -481,6 +489,8 @@ fn test_page(c: &mut Checks) {
 }
 
 fn test_disk(c: &mut Checks) {
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     let dir = env::temp_dir();
     let base = format!("{}/jomodb-rattle-test-{}", dir.display(), process::id());
     let db_path = format!("{base}.db");
@@ -494,7 +504,7 @@ fn test_disk(c: &mut Checks) {
     c.check("created flag", opened.created);
     c.check("meta root 1", opened.meta.root_page_id == 1);
     c.check("meta page_count 2", opened.meta.page_count == 2);
-    let root_image = opened.disk.read_page(1).unwrap();
+    let root_image = opened.disk.read_page(1, &mut rank_token).unwrap();
     let root = TreePage::from_image(root_image);
     c.check("root leaf checksum", root.verify_checksum());
     c.check("root leaf empty", root.cell_count() == 0);
@@ -503,46 +513,46 @@ fn test_disk(c: &mut Checks) {
     let mut page = TreePage::init(PageType::Leaf, 0, &[]).unwrap();
     page.insert_leaf_cell(0, b"x", b"y").unwrap();
     page.seal_checksum();
-    opened.disk.write_page(5, &page.image).unwrap();
-    opened.disk.sync_db().unwrap();
-    let back = TreePage::from_image(opened.disk.read_page(5).unwrap());
+    opened.disk.write_page(5, &page.image, &mut rank_token).unwrap();
+    opened.disk.sync_db(&mut rank_token).unwrap();
+    let back = TreePage::from_image(opened.disk.read_page(5, &mut rank_token).unwrap());
     c.check("page write/read", back.leaf_cell(0).unwrap().key == b"x".to_vec());
 
     // WAL positioned write/read_at/flush, meeting a scratch
     // agree fragment at the write and sync exchanges.
     let mut agree =
         AgreeSession::<DiskBrand>::from_fragment(Element::new(), 0, 0);
-    let off0 = opened.disk.wal_write_at(0, b"hello", &mut agree).unwrap();
-    let off1 = opened.disk.wal_write_at(5, b"world", &mut agree).unwrap();
+    let off0 = opened.disk.wal_write_at(0, b"hello", &mut agree, &mut rank_token).unwrap();
+    let off1 = opened.disk.wal_write_at(5, b"world", &mut agree, &mut rank_token).unwrap();
     c.check("wal offsets", off0 == 5 && off1 == 10);
     c.check("wal size", opened.disk.wal_size() == 10);
     let mut buf = [0u8; 10];
-    opened.disk.wal_read_at(0, &mut buf[..]).unwrap();
+    opened.disk.wal_read_at(0, &mut buf[..], &mut rank_token).unwrap();
     c.check("wal read back", &buf[..] == b"helloworld");
-    opened.disk.wal_flush(&mut agree).unwrap();
+    opened.disk.wal_flush(&mut agree, &mut rank_token).unwrap();
     c.check("wal agree synced bound", agree.synced >= 10);
 
     // Allocator: sequential IDs, meta rewritten.
     let alloc = MetaAllocator::new(opened.meta);
-    let id = alloc.allocate_page(&opened.disk).unwrap();
+    let id = alloc.allocate_page(&opened.disk, &mut rank_token).unwrap();
     c.check("allocate id 2", id == 2);
-    let meta_back = decode_meta_page(&opened.disk.read_page(0).unwrap()).unwrap();
+    let meta_back = decode_meta_page(&opened.disk.read_page(0, &mut rank_token).unwrap()).unwrap();
     c.check("meta page_count 3 after alloc", meta_back.page_count == 3);
 
-    opened.disk.close_files();
+    opened.disk.close_files(&mut rank_token);
     // After close, operations fail with DbClosed.
-    match opened.disk.read_page(0) {
+    match opened.disk.read_page(0, &mut rank_token) {
         Err(e) => c.check("closed read DbClosed", e.error == Error::DbClosed),
         Ok(_) => c.check("closed read DbClosed", false),
     }
-    opened.disk.close_files(); // idempotent
+    opened.disk.close_files(&mut rank_token); // idempotent
 
     // Reopen existing: not created, meta preserved.
     let reopened = open_or_create_files::<DiskBrand>(&db_path[..], 999).unwrap();
     c.check("reopen not created", !reopened.created);
     c.check("reopen meta preserved", reopened.meta.page_count == 6);
     c.check("reopen wal size", reopened.disk.wal_size() == 10);
-    reopened.disk.close_files();
+    reopened.disk.close_files(&mut rank_token);
 
     // Exactly one file => Corrupt.
     let _ = fs::remove_file(&wal_path[..]);
@@ -592,12 +602,16 @@ fn pool_fixture(
 }
 
 fn pool_cleanup(disk: &Arc<crate::disk::DiskManager<PoolBrand>>, db_path: &str) {
-    disk.close_files();
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
+    disk.close_files(&mut rank_token);
     let _ = fs::remove_file(db_path);
     let _ = fs::remove_file(&wal_path_for(db_path)[..]);
 }
 
 fn test_pool(c: &mut Checks) {
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     // frame_count 0 is InvalidArgument.
     {
         let (disk, _fake, _pool, db_path) = pool_fixture("zero", 1);
@@ -614,30 +628,30 @@ fn test_pool(c: &mut Checks) {
     // every frame is pinned; pin protection releases on drop.
     {
         let (disk, _fake, pool, db_path) = pool_fixture("full", 2);
-        match pool.fetch_new(10, LatchMode::Read) {
+        match pool.fetch_new(10, LatchMode::Read, &mut rank_token) {
             Err(e) => c.check("fetch_new read rejected",
                 e.error == Error::InvalidArgument),
             Ok(_) => c.check("fetch_new read rejected", false),
         }
-        let mut g10 = pool.fetch_new(10, LatchMode::Write).unwrap();
+        let mut g10 = pool.fetch_new(10, LatchMode::Write, &mut rank_token).unwrap();
         c.check("fetch_new zero-filled",
             g10.page().image.iter().all(|b| *b == 0));
         *g10.page_mut() = marker_page(b"a", b"1", 100);
         g10.mark_dirty();
-        let g11 = pool.fetch_new(11, LatchMode::Write).unwrap();
-        match pool.fetch_new(12, LatchMode::Write) {
+        let g11 = pool.fetch_new(11, LatchMode::Write, &mut rank_token).unwrap();
+        match pool.fetch_new(12, LatchMode::Write, &mut rank_token) {
             Err(e) => c.check("all pinned BufferFull",
                 e.error == Error::BufferFull),
             Ok(_) => c.check("all pinned BufferFull", false),
         }
         drop(g11);
         // One frame free now: eviction of dirty 11 writes it back.
-        let g12 = pool.fetch_new(12, LatchMode::Write).unwrap();
+        let g12 = pool.fetch_new(12, LatchMode::Write, &mut rank_token).unwrap();
         c.check("fetch after unpin", g12.page_id() == 12);
         drop(g12);
         drop(g10);
         // Resident hit returns the modified page.
-        let g = pool.fetch(10, LatchMode::Read).unwrap();
+        let g = pool.fetch(10, LatchMode::Read, &mut rank_token).unwrap();
         c.check("resident hit content",
             g.page().leaf_cell(0).unwrap().key == b"a".to_vec());
         drop(g);
@@ -651,49 +665,49 @@ fn test_pool(c: &mut Checks) {
         let (disk, fake, pool, db_path) = pool_fixture("clock", 3);
         // Three dirty new pages, LSNs 10/20/30.
         for (id, lsn) in [(10u64, 10u64), (11, 20), (12, 30)] {
-            let mut g = pool.fetch_new(id, LatchMode::Write).unwrap();
+            let mut g = pool.fetch_new(id, LatchMode::Write, &mut rank_token).unwrap();
             *g.page_mut() = marker_page(b"k", b"v", lsn);
             g.mark_dirty();
             drop(g);
         }
         // Nothing written back yet, no WAL flushes.
-        c.check("no writeback before eviction", fake.test_flush_calls().len() == 0);
-        c.check("dirty page not on disk", disk.read_page(10).is_err());
+        c.check("no writeback before eviction", fake.test_flush_calls(&mut rank_token).len() == 0);
+        c.check("dirty page not on disk", disk.read_page(10, &mut rank_token).is_err());
         // 4th page: all ref bits set, second chance clears them,
         // victim is frame 0 (page 10). WAL flushed to its LSN first.
-        drop(pool.fetch_new(13, LatchMode::Write).unwrap());
+        drop(pool.fetch_new(13, LatchMode::Write, &mut rank_token).unwrap());
         c.check("evict flushes wal to page lsn",
-            fake.test_flush_calls() == vec![10u64]);
-        let on_disk = TreePage::from_image(disk.read_page(10).unwrap());
+            fake.test_flush_calls(&mut rank_token) == vec![10u64]);
+        let on_disk = TreePage::from_image(disk.read_page(10, &mut rank_token).unwrap());
         c.check("evicted page on disk sealed",
             on_disk.verify_checksum()
                 && on_disk.leaf_cell(0).unwrap().key == b"k".to_vec());
         // Touch 11 (ref bit set); next victim must skip it and take
         // 12 (ref bit cleared in the previous sweep).
-        drop(pool.fetch(11, LatchMode::Read).unwrap());
-        drop(pool.fetch_new(14, LatchMode::Write).unwrap());
+        drop(pool.fetch(11, LatchMode::Read, &mut rank_token).unwrap());
+        drop(pool.fetch_new(14, LatchMode::Write, &mut rank_token).unwrap());
         c.check("clock skips referenced frame",
-            fake.test_flush_calls() == vec![10u64, 30]);
-        c.check("page 12 written back", disk.read_page(12).is_ok());
+            fake.test_flush_calls(&mut rank_token) == vec![10u64, 30]);
+        c.check("page 12 written back", disk.read_page(12, &mut rank_token).is_ok());
         // WAL failure during eviction: error surfaces, claim is
         // unwound, retry after clearing the failure succeeds.
-        fake.test_set_flush_fail(true);
-        match pool.fetch_new(15, LatchMode::Write) {
+        fake.test_set_flush_fail(true, &mut rank_token);
+        match pool.fetch_new(15, LatchMode::Write, &mut rank_token) {
             Err(e) => c.check("wal failure surfaces Io",
                 e.error == Error::Io),
             Ok(_) => c.check("wal failure surfaces Io", false),
         }
-        fake.test_set_flush_fail(false);
-        let g15 = pool.fetch_new(15, LatchMode::Write).unwrap();
+        fake.test_set_flush_fail(false, &mut rank_token);
+        let g15 = pool.fetch_new(15, LatchMode::Write, &mut rank_token).unwrap();
         c.check("retry after wal failure", g15.page_id() == 15);
         drop(g15);
         // flush_all_dirty writes the rest (11, 13, 14, 15 dirty).
-        pool.flush_all_dirty().unwrap();
-        c.check("flush_all writes dirty", disk.read_page(11).is_ok());
-        let calls_before = fake.test_flush_calls().len();
-        pool.flush_all_dirty().unwrap();
+        pool.flush_all_dirty(&mut rank_token).unwrap();
+        c.check("flush_all writes dirty", disk.read_page(11, &mut rank_token).is_ok());
+        let calls_before = fake.test_flush_calls(&mut rank_token).len();
+        pool.flush_all_dirty(&mut rank_token).unwrap();
         c.check("flush_all clean is no-op",
-            fake.test_flush_calls().len() == calls_before);
+            fake.test_flush_calls(&mut rank_token).len() == calls_before);
         pool_cleanup(&disk, &db_path[..]);
     }
 
@@ -703,18 +717,18 @@ fn test_pool(c: &mut Checks) {
         let (disk, _fake, pool, db_path) = pool_fixture("corrupt", 2);
         let mut bad = marker_page(b"x", b"y", 0);
         bad.image[100] ^= 0xFF; // break checksum
-        disk.write_page(20, &bad.image).unwrap();
-        disk.write_page(21, &marker_page(b"p", b"q", 0).image).unwrap();
-        match pool.fetch(20, LatchMode::Read) {
+        disk.write_page(20, &bad.image, &mut rank_token).unwrap();
+        disk.write_page(21, &marker_page(b"p", b"q", 0).image, &mut rank_token).unwrap();
+        match pool.fetch(20, LatchMode::Read, &mut rank_token) {
             Err(e) => c.check("corrupt load", e.error == Error::Corrupt),
             Ok(_) => c.check("corrupt load", false),
         }
-        match pool.fetch(20, LatchMode::Read) {
+        match pool.fetch(20, LatchMode::Read, &mut rank_token) {
             Err(e) => c.check("corrupt retry consistent",
                 e.error == Error::Corrupt),
             Ok(_) => c.check("corrupt retry consistent", false),
         }
-        let g = pool.fetch(21, LatchMode::Read).unwrap();
+        let g = pool.fetch(21, LatchMode::Read, &mut rank_token).unwrap();
         c.check("other page fetchable after corrupt",
             g.page().leaf_cell(0).unwrap().key == b"p".to_vec());
         drop(g);
@@ -726,16 +740,16 @@ fn test_pool(c: &mut Checks) {
     // invalid page is Corrupt at load (H2).
     {
         let (disk, _fake, pool, db_path) = pool_fixture("gate", 4);
-        let mut g = pool.fetch_new(10, LatchMode::Write).unwrap();
+        let mut g = pool.fetch_new(10, LatchMode::Write, &mut rank_token).unwrap();
         *g.page_mut() = marker_page(b"a", b"1", 0);
         g.mark_dirty();
         drop(g);
-        match pool.fetch_new(10, LatchMode::Write) {
+        match pool.fetch_new(10, LatchMode::Write, &mut rank_token) {
             Err(e) => c.check("fetch_new resident Corrupt",
                 e.error == Error::Corrupt),
             Ok(_) => c.check("fetch_new resident Corrupt", false),
         }
-        let g = pool.fetch(10, LatchMode::Read).unwrap();
+        let g = pool.fetch(10, LatchMode::Read, &mut rank_token).unwrap();
         c.check("fetch_new resident data intact",
             g.page().leaf_cell(0).unwrap().key == b"a".to_vec());
         drop(g);
@@ -744,14 +758,14 @@ fn test_pool(c: &mut Checks) {
         bad.insert_leaf_cell(0, b"b", b"1").unwrap();
         bad.insert_leaf_cell(1, b"a", b"2").unwrap();
         bad.seal_checksum();
-        disk.write_page(22, &bad.image).unwrap();
-        match pool.fetch(22, LatchMode::Read) {
+        disk.write_page(22, &bad.image, &mut rank_token).unwrap();
+        match pool.fetch(22, LatchMode::Read, &mut rank_token) {
             Err(e) => c.check("structural load gate Corrupt",
                 e.error == Error::Corrupt),
             Ok(_) => c.check("structural load gate Corrupt", false),
         }
         // Short read: page past EOF is Corrupt, not Io (C1).
-        match pool.fetch(999, LatchMode::Read) {
+        match pool.fetch(999, LatchMode::Read, &mut rank_token) {
             Err(e) => c.check("short page read Corrupt",
                 e.error == Error::Corrupt),
             Ok(_) => c.check("short page read Corrupt", false),
@@ -763,15 +777,16 @@ fn test_pool(c: &mut Checks) {
     // thread observes the same content (F1 claim/loading).
     {
         let (disk, _fake, pool, db_path) = pool_fixture("conc", 4);
-        disk.write_page(30, &marker_page(b"hot", b"v", 0).image).unwrap();
+        disk.write_page(30, &marker_page(b"hot", b"v", 0).image, &mut rank_token).unwrap();
         let seen = Arc::new(Mutex::new(0u32));
         let mut handles = Vec::new();
         for _ in 0..8 {
             let p = pool.clone();
             let seen = seen.clone();
             handles.push(thread::spawn(move || {
+                let mut rank_token = RankToken::entry();
                 for _ in 0..50 {
-                    let g = p.fetch(30, LatchMode::Read).unwrap();
+                    let g = p.fetch(30, LatchMode::Read, &mut rank_token).unwrap();
                     if g.page().leaf_cell(0).unwrap().key == b"hot".to_vec() {
                         *seen.lock() += 1;
                     }
@@ -788,7 +803,7 @@ fn test_pool(c: &mut Checks) {
         // evictions race loads; every fetch must succeed or
         // BufferFull, never corrupt/hang.
         for id in 40u64..48 {
-            disk.write_page(id, &marker_page(b"d", b"v", 0).image).unwrap();
+            disk.write_page(id, &marker_page(b"d", b"v", 0).image, &mut rank_token).unwrap();
         }
         let ok_count = Arc::new(Mutex::new(0u32));
         let mut handles = Vec::new();
@@ -796,9 +811,10 @@ fn test_pool(c: &mut Checks) {
             let p = pool.clone();
             let ok_count = ok_count.clone();
             handles.push(thread::spawn(move || {
+                let mut rank_token = RankToken::entry();
                 for i in 0..50u64 {
                     let id = 40 + ((t + i) % 8);
-                    match p.fetch(id, LatchMode::Read) {
+                    match p.fetch(id, LatchMode::Read, &mut rank_token) {
                         Ok(g) => {
                             if g.page().verify_checksum() {
                                 *ok_count.lock() += 1;
@@ -872,7 +888,9 @@ fn tree_fixture(tag: &str, frame_count: usize) -> TreeFixture {
 }
 
 fn tree_cleanup(f: &TreeFixture) {
-    f.disk.close_files();
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
+    f.disk.close_files(&mut rank_token);
     let _ = fs::remove_file(&f.db_path[..]);
     let _ = fs::remove_file(&wal_path_for(&f.db_path[..])[..]);
 }
@@ -907,6 +925,8 @@ fn scan_matches_model(
 }
 
 fn test_tree(c: &mut Checks) {
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     // Basic put/get/delete/scan + validation + bounds semantics.
     {
         let f = tree_fixture("basic", 64);
@@ -1057,7 +1077,7 @@ fn test_tree(c: &mut Checks) {
         }
         c.check("tree root moved after splits", t.root_page_id() != 1);
         let root_guard =
-            f.pool.fetch(t.root_page_id(), LatchMode::Read).unwrap();
+            f.pool.fetch(t.root_page_id(), LatchMode::Read, &mut rank_token).unwrap();
         let root_level = root_guard.page().level();
         drop(root_guard);
         c.check("tree root level >= 2", root_level >= 2);
@@ -1107,9 +1127,9 @@ fn test_tree(c: &mut Checks) {
                 && t.scan_range("", "").unwrap().len() == n - 200);
         // Flush and reopen through a fresh pool/tree: meta root
         // and page count must describe the grown tree.
-        f.pool.flush_all_dirty().unwrap();
-        f.disk.sync_db().unwrap();
-        let meta_snapshot = f.meta.snapshot();
+        f.pool.flush_all_dirty(&mut rank_token).unwrap();
+        f.disk.sync_db(&mut rank_token).unwrap();
+        let meta_snapshot = f.meta.snapshot(&mut rank_token);
         c.check("tree meta root updated",
             meta_snapshot.root_page_id == t.root_page_id());
         let wal = make_wal::<TreeBrand>(f.disk.clone());
@@ -1320,6 +1340,8 @@ fn wal_file_len(db_path: &str) -> u64 {
 }
 
 fn test_log(c: &mut Checks) {
+    // Test driver, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     use crate::log_manager::LogManager;
     use crate::log_record::{
         decode_log_record, encode_log_record, LogRecord, LogRecordType,
@@ -1399,27 +1421,27 @@ fn test_log(c: &mut Checks) {
     let log = LogManager::<LogBrand>::new_with_capacity(disk.clone(), 0, 64, Element::new(), retained).0;
     let r1 = vec![1u8; 40];
     let r2 = vec![2u8; 40];
-    let lsn1 = log.append(&r1[..]).unwrap();
-    let lsn2 = log.append(&r2[..]).unwrap(); // spills first 40
+    let lsn1 = log.append(&r1[..], &mut rank_token).unwrap();
+    let lsn2 = log.append(&r2[..], &mut rank_token).unwrap(); // spills first 40
     c.check("log append lsns", lsn1 == 0 && lsn2 == 40);
-    let wm = log.watermarks();
+    let wm = log.watermarks(&mut rank_token);
     c.check("log watermarks after spill",
         wm.next == 80 && wm.written == 40 && wm.flushed == 0);
-    let mut agree = log.split_agree().unwrap();
-    log.flush_up_to(80, &mut agree).unwrap();
+    let mut agree = log.split_agree(&mut rank_token).unwrap();
+    log.flush_up_to(80, &mut agree, &mut rank_token).unwrap();
     c.check("log flush agree bound", agree.synced >= 80);
-    let wm = log.watermarks();
+    let wm = log.watermarks(&mut rank_token);
     c.check("log flush watermark",
         wm.flushed == 80 && wm.written == 80 && wm.next == 80);
     // Flush past next_lsn clamps to next_lsn.
-    let mut agree = log.split_agree().unwrap();
-    let goal = log.flush_up_to(1_000_000, &mut agree).unwrap();
+    let mut agree = log.split_agree(&mut rank_token).unwrap();
+    let goal = log.flush_up_to(1_000_000, &mut agree, &mut rank_token).unwrap();
     c.check("log flush clamp goal", goal == 80 && agree.synced >= 80);
-    c.check("log flush clamps", log.flushed_lsn() == 80);
+    c.check("log flush clamps", log.flushed_lsn(&mut rank_token) == 80);
     // Oversized record (larger than capacity) written directly.
     let big = vec![3u8; 200];
-    let lsn3 = log.append(&big[..]).unwrap();
-    let wm = log.watermarks();
+    let lsn3 = log.append(&big[..], &mut rank_token).unwrap();
+    let wm = log.watermarks(&mut rank_token);
     // Completion realigns buffer_base past the direct
     // record (design/12 section 7): a base left at 80
     // misaligns the next append/flush and used to hang
@@ -1429,14 +1451,14 @@ fn test_log(c: &mut Checks) {
             && wm.buffer_base == 280);
     // Append after the oversized record, then flush across
     // both: the regression shape for the geometry hang.
-    let lsn4 = log.append(&r1[..]).unwrap();
+    let lsn4 = log.append(&r1[..], &mut rank_token).unwrap();
     c.check("log append after oversized", lsn4 == 280);
-    let mut agree = log.split_agree().unwrap();
-    log.flush_up_to(320, &mut agree).unwrap();
-    c.check("log oversized flush", log.flushed_lsn() == 320);
+    let mut agree = log.split_agree(&mut rank_token).unwrap();
+    log.flush_up_to(320, &mut agree, &mut rank_token).unwrap();
+    c.check("log oversized flush", log.flushed_lsn(&mut rank_token) == 320);
     // Exact flush: Ok implies synced >= target.
-    let mut agree = log.split_agree().unwrap();
-    match log.flush_exact(280, &mut agree) {
+    let mut agree = log.split_agree(&mut rank_token).unwrap();
+    match log.flush_exact(280, &mut agree, &mut rank_token) {
         Ok(()) => c.check("log flush_exact bound", agree.synced >= 280),
         Err(_) => c.check("log flush_exact bound", false),
     }
@@ -1448,34 +1470,34 @@ fn test_log(c: &mut Checks) {
         let disk2 = Arc::new(opened2.disk);
         let retained2 = make_retained::<LogBrand>(&disk2);
         let log2 = LogManager::<LogBrand>::new_with_capacity(disk2.clone(), 0, 64, Element::new(), retained2).0;
-        let _ = log2.append(&r1[..]).unwrap();
-        let mut agree2 = log2.split_agree().unwrap();
-        match log2.flush_exact(1_000_000, &mut agree2) {
+        let _ = log2.append(&r1[..], &mut rank_token).unwrap();
+        let mut agree2 = log2.split_agree(&mut rank_token).unwrap();
+        match log2.flush_exact(1_000_000, &mut agree2, &mut rank_token) {
             Err(e) => c.check("log flush_exact past next Corrupt",
                 e.error == Error::Corrupt),
             Ok(_) => c.check("log flush_exact past next Corrupt", false),
         }
         c.check("log flush_exact short poisons",
-            log2.sticky_error().is_some());
-        disk2.close_files();
+            log2.sticky_error(&mut rank_token).is_some());
+        disk2.close_files(&mut rank_token);
         phase4_cleanup(&db_path2[..]);
     }
     // Sticky error: injected WAL flush failure poisons the log.
     disk.inject_wal_flush_failure(true);
-    let _ = log.append(&r1[..]).unwrap();
-    let mut agree = log.split_agree().unwrap();
-    match log.flush_up_to(log.next_lsn(), &mut agree) {
+    let _ = log.append(&r1[..], &mut rank_token).unwrap();
+    let mut agree = log.split_agree(&mut rank_token).unwrap();
+    match log.flush_up_to(log.next_lsn(&mut rank_token), &mut agree, &mut rank_token) {
         Err(e) => c.check("log flush failure Io", e.error == Error::Io),
         Ok(_) => c.check("log flush failure Io", false),
     }
-    c.check("log sticky latched", log.sticky_error().is_some());
-    match log.append(&r1[..]) {
+    c.check("log sticky latched", log.sticky_error(&mut rank_token).is_some());
+    match log.append(&r1[..], &mut rank_token) {
         Err(e) => c.check("log append after sticky Io",
             e.error == Error::Io),
         Ok(_) => c.check("log append after sticky Io", false),
     }
     disk.inject_wal_flush_failure(false);
-    disk.close_files();
+    disk.close_files(&mut rank_token);
     phase4_cleanup(&db_path[..]);
 }
 

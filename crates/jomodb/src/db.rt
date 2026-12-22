@@ -46,6 +46,7 @@ use crate::disk::{
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockManager;
 use crate::log_manager::LogManager;
+use crate::rank::{RankToken, RANK_CLOSE, RANK_LIFECYCLE};
 use crate::log_record::{encode_log_record, LogRecord};
 use crate::page::{
     decode_meta_page, Lsn, MetaPage, TreePage, PAGE_SIZE,
@@ -258,6 +259,11 @@ impl<B: DbBrand> DbInner<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         let _close_guard = self.close_mutex.lock();
+        // TODO(B3): interim boundary at close rank; the
+        // close guard is held for the whole shutdown, and
+        // every B1 acquisition below threads this token.
+        let mut rank_token =
+            RankToken::boundary(RANK_CLOSE);
         {
             let life = self.lifecycle.lock();
             if life.shutdown_done {
@@ -288,13 +294,13 @@ impl<B: DbBrand> DbInner<B> {
             };
         }
         self.set_closed();
-        let flushed = self.pool.flush_all_dirty();
+        let flushed = self.pool.flush_all_dirty(&mut rank_token);
         if let Err(e) = flushed {
             if first_error.is_none() {
                 first_error = Some(e);
             }
         }
-        let synced = self.disk.sync_db();
+        let synced = self.disk.sync_db(&mut rank_token);
         if let Err(e) = synced {
             if first_error.is_none() {
                 first_error = Some(e);
@@ -304,10 +310,10 @@ impl<B: DbBrand> DbInner<B> {
             // The Checkpoint certifies the flush that precedes
             // it; its payload is its own LSN (nothing can append
             // after closing + abort pass).
-            let checkpoint_lsn = self.wal.next_lsn();
+            let checkpoint_lsn = self.wal.next_lsn(&mut rank_token);
             let record = LogRecord::checkpoint(checkpoint_lsn);
             let encoded = encode_log_record(&record);
-            let mut scratch = match self.wal.split_agree() {
+            let mut scratch = match self.wal.split_agree(&mut rank_token) {
                 Some(scratch) => scratch,
                 None => {
                     if first_error.is_none() {
@@ -321,12 +327,13 @@ impl<B: DbBrand> DbInner<B> {
                     };
                 }
             };
-            match self.wal.append(&encoded[..]) {
+            match self.wal.append(&encoded[..], &mut rank_token) {
                 Ok(lsn) => {
                     match match lsn.checked_add(encoded.len() as u64) {
                         Some(end) => match self.wal.flush_exact(
                             end,
                             &mut scratch,
+                            &mut rank_token,
                         ) {
                             Ok(()) => {
                                 // Final learn meeting before
@@ -336,6 +343,7 @@ impl<B: DbBrand> DbInner<B> {
                                 // session's final bounds.
                                 self.disk.learn_session(
                                     &mut scratch,
+                                    &mut rank_token,
                                 )
                             }
                             Err(e) => Err(e),
@@ -360,7 +368,7 @@ impl<B: DbBrand> DbInner<B> {
         match first_error {
             Some(e) => Err(e),
             None => {
-                self.disk.close_files();
+                self.disk.close_files(&mut rank_token);
                 let mut life = self.lifecycle.lock();
                 life.close_attempted = true;
                 life.shutdown_done = true;
@@ -518,10 +526,13 @@ fn build_inner<B: DbBrand>(
     // again. Fail before any exchange, leaving the
     // reservoir Ready and unchanged; this is unreachable
     // short of 2^64 - 2 adjustments/root publications.
+    // Pre-publication wiring, no internal lock held:
+    // entry token threaded through the B1 calls below.
+    let mut rank_token = RankToken::entry();
     if reservoir.state == ReservoirState::Ready
         && reservoir.epoch >= 18446744073709551614
     {
-        disk.close_files();
+        disk.close_files(&mut rank_token);
         return Err(ErrorState::corrupt());
     }
     let was_initial =
@@ -589,6 +600,7 @@ fn build_inner<B: DbBrand>(
         reservoir.covered,
         reservoir.synced,
         written,
+        &mut rank_token,
     );
     // Retained watermark fragment: split from the log
     // agree source fragment before the log manager exists,
@@ -598,7 +610,7 @@ fn build_inner<B: DbBrand>(
     // wiring failure: reclaim by join and close, as below.
     let (agree_log_source, mut retained) =
         split_agree_fragment(pieces.agree_log);
-    if let Err(e) = disk.learn_session(&mut retained) {
+    if let Err(e) = disk.learn_session(&mut retained, &mut rank_token) {
         let mut auth_wal_token = auth_wal_token;
         let mut auth_db_token = auth_db_token;
         let mut master_token = master_token;
@@ -613,7 +625,10 @@ fn build_inner<B: DbBrand>(
                 true,
             );
         let (auth_wal, auth_db, covered, synced, written) =
-            disk.take_auth(&mut auth_wal_token, &mut auth_db_token);
+            disk.take_auth(
+                        &mut auth_wal_token,
+                        &mut auth_db_token,
+                        &mut rank_token);
         reservoir.update_auth_mirrors(covered, synced, written);
         reservoir.update_master_mirrors(
             m_next, m_active, m_auth_keys,
@@ -635,7 +650,7 @@ fn build_inner<B: DbBrand>(
             range_index: pieces.range_index,
             pos_index: pieces.pos_index,
         });
-        disk.close_files();
+        disk.close_files(&mut rank_token);
         return Err(e);
     }
     let disk = Arc::new(disk);
@@ -686,6 +701,7 @@ fn build_inner<B: DbBrand>(
                     disk.take_auth(
                         &mut auth_wal_token,
                         &mut auth_db_token,
+                        &mut rank_token,
                     );
                 reservoir.update_auth_mirrors(
                     covered, synced, written,
@@ -697,6 +713,7 @@ fn build_inner<B: DbBrand>(
                 let agree_log = AgreeSourceState::take(
                     &wal.agree_source,
                     &mut agree_log_token,
+                    &mut rank_token,
                 );
                 reservoir.join_pieces(Pieces {
                     master: master_frag,
@@ -714,7 +731,7 @@ fn build_inner<B: DbBrand>(
                     range_index: reg_range,
                     pos_index: reg_pos,
                 });
-                disk.close_files();
+                disk.close_files(&mut rank_token);
                 return Err(e);
             }
         };
@@ -844,6 +861,9 @@ fn reclaim_inner<B: DbBrand>(
             reservoir.known_pages.clone(),
             false,
         );
+    // Failed-open reclaim, pre-publication, no internal
+    // lock held: entry token.
+    let mut rank_token = RankToken::entry();
     let (shape, shape_root, shape_level, shape_epoch) =
         ShapeState::take(
             &inner.tree.shape,
@@ -853,6 +873,7 @@ fn reclaim_inner<B: DbBrand>(
         inner.disk.take_auth(
             &mut inner.auth_wal_token,
             &mut inner.auth_db_token,
+            &mut rank_token,
         );
     // Auth mirrors only grow across attempts and are never
     // reset (design/10 section 5.7): record what this
@@ -860,10 +881,12 @@ fn reclaim_inner<B: DbBrand>(
     let agree_log = AgreeSourceState::take(
         &inner.wal.agree_source,
         &mut inner.agree_log_token,
+        &mut rank_token,
     );
     let agree_pool = AgreeSourceState::take(
         &inner.pool.agree_source,
         &mut inner.agree_pool_token,
+        &mut rank_token,
     );
     let (registry, reg_mirrors, reg_known, reg_bound,
         reg_tied, reg_range, reg_pos) =
@@ -1080,10 +1103,12 @@ fn open_existing_once<B: DbBrand>(
     always io { specs.Kept specs.AllExpected io.log }
 {
     let mut disk = open_existing_disk(filepath)?;
-    let db_size = match disk.db_file_size() {
+    // Open path, pre-publication, no internal lock held.
+    let mut rank_token = RankToken::entry();
+    let db_size = match disk.db_file_size(&mut rank_token) {
         Ok(s) => s,
         Err(e) => {
-            disk.close_files();
+            disk.close_files(&mut rank_token);
             return Err(e);
         }
     };
@@ -1091,7 +1116,7 @@ fn open_existing_once<B: DbBrand>(
         // File geometry, not a torn page: the rebuild trigger
         // does not cover it (a page-multiple size is a
         // precondition of the page layer itself).
-        disk.close_files();
+        disk.close_files(&mut rank_token);
         return Err(ErrorState::corrupt());
     }
     // Recovery phase 1 — analysis runs before the meta page is
@@ -1101,11 +1126,11 @@ fn open_existing_once<B: DbBrand>(
     let analysis = match analyze_wal(&disk, disk.wal_size()) {
         Ok(a) => a,
         Err(e) => {
-            disk.close_files();
+            disk.close_files(&mut rank_token);
             return Err(e);
         }
     };
-    let meta_image = match disk.read_page(0) {
+    let meta_image = match disk.read_page(0, &mut rank_token) {
         Ok(image) => image,
         Err(e) => {
             // A short meta read is Corrupt (disk layer) and a
@@ -1114,7 +1139,7 @@ fn open_existing_once<B: DbBrand>(
                 diag.torn_page = true;
             }
             diag.analysis = Some(analysis);
-            disk.close_files();
+            disk.close_files(&mut rank_token);
             return Err(e);
         }
     };
@@ -1125,7 +1150,7 @@ fn open_existing_once<B: DbBrand>(
             // failure) — a rebuild trigger.
             diag.torn_page = true;
             diag.analysis = Some(analysis);
-            disk.close_files();
+            disk.close_files(&mut rank_token);
             return Err(e);
         }
     };
@@ -1139,13 +1164,13 @@ fn open_existing_once<B: DbBrand>(
         // Structural inconsistency in a checksum-valid meta
         // page: not a torn page, no rebuild.
         diag.analysis = Some(analysis);
-        disk.close_files();
+        disk.close_files(&mut rank_token);
         return Err(ErrorState::corrupt());
     }
     // Verify the root page's checksum and structure before
     // trusting it; a failure here is a torn data page — a
     // rebuild trigger.
-    let root_image = match disk.read_page(meta.root_page_id) {
+    let root_image = match disk.read_page(meta.root_page_id, &mut rank_token) {
         Ok(image) => image,
         Err(e) => {
             // Short root read (split crash: meta persisted a
@@ -1156,7 +1181,7 @@ fn open_existing_once<B: DbBrand>(
                 diag.torn_page = true;
             }
             diag.analysis = Some(analysis);
-            disk.close_files();
+            disk.close_files(&mut rank_token);
             return Err(e);
         }
     };
@@ -1164,15 +1189,15 @@ fn open_existing_once<B: DbBrand>(
     if !root_page.verify_checksum() || root_page.validate().is_err() {
         diag.torn_page = true;
         diag.analysis = Some(analysis);
-        disk.close_files();
+        disk.close_files(&mut rank_token);
         return Err(ErrorState::corrupt());
     }
     // The valid prefix is about to become the log manager's
     // starting watermark (written and flushed): sync the file
     // once so that claim is durable before recovery trusts it.
-    if let Err(e) = disk.wal_flush_plain() {
+    if let Err(e) = disk.wal_flush_plain(&mut rank_token) {
         diag.analysis = Some(analysis);
-        disk.close_files();
+        disk.close_files(&mut rank_token);
         return Err(e);
     }
     // Transaction IDs must never repeat while their records are
@@ -1189,7 +1214,7 @@ fn open_existing_once<B: DbBrand>(
         Some(seed) => seed,
         None => {
             diag.analysis = Some(analysis);
-            disk.close_files();
+            disk.close_files(&mut rank_token);
             return Err(ErrorState::corrupt());
         }
     };
@@ -1199,7 +1224,7 @@ fn open_existing_once<B: DbBrand>(
     };
     let root_level = root_page.level() as u64;
     let bound_floor = meta.page_count;
-    disk.set_wal_end(valid_log_end);
+    disk.set_wal_end(valid_log_end, &mut rank_token);
     let mut inner = match build_inner(
         disk,
         meta,
@@ -1312,6 +1337,8 @@ fn rebuild_from_log<B: DbBrand>(
     // does. The meta's next_tx_id is seeded past the WAL's
     // maximum: the rebuilt database's history is the WAL's, so
     // its IDs continue from there.
+    // Rebuild path, pre-publication, no lock held.
+    let mut rank_token = RankToken::entry();
     let tx_seed = match next_tx_seed(analysis.max_tx_id) {
         Some(seed) => seed,
         None => return Err(ErrorState::corrupt()),
@@ -1328,8 +1355,8 @@ fn rebuild_from_log<B: DbBrand>(
     // that prefix must be durable before the rename can make
     // the rebuilt file the database, or a crash could leave a
     // rebuilt DB whose WAL prefix was lost.
-    if let Err(e) = disk.wal_flush_plain() {
-        disk.close_files();
+    if let Err(e) = disk.wal_flush_plain(&mut rank_token) {
+        disk.close_files(&mut rank_token);
         return Err(e);
     }
     // Replay over a temporary inner whose DB file is the fresh
@@ -1367,12 +1394,12 @@ fn rebuild_from_log<B: DbBrand>(
         drop(inner);
         return Err(e);
     }
-    if let Err(e) = inner.pool.flush_all_dirty() {
+    if let Err(e) = inner.pool.flush_all_dirty(&mut rank_token) {
         reclaim_inner(&mut inner, reservoir);
         drop(inner);
         return Err(e);
     }
-    if let Err(e) = inner.disk.sync_db() {
+    if let Err(e) = inner.disk.sync_db(&mut rank_token) {
         reclaim_inner(&mut inner, reservoir);
         drop(inner);
         return Err(e);
@@ -1514,6 +1541,8 @@ impl<B: DbBrand> Db<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         check_options(&options)?;
+        // Public entry, no internal lock held.
+        let mut rank_token = RankToken::entry();
         let mut reservoir = Reservoir::initial(elem);
         let db_exists = db_file_exists(filepath);
         let wal_exists = wal_file_exists(filepath);
@@ -1531,7 +1560,7 @@ impl<B: DbBrand> Db<B> {
         let opened =
             open_or_create_files(filepath, crate::CREATED_WITH_VERSION)?;
         if opened.meta.root_page_id != 1 {
-            opened.disk.close_files();
+            opened.disk.close_files(&mut rank_token);
             return Err(ErrorState::corrupt());
         }
         let inner = build_inner(
@@ -1582,7 +1611,13 @@ impl<B: DbBrand> Db<B> {
         if life.closing || life.closed {
             return Err(ErrorState::new(Error::DbClosed));
         }
-        if let Some(sticky) = self.inner.wal.sticky_error() {
+        // TODO(B3): interim boundary at lifecycle rank
+        // (lifecycle guard held); log_state nests below.
+        let mut rank_token =
+            RankToken::boundary(RANK_LIFECYCLE);
+        if let Some(sticky) = self.inner.wal
+            .sticky_error(&mut rank_token)
+        {
             return Err(sticky);
         }
         DbInner::prune_registry(&mut life);

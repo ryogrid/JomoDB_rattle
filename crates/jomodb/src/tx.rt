@@ -41,6 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::rank::{RankToken, RANK_TX_STATE};
 use crate::brand::{
     key_eq_vec,
     AgreeSession, DbBrand, Fragment, MasterState, PinMirrorRt,
@@ -734,7 +735,12 @@ fn append_record<B: DbBrand>(
     record.prev_lsn = state.last_lsn;
     let encoded = encode_log_record(record);
     let size = encoded.len();
-    let lsn = inner.wal.append(&encoded[..])?;
+    // TODO(B3): interim boundary at TxState rank; the
+    // caller holds the TxState mutex (state is the
+    // guarded value), and agree/log/file nest below it.
+    let mut rank_token =
+        RankToken::boundary(RANK_TX_STATE);
+    let lsn = inner.wal.append(&encoded[..], &mut rank_token)?;
     // The record end offset is the page stamp; it must not wrap.
     // A WAL this large cannot exist (the append itself wrote at
     // lsn), so this is a corrupt-state guard, not a limit.
@@ -868,7 +874,13 @@ pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState<B>) -
     if state.phase != TxPhase::Active {
         return Err(ErrorState::new(Error::TxNotActive));
     }
-    if let Some(sticky) = inner.wal.sticky_error() {
+    // TODO(B3): interim boundary at TxState rank
+    // (caller holds the TxState mutex).
+    let mut rank_token =
+        RankToken::boundary(RANK_TX_STATE);
+    if let Some(sticky) = inner.wal
+        .sticky_error(&mut rank_token)
+    {
         return Err(sticky);
     }
     Ok(())
@@ -2492,9 +2504,15 @@ impl<B: DbBrand> Tx<B> {
                         return Err(e);
                     }
                 };
+            // TODO(B3): interim boundary at TxState
+            // rank (commit holds the TxState mutex);
+            // test/flush/log/file nest below it.
+            let mut rank_token =
+                RankToken::boundary(RANK_TX_STATE);
             match inner.wal.flush_exact(
                 lsn + (size as u64),
                 &mut self.agree,
+                &mut rank_token,
             ) {
                 Ok(()) => {
                     self.durable_end = lsn + (size as u64);

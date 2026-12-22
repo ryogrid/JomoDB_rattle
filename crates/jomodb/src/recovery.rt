@@ -36,6 +36,7 @@ use crate::log_record::{
     MAX_LOG_RECORD_SIZE,
 };
 use crate::page::{load_u32, Lsn, TxId};
+use crate::rank::RankToken;
 use crate::tree::{LeafTieCtx, Tree};
 
 /// Facts from the analysis scan (original WalAnalysis).
@@ -87,8 +88,12 @@ fn read_record_at<B: DbBrand>(
     if wal_size - offset < LOG_RECORD_MIN_SIZE as u64 {
         return Ok(None);
     }
+    // Recovery analysis, pre-publication, no internal
+    // lock held: entry token.
+    let mut rank_token = RankToken::entry();
     let mut length_bytes = [0u8; 4];
-    disk.wal_read_at(offset, &mut length_bytes[..])?;
+    disk.wal_read_at(
+        offset, &mut length_bytes[..], &mut rank_token)?;
     let total = load_u32(&length_bytes[..], 0) as u64;
     // Length cap (M8): no legal record exceeds 9,107 bytes, so
     // a larger claim is the torn tail — decided before any
@@ -109,7 +114,7 @@ fn read_record_at<B: DbBrand>(
     // total <= wal_size - offset, so the cast cannot truncate on
     // a 64-bit target and the buffer is bounded by the file.
     let mut bytes: Vec<u8> = vec![0u8; total as usize];
-    disk.wal_read_at(offset, &mut bytes[..])?;
+    disk.wal_read_at(offset, &mut bytes[..], &mut rank_token)?;
     match decode_log_record(&bytes[..]) {
         Ok(decoded) => {
             if decoded.total_length as u64 != total {

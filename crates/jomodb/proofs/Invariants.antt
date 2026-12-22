@@ -23,6 +23,9 @@ from Rattle.jomodb.crate.given use
     log_manager-impl-LogManager-B-append-given,
     log_manager-impl-LogManager-B-flush_up_to-given,
     log_manager-impl-LogManager-B-take_retained-given,
+    log_manager-impl-LogManager-B-restore_retained-given,
+    buffer_pool-impl-BufferPool-B-get_frame-given,
+    buffer_pool-impl-BufferPool-B-flush_all_dirty-given,
     buffer_pool-impl-BufferPool-B-new-given,
     buffer_pool-impl-BufferPool-B-pick_victim_locked-given,
     tree-partition_leaf-given, tree-partition_internal-given,
@@ -769,7 +772,7 @@ tree-partition_internal = record {
 }
 abbrev pub tree-impl-Tree-B-locate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-locate-given {𝓁, _} generics
 tree-impl-Tree-B-locate generics = record {
-  loop-page = λ now. now.page_id ≥ 1;
+  loop-level = λ now. now.page_id ≥ 1;
 }
 
 abbrev pub tree-impl-Tree-B-split_leaf {𝓁} :
@@ -958,7 +961,9 @@ abbrev pub log_manager-impl-LogManager-B-append {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     (generics : _) → log_manager-impl-LogManager-B-append-given {𝓁, _} generics
 log_manager-impl-LogManager-B-append generics = record {
-  append = λ now. now.state.debt.is_owed ≡ false;
+  append = λ now. now.state.debt.is_owed ≡ false
+    × now.rank_token.old.level ≡ 40
+    × now.save_state.level ≡ now.args.rank_token.old.level;
 }
 
 abbrev pub log_manager-impl-LogManager-B-take_retained {𝓁} :
@@ -970,7 +975,9 @@ abbrev pub log_manager-impl-LogManager-B-take_retained {𝓁} :
     (generics : _) →
     log_manager-impl-LogManager-B-take_retained-given {𝓁, _} generics
 log_manager-impl-LogManager-B-take_retained generics = record {
-  take_retained = λ now. now.state.debt.is_owed ≡ false;
+  take_retained = λ now. now.state.debt.is_owed ≡ false
+    × now.rank_token.old.level ≡ 40
+    × now.save_state.level ≡ now.args.rank_token.old.level;
 }
 abbrev pub log_manager-impl-LogManager-B-flush_up_to {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -983,7 +990,55 @@ abbrev pub log_manager-impl-LogManager-B-flush_up_to {𝓁} :
 log_manager-impl-LogManager-B-flush_up_to generics = record {
   flush = λ now. now.state.debt.is_owed ≡ false
     × now.agree.old.covered ≡ now.args.agree.old.covered
-    × now.agree.old.synced ≡ now.args.agree.old.synced;
+    × now.agree.old.synced ≡ now.args.agree.old.synced
+    × now.rank_token.old.level ≡ 40
+    × now.save_state.level ≡ 50
+    × now.save_flush.level ≡ now.args.rank_token.old.level;
+}
+
+abbrev pub log_manager-impl-LogManager-B-restore_retained {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    (generics : _) →
+    log_manager-impl-LogManager-B-restore_retained-given {𝓁, _} generics
+log_manager-impl-LogManager-B-restore_retained generics = record {
+  restore = λ now.
+    now.rank_token.old.level ≡ now.args.rank_token.old.level
+    × now.attempts ≤ 8;
+}
+
+abbrev pub buffer_pool-impl-BufferPool-B-get_frame {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    buffer_pool-impl-BufferPool-B-get_frame-given {𝓁, _} generics
+buffer_pool-impl-BufferPool-B-get_frame generics = record {
+  get_frame = λ now.
+    now.rank_token.old.level ≡ now.args.rank_token.old.level;
+}
+
+abbrev pub buffer_pool-impl-BufferPool-B-flush_all_dirty {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
+    (generics : _) →
+    buffer_pool-impl-BufferPool-B-flush_all_dirty-given {𝓁, _} generics
+buffer_pool-impl-BufferPool-B-flush_all_dirty generics = record {
+  loop-frame = λ now.
+    now.rank_token.old.level ≡ now.args.rank_token.old.level
+    × now.frame ≤ length now.self.now.frames;
 }
 abbrev pub buffer_pool-impl-BufferPool-B-new {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →

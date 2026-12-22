@@ -523,24 +523,33 @@ parity with the C++ REPL is otherwise tested, not proved.
   internal deadlock freedom, and liveness/fairness
   (including livelock/starvation under abort-and-retry
   and the `BufferFull` abort-undo wait) are not proved
-  for the running system. Phase A of the internal
-  deadlock-freedom program has landed
+  for the running system. Phases A and B1 of the
+  internal deadlock-freedom program have landed
   (`design/12-internal-deadlock-freedom.md`): the
   abstract wait-for model is proved acyclic
   (`specs/Deadlock.antt`, `proofs/Deadlock.antt`:
-  every wait step strictly decreases in rank class /
-  frame sub-potential, condvar reacquisition included,
-  the `BufferFull` park contributing no edge), the
-  lock/wait inventory and rank order are audited, and
-  the no-notifier log waits, oversized-write buffer
-  realignment, missing flush/take notifications, and
-  corrupt-page self-reference deadlock found by the
-  audit are fixed. The rank discipline itself is not
-  yet contract-enforced (Phase B rank-token threading),
-  so internal deadlock freedom of the running system
-  is not claimed until then; condvar predicate progress
-  and fairness remain assumptions/exclusions either
-  way.
+  every wait step from any held lock strictly decreases
+  in rank class / frame sub-potential, condvar
+  reacquisition included, the `BufferFull` park
+  contributing no edge), the lock/wait inventory and
+  rank order are audited, and the no-notifier log
+  waits, oversized-write buffer realignment, missing
+  flush/take notifications, and corrupt-cycle deadlocks
+  found by the audit and its independent review are
+  fixed. Phase B1 contract-enforces the rank discipline
+  for the leaf/lower locks (agree sources, auth,
+  db_file/wal_file, meta, root latch, pool state +
+  load condvar, log state/flush/test mutexes + log
+  condvar) through the linear rank token in
+  `src/rank.rt` — acquisition strictly below every held
+  rank, release restoring the previous minimum — with
+  interim boundary tokens at the not-yet-threaded
+  frame/TxState/close/lifecycle callers asserting their
+  held rank by audit. Internal deadlock freedom of the
+  running system is therefore still not claimed until
+  Phases B2/B3 thread the remaining classes and remove
+  the boundary tokens; condvar predicate progress and
+  fairness remain assumptions/exclusions either way.
   Phantoms are semantics. A second process on the same
   files is excluded (files are not locked). Unlevelled
   `Mutex`/`RwLock` contracts do not even state deadlock

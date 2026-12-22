@@ -971,11 +971,62 @@ in the abstract-trace style.
       Module headers buffer_pool/log_manager/recovery/
       tree/tx/db/error updated from proofs-deferred to
       verified-build wording in the same commit.
-- [ ] Phase B: rank-token threading through every lock
-      site (design/12 section 8), sealing audit over
-      lock/wait sites, mutation check (reversed
-      acquisition refused), then the conditional claim
-      of design/12 section 5 for the running system.
-      BufferFull park explicitly: token at TxState/close
-      level across park_timeout, bounded exit per entry,
-      no wait-for edge, success not guaranteed.
+- [x] Phase B1: rank-token infrastructure
+      (src/rank.rt: linear RankToken, level = minimum
+      held rank, enter/exit with linear RankSave stack
+      discipline, lock_at/unlock_at, read_at/write_at
+      with explicit unlock, wait_at condvar reacquire
+      edge, enter/exit around KeyedMutex::with) +
+      leaf/lower locks converted (75 acquisition sites:
+      agree sources, auth_wal/auth_db, db_file/wal_file,
+      meta, root latch, pool state + load_cv, log
+      state/flush/test mutexes + log cv waits; test
+      mutexes token-threaded, no exception), token
+      threaded through B1-internal chains (flush ->
+      disk -> auth, write-back -> flush_exact -> log ->
+      WAL -> auth, meta -> write_page -> auth_db).
+      Interim boundary tokens at not-yet-tokenized
+      callers (18 sites, TODO(B2/B3)-marked, enumerated
+      in design/12 section 8: tree frame x12, PageGuard
+      Drop frame, db close, db lifecycle, tx TxState
+      x3) assert the caller's minimum held rank by
+      audit; entry tokens only pre-publication /
+      public-entry / test-driver. Sealing audit
+      extended (raw lock sites outside rank.rt are
+      exactly the B2/B3 classes; auth .with/enter count
+      match; mint sites enumerated; park only tx.rt).
+      Independent Phase A review majors fixed in B1:
+      bridge restated (wait step source = any held lock,
+      token level = minimum held, condvar reacquire
+      below all retained), eviction/load latch
+      non-blocking by pin protocol (not sub-potential),
+      corrupt-cycle guards (locate descent level /
+      move-right high-key monotonic, scan high-key
+      monotonic + empty-high right link -> Corrupt),
+      direct-write buffer base unconditional + poison
+      on short written advance (learn results no longer
+      discarded), restore_retained bounded learn retry
+      with poison exit + take_retained sticky exit,
+      bridge assumptions named in design/12 section 5
+      (structural validity, pin protocol, retained
+      uniqueness, RwLock fairness excluded, I/O
+      completion). Claim boundary unchanged: B1 does
+      NOT claim the running system deadlock-free.
+      Gates: verified build //crates/jomodb:all +
+      cli + test-helper exit 0, no axioms, no new
+      Owns/unconfined, run-all green (304 unit, repl,
+      crash, stress, C++ compat both directions);
+      scratch mutation reversing enter requires
+      refused, reverted byte-exact.
+- [ ] Phase B2: frame latches (sub-potential token
+      component at coupling/descent; PageGuard carries
+      save/token, Drop unpin threaded, scan visitor
+      closure guards), stripe, registry, shape, master.
+- [ ] Phase B3: TxState, lifecycle, close; remove all
+      boundary mints; sealing audit with no exception
+      list; mutation check (reversed acquisition
+      refused); then the conditional claim of design/12
+      section 5 for the running system. BufferFull park
+      explicitly: token at TxState/close level across
+      park_timeout, bounded exit per entry, no wait-for
+      edge, success not guaranteed.

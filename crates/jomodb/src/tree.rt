@@ -52,6 +52,10 @@ use crate::brand::{
 use crate::lock_manager::LockManager;
 
 use crate::buffer_pool::{BufferPool, LatchMode, PageGuard};
+use crate::rank::{
+    read_at, unlock_read_at, unlock_write_at, write_at,
+    RankToken, RANK_FRAME, RANK_ROOT,
+};
 use crate::disk::{DiskManager, MetaAllocator};
 use crate::error::{Error, ErrorState, Result};
 ghost {
@@ -1147,7 +1151,18 @@ impl<B: DbBrand> Tree<B> {
     pub(crate) fn root_page_id(&self) -> PageId
         ensures { result ≥ 1 }
     {
-        let id = *self.root_latch.read();
+        // TODO(B2/B3): interim boundary at frame rank.
+        // Callers hold at most frame latches (descent
+        // start holds none; the split check holds the
+        // split page), so frame is the conservative
+        // minimum held rank; root read (100) nests below
+        // it. B2 threads the frame token here.
+        let mut rank_token =
+            RankToken::boundary(RANK_FRAME);
+        let (guard, save) = read_at(
+            &mut rank_token, RANK_ROOT, &self.root_latch);
+        let id = *guard;
+        unlock_read_at(&mut rank_token, guard, save);
         if id == 0 {
             1
         } else {
@@ -1194,12 +1209,31 @@ impl<B: DbBrand> Tree<B> {
     ) -> Result<bool>
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut guard = self.root_latch.write();
+        // TODO(B2/B3): interim boundary at frame rank;
+        // the caller holds the prepared-root frame write
+        // latch. Root write (100) then meta (90) then
+        // db_file/auth_db nest below it, token-threaded
+        // from here.
+        let mut rank_token =
+            RankToken::boundary(RANK_FRAME);
+        let (mut guard, save) = write_at(
+            &mut rank_token, RANK_ROOT, &self.root_latch);
         if *guard != expected {
+            unlock_write_at(&mut rank_token, guard, save);
             return Ok(false);
         }
-        self.meta.set_root(&self.disk, new_root)?;
+        match self.meta.set_root(
+            &self.disk, new_root, &mut rank_token)
+        {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_write_at(
+                    &mut rank_token, guard, save);
+                return Err(e);
+            }
+        }
         *guard = new_root;
+        unlock_write_at(&mut rank_token, guard, save);
         Ok(true)
     }
 
@@ -1244,10 +1278,32 @@ impl<B: DbBrand> Tree<B> {
         // page is being fetched, released once it is latched.
         let mut parent: Option<PageGuard<'_, B>> = None;
         let mut mode = LatchMode::Read; // ancestors always shared
+        // Corrupt-cycle guards (design/12 section 7):
+        // descent must land exactly one level below the
+        // parent, move-right must stay at the same level
+        // with a strictly increasing high key. A child or
+        // right link forming a longer cycle (ancestor,
+        // sibling ring) violates one of these and returns
+        // Corrupt instead of looping forever re-latching
+        // pages. Valid B-link structure satisfies both
+        // under concurrent splits: levels never change,
+        // and a right sibling's high key exceeds the
+        // current page's (ranges partition the key space).
+        let mut expected_level: Option<u16> = None;
+        let mut last_high: Vec<u8> = Vec::new();
+        let mut have_last_high = false;
         loop {
-            let page = self.pool.fetch(page_id, mode)?;
+            // TODO(B2/B3): interim boundary at frame
+            // rank (parent frame held while coupling, or
+            // none at descent start); pool_state and the
+            // B1 chain below it are checked under it.
+            let mut rank_token =
+                RankToken::boundary(RANK_FRAME);
+            let page = self.pool.fetch(
+                page_id, mode, &mut rank_token)?;
             parent = None; // child is latched: release the parent
-            if page.page().level() < stop_level {
+            let level = page.page().level();
+            if level < stop_level {
                 // The tree is shorter than the level the caller
                 // asked for: structural corruption (cannot occur
                 // through the tree's own operations).
@@ -1256,11 +1312,24 @@ impl<B: DbBrand> Tree<B> {
             // Level/type agreement is part of the page invariant;
             // a mismatch is corruption, not a routing decision.
             let page_type = page.page().page_type()?;
-            if (page.page().level() == 0) != (page_type == PageType::Leaf) {
+            if (level == 0) != (page_type == PageType::Leaf) {
                 return Err(ErrorState::corrupt());
+            }
+            if let Some(expected) = expected_level {
+                if level != expected {
+                    return Err(ErrorState::corrupt());
+                }
             }
             if has_key {
                 let high = page.page().high_key()?;
+                if have_last_high && high.len() > 0
+                    && compare_bytes(&high[..], &last_high[..]) <= 0
+                {
+                    // Move-right high keys must strictly
+                    // increase; a repeat/decrease is a
+                    // right-link cycle.
+                    return Err(ErrorState::corrupt());
+                }
                 if high.len() > 0 && compare_bytes(key, &high[..]) >= 0 {
                     let right = page.page().right_link();
                     if right == NO_PAGE || right == page_id {
@@ -1269,12 +1338,15 @@ impl<B: DbBrand> Tree<B> {
                         // the held page (design/12 s7).
                         return Err(ErrorState::corrupt());
                     }
+                    last_high = high;
+                    have_last_high = true;
+                    expected_level = Some(level);
                     page_id = right; // move right (B-link step)
                     parent = Some(page); // sibling latched first
                     continue;
                 }
             }
-            if page.page().level() == stop_level {
+            if level == stop_level {
                 if mode == leaf_mode {
                     return Ok(page);
                 }
@@ -1283,6 +1355,8 @@ impl<B: DbBrand> Tree<B> {
                 // to re-check the high key — a split may have
                 // moved the key's range right while unlatched.
                 mode = leaf_mode;
+                expected_level = Some(level);
+                have_last_high = false;
                 drop(page);
                 continue;
             }
@@ -1291,6 +1365,10 @@ impl<B: DbBrand> Tree<B> {
                 // Self-reference is corruption, as above.
                 return Err(ErrorState::corrupt());
             }
+            // Descent: child exactly one level below.
+            // level > stop_level >= 0 here, so level >= 1.
+            expected_level = Some(level - 1);
+            have_last_high = false;
             page_id = child;
             parent = Some(page);
         }
@@ -1853,7 +1931,12 @@ impl<B: DbBrand> Tree<B> {
             }
         };
 
-        let sibling_id = self.meta.allocate_page(&self.disk)?;
+        // TODO(B2/B3): interim boundary at
+        // frame rank (split page latch held);
+        // meta (90) nests below it.
+        let mut rank_token =
+            RankToken::boundary(RANK_FRAME);
+        let sibling_id = self.meta.allocate_page(&self.disk, &mut rank_token)?;
         if sibling_id == 0 {
             return Err(ErrorState::corrupt());
         }
@@ -1861,7 +1944,8 @@ impl<B: DbBrand> Tree<B> {
         // allocation (design/10 section 5.3); exact
         // fallback leaves behavior unchanged.
         self.pool.create_orphan(sibling_id);
-        let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
+        let mut sibling = self.pool.fetch_new(
+            sibling_id, LatchMode::Write, &mut rank_token)?;
 
         // The right sibling: upper half, the old high key and
         // right link. (Two pages latched: leaf + sibling, left to
@@ -2035,8 +2119,13 @@ impl<B: DbBrand> Tree<B> {
         ids.push(leaf_id);
         let mut g = 1usize;
         while g < groups {
-            let allocated_id =
-                self.meta.allocate_page(&self.disk)?;
+            // TODO(B2/B3): interim boundary at
+            // frame rank (split page latch held);
+            // meta (90) nests below it.
+            let mut rank_token =
+                RankToken::boundary(RANK_FRAME);
+            let allocated_id = self.meta
+                .allocate_page(&self.disk, &mut rank_token)?;
             if allocated_id != 0 {
                 self.pool.create_orphan(allocated_id);
             }
@@ -2065,7 +2154,12 @@ impl<B: DbBrand> Tree<B> {
             if id_g == 0 {
                 return Err(ErrorState::corrupt());
             }
-            let mut guard = self.pool.fetch_new(id_g, LatchMode::Write)?;
+            // TODO(B2/B3): interim boundary at
+            // frame rank (split page latch held).
+            let mut rank_token =
+                RankToken::boundary(RANK_FRAME);
+            let mut guard = self.pool.fetch_new(
+                id_g, LatchMode::Write, &mut rank_token)?;
             let last = g + 1 == groups;
             let high: Vec<u8> = if last {
                 old_high.to_vec()
@@ -2382,7 +2476,12 @@ impl<B: DbBrand> Tree<B> {
         };
         let up_key = merged[m].key.clone();
 
-        let sibling_id = self.meta.allocate_page(&self.disk)?;
+        // TODO(B2/B3): interim boundary at
+        // frame rank (split page latch held);
+        // meta (90) nests below it.
+        let mut rank_token =
+            RankToken::boundary(RANK_FRAME);
+        let sibling_id = self.meta.allocate_page(&self.disk, &mut rank_token)?;
         if sibling_id == 0 {
             return Err(ErrorState::corrupt());
         }
@@ -2390,7 +2489,8 @@ impl<B: DbBrand> Tree<B> {
         // allocation (design/10 section 5.3); exact
         // fallback leaves behavior unchanged.
         self.pool.create_orphan(sibling_id);
-        let mut sibling = self.pool.fetch_new(sibling_id, LatchMode::Write)?;
+        let mut sibling = self.pool.fetch_new(
+            sibling_id, LatchMode::Write, &mut rank_token)?;
 
         // The right sibling: separators after the one that moves
         // up; its leftmost child is the moved-up separator's child.
@@ -2493,8 +2593,13 @@ impl<B: DbBrand> Tree<B> {
         ids.push(node_id);
         let mut g = 1usize;
         while g < groups {
-            let allocated_id =
-                self.meta.allocate_page(&self.disk)?;
+            // TODO(B2/B3): interim boundary at
+            // frame rank (split page latch held);
+            // meta (90) nests below it.
+            let mut rank_token =
+                RankToken::boundary(RANK_FRAME);
+            let allocated_id = self.meta
+                .allocate_page(&self.disk, &mut rank_token)?;
             if allocated_id != 0 {
                 self.pool.create_orphan(allocated_id);
             }
@@ -2528,7 +2633,12 @@ impl<B: DbBrand> Tree<B> {
             if id_g == 0 {
                 return Err(ErrorState::corrupt());
             }
-            let mut guard = self.pool.fetch_new(id_g, LatchMode::Write)?;
+            // TODO(B2/B3): interim boundary at
+            // frame rank (split page latch held).
+            let mut rank_token =
+                RankToken::boundary(RANK_FRAME);
+            let mut guard = self.pool.fetch_new(
+                id_g, LatchMode::Write, &mut rank_token)?;
             let last = g + 1 == groups;
             let high: Vec<u8> = if last {
                 old_high.to_vec()
@@ -2754,7 +2864,12 @@ impl<B: DbBrand> Tree<B> {
         if split_level == u16::MAX {
             return Err(ErrorState::corrupt());
         }
-        let root_id = self.meta.allocate_page(&self.disk)?;
+        // TODO(B2/B3): interim boundary at
+        // frame rank (split page latch held);
+        // meta (90) nests below it.
+        let mut rank_token =
+            RankToken::boundary(RANK_FRAME);
+        let root_id = self.meta.allocate_page(&self.disk, &mut rank_token)?;
         if root_id == 0 {
             return Err(ErrorState::corrupt());
         }
@@ -2762,7 +2877,8 @@ impl<B: DbBrand> Tree<B> {
         // allocation (design/10 section 5.3); exact
         // fallback leaves behavior unchanged.
         self.pool.create_orphan(root_id);
-        let mut guard = self.pool.fetch_new(root_id, LatchMode::Write)?;
+        let mut guard = self.pool.fetch_new(
+            root_id, LatchMode::Write, &mut rank_token)?;
         *guard.page_mut() =
             TreePage::init(PageType::Internal, split_level + 1, &[])?;
         if !guard.page_mut().set_leftmost_child(split_page)? {
@@ -2793,8 +2909,13 @@ impl<B: DbBrand> Tree<B> {
         // fallback: the runtime root has moved, shape
         // and registry are unchanged, and no
         // publication claim attaches.
-        self.pool.flush_guard(&mut guard)?;
-        self.disk.sync_db()?;
+        // TODO(B2/B3): interim boundary at frame rank
+        // (prepared-root write latch held across flush,
+        // sync, and root installation).
+        let mut rank_token =
+            RankToken::boundary(RANK_FRAME);
+        self.pool.flush_guard(&mut guard, &mut rank_token)?;
+        self.disk.sync_db(&mut rank_token)?;
         let swapped =
             self.swap_root_page_id(split_page, root_id)?;
         if swapped {
@@ -3144,8 +3265,21 @@ impl<B: DbBrand> Tree<B> {
             self.locate(start.as_bytes(), has_start, 0, LatchMode::Read)?;
         let mut last_key: Vec<u8> = Vec::new();
         let mut have_last = false;
+        // Corrupt-cycle guard (design/12 section 7):
+        // leaf high keys strictly increase along the
+        // right-link chain; a repeat/decrease is a cycle.
+        let mut last_high: Vec<u8> = Vec::new();
+        let mut have_last_high = false;
         loop {
+            if guard.page().level() != 0 {
+                return Err(ErrorState::corrupt());
+            }
             let high = guard.page().high_key()?;
+            if have_last_high && high.len() > 0
+                && compare_bytes(&high[..], &last_high[..]) <= 0
+            {
+                return Err(ErrorState::corrupt());
+            }
             // Skip a leaf the scan has already passed (possible
             // only if a concurrent split moved its range right;
             // the high-key re-check against the last returned key
@@ -3206,9 +3340,22 @@ impl<B: DbBrand> Tree<B> {
             {
                 break; // everything further is >= end
             }
+            if high.len() == 0 {
+                // Rightmost leaf (empty high key) with a
+                // right link is structural corruption;
+                // following it could cycle.
+                return Err(ErrorState::corrupt());
+            }
+            last_high = high;
+            have_last_high = true;
             // Move right by coupling: the next leaf is latched
             // before the current one is released.
-            let next = self.pool.fetch(right, LatchMode::Read)?;
+            // TODO(B2/B3): interim boundary at frame
+            // rank (current leaf held while coupling).
+            let mut rank_token =
+                RankToken::boundary(RANK_FRAME);
+            let next = self.pool.fetch(
+                right, LatchMode::Read, &mut rank_token)?;
             guard = next;
         }
         Ok(true)

@@ -58,6 +58,10 @@ use crate::brand::{
 };
 
 use crate::error::{Error, ErrorState, Result};
+use crate::rank::{
+    lock_at, unlock_at, RankToken, RANK_AUTH_DB,
+    RANK_AUTH_WAL, RANK_DB_FILE, RANK_META, RANK_WAL_FILE,
+};
 use crate::page::{
     decode_meta_page, encode_meta_page, MetaPage, PageId, PageImage, PageType,
     TreePage, PAGE_SIZE,
@@ -638,9 +642,11 @@ impl<B: DbBrand> DiskManager<B> {
         covered: u64,
         synced: u64,
         written: Vec<u64>,
+        rank_token: &mut RankToken,
     ) -> (Half, Half)
         requires {
-            auth_wal.name ≡ B-DbBrand.element_name
+            rank_token.old.level > 30
+            × auth_wal.name ≡ B-DbBrand.element_name
             × auth_wal.part ≡ specs.encode_part
                 [ specs.auth_session base covered synced ]
             × auth_db.name ≡ B-DbBrand.element_name
@@ -659,10 +665,12 @@ impl<B: DbBrand> DiskManager<B> {
             × count result.1 ≡ 0
             × result.1.name
               ≡ self.new.auth_db.first.half.name
+            × rank_token.new.level ≡ rank_token.old.level
         }
     {
         {
-            let mut state = self.wal_file.lock();
+            let (mut state, save) = lock_at(
+                rank_token, RANK_WAL_FILE, &self.wal_file);
             let file = state.file.take();
             let path = state.path.clone();
             *state = DiskWalFile {
@@ -672,6 +680,7 @@ impl<B: DbBrand> DiskManager<B> {
                 covered: base,
                 synced: base,
             };
+            unlock_at(rank_token, state, save);
         }
         let (wal_state, wal_token) =
             AuthWalState::new(auth_wal, base, covered, synced);
@@ -693,9 +702,11 @@ impl<B: DbBrand> DiskManager<B> {
         &self,
         wal_token: &mut Half,
         db_token: &mut Half,
+        rank_token: &mut RankToken,
     ) -> (Fragment, Fragment, u64, u64, Vec<u64>)
         requires {
-            count wal_token.old ≡ 0
+            rank_token.old.level > 20
+            × count wal_token.old ≡ 0
             × wal_token.old.name
               ≡ self.now.auth_wal.first.half.name
             × count db_token.old ≡ 0
@@ -715,8 +726,12 @@ impl<B: DbBrand> DiskManager<B> {
             × specs.no_dup_nat result.4 ≡ true
             × count wal_token.new ≡ 1
             × count db_token.new ≡ 1
+            × rank_token.new.level ≡ rank_token.old.level
         }
     {
+        // Sequential, not nested: auth_wal (20) released
+        // before auth_db (10) is taken.
+        let save = rank_token.enter(RANK_AUTH_WAL);
         let (wal, covered, synced) = self.auth_wal.with(
             move |state|
             requires {
@@ -749,6 +764,8 @@ impl<B: DbBrand> DiskManager<B> {
                 (fragment, state.covered, state.synced)
             },
         );
+        rank_token.exit(save);
+        let save = rank_token.enter(RANK_AUTH_DB);
         let (db, written) = self.auth_db.with(
             move |state|
             requires {
@@ -778,19 +795,29 @@ impl<B: DbBrand> DiskManager<B> {
                 (fragment, std::mem::take(&mut state.written))
             },
         );
+        rank_token.exit(save);
         (wal, db, covered, synced, written)
     }
 
-    pub(crate) fn read_page(&self, id: PageId) -> Result<PageImage>
+    pub(crate) fn read_page(
+        &self,
+        id: PageId,
+        rank_token: &mut RankToken,
+    ) -> Result<PageImage>
+        requires { rank_token.old.level > 15 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let offset = match id.checked_mul(PAGE_SIZE as u64) {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
-        let mut state = self.db_file.lock();
+        let (mut state, save) = lock_at(
+            rank_token, RANK_DB_FILE, &self.db_file);
         let mut image: PageImage = [0u8; PAGE_SIZE];
-        match &mut state.file {
+        let result = match &mut state.file {
             Some(file) => {
                 // A short read (the page is wholly or
                 // partly past EOF) is Error::Corrupt,
@@ -821,7 +848,9 @@ impl<B: DbBrand> DiskManager<B> {
                 }
             }
             None => Err(ErrorState::new(Error::DbClosed)),
-        }
+        };
+        unlock_at(rank_token, state, save);
+        result
     }
 
     /// Whole-page positioned write before wiring
@@ -833,7 +862,12 @@ impl<B: DbBrand> DiskManager<B> {
         &self,
         id: PageId,
         data: &PageImage,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level > 15 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (v : _) → result ≡ Ok v
@@ -847,19 +881,27 @@ impl<B: DbBrand> DiskManager<B> {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
-        let mut state = self.db_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                write_all_at_logged(
-                    file,
-                    &data[..],
-                    offset as usize,
-                )?;
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_DB_FILE, &self.db_file);
+        let file = match &mut state.file {
+            Some(file) => file,
             None => {
+                unlock_at(rank_token, state, save);
                 return Err(ErrorState::new(Error::DbClosed));
             }
+        };
+        match write_all_at_logged(
+                file,
+                &data[..],
+                offset as usize,
+            ) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
+            }
         }
+        unlock_at(rank_token, state, save);
         Ok(())
     }
 
@@ -875,7 +917,12 @@ impl<B: DbBrand> DiskManager<B> {
         &self,
         id: PageId,
         data: &PageImage,
+        rank_token: &mut RankToken,
     ) -> Result<AgreeDbWritten<B>>
+        requires { rank_token.old.level > 15 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (w : _) → result ≡ Ok w
@@ -892,20 +939,30 @@ impl<B: DbBrand> DiskManager<B> {
             Some(o) => o,
             None => return Err(ErrorState::corrupt()),
         };
-        let mut state = self.db_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                write_all_at_logged(
-                    file,
-                    &data[..],
-                    offset as usize,
-                )?;
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_DB_FILE, &self.db_file);
+        let file = match &mut state.file {
+            Some(file) => file,
             None => {
+                unlock_at(rank_token, state, save);
                 return Err(ErrorState::new(Error::DbClosed));
             }
+        };
+        match write_all_at_logged(
+                file,
+                &data[..],
+                offset as usize,
+            ) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
+            }
         }
-        self.auth_db.with(move |state|
+        // db_file (15) held while auth_db (10) is taken:
+        // nested enter/exit inside the file hold.
+        let save_auth = rank_token.enter(RANK_AUTH_DB);
+        let result = self.auth_db.with(move |state|
             ensures key {
                 state.new.half.name
                   ≡ state.old.half.name
@@ -931,7 +988,10 @@ impl<B: DbBrand> DiskManager<B> {
             );
             state.fragment = Some(fragment);
             Ok(agree)
-        })
+        });
+        rank_token.exit(save_auth);
+        unlock_at(rank_token, state, save);
+        result
     }
 
     /// Tier 2 ensures: on Ok, a made session opened on the
@@ -939,7 +999,14 @@ impl<B: DbBrand> DiskManager<B> {
     /// exchange, after every exchange recorded before it there.
     /// DB sync has no auth assertion to advance (the
     /// written-pages set records writes, not syncs).
-    pub(crate) fn sync_db(&self) -> Result<()>
+    pub(crate) fn sync_db(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 15 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures occupancy {
             (v : _) → result ≡ Ok v
@@ -948,26 +1015,47 @@ impl<B: DbBrand> DiskManager<B> {
               × specs.EndsWithSync file
         }
     {
-        let mut state = self.db_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                sync_all_logged(file)?;
-                Ok(())
+        let (mut state, save) = lock_at(
+            rank_token, RANK_DB_FILE, &self.db_file);
+        let file = match &mut state.file {
+            Some(file) => file,
+            None => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::new(Error::DbClosed));
             }
-            None => Err(ErrorState::new(Error::DbClosed)),
+        };
+        match sync_all_logged(file) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
+            }
         }
+        unlock_at(rank_token, state, save);
+        Ok(())
     }
 
-    pub(crate) fn db_file_size(&self) -> Result<u64>
+    pub(crate) fn db_file_size(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Result<u64>
+        requires { rank_token.old.level > 15 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut state = self.db_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                Ok(Logged::metadata(file)?.len())
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_DB_FILE, &self.db_file);
+        let result = match &mut state.file {
+            Some(file) => match Logged::metadata(file) {
+                Ok(meta) => Ok(meta.len()),
+                Err(e) => Err(ErrorState::io(&e)),
+            },
             None => Err(ErrorState::new(Error::DbClosed)),
-        }
+        };
+        unlock_at(rank_token, state, save);
+        result
     }
 
     /// Test-only fault injection: make subsequent WAL writes fail
@@ -1006,7 +1094,12 @@ impl<B: DbBrand> DiskManager<B> {
         offset: u64,
         data: &[u8],
         agree: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<u64>
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -1051,30 +1144,39 @@ impl<B: DbBrand> DiskManager<B> {
                 ));
             }
         };
-        let covered = {
-            let mut state = self.wal_file.lock();
-            match &mut state.file {
-                Some(file) => {
-                    write_all_at_logged(
-                        file,
-                        data,
-                        offset as usize,
-                    )?;
-                }
-                None => {
-                    return Err(ErrorState::new(Error::DbClosed));
-                }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_WAL_FILE, &self.wal_file);
+        let file = match &mut state.file {
+            Some(file) => file,
+            None => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::new(Error::DbClosed));
             }
-            // Occupancy shadow: extend the covered prefix
-            // when this write joins it.
-            if offset <= state.covered && end > state.covered {
-                state.covered = end;
+        };
+        match write_all_at_logged(
+                file,
+                data,
+                offset as usize,
+            ) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
             }
-            if state.covered < end {
-                return Err(ErrorState::corrupt());
-            }
-            let covered = state.covered;
-            self.auth_wal.with(move |auth|
+        }
+        // Occupancy shadow: extend the covered prefix
+        // when this write joins it.
+        if offset <= state.covered && end > state.covered {
+            state.covered = end;
+        }
+        if state.covered < end {
+            unlock_at(rank_token, state, save);
+            return Err(ErrorState::corrupt());
+        }
+        let covered = state.covered;
+        // wal_file (30) held while auth_wal (20) is taken.
+        let save_auth = rank_token.enter(RANK_AUTH_WAL);
+        let covered = match self.auth_wal.with(move |auth|
                 ensures key {
                     auth.new.base ≡ auth.old.base
                     × auth.new.half.name
@@ -1120,11 +1222,26 @@ impl<B: DbBrand> DiskManager<B> {
                 auth.fragment = Some(fragment);
                 auth.covered = new_covered;
                 Ok(covered)
-            })?
+            }) {
+            Ok(covered) => covered,
+            Err(e) => {
+                rank_token.exit(save_auth);
+                unlock_at(rank_token, state, save);
+                return Err(e);
+            }
         };
-        // Advance the tracked end atomically: concurrent
-        // positioned writes must not lose each other's
-        // extension.
+        rank_token.exit(save_auth);
+        unlock_at(rank_token, state, save);
+        self.update_wal_end(end);
+        Ok(covered)
+    }
+
+    // Advance the tracked end atomically: concurrent
+    // positioned writes must not lose each other's
+    // extension. No lock, no token: split out so the
+    // caller's token level is not forgotten across the
+    // retry loop (design/12 Phase B1).
+    fn update_wal_end(&self, end: u64) {
         let mut current = self.wal_end.load(Ordering::SeqCst);
         while current < end {
             match self.wal_end.compare_exchange_weak(
@@ -1137,7 +1254,6 @@ impl<B: DbBrand> DiskManager<B> {
                 Err(actual) => current = actual,
             }
         }
-        Ok(covered)
     }
 
     /// Two-agree form of wal_write_at: the flush copy
@@ -1150,7 +1266,12 @@ impl<B: DbBrand> DiskManager<B> {
         data: &[u8],
         agree1: &mut AgreeSession<B>,
         agree2: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<u64>
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -1202,28 +1323,36 @@ impl<B: DbBrand> DiskManager<B> {
                 ));
             }
         };
-        let covered = {
-            let mut state = self.wal_file.lock();
-            match &mut state.file {
-                Some(file) => {
-                    write_all_at_logged(
-                        file,
-                        data,
-                        offset as usize,
-                    )?;
-                }
-                None => {
-                    return Err(ErrorState::new(Error::DbClosed));
-                }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_WAL_FILE, &self.wal_file);
+        let file = match &mut state.file {
+            Some(file) => file,
+            None => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::new(Error::DbClosed));
             }
-            if offset <= state.covered && end > state.covered {
-                state.covered = end;
+        };
+        match write_all_at_logged(
+                file,
+                data,
+                offset as usize,
+            ) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
             }
-            if state.covered < end {
-                return Err(ErrorState::corrupt());
-            }
-            let covered = state.covered;
-            self.auth_wal.with(move |auth|
+        }
+        if offset <= state.covered && end > state.covered {
+            state.covered = end;
+        }
+        if state.covered < end {
+            unlock_at(rank_token, state, save);
+            return Err(ErrorState::corrupt());
+        }
+        let covered = state.covered;
+        let save_auth = rank_token.enter(RANK_AUTH_WAL);
+        let covered = match self.auth_wal.with(move |auth|
                 ensures key {
                     auth.new.base ≡ auth.old.base
                     × auth.new.half.name
@@ -1278,48 +1407,64 @@ impl<B: DbBrand> DiskManager<B> {
                 auth.fragment = Some(fragment);
                 auth.covered = new_covered;
                 Ok(covered)
-            })?
-        };
-        let mut current = self.wal_end.load(Ordering::SeqCst);
-        while current < end {
-            match self.wal_end.compare_exchange_weak(
-                current,
-                end,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => break,
-                Err(actual) => current = actual,
+            }) {
+            Ok(covered) => covered,
+            Err(e) => {
+                rank_token.exit(save_auth);
+                unlock_at(rank_token, state, save);
+                return Err(e);
             }
-        }
+        };
+        rank_token.exit(save_auth);
+        unlock_at(rank_token, state, save);
+        self.update_wal_end(end);
         Ok(covered)
     }
 
     /// Positioned WAL read (the recovery scanner). A read past
     /// the end of the file is Error::Io (the scanner bounds its
     /// reads by the file size, so this is a genuine failure).
-    pub(crate) fn wal_read_at(&self, offset: u64, out: &mut [u8]) -> Result<()>
+    pub(crate) fn wal_read_at(
+        &self,
+        offset: u64,
+        out: &mut [u8],
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut state = self.wal_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                read_exact_at_logged(
-                    file,
-                    out,
-                    offset as usize,
-                )?;
-                Ok(())
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_WAL_FILE, &self.wal_file);
+        let result = match &mut state.file {
+            Some(file) => match read_exact_at_logged(
+                file,
+                out,
+                offset as usize,
+            ) {
+                Ok(()) => Ok(()),
+                Err(e) => Err(ErrorState::io(&e)),
+            },
             None => Err(ErrorState::new(Error::DbClosed)),
-        }
+        };
+        unlock_at(rank_token, state, save);
+        result
     }
 
     /// WAL sync before wiring (open prefix sync, create):
     /// no auth fragment is installed yet; the sync is what
     /// justifies the auth base at wiring. Tier 2 ensures
     /// as wal_flush.
-    pub(crate) fn wal_flush_plain(&self) -> Result<()>
+    pub(crate) fn wal_flush_plain(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -1344,16 +1489,24 @@ impl<B: DbBrand> DiskManager<B> {
                 }),
             });
         }
-        let mut state = self.wal_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                sync_all_logged(file)?;
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_WAL_FILE, &self.wal_file);
+        let file = match &mut state.file {
+            Some(file) => file,
             None => {
+                unlock_at(rank_token, state, save);
                 return Err(ErrorState::new(Error::DbClosed));
+            }
+        };
+        match sync_all_logged(file) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
             }
         }
         state.synced = state.covered;
+        unlock_at(rank_token, state, save);
         Ok(())
     }
 
@@ -1370,7 +1523,12 @@ impl<B: DbBrand> DiskManager<B> {
     pub(crate) fn wal_flush(
         &self,
         agree: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -1403,17 +1561,25 @@ impl<B: DbBrand> DiskManager<B> {
                 }),
             });
         }
-        let mut state = self.wal_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                sync_all_logged(file)?;
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_WAL_FILE, &self.wal_file);
+        let file = match &mut state.file {
+            Some(file) => file,
             None => {
+                unlock_at(rank_token, state, save);
                 return Err(ErrorState::new(Error::DbClosed));
+            }
+        };
+        match sync_all_logged(file) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
             }
         }
         state.synced = state.covered;
-        self.auth_wal.with(move |auth|
+        let save_auth = rank_token.enter(RANK_AUTH_WAL);
+        let result = self.auth_wal.with(move |auth|
             ensures key {
                 auth.new.base ≡ auth.old.base
                 × auth.new.half.name
@@ -1452,7 +1618,10 @@ impl<B: DbBrand> DiskManager<B> {
             auth.fragment = Some(fragment);
             auth.synced = auth.covered;
             Ok(())
-        })
+        });
+        rank_token.exit(save_auth);
+        unlock_at(rank_token, state, save);
+        result
     }
 
     /// Two-agree form of wal_flush: the flush sync meets
@@ -1462,7 +1631,12 @@ impl<B: DbBrand> DiskManager<B> {
         &self,
         agree1: &mut AgreeSession<B>,
         agree2: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         ensures {
             (e : _) → result ≡ Err e
@@ -1505,17 +1679,25 @@ impl<B: DbBrand> DiskManager<B> {
                 }),
             });
         }
-        let mut state = self.wal_file.lock();
-        match &mut state.file {
-            Some(file) => {
-                sync_all_logged(file)?;
-            }
+        let (mut state, save) = lock_at(
+            rank_token, RANK_WAL_FILE, &self.wal_file);
+        let file = match &mut state.file {
+            Some(file) => file,
             None => {
+                unlock_at(rank_token, state, save);
                 return Err(ErrorState::new(Error::DbClosed));
+            }
+        };
+        match sync_all_logged(file) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_at(rank_token, state, save);
+                return Err(ErrorState::io(&e));
             }
         }
         state.synced = state.covered;
-        self.auth_wal.with(move |auth|
+        let save_auth = rank_token.enter(RANK_AUTH_WAL);
+        let result = self.auth_wal.with(move |auth|
             ensures key {
                 auth.new.base ≡ auth.old.base
                 × auth.new.half.name
@@ -1565,7 +1747,10 @@ impl<B: DbBrand> DiskManager<B> {
             auth.fragment = Some(fragment);
             auth.synced = auth.covered;
             Ok(())
-        })
+        });
+        rank_token.exit(save_auth);
+        unlock_at(rank_token, state, save);
+        result
     }
 
     /// Learn meeting (design/10 section 3.2): no disk
@@ -1578,7 +1763,12 @@ impl<B: DbBrand> DiskManager<B> {
     pub(crate) fn learn_session(
         &self,
         agree: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level > 20 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures {
             (e : _) → result ≡ Err e
             → e.error ≢ types.error-Error.NotFound
@@ -1595,7 +1785,8 @@ impl<B: DbBrand> DiskManager<B> {
               × agree.new.fragment.name ≡ B-DbBrand.element_name
         }
     {
-        self.auth_wal.with(move |auth|
+        let save_auth = rank_token.enter(RANK_AUTH_WAL);
+        let result = self.auth_wal.with(move |auth|
             ensures key {
                 auth.new.base ≡ auth.old.base
                 × auth.new.half.name
@@ -1633,7 +1824,9 @@ impl<B: DbBrand> DiskManager<B> {
             );
             auth.fragment = Some(fragment);
             Ok(())
-        })
+        });
+        rank_token.exit(save_auth);
+        result
     }
 
     /// Two-agree form of learn_session.
@@ -1641,7 +1834,12 @@ impl<B: DbBrand> DiskManager<B> {
         &self,
         agree1: &mut AgreeSession<B>,
         agree2: &mut AgreeSession<B>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level > 20 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures {
             (e : _) → result ≡ Err e
             → e.error ≢ types.error-Error.NotFound
@@ -1670,7 +1868,8 @@ impl<B: DbBrand> DiskManager<B> {
                       × agree2.new.fragment.name ≡ agree2.old.fragment.name
         }
     {
-        self.auth_wal.with(move |auth|
+        let save_auth = rank_token.enter(RANK_AUTH_WAL);
+        let result = self.auth_wal.with(move |auth|
             ensures key {
                 auth.new.base ≡ auth.old.base
                 × auth.new.half.name
@@ -1720,7 +1919,9 @@ impl<B: DbBrand> DiskManager<B> {
             );
             auth.fragment = Some(fragment);
             Ok(())
-        })
+        });
+        rank_token.exit(save_auth);
+        result
     }
 
     #[total]
@@ -1739,14 +1940,21 @@ impl<B: DbBrand> DiskManager<B> {
     /// wiring agree from the first meeting (design/10
     /// section 3.2). Normal operation never truncates the
     /// WAL; there is no wal_set_len.
-    pub(crate) fn set_wal_end(&mut self, end: u64)
+    pub(crate) fn set_wal_end(
+        &mut self,
+        end: u64,
+        rank_token: &mut RankToken,
+    )
+        requires { rank_token.old.level > 30 }
         ensures {
             self.new.auth_base ≡ end
             × self.new.auth_installed ≡ false
+            × rank_token.new.level ≡ rank_token.old.level
         }
     {
         {
-            let mut state = self.wal_file.lock();
+            let (mut state, save) = lock_at(
+                rank_token, RANK_WAL_FILE, &self.wal_file);
             let file = state.file.take();
             let path = state.path.clone();
             *state = DiskWalFile {
@@ -1756,6 +1964,7 @@ impl<B: DbBrand> DiskManager<B> {
                 covered: end,
                 synced: end,
             };
+            unlock_at(rank_token, state, save);
         }
         self.auth_base = end;
         self.auth_installed = false;
@@ -1766,17 +1975,33 @@ impl<B: DbBrand> DiskManager<B> {
     /// shutdown protocol reports errors from its earlier steps).
     /// Closing needs no claim: the claim allows closing any open
     /// file at any time.
-    pub(crate) fn close_files(&self) {
+    pub(crate) fn close_files(
+        &self,
+        rank_token: &mut RankToken,
+    )
+        requires { rank_token.old.level > 30 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        // Sequential: db_file (15) released before
+        // wal_file (30) is taken, token restored between.
         let db_file = {
-            let mut state = self.db_file.lock();
-            state.file.take()
+            let (mut state, save) = lock_at(
+                rank_token, RANK_DB_FILE, &self.db_file);
+            let file = state.file.take();
+            unlock_at(rank_token, state, save);
+            file
         };
         if let Some(file) = db_file {
             let _ = file.close();
         }
         let wal_file = {
-            let mut state = self.wal_file.lock();
-            state.file.take()
+            let (mut state, save) = lock_at(
+                rank_token, RANK_WAL_FILE, &self.wal_file);
+            let file = state.file.take();
+            unlock_at(rank_token, state, save);
+            file
         };
         if let Some(file) = wal_file {
             let _ = file.close();
@@ -1813,6 +2038,9 @@ pub(crate) fn open_or_create_files<B: DbBrand>(
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
+    // Pre-publication, single-threaded, no internal lock
+    // held: entry token (design/12 section 8).
+    let mut rank_token = RankToken::entry();
     let db_exists = db_file_exists(filepath);
     let wal_exists = wal_file_exists(filepath);
     if db_exists != wal_exists {
@@ -1828,12 +2056,13 @@ pub(crate) fn open_or_create_files<B: DbBrand>(
             next_tx_id: 1,
             created_with_version: created_with_version,
         };
-        disk.write_page_plain(0, &encode_meta_page(&meta))?;
+        disk.write_page_plain(
+            0, &encode_meta_page(&meta), &mut rank_token)?;
         let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
         root.seal_checksum();
-        disk.write_page_plain(1, &root.image)?;
-        disk.sync_db()?;
-        disk.wal_flush_plain()?;
+        disk.write_page_plain(1, &root.image, &mut rank_token)?;
+        disk.sync_db(&mut rank_token)?;
+        disk.wal_flush_plain(&mut rank_token)?;
         sync_parent_dir(filepath)?;
         return Ok(OpenedFiles { disk: disk, meta: meta, created: true });
     }
@@ -1841,11 +2070,11 @@ pub(crate) fn open_or_create_files<B: DbBrand>(
     let mut wal_file = open_wal_existing(filepath)?;
     let wal_end = Logged::metadata(&mut wal_file)?.len();
     let disk = DiskManager::new(filepath, db_file, wal_file, wal_end);
-    let meta_image = disk.read_page(0)?;
+    let meta_image = disk.read_page(0, &mut rank_token)?;
     let meta = decode_meta_page(&meta_image)?;
     // File geometry: size must be a whole number of pages; the
     // effective page count is max(meta, file_size / 4096).
-    let file_size = disk.db_file_size()?;
+    let file_size = disk.db_file_size(&mut rank_token)?;
     if file_size % (PAGE_SIZE as u64) != 0 {
         return Err(ErrorState::corrupt());
     }
@@ -1894,15 +2123,18 @@ pub(crate) fn create_rebuild_disk<B: DbBrand>(
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
 {
+    // Pre-publication, no internal lock held: entry token.
+    let mut rank_token = RankToken::entry();
     remove_rebuild_if_exists(filepath)?;
     let rebuild_file = open_rebuild_truncate(filepath)?;
     let wal_file = open_wal_existing(filepath)?;
     let disk = DiskManager::new(filepath, rebuild_file, wal_file, wal_end);
-    disk.write_page_plain(0, &encode_meta_page(meta))?;
+    disk.write_page_plain(
+        0, &encode_meta_page(meta), &mut rank_token)?;
     let mut root = TreePage::init(PageType::Leaf, 0, &[])?;
     root.seal_checksum();
-    disk.write_page_plain(1, &root.image)?;
-    disk.sync_db()?;
+    disk.write_page_plain(1, &root.image, &mut rank_token)?;
+    disk.sync_db(&mut rank_token)?;
     Ok(disk)
 }
 
@@ -1921,16 +2153,37 @@ impl MetaAllocator {
         MetaAllocator { meta: Mutex::new(meta) }
     }
 
-    pub(crate) fn snapshot(&self) -> MetaPage {
-        let guard = self.meta.lock();
-        *guard
+    pub(crate) fn snapshot(
+        &self,
+        rank_token: &mut RankToken,
+    ) -> MetaPage
+        requires { rank_token.old.level > 90 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (guard, save) = lock_at(
+            rank_token, RANK_META, &self.meta);
+        let meta = *guard;
+        unlock_at(rank_token, guard, save);
+        meta
     }
 
-    pub(crate) fn write_meta<B: DbBrand>(&self, disk: &DiskManager<B>) -> Result<()>
+    pub(crate) fn write_meta<B: DbBrand>(
+        &self,
+        disk: &DiskManager<B>,
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 90 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let meta = self.snapshot();
-        match disk.write_page(0, &encode_meta_page(&meta)) {
+        let meta = self.snapshot(rank_token);
+        match disk.write_page(
+            0, &encode_meta_page(&meta), rank_token)
+        {
             Ok(_) => Ok(()),
             Err(e) => Err(e),
         }
@@ -1942,45 +2195,80 @@ impl MetaAllocator {
     // TODO(proof): Ok(id) implies id was the previous
     // page_count, page_count advanced by one, and the meta page
     // on disk carries the new count (ids are never reused).
-    pub(crate) fn allocate_page<B: DbBrand>(&self, disk: &DiskManager<B>) -> Result<PageId>
+    pub(crate) fn allocate_page<B: DbBrand>(
+        &self,
+        disk: &DiskManager<B>,
+        rank_token: &mut RankToken,
+    ) -> Result<PageId>
+        requires { rank_token.old.level > 90 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut guard = self.meta.lock();
+        // meta (90) held across the meta-page write:
+        // db_file (15) then auth_db (10) nest below it.
+        let (mut guard, save) = lock_at(
+            rank_token, RANK_META, &self.meta);
         let id = guard.page_count;
         guard.page_count = match id.checked_add(1) {
             Some(next) => next,
             // PageId space exhausted: no ID can be handed out.
-            None => return Err(ErrorState::corrupt()),
+            None => {
+                unlock_at(rank_token, guard, save);
+                return Err(ErrorState::corrupt());
+            }
         };
         let meta = *guard;
         // Meta write under the allocator mutex, as in the original.
         // On failure the allocation did not happen: roll the
         // counter back so the ID is handed out again.
-        match disk.write_page(0, &encode_meta_page(&meta)) {
+        let result = match disk.write_page(
+            0, &encode_meta_page(&meta), rank_token)
+        {
             Ok(_) => Ok(id),
             Err(e) => {
                 guard.page_count -= 1;
                 Err(e)
             }
-        }
+        };
+        unlock_at(rank_token, guard, save);
+        result
     }
 
-    pub(crate) fn set_root<B: DbBrand>(&self, disk: &DiskManager<B>, root: PageId) -> Result<()>
+    pub(crate) fn set_root<B: DbBrand>(
+        &self,
+        disk: &DiskManager<B>,
+        root: PageId,
+        rank_token: &mut RankToken,
+    ) -> Result<()>
+        requires { rank_token.old.level > 90 }
+        ensures {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut guard = self.meta.lock();
+        // meta (90) held across the write, as allocate_page.
+        // Caller swap_root_page_id holds root latch (100)
+        // above this.
+        let (mut guard, save) = lock_at(
+            rank_token, RANK_META, &self.meta);
         let old_root = guard.root_page_id;
         guard.root_page_id = root;
         let meta = *guard;
         // On failure the swap did not happen (original
         // swap_root_page_id restores the meta root likewise).
-        match disk.write_page(0, &encode_meta_page(&meta)) {
+        let result = match disk.write_page(
+            0, &encode_meta_page(&meta), rank_token)
+        {
             Ok(_) => Ok(()),
             Err(e) => {
                 guard.root_page_id = old_root;
                 Err(e)
             }
-        }
+        };
+        unlock_at(rank_token, guard, save);
+        result
     }
 }
 

@@ -16,15 +16,19 @@ detailed inventory in
 document and those disagree, they win.
 
 **Status note.** This file describes `master` after Tier B
-phase 7 and the key-lock deadlock-freedom proof
+phase 7, the key-lock deadlock-freedom proof, and Phases
+A/B1 of the internal deadlock-freedom program
 (2026-12-23): the brand redesign phases 0-7 have landed —
 public brand API, sealed internal surface,
 session/master/stripe/registry fragments, tied page
 assertions, the recovery fold, and final wording/evidence —
-and every key-lock request is proved to resolve grant-or-deny
-with no waiting outcome (section 4.4). Internal
-Mutex/Condvar deadlock freedom is not yet claimed
-(section 7). Two terms used early: a *pinning access* is an
+every key-lock request is proved to resolve grant-or-deny
+with no waiting outcome (section 4.4), the abstract
+internal wait-for model is proved acyclic, and the
+leaf/lower internal locks enforce the rank order by
+contract through linear rank tokens (design/12). Internal
+Mutex/Condvar deadlock freedom of the running system is
+not yet claimed (section 7). Two terms used early: a *pinning access* is an
 operation that locks a key and observes or sets its value
 (section 4.4), and *Tier A / Tier B* distinguish the
 earlier shadow/existential forms from the literal
@@ -605,16 +609,23 @@ design documents:
   written in source. `DbAlgebra` is non-generic; the
   brand tie is the `open` requires plus owner invariants.
 - **Internal deadlock freedom and fairness** are not
-  stated, let alone proved. Key-lock deadlock freedom is
-  proved in the decision-level No-Wait form of section
-  4.4 (grant-or-deny exactly once, no key-lock wait-for
-  edges); the internal mutex/latch/condvar waits still
-  block, latch ordering is a design property tested under
-  stress, and No-Wait means conflicting transactions
-  abort and may livelock or starve under contention.
-  Abort undo park-retries a `BufferFull` step under a
-  bounded deadline while holding locks; that wait is not
-  proved away either.
+  yet claimed for the running system. Key-lock deadlock
+  freedom is proved in the decision-level No-Wait form
+  of section 4.4 (grant-or-deny exactly once, no
+  key-lock wait-for edges). For internal waits, the
+  abstract wait-for model is proved acyclic and Phase B1
+  contract-enforces the rank order at the leaf/lower
+  locks (agree, auth, file, meta, root, pool state, log
+  state/flush/test, both condvars) via rank tokens;
+  frame, stripe, registry, shape, master, TxState,
+  lifecycle and close threading (Phases B2/B3) and the
+  removal of interim boundary tokens remain, so latch
+  ordering there is still an audited design property
+  tested under stress. No-Wait means conflicting
+  transactions abort and may livelock or starve under
+  contention. Abort undo park-retries a `BufferFull`
+  step under a bounded deadline while holding locks;
+  that wait is not proved away either.
 - **Termination and panic-freedom** hold only where
   `#[total]` is claimed.
 - **The test helper** (`jomodb-test-helper`) is
