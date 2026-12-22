@@ -1,34 +1,19 @@
 # 10. Brand/token redesign: connecting the abstract map to the code
 
-Status: Tier A implemented (phase 4, stages (a)-(c) of the
-section-5 proof program); Tier B (literal brand) commissioned
-by the owner 2026-12-21. The counted algebra landed standalone
-at 632f83f and a session/brand prototype proved placement
-(iii) under concurrency (section 13). No Tier B fragment is
-plumbed into runtime code yet and no Tier B claim is made for
-the running system until the phases of section 9 land.
-
-The first Tier B implementation design was reviewed and found
-**not ready for phase 0**: four Critical and ten Major
-findings. The revision responding to that review was
-re-reviewed and again found **not ready for phase 0**
-(findings K1-K3, J1-J6 and minors, disposition in
-section 0). A focused re-review of that revision then found
-two Critical, two Major and four minor findings, also
-dispositioned in section 0. A further re-review of that
-revision then found two Major findings (Major A/B below)
-and eight minors, also dispositioned in section 0. A
-latest re-review of that revision then found two Major
-findings (Major 1/2 in the latest disposition below,
-distinct from the focused re-review's Major 1/2) and
-minors, also dispositioned in section 0. This
-revision is the response to the latest re-review. It
-is not a patch list over the old text; where a finding showed a mechanism unsound or
-unprovable as placed, the mechanism is redesigned below and
-the old form is withdrawn. Phase 0 (the section 4 specs
-delta, specs/proofs only, no runtime plumbing) has landed
-against this revision; phases 1-7 of section 9 have not.
-Do not implement from any pre-review text.
+Status (Tier B phase 7, final wording and evidence):
+phases 0-6 have landed in code (master `9f20e4d` for
+phase 6) and phase 7 removes the scope exclusions now
+closed — internal bypass (sealed `pub(crate)` surface),
+lock-table transition (conditional exchange form),
+literal commit/write-back/begin-end identity,
+relearn-after-removal for learned keys (deposit
+retention), and tx-id wrap (AuthMaster allocation,
+exhaustion answers `Corrupt`) — while keeping the
+first-learn/base-map and physical-durability boundaries
+explicit. Exact claims are section 6.2 as amended by the
+conditional-fallback paragraph there; residuals are
+section 6.3. The review history below is retained as the
+design record.
 
 The question is what redesign would let contracts state, and
 the verified build prove, the statements that
@@ -2986,7 +2971,7 @@ continuously tied since the pin", the condition is now
 expressed at the operation's own linearization point in
 pin/provenance/tied terms.
 
-### 6.1 Without the algebra (Tier A, landed)
+### 6.1 Without the algebra (Tier A, historical — superseded by 6.2)
 
 - Exact provenance ghost in entry: grant/mark/validate
   ensures state the actual provenance including value,
@@ -3047,6 +3032,21 @@ Major 1). In phases 1–4 the page-assertion part of
 this surface is vacuous: `known_pages = ∅` and no page
 assertion exists (Major 2), and no wording from this
 section attaches to those phases.
+
+**Conditionality (phase 7 final wording).** Every
+exchange-form statement in this section attaches where
+the exchange succeeds. Exact conditional fallback: if an
+exchange cannot be made (absent fragment, mirror or
+agreement disagreement, unknown/non-target page,
+candidate or partition failure, bound/level/epoch
+overflow, or publication disagreement after a successful
+runtime swap), the runtime operation proceeds with its
+exact stated result, mirrors/fragments are unchanged by
+the failed exchange, a writer/undo bundle is dropped
+where applicable, and no Tier B exchange claim attaches
+to that operation; public-API ensures still hold. This
+conditionality is part of the final claim, not a scope
+exclusion to be removed.
 
 **Operation ensures**, over named fragments and shadows:
 
@@ -3238,6 +3238,11 @@ each condition in observable terms):
 
 ### 6.3 Still not claimed
 
+- Any Tier B exchange claim for an operation that took
+  the exact conditional fallback (above), locate
+  image-range/level as a guard ensures, and a tree-layer
+  abstract map alone.
+
 - First-learn equality to the recovered base map for an
   untouched, untied key (section 5.7), unless the owner
   chooses the open scan or image comparison
@@ -3278,7 +3283,7 @@ pub trait DbBrand {
 pub struct Db<B: DbBrand> { ... }
 pub struct Tx<B: DbBrand> { ... }
 impl<B: DbBrand> Db<B> {
-    pub fn open(path, options, elem: Element<DbAlgebra, B>)
+    pub fn open(path, options, elem: Element<DbAlgebra>)
         -> Result<Db<B>>
         requires { elem.part ≡ initial_part
                    × elem.name ≡ B::element_name };
@@ -3382,10 +3387,9 @@ enumerated decisions in section 14.
 
 ### 7.3 Sealing the internal surface (decided: `pub(crate)`, M7)
 
-Today every module is `pub` (`buffer_pool`, `crc32c`,
-`db`, `disk`, `error`, `lock_manager`, `log_manager`,
-`log_record`, `page`, `recovery`, `tree`, `tx`), and every
-claim in `08`/`09` excludes direct use of them. With
+Historically every module was `pub` and claims in
+`08`/`09` excluded direct use of them; sealing landed in
+phase 1 and that exclusion is removed in final wording. With
 fragments, bypass becomes harder (a caller without a pin
 fragment cannot mark or validate), but `Tree::put` without
 a key lock would still break the map theorem's hypotheses.
@@ -3954,13 +3958,16 @@ existing ensures to make room.
   first-learn base equality, base-map enumeration,
   WAL-byte segment identity, full Tier B (phase 7
   wording/evidence remains).
-- **Phase 7 — final wording and evidence.** Remove scope
-  exclusions now closed (internal bypass, table
-  transition, literal identity, relearn-after-removal for
-  learned keys, tx-id wrap), keep learn/base and physical
-  durability boundaries explicit, re-capture verification
-  evidence, update `08`/`09` boundary sections and this
-  document's status to the landed tier.
+- **Phase 7 — final wording and evidence (this pass).**
+  Scope exclusions now closed removed (internal bypass,
+  table transition in conditional exchange form, literal
+  identity, relearn-after-removal for learned keys,
+  tx-id wrap), learn/base and physical durability
+  boundaries kept explicit, verification evidence
+  re-captured on master `9f20e4d` plus wording/evidence
+  files only, `08`/`09` boundary sections and this
+  document's status updated to the landed tier, docs
+  accuracy reviewed against code ensures.
 - **Optional, separately gated:** open scan (section 5.7,
   if not taken in phase 6), runtime image comparison at
   load (section 3.3), WAL byte content in the session
@@ -4231,7 +4238,8 @@ Remaining open, not Tier B prerequisites:
     load, WAL byte content in the session encoding, and
     existential/dyn brand erasure — each a separate
     prototype/phase with its own gate if wanted.
-15. Further re-review verdict on this revision (the
-    re-review of the previous revision returned
-    not-ready, K1-K3/J1-J6; section 0). Phase 0 does not
-    start without a passing re-review.
+15. Further re-review verdicts were the phase-0 gate
+    historically; phases 0-7 have since landed as
+    recorded in `TODO.md`. Optional separately-gated
+    items in decision 14 remain open and are not Tier B
+    prerequisites.

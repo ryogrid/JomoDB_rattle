@@ -14,20 +14,18 @@ JomoDB_rattle について、形式手法の前提知識がない読者にも分
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) にあります。
 食い違う場合はそちらが正です。
 
-**現状について。** この文書は Tier B フェーズ1–3を含む
-`master`（2026-12-21）の状態を述べています。証明作業は
-継続中で、「Tier B」と呼ぶブランド再設計（第7節）は、
-フェーズ0の変更と遷移 helper 群を含む単体で証明済みの代数に加え、
-実行系への組み込みがフェーズ3（ブランド配管、セッション断片、
-AuthMaster の begin／end と TxView バンドルの骨格）まで
-入っています。フェーズ4–7は未実装です。作業が進むにつれて
-この文書も更新し、主張は少しずつ強くなっていきます。
+**現状について。** この文書は Tier B フェーズ7（最終文言と証跡、
+2026-12-23）時点の `master` を述べています。ブランド再設計の
+フェーズ0–6はコードに実装済みです。公開ブランド API、内部面の
+sealing、session／master／stripe／registry 断片、tied なページ表明、
+復旧 fold が入っており、この回で最終的な主張と境界を明記します。
 早い段階で出てくる用語を二つだけ先に説明します。
 *pinning access* とは、キーにロックを取ってその値を観測または
-設定する操作のことです（第4.4節）。
-*Tier A / Tier B* は、現在の実行系について証明済みの主張の形
-（Tier A）と、ブランドに基づく文字通りの形として構築中のもの
-（Tier B）を区別する呼び方です。
+設定する操作のことです（第4.4節）。*Tier A / Tier B* は、以前の
+影・存在量化の形と、現在実装済みのブランドに基づく文字通りの
+交換（exchange）の形を区別する呼び方です。交換の主張は交換が
+成功した場合に付き、失敗時は正確な条件付きフォールバックに
+なります（第7節）。
 
 - 証明作業の計画と進捗: [`TODO.md`](TODO.md)
 - 証明済み／未証明の詳細な棚卸し:
@@ -66,8 +64,14 @@ ANSI REPEATABLE READ が許すとおり許容し、interleaving レベルの
 ページ不変条件、分割の計算は正しいことが証明されています。
 ロールバック、スキャンの完全性、木全体の不変条件、
 コミット済み状態へのクラッシュ復旧は、抽象モデル上で
-証明されており、そのモデルと実コードの対応は現時点では
-非形式です。この最後の限定や、その他いくつかの限定は
+証明されており、そのモデルと実コードの対応は非形式です。これと並んで実コード側の
+Tier B の主張があります。条件付きの交換形式によるロック表遷移と
+エントリ削除後も保持される学習済み来歴、pinning validation で
+観測される tied-residency 抽象写像、agree 断片によるコミットと
+書き戻しの文字通りの同一性、master 断片によるトランザクション ID
+割り当て（枯渇時は回り込まず `Corrupt`）、通常復旧では
+ベース相対・rebuild では完全な復旧 fold です。この最後の限定や、
+その他いくつかの限定は
 第7節に明記しています。正直な線引きも結果の一部です。
 
 ## 2. Rattle と AnTT の簡単な解説
@@ -112,11 +116,11 @@ ANSI REPEATABLE READ が許すとおり許容し、interleaving レベルの
 （ロック表、バッファプールのフレーム、ツリーページ）は
 ミューテックスや読み書きロックの内側にあるため、
 自然言語では簡単に述べられる主張——「木全体が各キーをその値に
-写している」など——を、実コード上の契約としてはまだ
-述べられません。そういう場合、このプロジェクトでは
-述べられる最も強い主張を証明し、対応する主張を AnTT の
-抽象モデル上で証明し、その差を文書化しています。
-その差を閉じるのが第7節の Tier B 作業です。
+写している」など——を、ミューテックスの中身に対する契約として
+直接述べることはできません。Tier B は、ロック下で交換される
+ブランド付き表明断片により、その差の多くを閉じました
+（条件付き交換形式、第7節）。その形でも述べられない主張は
+AnTT の抽象モデル上で証明し、非形式な橋渡しを文書化しています。
 
 ## 3. データベースの概要
 
@@ -221,14 +225,11 @@ exec——があれば証明は失敗します。
 履歴の言葉で制限します。全体を通して重要な限定が
 二つあります。被覆はオープン時点の WAL 末尾である
 `base` からの相対であり、再オープン時には既存の
-接頭辞は除かれます。また、素のミューテックスが
-ディスク層より上でセッションの同一性を隠すため、
-そこでの被覆は WAL を開いたセッション全体にわたる
-バイト単位の*和集合*です。各バイトはどれかの
-セッションによって書き込まれた、ということであって、
-特定の一つのセッションである必要はありません。
-これは「このセッションがこのバイト列を同期した」という
-文字通りの主張より弱いものです。
+接頭辞は除かれます。ディスク層より上の被覆は、それ以外については WAL を開いた
+セッション全体にわたるバイト単位の*和集合*です。文字通りの
+同一性の主張は、ブランド要素の名前に結び付いた agree 断片の
+コミット／書き戻しと AuthMaster の begin／end の主張に限られ、
+比較されるのは水位であってバイト内容ではありません。
 
 - ディスク層では、成功した位置指定の WAL 書き込みは
   その範囲と、連続した接頭辞 `[base, covered)` を
@@ -262,9 +263,9 @@ exec——があれば証明は失敗します。
 コードを組み替えずに、ミューテックス、group commit、
 並行トランザクションと合成できます。正確な境界
 （オフセットと被覆は証明済み、*バイト内容*は比較されず、
-上記のコミットと書き戻しの主張は Tier B フェーズ2以降
+上記のコミットと書き戻しの主張は
 ブランド要素の名前に結び付いた文字通りの agree 断片の主張であり、
-begin／end のスロットの主張はフェーズ3以降文字通りの AuthMaster の
+begin／end のスロットの主張は文字通りの AuthMaster の
 主張であり、ディスク層より上のそれ以外の同一セッション同一性は
 主張されない）
 を含む設計は
@@ -285,14 +286,7 @@ read-your-writes を含む）、そして `scan_range` が返す
    場合は、コミット済みであることが強制されます。
    来歴は正確です。値そのものを保持し、エントリが
    生きている間はセルバイトと実行時に比較され、
-   不一致なら答えずに中断します。述べられた範囲内
-   ——1プロセス内の1つの `Db`、公開 API 経由、
-   トランザクション ID が回り込んでいない——では、
-   他者の未コミット変更を観測することは排除されます。
-   ハンドルを破棄した書き込みトランザクションや、まだ巻き戻し中のものも
-   含みます。巻き戻しが終わるまでロックが保持されるからです。
-   範囲外とする唯一の例外は、ロックエントリ削除後や
-   再オープン後の再学習です（第7節）。
+   不一致なら答えずに中断します。内部面は sealing 済み（`pub(crate)`）で公開された内部バイパスはなく、トランザクション ID は master 断片が割り当て、枯渇時は回り込まず `Corrupt` になります。他者の未コミット変更を観測することは排除されます。ハンドルを破棄した書き込みトランザクションや、まだ巻き戻し中のものも含みます。巻き戻しが終わるまでロックが保持されるからです。学習済み来歴は保持者エントリ削除後も stripe deposit に保持されるため、学習済みキーに対する削除後再学習はありません。残る境界は、再オープン後に触れられていない untied キーを初めて学習する場合です（第7節）。
 2. **pin したキーの安定性。** トランザクションがキーに
    共有または排他ロックを持つ間、他のトランザクションが
    そのキーに排他ロックを持つことも、付与されることも
@@ -314,8 +308,9 @@ read-your-writes を含む）、そして `scan_range` が返す
 合わせて、これらは点キーについての REPEATABLE READ の
 要となる部分を、ステップ単位とハンドルの影の形で
 押さえたものです。実スレッド実行に対する
-interleaving レベルの文字通りの定理にはまだなって
-いません（第7節）。**ファントムは明示的に許容**されます。
+interleaving レベルの文字通りの定理ではありません
+（第7節）。ロック表遷移自体は条件付き交換形式で
+述べられています（第7節）。**ファントムは明示的に許容**されます。
 スキャンは返したキーだけをロックするので、スキャンした
 範囲に他のトランザクションが挿入したキーは、再スキャンで
 現れることがあります。これは ANSI REPEATABLE READ であって、
@@ -390,14 +385,15 @@ pin したトランザクションを決して解放しない有限トレース�
 [`crates/jomodb/proofs/`](crates/jomodb/proofs/) にあり、
 デフォルト戦術と適度な数の手書き補題で全目標が閉じるまで
 契約を強化しました。ページ手術の契約はページ不変条件を
-条件としています。検証はロード時に実行されますが、
-ガード／バッファプールの契約は、ラッチ保持中のページへの操作呼び出し箇所で不変条件が成り立つことまでは保証していません。その保証——実ページに対する木全体の不変条件——は Tier B の作業です（第7節）。
+条件としています。Tier B の registry 表明は実ページの選択された
+セル／セパレータを tied します。untied セル、guard ensures としての
+locate イメージ範囲、tree 層だけの写像は主張しません（第7節）。
 
 ### 4.6 抽象モデルの定理：スキャン、木、復旧、ロールバック
 
-述べたい状態が、契約モデルが自明なロックの向こう側に
-あるため、実コード上の契約としてはまだ述べられない主張が
-あります（第2節）。それらについては、AnTT の抽象モデル
+スキャンの完全性や木全体の不変条件など、実コード上の契約としては
+依然として述べられていない主張があります。それらについては、
+AnTT の抽象モデル
 （[`crates/jomodb/specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt)、
 [`design/11-abstract-model.md`](design/11-abstract-model.md)）
 の上で主張を証明しています。モデルは意図的に小さくして
@@ -405,7 +401,7 @@ pin したトランザクションを決して解放しない有限トレース�
 （ルートより下の内部レベル、ページ ID、ラッチ、
 バッファプール、容量は抽象化して除去）、単一状態の
 スキャン、内容レベルの WAL イベントです。その定理は、
-対応するコード側の事実がまだ契約になっていない箇所では、
+対応するコード側の事実が契約になっていない箇所では、
 述べられた仮定を持ちます。
 
 - **スキャンの完全性と順序**：一つの抽象木状態を
@@ -442,7 +438,11 @@ pin したトランザクションを決して解放しない有限トレース�
   あって証明済みではありません。実コードでは内部の
   中断遷移と来歴遷移が証明済みで、内容レベルの主張はモデル側でのみ証明されています。
 
-これらの定理は機械検証済みですが、抽象モデルと実行コードの対応は非形式な議論であって証明ではありません。「モデル化されたアルゴリズムは正しく、コードがそのモデルを実装していることは議論とテストで裏付けられている」と読むべきもので、上記の契約結果より弱く、テストだけより強いものです。モデルとコードを証明で結び付けることこそが Tier B の目的です。
+これらの定理は機械検証済みですが、抽象モデルと実行コードの対応は
+非形式な議論であって証明ではありません。Tier B はこれと並んで
+実コード側の主張——合成表明上の tied-residency 写像定理と復旧 fold
+（通常復旧はベース相対、rebuild は完全）——を第7節の条件付きの形で
+加えます。モデルへの橋渡し自体が証明になるわけではありません。
 
 ## 5. 証明と実装の対応表
 
@@ -458,7 +458,7 @@ pin したトランザクションを決して解放しない有限トレース�
 | ページ、分割、探索 | [`specs/Page.antt`](crates/jomodb/specs/Page.antt)、[`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | ページ不変条件、正確な手術効果、分割はキー列をちょうど二つに分ける、探索は lower bound |
 | ログ解析 | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt)、[`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | 最長の有効な接頭辞、コミット済み／敗者の分類、実際の最大トランザクション ID |
 | スキャン／木／復旧／ロールバックのモデル | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt)、[`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt)、[`design/11-abstract-model.md`](design/11-abstract-model.md) | モデルレベルの正しさ。コードへの橋渡しは非形式 |
-| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | フェーズ0 specs 変更を含む数え上げ付き表明代数は単体で証明済み。組み込みはフェーズ3（ブランド配管、セッション断片、AuthMaster begin／end + TxView バンドル）まで実装済み、フェーズ4–7は未実装 |
+| Tier B 代数 | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt)、[`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt)、[`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | 数え上げ付き表明代数をフェーズ6まで組み込み済み（ブランド API、session／master／stripe／registry 断片、tied ページ、復旧 fold）。交換の主張は交換成功が条件で、失敗時は正確なフォールバック |
 
 ## 6. 形式化の過程で見つかったこと
 
@@ -492,308 +492,37 @@ pin したトランザクションを決して解放しない有限トレース�
 
 ## 7. 証明されていないこと（正直な線引き）
 
-- **Tier B フェーズ4–7は未実装です。**
-  この master では、Tier B は単体のカウント付き表明代数（counted assertion algebra）
-  にフェーズ0の specs 変更を証明したものに加え、実行系への
-  組み込みフェーズ1–3からなります。すなわち公開ブランド API
-  （`Db<B>`／`Tx<B>`）、base／reservoir、sealing、parked 断片
-  （暫定 `known_pages` は空）、セッション断片、AuthMaster の
-  begin／end と `TxView` バンドルの骨格（pinned リストは空。
-  書き込み履歴は各 write push で正確に追加され、不変条件としては
-  Tier A の write-set 写像を undo pop を跨いで保持される接尾辞で
-  拡張します）です。実行系について
-  証明されている文字通りの同一性の主張は、第4.3節のコミットと
-  書き戻しの agree 断片の主張と、フェーズ3の begin／end スロットの
-  主張だけです。残りの組み込み——pin 断片と `TxView` の pinned
-  ミラー、交換（exchange）形式のロック表遷移、実コードに
-  未実装であり、実行系に対するそれ以上の Tier B の主張は
-  なされていません。フェーズ4はこの作業ツリーに実装済みです。
-  stripe 断片と AuthKey ミラーを各 stripe mutex 内で所有し、entry の
-  half を除去し、学習済み provenance を entry 削除後も runtime deposit
-  に保持して学習済みキーに対する削除後再学習を廃止し、grant／denial／
-  re-lock／upgrade／release-one／2つの shared holder／validate
-  learn・compare／全 mark（初回・重複 write、commit、重複・poisoned
-  commit、undo と重複チェーン undo）に対する bundle+stripe および
-  bundle+stripe+master の operated exchange を実行経路で実際に交換し、
-  `TxView` pinned ミラーを埋め、mark-before-put を交換へ移しています。
-  正確な条件付きフォールバックは次のとおりです。bundle の一致が
-  失敗した場合（bundle が無い、またはその断片が stripe の AuthKey
-  ミラー、pin ミラー、holder、deposit、write set のいずれかと一致
-  しない場合）、その操作は bundle 断片を破棄し、該当する場合は
-  bundle state を `AbsentFinishing` へ移し、正確な runtime 経路を
-  続行します。その操作については交換の主張はせず、runtime 結果は
-  契約に stated された正確な条件付き結果です（例えば denial や
-  validate-None では pin ミラーは不変で、bundle state は不変または
-  `AbsentFinishing` です）。フェーズ5はこの作業ツリーに部分的に実装済みです。
-  registry 断片は buffer pool、tree、lock manager で共有される
-  registry mutex に置かれ、page ミラー、known-pages／bound、
-  tied／range／position の逆引き index ミラーが、registry の
-  完全性、leaf の tied 非交性、range の非交性、index 不変条件を
-  満たします。reservoir はこれらのミラーと AuthKey deposit を
-  open 試行を跨いで保持し、prepare 調整では tied 状態と
-  deposit／auth_keys をリセットして（最終試行では auth_keys は空）
-  shape epoch を増やします（epoch 上限 u64::MAX - 1 では交換前に
-  wiring が失敗します）。learn と全 mark は
-  bundle+stripe+registry+master の順で join し、
-  master／registry の known-pages／bound の一致と、そのキーを
-  tied している全 leaf が期待される lookup 値（learn では学習値、
-  mark ではその mark に stated された before／prev／new 値）を
-  持つことを確認します。registry が無い、一致が失敗する、または
-  tied lookup が食い違う場合は、同じ正確な条件付きフォールバック
-  （bundle を破棄し、その操作については交換を主張しない）になります。
-  フェーズ5の chunk 2 もこの作業ツリーに実装済みです。
-allocation 成功後の orphan 作成、未知ページの routed fetch
-load における lazy な page 表明作成、既知ページ（旧 variant
-を問わない）の loaded leaf／internal variant への load 遷移、
-pool state を解放した victim reservation 時点（victim
-write-back の前。claim が巻き戻っても reset は残ります）の
-claim-time tied reset、write latch 下で internal ページへ
-posting する際の separator tie は、いずれもその順序で
-registry+master を join し、candidate ミラーは affected-pair
-条件（変更ミラーの canonical 性と self-ok、全 candidate 表明
-に対する pair 条件。変更されていない pair は旧来の pairwise
-事実を保持）で検査され、tied／range／position index は
-増分的に維持されます（変更ミラーの旧エントリを除去し新
-エントリを挿入。作成時は position エントリも挿入）。loaded
-表明と claim-reset 表明は tied-empty の `Keys(empty)` で、
-header_tied と range_known は false、deposit は何も主張
-しません。separator tie は separator-only です（deposit
-エントリが posting された child になり、`Keys(S)` は
-`Keys(S + {key})` になり、`FullRange` は不変で、header
-フィールド、header_tied、range_known は不変）。作成時は
-bound を `max(bound, pg + 1)` へ引き上げます。
-`pg == u64::MAX` では表現可能な bound が存在しないため
-交換は拒否されます。create／rebuild root 表明（fresh root
-leaf page 1、tied `FullRange`、空 cells）は create／rebuild
-の `build_inner` 後に配線され、fresh wiring の空 registry
-（ミラー、known_pages、master auth_keys が空）の場合にのみ
-成立し、引き継がれた known pages がある場合は正確な
-フォールバックになります。guard snapshot は latch 取得後
-（latch -> registry）に取られ、read guard では履歴的で、
-write guard は自身の registry 交換後に refresh します。
-上記の各交換には同じ正確な条件付きフォールバックがあります。
-registry／master が無い、master／registry の
-known-pages／bound が一致しない、作成 id が既知である
-（rebuild 後に再利用された allocated id を含み、その場合は
-reset 表明が保持されます）、該当する場合に load／claim／
-separator の対象が未知である、bound overflow、range_known
-時に separator key が表明範囲外または image high key の
-外にある、loaded ミラー構築が失敗する、または candidate
-検査が失敗する場合は、ミラー、index、断片は不変で、
-runtime 操作は正確に続行し、その操作には交換の主張は
-付きません。フェーズ5の chunk 3 もこの作業ツリーに
-実装済みです。leaf write latch 下の writer tie は
-bundle+stripe+registry を join し（master は join しません）、
-recovery redo／undo tie は master の auth_keys が空である
-ことを条件に registry+master を join して AuthKey deposit を
-作らず、通常の abort undo は mark 交換の前に before image を
-bundle+stripe+registry で tie し、同一キーの重複 undo は
-bundle+stripe+registry+master を join する単一の
-tie + re-mark 交換を使います（registry が before image を
-tie するのと同時に provenance が Committed(prev) から
-Committed(before) へ、pin observation が Known(prev) から
-Known(before) へ移り、TxView write-set エントリが ghost
-状態で原子的に pop されます。tie が re-mark した不在キー
-erase は NotFound ではなく Ok を返します）。各 tie は対象
-leaf の deposit エントリを適用後の存在／値に設定し（erase
-ではセルを除去して不在を tie します）、Keys tied 集合へ
-キーを加え、既知範囲が保持される場合（range_known が
-設定済みで、キーが [low, high) に入り、コピーした header の
-high／right が一致する場合）にのみ FullRange を維持し、
-そうでなければ FullRange を
-Keys((deposit ∩ old_range) ∪ {key}) へ降格させ、latched
-page から header high／right／lsn／dirty をコピーして
-header_tied を true とし low は変えず、そのキーを tie して
-いる他の全 leaf を正規化します（Keys(S) は S からキーを
-除いた集合へ、キーを含む FullRange は range_known を
-保持したまま Keys((deposit ∩ old_range) からキーを除いた
-集合) へ降格し、不在 tie を落として範囲外 deposit セルは
-tie しません）。ページ全体の再 tie は主張しません。
-成功した writer／undo tie は pin mirrors を
-set-pin 形へ並べ替える場合があり、mirrors リスト不変は
-主張しません。フェーズ5の chunk 4 もこの作業ツリーに
-実装済みです（未コミット）。対象は、transactional／
-recovery／internal split の二分形式と chain 形式に対する
-split activation、および root publication です。
-activation は親ページ書き換えと同じ latch 保持の中で
-行われ、親表明は縮小後のグループへ移り、各 sibling は
-OrphanPage から leaf／internal content へ、単一の join
-交換で遷移します（transactional leaf は
-bundle+stripe+registry+master、同一キー重複 undo では
-activation と re-mark を結合、recovery leaf は auth_keys が
-空であることを条件に registry+master、internal は
-registry+master で呼び出し側 bundle は join しません）。
-tied 状態はコピーした image から構築するのではなく親から
-分割されます。以前に tie されていたキー／separator は
-その範囲を含むグループへ移り、新たに tie されるのは
-引き金となったキーだけです（leaf では適用後の存在／値を
-伴う put キー、internal では posting が split を引き起こした
-separator で、それがグループ内に入る場合のみ。cut
-separator は上方へ posting される時点、または root
-publication で tie されます）。FullRange グループは
-FullRange の親からのみ生じ、sibling の範囲は正確であり、
-親グループの下限は以前から既知だった場合にのみ保持され
-ます（未知の親下限を負の無限大として主張することは
-ありません）。同じ交換でグループ外の表明も正規化されます。
-グループの tied キーは他の leaf から除去され、グループ
-範囲と重なる、グループ tied キーを deposit に持つ、または
-範囲内にグループ tied キーを含む FullRange leaf は
-Keys((deposit ∩ old_range) からグループ tied キーを除いた
-集合) へ降格し、既知範囲が重なる同種の表明（internal は
-同レベルのみ）は range_known／header_tied を消去し、
-internal FullRange は Keys(deposit separator ∩ old_range) へ
-降格します。activation 後の separator posting は separator
-だけを tie します（deposit エントリは posting された子に
-なり、Keys(S) は S にキーを加えた集合へ移り、FullRange は
-そのままです。header はコピーせず、header_tied／
-range_known は不変です）。これは posting 自体が internal
-node を split させる場合も含みます。root publication では、
-用意した root フレームの write latch を、構築から正確な
-image 構築、flush-under-guard（保持中の guard から image を
-コピーし、再 latch はしません。dirty_requested は flush
-成功時にのみ消去されます）、sync、root latch 下での
-期待 root の swap、そして registry+shape+master を join する
-publication 交換まで連続して保持します（orphan は
-level+1 の全範囲 FullRange internal content として
-header_tied と range_known を伴って activation され、
-既知範囲を持つ root 以外の同レベル internal 表明はすべて
-範囲正規化され、TreeShape(new_root, level+1, epoch+1) が
-前任 shape に対して発行されます）。latch は publication の
-後、または flush／sync／swap の失敗によりそのページが
-永遠に orphan のままであると決まった後にのみ解放され、
-swap に負けた競合する用意済み root は何も発行しません。
-raw test-helper 適用（kind 0）は activation を行わず、
-主張も持ちません。candidate 構築は依然として mirror
-リストを走査／clone するため、それより強い正規化コスト
-上限は主張しません。正確な条件付きフォールバックは
-全体に適用されます（registry／master／shape が無い、
-known-pages／bound または shape の不一致、対象が未知、
-leaf／internal でない、または orphan でない、
-template／親／candidate／分割／グループが引き金キーを
-tie すること／引き金 lookup の検査失敗、bundle／stripe
-一致失敗、level または epoch のオーバーフロー、runtime
-swap 成功後の publication 不一致）。runtime は正確に続行し、
-writer／undo bundle フォールバックは bundle を破棄し
-（該当する場合は AbsentFinishing）、失敗した交換では
-mirrors、index、断片は不変で、その操作には交換の主張は
-付きません。同一キー重複 undo の remark activation 後に
-separator posting が失敗した場合は、呼び出し側の
-mirrors／write-set ビューを復元して bundle を破棄し、
-undo ステップが正確に再試行できるようにします。
-tied residency の主張は、第6.2節の tied-residency 形式で
-述べられるようになりました（chunk 5、作業ツリー、
-未コミット）。抽象写像は、合成されたアサーション上の
-`map_lookup`／`own_lookup` であり、コミット済みの値、
-未コミットの before-image（コミット済み写像）と
-new image（書き手自身のビュー。put では `Some v`、
-erase では `None`）、未知キーに対する tied セルまたは
-tied な不在、tied セルと既知の pin 観測が provenance と
-一致すること、対象ページが registry にある場合に
-tie 対象と tie 済み registry が適用イメージを正確に
-保持すること、registry のみの遷移に対する他キーの
-provenance レベルでのフレーム、load／reservoir リセットが
-何も tie しないこと、root publication／separator tie／
-internal 遷移が tied leaf lookup を保存すること、
-範囲内の FullRange leaf を locate が tie し、untied な
-Keys deposit セルには何も主張しないこと、エントリごとの
-`ScanMapOk` についての定理が証明されています。
-この形式を名指しするコードの ensures は、Tx の
-observed／temporal および scan の順序／正確さの ensures、
-tree の writer-tie ctx／bundle／mirror ensures、そして
-今回追加された fetch／locate を通じた guard snapshot の
-同一性、tree get／lookup の値の上限、tree scan の境界
-ensures です。reservoir の tied／deposit リセットは
-rebuild 試行をまたいで再テストされ（最終試行では
-`auth_keys` が空。4フレームのプールで上書き／削除／
-scan／再オープン）、stress phase E は4フレームのプールで
-split／evict／load／未投稿 sibling への下降と再オープンを
-カバーします。scratch mutation は拒否されました。
-コミット済み写像が未コミットの new image を読むこと、
-tied lookup が tied 状態を無視すること、tie 正規化の省略、
-リセットが tied 状態を保持することです。正確な条件付き
-フォールバックは全体を通じて適用されます。失敗した交換は
-その操作に主張を付けず、runtime の結果は正確です。
-フェーズ6（実コード上の recovery fold）も着地しました。
-fold は、コードが実際に適用する列の上で述べられます。
-すなわち、コミット済み after-image をログ順に redo し、
-続いてキーごとに最初の before-image を undo する列です
-（`specs/Abstract.antt` の `fold_images`／`redo_apps`／
-`undo_apps`／`recovery_apps`／`rebuild_apps`）。
-通常の復旧はベース相対です。
-`recovered = fold_images base_map (recovery_apps
-segment)` であり、したがって `recover_abs base_map
-segment` と等しく、すべてのキーで `target_image` と
-一致します（`proofs/Abstract.antt` の `recovery_fold`）。
-ここで `base_map` は復旧中に読み込まれた DB ファイルの
-ページから組み立てられる写像で、列挙はされません。
-セグメントが触れなかったキーは fold の中でベース値を
-保ちます（`fold_images_frame`）。torn-page rebuild は
-完全です。`rebuilt = fold_images empty_map
-(rebuild_apps whole_prefix)` であり、したがって
-`committed_content` そのものと一致します
-（`rebuild_fold`）。checkpoint をまたがないことと
-最初の before-image が正確であることの仮定の下では、
-両経路は一致します（`fold_both_paths`）。
-redo／undo の tied application は registry+master に
-join し、tie 正規化と対象自身の範囲正規化を伴います
-（downgrade は `old_range` と交わり、対象は
-`Keys(S)` から `Keys(S ∪ {k})` へ、separator posting は
-separator のみを tie して header のコピー／更新も
-`header_tied` の設定も行いません）。復旧時の split
-activation は、`auth_keys` が空の下で registry+master に
-join します（leaf。internal も registry+master）。
-いずれもフェーズ5で着地した形です。コード側の undo の
-半分は `run_recovery` の ensures です。コミット済みで
-ない loser エントリの before-image はすべて、outcome が
-返す applied undo list に含まれます（publication で
-破棄される、相異なる loser キー数に比例する一時状態）。
-`apply_image` は適用キー／イメージの上限を ensures
-します。`Db::open` の publication ensures は
-（`open_existing_once`／`open_existing` を通して）
-master seed の active 集合と `auth_keys` が空で、
-`master_next >= 1` であることです。所有者の決定は
-最終です。open scan は行わず（lazy learn 境界が主張の
-文言そのものです）、segment-key deposit も作りません
-（`design/10` 第5.7節の costing note。`Db` の存続期間
-全体にわたり相異なるセグメントキー数に比例するメモリを
-要し、買えるのは初回 lock 前に evict／load された
-セグメント接触キーだけです）。したがって `auth_keys` は
-空で公開され、触れられていない untied キーに対する
-ベース写像との初回 learn の等式は主張しません。
-orphan と internal のアサーションは抽象写像に tied cell を
-寄与しません（`proofs/Algebra.antt` の
-`tied_lookup_orphan`／`tied_lookup_internal`／
-`map_lookup_orphan_internal`）。到達不能なコピー／ゼロ
-ページを DB ファイルへ追加した runtime テスト（正確な
-scan、ghost の不在、再オープン）でも確認され、fold は
-通常経路と rebuild 経路の双方で正確な scan により
-テストされます。scratch mutation は拒否されました。
-undo の before-image 復元を省略すること（代わりに
-`None` を適用すること）は `run_recovery` の undo
-ensures を破ります。抽象側の witness は
-`undo_omitted_not_fold`／`undo_after_not_before` です。
-正確な条件付きフォールバックは上記のとおり全体に
-適用されます。主張しないものは、guard ensures としての locate の
-イメージ範囲／level（guard モデルはラッチされたイメージの
-同一性を公開しません）、tree 層だけの抽象写像（写像の
-主張は Tx の pinning validation で観測される合成
-アサーション上のものです）、未知で untied なキーに対する
-復旧ベース写像との初回 learn の等式（上記の `None`
-ベースケース。lazy learn 境界は最終で、open scan も
-segment-key deposit もありません）、通常復旧のベース
-写像の列挙やセグメントレコードに対する WAL バイトの
-同一性、実行系に対する完全な Tier B の主張です。
-load／learn の境界として、learn は上記の tied-lookup 検査の
-下でのみ主張され、load 遷移は tied 状態を空へリセットする
-ため、claim／load サイクル前に学習された tied 主張は
-それを越えて存続しません。設計は
-  [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
-  なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
-  と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
-  の現状に関する記述は、一部の Tier A 作業より前のものであり、
-  この文書と食い違うように見える場合は、
-  [`docs/VERIFICATION.md`](docs/VERIFICATION.md) と
-  `design/10` 第6.1節が優先します。
+- **Tier B の交換の主張は条件付きです。** フェーズ0–6は
+  実装済みで、フェーズ7はこの最終文言と証跡の回です。
+  交換が成功した場合、ロック表遷移、tied セルの一致、
+  抽象写像（Tx の pinning validation で観測される合成
+  表明上の `map_lookup`／`own_lookup`）、分割／ルート
+  遷移、復旧時の tied 適用は交換形式で述べられます。
+  正確な条件付きフォールバックとして、交換ができない
+  場合（断片が無い、ミラー／一致の不一致、未知または
+  対象外ページ、candidate／partition の失敗、
+  bound／level／epoch の溢れ、実行時 swap 成功後の
+  publication 不一致）は、実行時操作は述べられた正確な
+  結果で進み、失敗した交換はミラー／断片を変更せず、
+  該当する場合は writer／undo バンドルを破棄し、その
+  操作には Tier B 交換の主張は付きません。公開 API の
+  ensures は保たれます。設計は
+  [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)
+  第6.2–6.3節です。
+- **初回 learn／ベース写像。** 通常復旧はベース相対で
+  rebuild は空写像に対して完全ですが、通常復旧の
+  ベース写像は列挙されず、セグメントレコードに対する
+  WAL バイト同一性は主張せず、触れられていない untied
+  キーに対する初回 learn のベース写像との等式も主張
+  しません（open scan なし、segment-key deposit なし。
+  `auth_keys` は空で公開され、load／claim reset は
+  tied 状態を消去します）。untied な deposit
+  セル／セパレータ、範囲不明ページの範囲非交性、
+  guard ensures としての locate イメージ範囲／level、
+  tree 層だけの抽象写像は主張しません。poisoned
+  commit には耐久性の ensures は付かず、その値が観測
+  可能であることも主張せず、poisoned な `Db` での
+  pinning 観測はダーティリードなしの主張から除かれます。
 - **抽象モデルの橋渡しは非形式です。** スキャンの完全性、
   木全体の不変条件、定理Bの復旧、やり直しの冪等性、
   内容レベルのロールバックは、モデル（第4.6節）の上で
@@ -808,11 +537,13 @@ load／learn の境界として、learn は上記の tied-lookup 検査の
   （kill -9、壊れたページの作り直し、C++ 実装との
   相互クラッシュ復旧）で担保されており、証明では
   ありません。
-- **古いイメージの再学習。** ロックエントリが削除された後や
-  データベースが再オープンされた後、キーの最初の観測は
-  コミット済み来歴として学習されます。ちょうどその時点で
-  古いがチェックサムは正常なイメージは、現在の内容として
-  定義され、正確な来歴の主張の範囲外とされています。
+- **別プロセス／ブランドの寿命。** ファイルは別プロセスに対して
+  ロックされません。一つのブランド型は、失敗した open と
+  再オープンを含め、プログラムの寿命を通じて一つの `Db`
+  インスタンスに使われます。検証済み再オープン／再試行
+  ループはなく、検証済みインスタンス数はソースに書かれた
+  ブランド型の数で制限されます。`DbAlgebra` は非ジェネリックで、
+  ブランドの結び付きは `open` の requires と owner 不変条件です。
 - **デッドロックが起こらないことと公平性**は、述べられてもおらず、
   まして証明されていません。No-Wait は競合する
   トランザクションが中断し、競合下で飢餓し得ることを
@@ -825,8 +556,11 @@ load／learn の境界として、learn は上記の tied-lookup 検査の
   すべても同様です。C++ 実装とのバイト互換性は
   双方向にテストされており、証明されていません。
 - **信頼の前提。** 結果は、第8節に示すコミットの
-  Rattle コンパイラ、その標準ライブラリ契約、AnTT を
-  信頼しています。公理は使われておらず、ユーザー定義の
+  Rattle コンパイラ、その標準ライブラリ契約、AnTT と、
+  呼び出し側が `Db::open` の requires（要素の part が
+  ちょうど `initial_part`、名前が `B::element_name` として
+  インスタンス化されること）を満たすことを信頼しています。
+  公理は使われておらず、ユーザー定義の
   `Owns` インスタンスも追加されていません。
   これが変われば、ビルドが公理を表示し、この文書の
   更新が必要になります。
@@ -850,10 +584,11 @@ Bazel 9.3.1 が `.bazelversion` に固定されています
 Rattle ソースツリーを使いました。クリーンビルドの
 記録は
 [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
-にあります。これはコミット `7f5b07b`、Tier B 代数ゲートより
-前に記録されたもので、現在の master のビルド記録というより、
-Tier A 検証ビルドの証拠です。`flush_exact` の短い同期の
-検査を取り除くと拒否される、という負の対照（negative control）も含まれています。
+にあり、フェーズ7として master `9f20e4d` にフェーズ7の
+文言／証跡ファイルだけを加えた状態で再取得しました
+（クリーン検証ビルド、公理／unconfined の grep、C++ 互換を含む
+run-all、`flush_exact` の短い同期検査を取り除くと拒否される
+負の対照）。
 
 クラッシュスイートや（スキップされるか C++ ツリーが
 利用できない場合を除き）C++ 相互互換スイートを含む
@@ -886,7 +621,7 @@ Tier A 検証ビルドの証拠です。`flush_exact` の短い同期の
 | provenance（来歴） | 現在の値がコミット済みか、あるトランザクションの未コミット書き込みかという、キー単位の記録 |
 | pinning access | キーにロックを取ってその値を観測または設定する操作 |
 | ファントム | 繰り返した範囲スキャンに新しいキーが現れること。ANSI REPEATABLE READ が許す |
-| WAL ルール | ダーティページを書き戻す前に、そのページの LSN まで WAL を同期する規則（ここでは Tier A の水位に関する形で証明済み、第4.3節） |
+| WAL ルール | ダーティページを書き戻す前に、そのページの LSN まで WAL を同期する規則（水位と文字通りの agree 断片の形で証明済み、第4.3節） |
 | セッション／base／影 | ファイルセッションは開いたファイル一つの履歴。`base` はオープン時点の WAL 末尾。影はハンドルに保持される、水位の契約から見えるコピー |
 | ブランド（Tier B） | ghost 状態を一つのデータベースインスタンスに結び付ける型レベルの同一性。契約が共有状態を特定できるようにする |
 | 抽象モデル | アルゴリズムの数学的モデル。AnTT で証明され、コードへの橋渡しは非形式 |

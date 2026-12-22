@@ -1,139 +1,163 @@
-JomoDB_rattle - verified build evidence
-=======================================
+JomoDB_rattle - verified build evidence (Tier B phase 7)
+=========================================================
 
-date: 2026-12-21T04:41:48+09:00
-commit: 7f5b07b9686702c4992b1b1eea1131c4e7bf2abe (master)
-working tree on top of that commit: README.md, TODO.md,
-docs/VERIFICATION.md wording updates and this evidence file
-only; no source changes (git status at the end)
-rattle tree: commit 3237c1496bb7566637d2bacf51c67d8c984d4e56 (no version number)
-machine: <redacted-host> (x86_64 Linux); user and home paths
-redacted below
-bazel: bazel 9.3.1 (pinned in .bazelversion; bazelisk-downloaded binary
-invoked directly, recorded as bazelisk below)
+date: 2026-12-23 (JST; timestamps in logs below)
+commit: 9f20e4d7f5841c2cfa9ef41efe5620411421c343 (master,
+Tier B phase 6) plus phase-7 wording/evidence files only
+(README.md, TODO.md, PROOF_ABSTRACT.md,
+PROOF_ABSTRACT_JA.md, design/08-repeatable-read.md,
+design/09-no-dirty-reads.md,
+design/10-brand-token-redesign.md,
+docs/VERIFICATION.md, this file); no source changes.
+The build/test/negative-control runs below were made on
+the clean 9f20e4d tree (git status empty after restore).
+rattle tree: commit 3237c1496bb7566637d2bacf51c67d8c984d4e56
+(no version number)
+machine: <redacted-host> (x86_64 Linux); user and home
+paths redacted below
+bazel: bazel 9.3.1 (pinned in .bazelversion;
+bazelisk-downloaded binary invoked directly, recorded
+as bazelisk below)
 
-What this shows: a clean verified build of the library and
-CLI succeeds (exit 0), which in rattle means every contract
-goal is discharged -- including section-5 phase 1 pure
-functions (byte/page/log codecs, CRC-32C spec, compare
-total order, log analysis), phase 2 page ghost invariant,
-phase 3 abstract-model theorems (scan, whole-tree
-invariant, Theorem B recovery, redo idempotence, rollback;
-bridge to real code informal, design/11), and phase 4
-Tier A stages (a)-(c): flush_exact bound with commit
-synced_shadow >= durable_end and write-back exact flush,
-exact in-entry provenance with validate compare/learn,
-Tx pinned-shadow temporal ensures with scan
-ascending/in-range order. No axiom is printed (grep count
-0) and no axiom is declared in crates/ specs or proofs;
-no function in the library or CLI is #[unconfined]
-(grep count 0). Theorem/verdict artifacts are listed with
-sizes and sha256. run-all passes. A negative control --
-removing the short-sync check from
+What this shows: a clean verified build of the library
+and CLI succeeds (exit 0), which in rattle means every
+contract goal is discharged -- including Tier B phases
+0-6: counted assertion algebra plumbed into the running
+system (brand API, sealed pub(crate) surface, session /
+AuthMaster / stripe AuthKey+pin / registry tied-page
+fragments), conditional exchange-form lock-table
+transition with exact conditional fallback, learned
+provenance retained after holder-entry removal, literal
+agree-fragment commit/write-back identity and AuthMaster
+begin/end (tx-id exhaustion answers Corrupt, never
+wraps), tied-residency abstract map at Tx pinning
+validation, and the recovery fold (normal base-relative,
+rebuild complete). No axiom is declared in specs/proofs
+(grep count 0); the only #[unconfined] in the tree is
+the pre-existing one in the proved=False test helper
+(crates/jomodb/src/test_helper.rt), none in library/CLI
+entry sources. Theorem/verdict artifacts are listed
+with sizes and sha256. run-all passes (303 unit checks,
+sealing audit, repl, crash, stress, C++ compatibility
+both directions). A negative control -- replacing
+`if agree.synced < target {` with `if false {` in
 LogManager::flush_exact so Ok no longer implies
-synced >= target -- is rejected (exit nonzero), so the
-flush_exact ensures is not vacuous; the same goal selector
-passes on the unmodified code first.
-Boundaries (not proved): literal Tier B / brand claims --
-dynamic counted pin-fragment algebra, lock-table
-transition in exchange form, whole-tree abstract map and
-recovery content fold on real code, literal same-session
-WAL identity above the disk layer, WAL byte contents, no
-public brand API (docs/VERIFICATION.md, design/10
-sections 6.1-6.3). The test helper crate is proved = False
-and outside this evidence.
+agree.synced >= target -- is rejected (exit 1, goal
+returns-clause-unnamed-2 unproved); the same selector
+passes on unmodified code first, and the file was
+restored (empty diff).
+Boundaries (not proved): first-learn equality to the
+recovered base map for an untouched, untied key,
+base-map enumeration, WAL-byte segment identity, untied
+cells/separators, locate image-range as a guard ensures,
+tree-layer map alone, byte contents, physical
+durability, second process, scan snapshot/serializability,
+deadlock/liveness (docs/VERIFICATION.md, design/10
+sections 6.2-6.3).
 
 ----------------------------------------------------------------
 command: bazelisk clean
-----------------------------------------------------------------
-INFO: Starting clean (this may take a while). Use --async if the clean takes more than several minutes.
-exit: 0
-
-----------------------------------------------------------------
 command: bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
 ----------------------------------------------------------------
+
+INFO: Starting clean (this may take a while). Use --async if the clean takes more than several minutes.
+clean-exit:0
 Computing main repo mapping: 
 Loading: 
 Loading: 0 packages loaded
 Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 Analyzing: 2 targets (6 packages loaded, 6 targets configured)
 
-Analyzing: 2 targets (175 packages loaded, 8344 targets configured)
-[1 / 1] no actions running
-INFO: Analyzed 2 targets (175 packages loaded, 8344 targets configured).
-[7 / 81] Running the interface step of @rattle//library/core:core; 0s linux-sandbox ... (3 actions, 2 running)
-[33 / 81] Checking the logic of @rattle//bazel:checked_logic; 0s linux-sandbox ... (3 actions running)
-[42 / 81] Checking the logic of @rattle//bazel:checked_logic; 2s linux-sandbox
+Analyzing: 2 targets (134 packages loaded, 5141 targets configured)
+
+INFO: Analyzed 2 targets (175 packages loaded, 8349 targets configured).
+[6 / 81] Running the bodies step of @rattle//library/core:core; 0s linux-sandbox ... (3 actions running)
+[22 / 81] Checking the logic of @rattle//bazel:checked_logic; 0s linux-sandbox ... (5 actions running)
+[34 / 81] Checking the logic of @rattle//bazel:checked_logic; 1s linux-sandbox ... (3 actions, 2 running)
+[42 / 81] Checking the logic of @rattle//bazel:checked_logic; 3s linux-sandbox
 [43 / 81] [Prepa] Checking the logic of @rattle//bazel:checked_linux_logic
 [43 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 1s linux-sandbox ... (3 actions running)
 [44 / 81] Checking the logic of @rattle//bazel:checked_linux_logic; 3s linux-sandbox ... (2 actions running)
 [45 / 81] Checking the contracts of @rattle//library/core:core; 5s linux-sandbox
 [45 / 81] Checking the contracts of @rattle//library/core:core; 16s linux-sandbox
-[46 / 81] [Prepa] Checking the contracts of @rattle//library/global:global ... (4 actions, 0 running)
-[50 / 81] Checking the theorem of @rattle//library/global:global.tests; 1s linux-sandbox ... (5 actions, 4 running)
+[46 / 81] [Prepa] Checking the theorem of @rattle//library/global:global.tests ... (4 actions, 0 running)
+[49 / 81] Checking the theorem of @rattle//library/global:global.tests; 1s linux-sandbox ... (5 actions running)
 [51 / 81] Checking the contracts of @rattle//library/os:os; 2s linux-sandbox ... (4 actions running)
-[54 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (4 actions running)
+[53 / 81] Checking the theorem of @rattle//library/core:core; 4s linux-sandbox ... (5 actions running)
+[54 / 81] Checking the theorem of @rattle//library/core:core; 5s linux-sandbox ... (4 actions running)
 [55 / 81] Checking the theorem of @rattle//library/core:core; 6s linux-sandbox ... (6 actions running)
-[60 / 81] Checking the theorem of @rattle//library/core:core; 7s linux-sandbox ... (7 actions, 4 running)
-[61 / 81] Checking the theorem of @rattle//library/core:core; 8s linux-sandbox ... (6 actions, 5 running)
-[62 / 81] Checking the theorem of @rattle//library/core:core; 9s linux-sandbox ... (5 actions, 4 running)
-[62 / 81] Checking the theorem of @rattle//library/core:core; 20s linux-sandbox ... (5 actions, 4 running)
-[63 / 81] Checking the theorem of @rattle//library/core:core; 21s linux-sandbox ... (5 actions, 4 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 23s linux-sandbox ... (3 actions, 2 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 34s linux-sandbox ... (3 actions, 2 running)
-[66 / 81] Checking the theorem of @rattle//library/core:core; 36s linux-sandbox ... (3 actions running)
-[67 / 81] Checking the theorem of @rattle//library/core:core; 37s linux-sandbox ... (5 actions, 4 running)
-[69 / 81] Checking the theorem of @rattle//library/core:core; 38s linux-sandbox ... (3 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 39s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 41s linux-sandbox ... (5 actions, 2 running)
+[57 / 81] Checking the theorem of @rattle//library/core:core; 8s linux-sandbox ... (5 actions running)
+[60 / 81] Checking the theorem of @rattle//library/core:core; 9s linux-sandbox ... (7 actions, 5 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 11s linux-sandbox ... (5 actions, 4 running)
+[62 / 81] Checking the theorem of @rattle//library/core:core; 21s linux-sandbox ... (5 actions, 4 running)
+[64 / 81] Checking the theorem of @rattle//library/core:core; 23s linux-sandbox ... (5 actions, 4 running)
+[65 / 81] Checking the theorem of @rattle//library/core:core; 25s linux-sandbox ... (4 actions, 3 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 27s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 37s linux-sandbox ... (3 actions, 2 running)
+[66 / 81] Checking the theorem of @rattle//library/core:core; 42s linux-sandbox ... (3 actions running)
+[67 / 81] Checking the theorem of @rattle//library/core:core; 44s linux-sandbox ... (5 actions, 2 running)
+[67 / 81] Checking the theorem of @rattle//library/core:core; 46s linux-sandbox ... (5 actions, 4 running)
+[69 / 81] Checking the theorem of @rattle//library/core:core; 48s linux-sandbox ... (3 actions, 2 running)
+[69 / 81] Checking the theorem of @rattle//library/core:core; 49s linux-sandbox ... (3 actions running)
 [70 / 81] Checking the theorem of @rattle//library/core:core; 51s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 81s linux-sandbox ... (5 actions, 2 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 123s linux-sandbox ... (5 actions, 4 running)
-[70 / 81] Checking the theorem of @rattle//library/core:core; 123s linux-sandbox ... (5 actions running)
-[71 / 81] Checking the theorem of @rattle//library/std:std; 85s linux-sandbox ... (5 actions, 4 running)
-[72 / 81] Checking the theorem of @rattle//library/std:std; 86s linux-sandbox ... (4 actions running)
-[73 / 81] Checking the theorem of @rattle//library/std:std; 94s linux-sandbox ... (3 actions running)
-[74 / 81] Checking the theorem of @rattle//library/std:std; 103s linux-sandbox ... (2 actions running)
-[74 / 81] Checking the theorem of @rattle//library/std:std; 114s linux-sandbox ... (2 actions running)
-[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 44s linux-sandbox ... (2 actions, 1 running)
-[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 45s linux-sandbox ... (2 actions running)
-[76 / 81] Checking the typing of @rattle//library/std:std; 5s linux-sandbox ... (2 actions, 1 running)
-[76 / 81] Checking the typing of @rattle//library/std:std; 6s linux-sandbox ... (2 actions running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 60s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 90s linux-sandbox ... (5 actions, 2 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 146s linux-sandbox ... (5 actions, 4 running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 148s linux-sandbox ... (5 actions running)
+[70 / 81] Checking the theorem of @rattle//library/core:core; 151s linux-sandbox ... (5 actions running)
+[71 / 81] Checking the theorem of @rattle//library/std:std; 110s linux-sandbox ... (5 actions, 4 running)
+[71 / 81] Checking the theorem of @rattle//library/std:std; 112s linux-sandbox ... (5 actions, 4 running)
+[71 / 81] Checking the theorem of @rattle//library/std:std; 113s linux-sandbox ... (5 actions running)
+[72 / 81] Checking the theorem of @rattle//library/std:std; 115s linux-sandbox ... (4 actions running)
+[73 / 81] Checking the theorem of @rattle//library/std:std; 122s linux-sandbox ... (3 actions running)
+[74 / 81] Checking the theorem of @rattle//library/std:std; 127s linux-sandbox ... (2 actions running)
+[74 / 81] Checking the theorem of @rattle//library/std:std; 138s linux-sandbox ... (2 actions running)
+[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 67s linux-sandbox ... (2 actions, 1 running)
+[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 68s linux-sandbox ... (2 actions running)
+[75 / 81] Checking the theorem of //crates/jomodb:jomodb; 79s linux-sandbox ... (2 actions running)
+[76 / 81] Checking the theorem of //crates/jomodb:jomodb; 82s linux-sandbox
+[76 / 81] Checking the theorem of //crates/jomodb:jomodb; 93s linux-sandbox
+[77 / 81] [Prepa] Checking the typing of //crates/jomodb:jomodb
 [78 / 81] [Prepa] Checking the verdict of //crates/jomodb-cli:jomodb_cli
 [78 / 81] Checking the verdict of //crates/jomodb-cli:jomodb_cli; 1s linux-sandbox
 [79 / 81] [Prepa] RattlePublish crates/jomodb-cli/jomodb_cli
 INFO: Found 2 targets...
-INFO: Elapsed time: 221.557s, Critical Path: 211.52s
+INFO: Elapsed time: 313.786s, Critical Path: 303.05s
 INFO: 81 processes: 12 internal, 69 linux-sandbox.
 INFO: Build completed successfully, 81 total actions
-exit: 0
+build-exit:0
+2026-12-23T00:32:14+09:00
 
 ----------------------------------------------------------------
-axiom / unconfined grep counts
+axiom / unconfined greps, artifacts, build.sh, run-all
 ----------------------------------------------------------------
-axiom lines in build output: 0
+=== axiom/unconfined greps ===
 command: grep -rni axiom crates/jomodb/specs crates/jomodb/proofs crates/jomodb-cli/specs crates/jomodb-cli/proofs | wc -l
-command: grep -rn unconfined crates/jomodb/src crates/jomodb-cli/src | wc -l
 0
+command: grep -rn unconfined crates/jomodb/src crates/jomodb-cli/src
+crates/jomodb/src/test_helper.rt:3655:#[unconfined]
+grep-exit:0
+command: grep -rn unconfined crates/jomodb/src/lib.rt crates/jomodb-cli/src/main.rt | wc -l
 0
-
-----------------------------------------------------------------
-theorem/verdict artifacts
-----------------------------------------------------------------
-command: ls -l bazel-bin/crates/jomodb/jomodb.theorem bazel-bin/crates/jomodb/jomodb.tests.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.tests.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
-command: sha256sum bazel-bin/crates/jomodb/jomodb.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.theorem bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
--r-xr-xr-x 1 <redacted-user> <redacted-user>        0 Dec 21 04:44 bazel-bin/crates/jomodb-cli/jomodb_cli.tests.theorem
--r-xr-xr-x 1 <redacted-user> <redacted-user>  3814651 Dec 21 04:44 bazel-bin/crates/jomodb-cli/jomodb_cli.theorem
--r-xr-xr-x 1 <redacted-user> <redacted-user>   463000 Dec 21 04:45 bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
--r-xr-xr-x 1 <redacted-user> <redacted-user>        0 Dec 21 04:43 bazel-bin/crates/jomodb/jomodb.tests.theorem
--r-xr-xr-x 1 <redacted-user> <redacted-user> 27199696 Dec 21 04:45 bazel-bin/crates/jomodb/jomodb.theorem
-e450e958c6ed8ab08fbe4a0c90b7fc29e16966d74b6fb23b19e3967f2b181cb1  bazel-bin/crates/jomodb/jomodb.theorem
-356ead0855a2599fa678f98832b753dc96426ae24698628a1e28de016631b545  bazel-bin/crates/jomodb-cli/jomodb_cli.theorem
-8ac9765b45fb6be2f35c9d2eed8c00fa1d8e2348327d8a0b789a802a4d3e2ee2  bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
-
-----------------------------------------------------------------
-command: ./tests/run-all.sh
-----------------------------------------------------------------
+=== artifacts ===
+-r-xr-xr-x 1 <redacted-user> <redacted-user>        0 Dec 23 00:30 bazel-bin/crates/jomodb-cli/jomodb_cli.tests.theorem
+-r-xr-xr-x 1 <redacted-user> <redacted-user>  3881614 Dec 23 00:30 bazel-bin/crates/jomodb-cli/jomodb_cli.theorem
+-r-xr-xr-x 1 <redacted-user> <redacted-user>   831432 Dec 23 00:32 bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
+-r-xr-xr-x 1 <redacted-user> <redacted-user>        0 Dec 23 00:28 bazel-bin/crates/jomodb/jomodb.tests.theorem
+-r-xr-xr-x 1 <redacted-user> <redacted-user> 39265154 Dec 23 00:32 bazel-bin/crates/jomodb/jomodb.theorem
+90b6e5bcbc472d9ee3e9994de5143c6529d1af885e06919a613b15540988cfee  bazel-bin/crates/jomodb/jomodb.theorem
+824a0086d0e1af72359f398ccb35419b40aa66c9caa86b46da42520e3e588845  bazel-bin/crates/jomodb-cli/jomodb_cli.theorem
+73dea8d2ecdaea31e66fa5b903e588bcc17ab4f549203c5c376aa17d9d29ed79  bazel-bin/crates/jomodb-cli/jomodb_cli.verdict
+=== build.sh ===
+note: this build checks no proof, so no theorem covers it
+built target/jomodb-cli
+note: this build checks no proof, so no theorem covers it
+built target/jomodb-test-helper
+buildsh-exit:0
+=== run-all ===
+== sealing audit ==
+note: this build checks no proof, so no theorem covers it
+sealing audit passed
 == unit ==
 ok - crc empty
 ok - crc 123456789
@@ -192,6 +216,7 @@ ok - page write/read
 ok - wal offsets
 ok - wal size
 ok - wal read back
+ok - wal agree synced bound
 ok - allocate id 2
 ok - meta page_count 3 after alloc
 ok - closed read DbClosed
@@ -273,7 +298,9 @@ ok - log short span corrupt
 ok - log stream stepping
 ok - log append lsns
 ok - log watermarks after spill
+ok - log flush agree bound
 ok - log flush watermark
+ok - log flush clamp goal
 ok - log flush clamps
 ok - log oversized direct write
 ok - log oversized flush
@@ -302,11 +329,37 @@ ok - prov learn exact
 ok - prov mismatch refused
 ok - prov absent mismatch refused
 ok - prov reacquire
-ok - prov relearn after release
+ok - prov relearn after release retired
+ok - prov deposit retained
 ok - prov mark exact
 ok - prov stale cell refused after mark
 ok - prov undo mark exact
 ok - prov validate after undo
+ok - prov duplicate keep exact
+ok - prov duplicate keep idempotent
+ok - bundle first grant S
+ok - bundle second shared holder
+ok - bundle learn joins master
+ok - bundle validate compare
+ok - bundle denial no exchange
+ok - bundle re-lock no exchange
+ok - bundle release shared 2 to 1
+ok - bundle upgrade sole holder
+ok - bundle mark first write
+ok - bundle mark duplicate write
+ok - bundle validate own write
+ok - bundle mark commit
+ok - bundle mark commit duplicate
+ok - bundle release last holder deposit
+ok - bundle grant against deposit
+ok - bundle deposit relearn retired
+ok - bundle deposit compare
+ok - bundle mark after deposit
+ok - bundle mark duplicate chain
+ok - bundle undo duplicate last
+ok - bundle undo duplicate first
+ok - bundle release after undo
+ok - bundle release non-holder no-op
 ok - tx own write visible
 ok - tx finished TxNotActive
 ok - tx committed visible
@@ -321,6 +374,7 @@ ok - tx alive after validation errors
 ok - tx scan start>=end empty
 ok - tx scan bound KeyTooLarge
 ok - tx rollback undoes
+ok - master active holds writing-drop tx
 ok - tx drop defers undo, key locked
 ok - tx drop read-only releases locks
 ok - tx delete committed
@@ -351,16 +405,21 @@ ok - db DbClosed precedence over TxNotActive
 ok - db wal has commit
 ok - db wal ends with checkpoint
 ok - db reopen sees committed
+ok - master active holds idle tx
+ok - master active drops idle tx at shutdown
 ok - db idle tx DbClosed after shutdown
 ok - db idle tx writes absent
 ok - db committed survives
 ok - db commit flush failure Io
 ok - db poisoned begin Io
+ok - failed begin consumes no id
 ok - db poisoned active tx Io
 ok - db poisoned shutdown errors
 ok - pending undo rollback fails Io
+ok - master active holds pending-undo tx
 ok - pending undo keeps lock
 ok - pending undo retry succeeds
+ok - master active drops tx after undo retry
 ok - pending undo restored before-image
 ok - shutdown abort failure errors
 ok - no checkpoint after failed abort
@@ -387,6 +446,10 @@ ok - rebuild meta page corruption
 ok - rebuild all keys present
 ok - rebuild replay corruption recovered
 ok - rebuild replay other keys intact
+ok - reservoir reset rebuild recovered
+ok - reservoir reset overwrite delete scan
+ok - reservoir reset reopen odd present
+ok - reservoir reset reopen even absent
 ok - recovery checkpoint-start state
 ok - rebuild full-replay same state
 ok - rebuild refusal wal empty
@@ -394,7 +457,12 @@ ok - rebuild empty wal refused
 ok - recovery geometry Corrupt no rebuild
 ok - short root rebuild recovers
 ok - short meta rebuild recovers
-259 passed, 0 failed
+ok - phase6 fold normal exact scan
+ok - phase6 fold rebuild exact scan
+ok - phase6 orphan internal excluded scan
+ok - phase6 orphan ghost absent
+ok - phase6 orphan reopen exact count
+303 passed, 0 failed
 == repl ==
 repl: ok
 == crash ==
@@ -412,38 +480,19 @@ stress: ok
 compat: C++ jomodb-cli built
 compat: create/read/write both directions ok
 compat: seeded DB both directions ok
-compat: C++ recovers rattle crash DB (56 entries, min 55)
+compat: C++ recovers rattle crash DB (40 entries, min 39)
 compat: rattle rebuilds torn C++ DB ok
 compat: ok
 all suites passed
-exit: 0
+runall-exit:0
 
 ----------------------------------------------------------------
-command: bazelisk run //crates/jomodb:jomodb.dev -- --only log_manager-impl-LogManager-flush_exact
-----------------------------------------------------------------
-Computing main repo mapping: 
-Loading: 
-Loading: 0 packages loaded
-Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
-Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
-
-INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 1 target configured).
-INFO: Found 1 target...
-Target //crates/jomodb:jomodb.dev up-to-date:
-  bazel-bin/crates/jomodb/jomodb.dev
-INFO: Elapsed time: 0.942s, Critical Path: 0.68s
-INFO: 6 processes: 6 internal.
-INFO: Build completed successfully, 6 total actions
-INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
-jomodb passes its trial, given --only log_manager-impl-LogManager-flush_exact. Only a build checks the rest, and gives a verdict.
-exit: 0
-
-----------------------------------------------------------------
-negative control: replace `if synced < target {` with
+command: bazelisk run //crates/jomodb:jomodb.dev -- --only log_manager
+negative control: replace `if agree.synced < target {` with
 `if false {` in LogManager::flush_exact
-(crates/jomodb/src/log_manager.rt), then
-command: bazelisk run //crates/jomodb:jomodb.dev -- --only log_manager-impl-LogManager-flush_exact
+(crates/jomodb/src/log_manager.rt), same selector
 ----------------------------------------------------------------
+=== selector clean ===
 Computing main repo mapping: 
 Loading: 
 Loading: 0 packages loaded
@@ -454,67 +503,129 @@ INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets c
 INFO: Found 1 target...
 Target //crates/jomodb:jomodb.dev up-to-date:
   bazel-bin/crates/jomodb/jomodb.dev
-INFO: Elapsed time: 0.222s, Critical Path: 0.00s
+INFO: Elapsed time: 0.186s, Critical Path: 0.00s
+INFO: 1 process: 1 internal.
+INFO: Build completed successfully, 1 total action
+INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
+jomodb passes its trial, given --only log_manager. Only a build checks the rest, and gives a verdict.
+selector-exit:0
+=== negative control: if agree.synced < target -> if false ===
+ crates/jomodb/src/log_manager.rt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+Analyzing: target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target //crates/jomodb:jomodb.dev (0 packages loaded, 0 targets configured).
+INFO: Found 1 target...
+Target //crates/jomodb:jomodb.dev up-to-date:
+  bazel-bin/crates/jomodb/jomodb.dev
+INFO: Elapsed time: 0.202s, Critical Path: 0.00s
 INFO: 2 processes: 2 internal.
 INFO: Build completed successfully, 2 total actions
 INFO: Running command line: bazel-bin/crates/jomodb/jomodb.dev <args omitted>
-error: `log_manager-impl-LogManager-flush_exact` has goals that its tactic doesn't prove
-   --> crates/jomodb/src/log_manager.rt:627:5
+error: `needs.log_manager-impl-LogManager-B-flush_exact-returns-then-synced-target-goal`: module `Rattle.jomodb.crate.needs` has no `log_manager-impl-LogManager-B-flush_exact-returns-then-synced-target-goal`
+   --> crates/jomodb/proofs/LogManager.antt:349:5
     |
-627 |     pub fn flush_exact(&self, target: Lsn) -> Result<u64>
-    |     ^
+349 |     needs.log_manager-impl-LogManager-B-flush_exact-returns-then-synced-target-goal {𝓁}
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      that can be named from here (names in it that begin alike: `log_manager-impl-LogManager-B-flush_exact-returns-then-clause-occupancy-goal`
+      `log_manager-impl-LogManager-B-flush_exact-returns-then-clause-unnamed-2-goal`, `log_manager-impl-LogManager-B-flush_exact-returns-then-goal`
+      `log_manager-impl-LogManager-B-flush_exact-returns-then-lock-clause-occupancy-goal`, `log_manager-impl-LogManager-B-flush_exact-returns-then-lock-clause-unnamed-2-goal`
+      `log_manager-impl-LogManager-B-flush_exact-returns-then-lock-goal`, `log_manager-impl-LogManager-B-flush_exact-returns-then-target-next_lsn-clause-occupancy-goal`
+      `log_manager-impl-LogManager-B-flush_exact-returns-then-target-next_lsn-clause-unnamed-2-goal`)
+
+error: `log_manager-impl-LogManager-B-flush_exact` has goals that its tactic doesn't prove
+    --> crates/jomodb/src/log_manager.rt:1037:5
+     |
+1037 |     pub(crate) fn flush_exact(
+     |     ^
       this-call : ThisCall
-      args : { self : RefValue log_manager-LogManager-Value; target : ℕ; }
+      args : { self : RefValue (log_manager-LogManager-Value generics.B.Value); target : ℕ; agree : MutValue (brand-AgreeSession-Value generics.B.Value); }
       requires : ⟦claim : specs.IsClaim File-ghosts.allows⟧
-      ranges : { target : args.target < (2 ^ 64); }
-      flush_up_to : { result : result-Result-Value ⊤ error-ErrorState-Value; ensures : ⟦value : (e : _) → result ≡ Err e → e.error ≢ types.error-Error.NotFound; occupancy : (v : _) → result ≡ Ok v → (base goal : _) × goal ≤ target × specs.UnionCoverAny base goal × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)⟧ where target = args.target, result = flush_up_to.result; }
-      in_err-flush_up_to : { field-0 : error-ErrorState-Value; is : flush_up_to.result ≡ result-Result-make-Err ⊤ error-ErrorState-Value in_err-flush_up_to.field-0; }
-      -- no longer known: in_err-flush_up_to
-      in_ok-flush_up_to : { field-0 : ⊤; is : flush_up_to.result ≡ result-Result-make-Ok ⊤ error-ErrorState-Value in_ok-flush_up_to.field-0; }
-      flushed_lsn-synced : { result : ℕ; range : flushed_lsn-synced.result < (2 ^ 64); }
-      if : { is : false ≡ true; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { self-capacity : args.self.now.capacity < (address_space target); target : args.target < (2 ^ 64); agree-invariant : brand-AgreeSession-invariant-as-written generics.B.Value { B-Drop = generics.B-Drop; B-DbBrand = generics.B-DbBrand; } args.agree.old; agree-covered : args.agree.old.covered < (2 ^ 64); agree-synced : args.agree.old.synced < (2 ^ 64); }
+      lock : { result : sync-mutex-MutexGuard-Value (vec-Vec-Value ℕ alloc-Global-Value); ensures : { value : ⟦result.debt.is_owed ≡ false⟧ where result = lock.result; }; }
+      borrow-deref_mut : { new : sync-mutex-MutexGuard-Value (vec-Vec-Value ℕ alloc-Global-Value); }
+      deref_mut-lock : { result : MutValue (vec-Vec-Value ℕ alloc-Global-Value); ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock.result; new = borrow-deref_mut.new; }, result = deref_mut-lock.result; range-facts : vec-Vec-facts ℕ alloc-Global-Value target (λ item. item < (2 ^ 64)) (λ item. NoFact) deref_mut-lock.result.old; }
+      push : { result : ⊤; ensures : { value : ⟦self.new ≡ self.old ++ [ value ]⟧ where self = deref_mut-lock.result, value = args.target; }; }
+      drop-value : ⟦dropped self⟧ where self = borrow-deref_mut.new
+      lock-2 : { result : sync-mutex-MutexGuard-Value Bool; ensures : { value : ⟦result.debt.is_owed ≡ false⟧ where result = lock-2.result; }; }
+      deref-lock : { result : RefValue Bool; ensures : { value : ⟦deref_gives self.now result.now⟧ where self = { now = lock-2.result; }, result = deref-lock.result; }; }
+      drop-value-2 : ⟦dropped self⟧ where self = lock-2.result
+      if-lock : { is : deref-lock.result.now ≡ true; }
+      new : { result : error-ErrorState-Value; ensures : ⟦value : result.error ≡ error; result.os_error ≡ None⟧ where error = error-Error-make-Io, result = new.result; }
+      end-agree : args.agree.new ≡ args.agree.old
+      -- no longer known: if-lock, new, end-agree
+      if-lock : { is : deref-lock.result.now ≡ false; }
+      lock-state : { result : sync-mutex-MutexGuard-Value (log_manager-LogState-Value generics.B.Value); ensures : { value : ⟦result.debt.is_owed ≡ false⟧ where result = lock-state.result; }; }
+      deref-state : { result : RefValue (log_manager-LogState-Value generics.B.Value); ensures : { value : ⟦deref_gives self.now result.now⟧ where self = { now = lock-state.result; }, result = deref-state.result; }; range-invariant : log_manager-LogState-invariant-as-written generics.B.Value { B-Drop = generics.B-Drop; B-DbBrand = generics.B-DbBrand; } deref-state.result.now; range-base : deref-state.result.now.base < (2 ^ 64); range-buffer-facts : vec-Vec-facts ℕ alloc-Global-Value target (λ item. item < (2 ^ 8)) (λ item. NoFact) deref-state.result.now.buffer; range-buffer_base_lsn : deref-state.result.now.buffer_base_lsn < (2 ^ 64); range-next_lsn : deref-state.result.now.next_lsn < (2 ^ 64); range-written_lsn : deref-state.result.now.written_lsn < (2 ^ 64); range-flushed_lsn : deref-state.result.now.flushed_lsn < (2 ^ 64); range-in_flight_begin : deref-state.result.now.in_flight_begin < (2 ^ 64); range-in_flight_end : deref-state.result.now.in_flight_end < (2 ^ 64); range-retained-variants : { Some : (this-field-0 : brand-AgreeSession-Value generics.B.Value) → (deref-state.result.now.retained ≡ option-Option-make-Some (brand-AgreeSession-Value generics.B.Value) this-field-0) → BothFacts (this-field-0.covered < (2 ^ 64)) (this-field-0.synced < (2 ^ 64)); }; range-retained_covered_lb : deref-state.result.now.retained_covered_lb < (2 ^ 64); range-retained_synced_lb : deref-state.result.now.retained_synced_lb < (2 ^ 64); range-taken_written : deref-state.result.now.taken_written < (2 ^ 64); range-taken_flushed : deref-state.result.now.taken_flushed < (2 ^ 64); range-taken_covered_lb : deref-state.result.now.taken_covered_lb < (2 ^ 64); range-taken_synced_lb : deref-state.result.now.taken_synced_lb < (2 ^ 64); }
+      in-Some : { field-0 : error-ErrorState-Value; is : deref-state.result.now.sticky ≡ option-Option-make-Some error-ErrorState-Value in-Some.field-0; }
+      drop-state : ⟦dropped self⟧ where self = lock-state.result
+      end-agree : args.agree.new ≡ args.agree.old
+      -- no longer known: in-Some, drop-state, end-agree
+      in-None : { is : deref-state.result.now.sticky ≡ option-Option-make-None error-ErrorState-Value; }
+      deref-state-2 : { result : RefValue (log_manager-LogState-Value generics.B.Value); ensures : { value : ⟦deref_gives self.now result.now⟧ where self = { now = lock-state.result; }, result = deref-state-2.result; }; range-invariant; range-base; range-buffer-facts; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; range-retained-variants; range-retained_covered_lb; range-retained_synced_lb; range-taken_written; range-taken_flushed; range-taken_covered_lb; range-taken_synced_lb; }
+      if-target-next_lsn : { is : deref-state-2.result.now.next_lsn < args.target; }
       corrupt-e : { result : error-ErrorState-Value; ensures : { value : ⟦result.error ≡ types.error-Error.Corrupt⟧ where result = corrupt-e.result; }; }
-      lock-state : { result : sync-mutex-MutexGuard-Value log_manager-LogState-Value; ensures : { value : ⟦result.debt.is_owed ≡ false⟧ where result = lock-state.result; }; }
-      deref-state : { result : RefValue log_manager-LogState-Value; ensures : { value : ⟦deref_gives self.now result.now⟧ where self = { now = lock-state.result; }, result = deref-state.result; }; range-invariant : log_manager-LogState-invariant-as-written deref-state.result.now; range-base : deref-state.result.now.base < (2 ^ 64); range-buffer_base_lsn : deref-state.result.now.buffer_base_lsn < (2 ^ 64); range-next_lsn : deref-state.result.now.next_lsn < (2 ^ 64); range-written_lsn : deref-state.result.now.written_lsn < (2 ^ 64); range-flushed_lsn : deref-state.result.now.flushed_lsn < (2 ^ 64); range-in_flight_begin : deref-state.result.now.in_flight_begin < (2 ^ 64); range-in_flight_end : deref-state.result.now.in_flight_end < (2 ^ 64); }
-      is_none : { result : Bool; ensures : { value : ⟦result ≡ elim self.now [ Some _ ↦ false | None ↦ true ]⟧ where self = { now = deref-state.result.now.sticky; }, result = is_none.result; }; }
+      borrow-deref_mut-then-target-next_lsn : { new : sync-mutex-MutexGuard-Value (log_manager-LogState-Value generics.B.Value); }
+      deref_mut-state : { result : MutValue (log_manager-LogState-Value generics.B.Value); ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state.result; new = borrow-deref_mut-then-target-next_lsn.new; }, result = deref_mut-state.result; range-invariant; range-base; range-buffer-facts; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; range-retained-variants; range-retained_covered_lb; range-retained_synced_lb; range-taken_written; range-taken_flushed; range-taken_covered_lb; range-taken_synced_lb; }
+      end-value : deref_mut-state.result.new ≡ { base = deref_mut-state.result.old.base; buffer = deref_mut-state.result.old.buffer; buffer_base_lsn = deref_mut-state.result.old.buffer_base_lsn; next_lsn = deref_mut-state.result.old.next_lsn; written_lsn = deref_mut-state.result.old.written_lsn; flushed_lsn = deref_mut-state.result.old.flushed_lsn; write_in_flight = deref_mut-state.result.old.write_in_flight; in_flight_begin = deref_mut-state.result.old.in_flight_begin; in_flight_end = deref_mut-state.result.old.in_flight_end; sticky = option-Option-make-Some error-ErrorState-Value corrupt-e.result; retained = deref_mut-state.result.old.retained; retained_covered_lb = deref_mut-state.result.old.retained_covered_lb; retained_synced_lb = deref_mut-state.result.old.retained_synced_lb; taken_written = deref_mut-state.result.old.taken_written; taken_flushed = deref_mut-state.result.old.taken_flushed; taken_covered_lb = deref_mut-state.result.old.taken_covered_lb; taken_synced_lb = deref_mut-state.result.old.taken_synced_lb; }
+      notify_all : { result : ⊤; }
+      drop-state : ⟦dropped self⟧ where self = borrow-deref_mut-then-target-next_lsn.new
+      end-agree : args.agree.new ≡ args.agree.old
+      -- no longer known: if-target-next_lsn, corrupt-e, borrow-deref_mut-then-target-next_lsn, deref_mut-state, end-value, notify_all, drop-state, end-agree
+      if-target-next_lsn : { is : args.target ≤ deref-state-2.result.now.next_lsn; }
+      drop-state : ⟦dropped self⟧ where self = lock-state.result
+      flush_up_to-_goal : { result : result-Result-Value ℕ error-ErrorState-Value; ensures : ⟦value : (e : _) → result ≡ Err e → e.error ≢ types.error-Error.NotFound × agree.new.synced ≡ agree.old.synced × agree.new.covered ≥ agree.old.covered; (goal : _) → result ≡ Ok goal → goal ≤ target × agree.new.synced ≥ goal × agree.new.covered ≥ agree.old.covered × agree.new.synced ≥ agree.old.synced × agree.new.fragment.name ≡ B-DbBrand.element_name; occupancy : (goal : _) → result ≡ Ok goal → (base : _) × base ≤ goal × specs.UnionCoverAny base goal × (goal ≤ base ⊎ specs.SyncedExistsAnyBase)⟧ where target = args.target, agree = args.agree, result = flush_up_to-_goal.result; range-variants : { Ok : (this-field-0 : ℕ) → (flush_up_to-_goal.result ≡ result-Result-make-Ok ℕ error-ErrorState-Value this-field-0) → this-field-0 < (2 ^ 64); }; }
+      in_err-_goal : { field-0 : error-ErrorState-Value; is : flush_up_to-_goal.result ≡ result-Result-make-Err ℕ error-ErrorState-Value in_err-_goal.field-0; }
+      -- no longer known: in_err-_goal
+      in_ok-_goal : { field-0 : ℕ; is : flush_up_to-_goal.result ≡ result-Result-make-Ok ℕ error-ErrorState-Value in_ok-_goal.field-0; }
+      ranges-value-field-0 : { value : in_ok-_goal.field-0 < (2 ^ 64); }
+      if : { is : false ≡ true; }
+      corrupt-e-then : { result : error-ErrorState-Value; ensures : { value : ⟦result.error ≡ types.error-Error.Corrupt⟧ where result = corrupt-e-then.result; }; }
+      lock-state-then : { result : sync-mutex-MutexGuard-Value (log_manager-LogState-Value generics.B.Value); ensures : { value : ⟦result.debt.is_owed ≡ false⟧ where result = lock-state-then.result; }; }
+      deref-state-then : { result : RefValue (log_manager-LogState-Value generics.B.Value); ensures : { value : ⟦deref_gives self.now result.now⟧ where self = { now = lock-state-then.result; }, result = deref-state-then.result; }; range-invariant; range-base; range-buffer-facts; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; range-retained-variants; range-retained_covered_lb; range-retained_synced_lb; range-taken_written; range-taken_flushed; range-taken_covered_lb; range-taken_synced_lb; }
+      is_none : { result : Bool; ensures : { value : ⟦result ≡ elim self.now [ Some _ ↦ false | None ↦ true ]⟧ where self = { now = deref-state-then.result.now.sticky; }, result = is_none.result; }; }
       if-is_none : { is : is_none.result ≡ true; }
-      borrow-deref_mut : { new : sync-mutex-MutexGuard-Value log_manager-LogState-Value; }
-      deref_mut-state : { result : MutValue log_manager-LogState-Value; ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state.result; new = borrow-deref_mut.new; }, result = deref_mut-state.result; range-invariant; range-base; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; }
-      -- no longer known: if-is_none, borrow-deref_mut, deref_mut-state
-      if-is_none : { state : sync-mutex-MutexGuard-Value log_manager-LogState-Value; branch :
+      borrow-deref_mut-then-is_none : { new : sync-mutex-MutexGuard-Value (log_manager-LogState-Value generics.B.Value); }
+      deref_mut-state-then-is_none : { result : MutValue (log_manager-LogState-Value generics.B.Value); ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state-then.result; new = borrow-deref_mut-then-is_none.new; }, result = deref_mut-state-then-is_none.result; range-invariant; range-base; range-buffer-facts; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; range-retained-variants; range-retained_covered_lb; range-retained_synced_lb; range-taken_written; range-taken_flushed; range-taken_covered_lb; range-taken_synced_lb; }
+      -- no longer known: if-is_none, borrow-deref_mut-then-is_none, deref_mut-state-then-is_none
+      if-is_none : { state : sync-mutex-MutexGuard-Value (log_manager-LogState-Value generics.B.Value); branch :
       | inl way
         if-is_none : { is : is_none.result ≡ true; }
-        borrow-deref_mut : { new : sync-mutex-MutexGuard-Value log_manager-LogState-Value; }
-        deref_mut-state : { result : MutValue log_manager-LogState-Value; ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state.result; new = borrow-deref_mut.new; }, result = deref_mut-state.result; range-invariant; range-base; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; }
-        end-value : deref_mut-state.result.new ≡ { base = deref_mut-state.result.old.base; buffer = deref_mut-state.result.old.buffer; buffer_base_lsn = deref_mut-state.result.old.buffer_base_lsn; next_lsn = deref_mut-state.result.old.next_lsn; written_lsn = deref_mut-state.result.old.written_lsn; flushed_lsn = deref_mut-state.result.old.flushed_lsn; write_in_flight = deref_mut-state.result.old.write_in_flight; in_flight_begin = deref_mut-state.result.old.in_flight_begin; in_flight_end = deref_mut-state.result.old.in_flight_end; sticky = option-Option-make-Some error-ErrorState-Value corrupt-e.result; }
-        state-is : if-is_none.state ≡ borrow-deref_mut.new
+        borrow-deref_mut-then-is_none : { new : sync-mutex-MutexGuard-Value (log_manager-LogState-Value generics.B.Value); }
+        deref_mut-state-then-is_none : { result : MutValue (log_manager-LogState-Value generics.B.Value); ensures : ⟦value : deref_mut_gives self.old result.old; writes_back self.old result.new self.new⟧ where self = { old = lock-state-then.result; new = borrow-deref_mut-then-is_none.new; }, result = deref_mut-state-then-is_none.result; range-invariant; range-base; range-buffer-facts; range-buffer_base_lsn; range-next_lsn; range-written_lsn; range-flushed_lsn; range-in_flight_begin; range-in_flight_end; range-retained-variants; range-retained_covered_lb; range-retained_synced_lb; range-taken_written; range-taken_flushed; range-taken_covered_lb; range-taken_synced_lb; }
+        end-value : deref_mut-state-then-is_none.result.new ≡ { base = deref_mut-state-then-is_none.result.old.base; buffer = deref_mut-state-then-is_none.result.old.buffer; buffer_base_lsn = deref_mut-state-then-is_none.result.old.buffer_base_lsn; next_lsn = deref_mut-state-then-is_none.result.old.next_lsn; written_lsn = deref_mut-state-then-is_none.result.old.written_lsn; flushed_lsn = deref_mut-state-then-is_none.result.old.flushed_lsn; write_in_flight = deref_mut-state-then-is_none.result.old.write_in_flight; in_flight_begin = deref_mut-state-then-is_none.result.old.in_flight_begin; in_flight_end = deref_mut-state-then-is_none.result.old.in_flight_end; sticky = option-Option-make-Some error-ErrorState-Value corrupt-e-then.result; retained = deref_mut-state-then-is_none.result.old.retained; retained_covered_lb = deref_mut-state-then-is_none.result.old.retained_covered_lb; retained_synced_lb = deref_mut-state-then-is_none.result.old.retained_synced_lb; taken_written = deref_mut-state-then-is_none.result.old.taken_written; taken_flushed = deref_mut-state-then-is_none.result.old.taken_flushed; taken_covered_lb = deref_mut-state-then-is_none.result.old.taken_covered_lb; taken_synced_lb = deref_mut-state-then-is_none.result.old.taken_synced_lb; }
+        state-is : if-is_none.state ≡ borrow-deref_mut-then-is_none.new
       | inr way
         if-is_none : { is : is_none.result ≡ false; }
-        state-is : if-is_none.state ≡ lock-state.result
+        state-is : if-is_none.state ≡ lock-state-then.result
       }
-      notify_all : { result : ⊤; }
-      drop-state : ⟦dropped self⟧ where self = if-is_none.state
-      -- no longer known: if, corrupt-e, lock-state, deref-state, is_none, if-is_none, notify_all, drop-state
+      notify_all-then : { result : ⊤; }
+      drop-state-2 : ⟦dropped self⟧ where self = if-is_none.state
+      -- no longer known: if, corrupt-e-then, lock-state-then, deref-state-then, is_none, if-is_none, notify_all-then, drop-state-2
       if : { is : false ≡ false; }
-    goal returns-clause-unnamed-2, line 654 : ⟦(synced : _) → result ≡ Ok synced → synced ≥ target⟧ where target = args.target, result = result-Result-make-Ok ℕ error-ErrorState-Value flushed_lsn-synced.result
+    goal returns-clause-unnamed-2, line 1093 : ⟦result ≡ Ok tt → agree.new.synced ≥ target × agree.new.covered ≥ agree.old.covered × agree.new.synced ≥ agree.old.synced × agree.new.fragment.name ≡ B-DbBrand.element_name⟧ where target = args.target, agree = args.agree, result = result-Result-make-Ok ⊤ error-ErrorState-Value { }
     if a goal is false, fix the code, its contract or an invariant
     otherwise answer each goal in proofs/, like this:
       from RattleGenerated.Prelude use ThisTarget
       mod proofs ⦃this_target : ThisTarget⦄ where
-      from Rattle.jomodb.crate.needs use log_manager-impl-LogManager-flush_exact-returns-clause-unnamed-2-goal
+      from Rattle.jomodb.crate.needs use log_manager-impl-LogManager-B-flush_exact-returns-clause-unnamed-2-goal
       from Rattle.std.contracts use string-String-read-Hidden
-      pub log_manager-impl-LogManager-flush_exact-returns-clause-unnamed-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → log_manager-impl-LogManager-flush_exact-returns-clause-unnamed-2-goal {𝓁}
-[... output truncated ...]
-exit: 1
+      from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden
+      from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden
+      pub log_manager-impl-LogManager-B-flush_exact-returns-clause-unnamed-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → log_manager-impl-LogManager-B-flush_exact-returns-clause-unnamed-2-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      log_manager-impl-LogManager-B-flush_exact-returns-clause-unnamed-2 generics known = grind_qf
 
-negative control reverted; log_manager.rt diff after restore: (empty)
-
-----------------------------------------------------------------
-command: git status --porcelain
-----------------------------------------------------------------
- M README.md
- M TODO.md
- M docs/VERIFICATION.md
- M docs/verification-build-output.txt
+found 2 errors
+negative-exit:1
+restored-diff:
+done: 2026-12-23T00:37:03+09:00
 
 summary: clean_exit=0 build_exit=0 axiom_grep=0 run_all_exit=0 selector_clean_exit=0 negative_exit=1

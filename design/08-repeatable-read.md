@@ -10,6 +10,18 @@ SS2PL No-Wait per-key S/X locks held to transaction end, a
 conflicting request aborts the requester, `scan_range` locks
 only the keys it returns, and phantoms are possible.
 
+Status (Tier B phase 7, final): phases 0-6 of
+`10-brand-token-redesign.md` have landed. The internal
+surface is sealed, transaction ids never wrap, learned
+provenance survives holder-entry removal, and the
+lock-table transition is stated in conditional exchange
+form (exact conditional fallback: a failed exchange
+attaches no Tier B claim to that operation, runtime result
+exact, public ensures unchanged). Sections 2-2.2 record
+the compositional core as it was built; section 3 is the
+final boundary. Where historical text below conflicts
+with this status or section 3, this status wins.
+
 ## 1. The claim
 
 ### 1.1 Scope and vocabulary
@@ -19,16 +31,20 @@ The claim is about transactions driven through the public
 `Db` in one process, from a successful `Db::begin` until that
 transaction finishes. It does not cover:
 
-- direct use of the internal modules that happen to be `pub`
-  (`tree`, `lock_manager`, `tx::TxState`, `Tx::from_parts`,
-  …), which can bypass key locking entirely;
 - another process touching the same files (files are not
   locked against other processes);
-- crash/recovery (a transaction does not survive it; what
-  recovery restores is `03` section 4, tested, not proved);
-- transaction-id exhaustion (ids are allocated by a wrapping
-  `fetch_add`; the claim assumes live transactions have
-  distinct ids, which holds until the u64 id space wraps).
+- crash/recovery as an observation channel (a transaction
+  does not survive it; recovery content is the phase-6
+  fold statement in `10` section 6.2, physical durability
+  tested not proved);
+- pinning observations on a poisoned `Db`, and a poisoned
+  commit's values (no durability/observability claim).
+
+Direct internal bypass is no longer an exclusion: internal
+modules are `pub(crate)` and there is no public inject
+method. Transaction-id wrap is no longer an exclusion:
+the AuthMaster fragment allocates ids, a failed `begin`
+consumes no id, and exhaustion answers `Corrupt`.
 
 For a transaction `T` and a key `k`, `T`'s *view* of `k` is
 an `Option<Value>`: `Some(v)` for a present key, `None` for
@@ -148,14 +164,14 @@ flush fails — is exactly a poisoning path.
 
 ## 2. What is proved
 
-The full temporal statement of section 1 — two successive
-`Tx::get` calls on one handle returning the same value
-despite concurrent commits — is **not** stated as a contract
-and is not proved. Section 3 explains why it cannot be
-stated in the current contract vocabulary, and what a
-redesign that could state it would look like. What this
-round proves is the compositional core the claim rests on,
-at the levels where contracts can name the state:
+The handle-shadow temporal ensures (successive successful
+operations on one `Tx` compose through its pinned view,
+correspondence mismatch aborting, scan ascending/in-range/
+duplicate-free matching the shadow) and the conditional
+Tier B exchange-form lock-table transition are proved
+(`10` sections 5-6). A literal interleaving-level theorem
+quantifying over other threads' steps is not stated.
+This section records the compositional core:
 
 - **The No-Wait grant rule, exactly, over holder lists**
   (`lock_manager::grantable`). For a key's holder list,
@@ -220,35 +236,13 @@ at the levels where contracts can name the state:
   Active, and `append_record` ensures it preserves
   `lock_keys`, the write set, the phase and the id.
 
-- **No dirty reads, provenance-class form**
-  (`09-no-dirty-reads.md` section 2.2, proved in full).
-  Each lock entry carries a per-key provenance ghost
-  (committed / uncommitted-by-T, a std `Half` pair) with
-  the entry invariant `Uncommitted(U)` ⇒ holders =
-  `[(U, Exclusive)]`; every mutating path (put/delete
-  apply, commit, poisoned commit, abort undo) carries
-  the provenance transition, and every pinning access
-  validates under its lock and states `ObservedOk`: the
-  observed value is classified by a provenance that is
-  committed or the observer's own, and `own = false`
-  (only Shared held) forces committed. That covers
-  `get` (present and NotFound), `put`/`delete_`
-  before-images and read-your-writes, and each key
-  `scan_range` returns — validated under the leaf read
-  latch right after its Shared grant, per-entry
-  `ObservedOk` in the scan ensures over the `scan_own`
-  shadow; keys a scan does not return (phantoms
-  included) carry no claim. What this does **not**
-  state is the exact value tie: that the cell bytes
-  read equal the provenance's value. `ObservedOk`'s
-  witness value is existential by construction; the
-  status/transaction part is checked against the actual
-  ghost provenance, the byte equality is the
-  abstract-map statement below (`09` section 2.3
-  step 3). So: no dirty reads modulo the page-content
-  tie no current contract states — and reread equality
-  (section 1.2 point 1) remains unproved for the
-  reasons in section 3.
+- **No dirty reads, exact provenance form** (`09`, `10`
+  section 6.2). Stripe `AuthKey` assertions carry exact
+  provenance (value and before-image), pin fragments carry
+  observations, `validate` runtime-compares cell bytes,
+  and learned provenance is retained in the deposit after
+  holder-entry removal. First learn of an untouched,
+  untied key is the boundary (section 3).
 
 Together with code inspection of the operation protocol
 (lock before tree access in `get`/`put`/`delete_`, per-key
@@ -313,33 +307,13 @@ callers ignore a `false` return; that branch is unreachable
 by inspection (the guard was just established under the
 same stripe lock discipline), not by a contract.
 
-Boundary. Phantoms are unchanged: keys a scan does not
-return are not pinned and carry no stability claim
-(section 1.3). The invariant is about holders and
-provenance class, not cell bytes: that the bytes in the
-cell equal the provenance's value remains the abstract-map
-tie of section 3 / `09` section 2.3 step 3, unproved.
-Temporal composition -- "therefore every reread returns
-the same value" -- is the induction over interleavings
-that strict 2PL licenses: section 2.2 writes that
-induction as a machine-checked theorem over an abstract
-trace model, with the model-to-program correspondence
-informal. The composed temporal statement is still not
-itself a proved contract on the API. Substantively this is
-repeatable read for point keys modulo the cell-byte tie:
-while pinned, no other transaction can be granted the
-lock writing requires, no provenance transition by another
-transaction can fire, and the class of what `T` observes
-cannot change under it. Scope exclusions of section 1.1
-apply unchanged (internal `pub` bypass, a second `Db::open`
-of the same files in another process, tx-id wrap), as does
-one corner found in the audit: a poisoned commit whose WAL
-append/flush fails on LSN overflow does not latch the
-sticky poison, so that path's lock release without undo is
-not covered by the "poisoned Db answers `Io`" argument of
-section 1.4; it needs the WAL to reach the u64 LSN limit
-and is practically unreachable, but it is a stated
-residual, not a proved exclusion.
+Boundary. Phantoms are unchanged. Temporal composition
+on one handle is the pinned-shadow ensures; composition
+over interleavings is section 2.2's abstract trace
+induction with informal correspondence. Internal bypass
+and tx-id wrap exclusions are closed (section 1.1);
+second process, poisoned observations, and the
+first-learn boundary remain.
 
 ### 2.2 Abstract trace induction (proved over a model)
 
@@ -408,93 +382,38 @@ build ties a thread schedule to a `KeyTrace`. The
 induction itself, which was previously the informal
 "strict 2PL composes the per-step invariant" step, is
 now a checked proof; the trust has moved to the
-model-to-program correspondence, and the cell-byte tie
-remains unproved as before.
+model-to-program correspondence, and tied-cell agreement is the conditional Tier B statement of `10` section 6.2.
 
-## 3. Boundary: what is not proved, and why
+## 3. Boundary: final Tier B statement
 
-- **The temporal, cross-thread statement is inexpressible
-  as a contract on the current API.** A `Tx::get` contract
-  can mention the key, the result, and `self.old`/`self.new`
-  — but `Tx`'s contract-visible model is only its shadow
-  fields (`durable_end`, and the no-dirty-reads
-  id/observed/before/scan-own shadows of `09`): the
-  transaction state sits behind
-  `Arc<Mutex<TxState>>`, and a plain `Mutex`'s model is
-  `Unit` (its contents are not nameable in a contract; this
-  is the same fact that bounds the Tier 2 IO ensures in
-  `07-io-claims.md` section 6). So no `ensures` on `get`
-  can refer to what a previous `get` returned, to the read
-  set, or to the locks held, and two successive calls'
-  contracts cannot be composed into "same value". The same
-  applies inside: `LockManager::try_acquire` takes `&self`
-  over `Vec<Mutex<HashMap<…>>>`, so its contract cannot
-  state the table transition (grant recorded / denial
-  leaves the table unchanged) — only the pure decision and
-  transition functions over a holder list, and
-  the `LockEntry` invariant, are contract-visible. The
-  plumbing between them (read the entry under the stripe
-  mutex, insert the merged list or remove the emptied
-  entry, under the stripe
-  mutex) is verified by inspection and tests, not by an
-  exported contract. Likewise `commit`/`rollback` cannot
-  state their phase transition at the `Tx` level (the
-  phase is behind the state mutex); `abort_transaction`,
-  which takes `&mut TxState`, does state it.
-- **No abstract map for the tree.** `Tree::get`/`put`/
-  `erase`/`scan_range_visit` take `&self`; the pages live
-  behind buffer-pool frame `RwLock`s (model `Unit`), the
-  root latch, and the disk files, so there is no
-  contract-visible value that an abstract-map `ensures`
-  ("Ok value is the map's value for key", "scan returns
-  ascending in-range keys") could be stated over. Those
-  `TODO(proof)` items in `tree.rt` therefore remain, now
-  understood as inexpressible without new ghost state, not
-  merely unwritten. Consequently read-your-writes and
-  reread stability at the value level — which need "the
-  tree still maps `k` to what it mapped it to" — are not
-  proved either; what is proved is that no other
-  transaction can be *granted* the lock that writing `k`
-  requires, that `T`'s bookkeeping records `k` as
-  locked until release, and (section 2, `09`) that every
-  pinning observation is classified committed-or-own by
-  the key's actual provenance ghost. The exact value
-  tie — cell bytes equal to the provenance value — is
-  this same abstract-map gap, stated as `09` section
-  2.3 step 3.
-- **No interleaving / trace theorem over program
-  execution.** Nothing in the contract vocabulary
-  quantifies over other threads' steps, so "for every
-  interleaving of this program …" has no statement form
-  here. The trace induction is proved over the abstract
-  model of section 2.2; its correspondence to real
-  interleavings is informal. Deadlock freedom is likewise
-  not stated (unlevelled mutexes; the No-Wait rule and
-  the never-wait-under-a-latch rule are design
-  properties).
-- **What could close the gap** (not done here, behaviour
-  would need care to stay unchanged): thread ghost tokens
-  through the API — a per-transaction token recording its
-  pinned views, split/merged against a branded lock-table
-  and tree state in the style of rattle's counter example
-  (shares under a lock, named by a brand) — plus an
-  abstract-page/tree invariant to tie the token's map to
-  the B-link tree and buffer pool, and `HashMap`/`Mutex`
-  plumbing contracts or a lock table built from a
-  contract-visible structure. The counter example's tokens
-  rest on `unsafe impl Owns` definitions, which are trusted
-  assertions; adopting that route means auditing those
-  definitions as part of the trust base, which this round
-  does not do. No axioms are used in the current build.
+Proved, in the forms stated in `10` section 6.2 and
+`docs/VERIFICATION.md`: grant rule and holder transitions;
+exclusion and pinned-key stability; exact-provenance
+no-dirty-reads with deposit retention for learned keys;
+handle-shadow temporal ensures; conditional exchange-form
+lock-table transition (grant/denial/re-lock/upgrade/
+release/validate/marks) where the exchange succeeds;
+tied-residency abstract map over composed assertions at
+Tx pinning validation; literal agree/AuthMaster identity
+for commit, write-back and begin/end.
 
-The claim of section 1 therefore stands as: protocol
-design (`03` section 1) + the proved compositional core of
-section 2, including the pinned-key stability per-step
-invariant of section 2.1 and the abstract trace induction
-of section 2.2, + tests (lock conflict, upgrade,
-scan phantom, concurrency stress in `tests/run-all.sh`).
-For point keys that is substantively repeatable read
-modulo the cell-byte tie; it should still not be described
-as a formally verified temporal repeatable-read theorem
-about program execution, because the model-to-program
-correspondence and the cell-byte tie are not contracts.
+Exact conditional fallback: if an exchange cannot be made
+(absent fragment, mirror/agreement disagreement, unknown
+or non-target page, candidate/partition failure,
+bound/level/epoch overflow, publication disagreement
+after a successful runtime swap), runtime proceeds with
+its exact stated result, mirrors/fragments are unchanged
+by the failed exchange, a writer/undo bundle is dropped
+where applicable, and no Tier B exchange claim attaches
+to that operation. Public-API ensures still hold.
+
+Not proved / not claimed: a literal interleaving-level
+theorem over other threads' steps (trace correspondence
+informal); scan snapshot equality, serializability or
+snapshot isolation (phantoms are semantics); deadlock
+freedom/liveness; second process on the same files;
+first-learn equality to the recovered base map for an
+untouched, untied key; untied cells/separators and
+range-unknown disjointness; locate image-range/level as
+a guard ensures; a tree-layer abstract map alone;
+physical durability and byte contents.

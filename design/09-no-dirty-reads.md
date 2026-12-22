@@ -1,37 +1,25 @@
 # 09. No dirty reads: per-key provenance ghost
 
-Status: phases 1-4 of section 8 implemented and proved:
-the provenance-class claim (section 2.2) holds for every
-pinning access — `get`, `put`/`delete_` before-image and
-read-your-writes, and each key `scan_range` returns
-(per-entry `ObservedOk` ensures over the `scan_own`
-shadow; phantom/unreturned keys excluded). Verified
-build exit 0, no axioms, run-all green; claim wording in
-`08` section 2, `docs/VERIFICATION.md` section 3 and the
-README. The exact value tie remains the section 2.3
-step-3 boundary, and reread equality (`08` section 3)
-remains unproved as a temporal contract. A later round
-(`08` section 2.1, `proofs/Pinned.antt`) proved the
-pinned-key stability per-step invariant on top of this
-claim: while `T` pins a key, no other transaction holds or
-can be granted Exclusive on it, no `mark_*` transition by
-another actor can fire, and the provenance class
-(committed under a Shared pin, committed-or-own under an
-Exclusive pin) is preserved across other transactions'
-grants and releases -- repeatable read for point keys
-modulo the same step-3 cell-byte tie. One mechanism differs from section
-6.3's sketch: the scan visitor validates each key under
-the leaf read latch as designed, but the per-key facts
-are carried out of the closure by a `ScanAcc`
-accumulator whose ghost invariant is `ScanObservedOk`
-over the collected entries, not by a closure contract
-transported through the generic tree scan (a ghost
-visitor-invariant parameter on `scan_range_visit` would
-need a level-polymorphic contract whose invariants the
-current toolchain cannot state; the accumulator
-invariant holds for every value of the type, so neither
-the closure nor the tree contract names it). The design
-text below is as approved. The approved
+Status (Tier B phase 7, final): the exact-provenance
+claim has landed through `10-brand-token-redesign.md`
+phases 0-6. Stripe `AuthKey` assertions carry exact
+provenance, pin fragments carry observations, `validate`
+runtime-compares cell bytes, learned provenance is
+retained in the stripe deposit after holder-entry removal
+(relearn-after-removal retired for learned keys), the
+internal surface is sealed, and transaction ids never
+wrap. Exchange claims are conditional on exchange
+success (exact conditional fallback, `10` section 6.2).
+Remaining boundary: first learn of an untouched, untied
+key (including after reopen) defines the observed cell
+as committed; equality to the recovered base map is not
+claimed (no open scan, no segment-key deposits).
+Poisoned-commit values are not claimed observable and
+pinning observations on a poisoned `Db` are excluded.
+The historical design text below is retained as the
+record of how the claim was reached; where it conflicts
+with this status, this status and `10` sections 6.2-6.3
+win. The approved
 scope is contracts/ghost/proof only, implementation
 semantics unchanged. The conclusion is
 split:
@@ -78,13 +66,14 @@ trusted definitions, and it is not recommended.
 
 ## 1. Scope and vocabulary
 
-As `08` §1.1: transactions through the public `Db`/`Tx` API
-against one `Db` in one process, from successful `Db::begin`
-until the transaction finishes. Not covered: direct use of
-internal `pub` modules (`tree`, `lock_manager`, `TxState`,
-`Tx::from_parts`), another process on the same files,
-crash/recovery as an observation channel (recovery restores
-committed state; that is `03` §4, tested), tx-id wrap.
+As `08` section 1.1 (final): transactions through the
+public `Db<B>`/`Tx<B>` API against one `Db` in one
+process. Internal modules are `pub(crate)` (no public
+bypass, no public inject method) and tx ids never wrap.
+Not covered: another process on the same files,
+crash/recovery as an observation channel beyond the
+phase-6 fold statement, poisoned observations, and
+first-learn base equality for an untouched, untied key.
 
 A *pinning access* is as defined in `08` §1.1 (`get`,
 `put`, `delete_`, each key a scan returns; validation
@@ -823,10 +812,13 @@ behaviour.
 
 ## 9. Trust base analysis
 
-- No new axioms, no user `unsafe impl Owns`, no
-  `#[unconfined]` added. `Half`'s `Owns` is std's
-  (`Element<Halves>`), in the already-trusted std
-  contracts. `unsafe impl Algebra` is not used.
+- Final trust base: no axioms, no user `Owns`, no
+  `#[unconfined]` in library/CLI (test helper
+  `proved = False` retains its one pre-existing
+  `#[unconfined]`). `DbAlgebra`'s `unsafe impl Algebra`
+  names the proved composition; the caller discharges
+  the `Db::open` element requires. Historical text below
+  describes the earlier class-claim round.
 - Ghost `change` functions in `Invariants.antt` are proof
   terms checked against transition requires/ensures; a
   wrong `change` fails goals at the site.
@@ -841,7 +833,7 @@ behaviour.
   (§2.3 step 3). Both are statement boundaries, not
   trusted code.
 
-## 10. Open decisions for the owner
+## 10. Open decisions for the owner (historical; resolved by Tier B commission and phase-6 defaults — see status)
 
 1. Accept class claim (§2.2) as the proved statement,
    with exact value tie as documented boundary — or

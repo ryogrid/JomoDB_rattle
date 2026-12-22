@@ -484,7 +484,7 @@ semantics stay compatible; verified build green at each commit.
       Standalone specs/proofs only: no runtime code uses
       the algebra yet, no Tier B claim is made for the
       running system
-- [ ] Tier B / literal brand claims: dynamic counted
+- [x] Tier B / literal brand claims: dynamic counted
       pin-fragment algebra plumbed into the code (brand
       API, Element split/exchange call sites),
       lock-table transition in exchange form, tree
@@ -701,7 +701,7 @@ semantics stay compatible; verified build green at each commit.
       mirrors across open attempts (reset deferred to
       phase 5) and its next id is at least the recovery
       seed, closing the phase-1 build_inner gap.
-      Phase 4 landed (working tree, uncommitted): stripe
+      Phase 4 landed: stripe
       fragments/AuthKey mirrors owned in stripe mutexes,
       entry halves removed, runtime deposit retains learned
       provenance (relearn-after-removal retired for learned
@@ -718,8 +718,7 @@ semantics stay compatible; verified build green at each commit.
       deferred phase 5 and not claimed. Gate: verified
       build, audit, run-all with C++ compat, sealing audit,
       four scratch mutations refused and reverted.
-      Phase 5 chunk 2 landed (working tree,
-      uncommitted): orphan creation after allocation,
+      Phase 5 chunk 2 landed: orphan creation after allocation,
       lazy creation on routed fetch load of an unknown
       page, load transition (any old variant to loaded
       tied-empty leaf/internal), claim-time tied reset
@@ -744,8 +743,7 @@ semantics stay compatible; verified build green at each commit.
       separator out of range/mirror construction or
       candidate failure, runtime proceeding exactly
       with no exchange claim.
-      Phase 5 chunk 3 landed (working tree,
-      uncommitted): writer tie bundle+stripe+registry
+      Phase 5 chunk 3 landed: writer tie bundle+stripe+registry
       under leaf write latch (no master), recovery
       redo/undo tie registry+master (auth_keys empty,
       no AuthKey deposit), ordinary abort undo tie
@@ -768,8 +766,7 @@ semantics stay compatible; verified build green at each commit.
       target/candidate or agreement or header failure/
       split, bundle dropped where applicable, no
       exchange claim.
-      Phase 5 chunk 4 landed (working tree,
-      uncommitted): split activation transactional/
+      Phase 5 chunk 4 landed: split activation transactional/
       recovery/internal, two-way and chain, in the
       parent-rewrite latch hold (transactional leaf
       bundle+stripe+registry+master, duplicate-undo
@@ -813,8 +810,7 @@ semantics stay compatible; verified build green at each commit.
       intersection, flush-under-guard leaving
       dirty_requested set, separator posting setting
       header_tied.
-      Phase 5 chunk 5 landed (working tree,
-      uncommitted): section 6.2 locate/get/put/erase/
+      Phase 5 chunk 5 landed: section 6.2 locate/get/put/erase/
       scan ensures in tied-residency form plus
       abstract-map theorems over map_lookup/own_lookup
       (committed, uncommitted before vs own new,
@@ -856,7 +852,7 @@ semantics stay compatible; verified build green at each commit.
       Load/learn boundary: learn claimed only under
       the tied-lookup check; load transition resets
       tied state to empty.
-      Phase 6 landed (working tree, uncommitted):
+      Phase 6 landed (master 9f20e4d):
       recovery fold on real code as the application
       sequence fold (specs/Abstract.antt fold_images/
       redo_apps/undo_apps/recovery_apps/rebuild_apps;
@@ -890,16 +886,12 @@ semantics stay compatible; verified build green at each commit.
       run-all green (303 unit, repl, crash, stress,
       C++ compat both directions); scratch mutation undo
       omitting before-image (applying None) refused by
-      run_recovery undo ensures. Remaining: phase 7
-      final wording/evidence; locate image-range guard
-      ensures, tree-layer map alone, first-learn base
-      equality, base-map enumeration / WAL-byte segment
-      identity not claimed; full Tier B not claimed.
-      Open owner decision before phase 7: load re-entry
-      confirmation (per-key tied + validate compare vs
-      runtime image comparison)
-- [x] Docs: VERIFICATION/README/design10 status updated
-      to the Tier A boundary; evidence re-captured in
-      `docs/verification-build-output.txt` at 7f5b07b
-      (clean verified build, axiom grep 0, theorem/verdict
-      artifacts, planted-bug negative control refused)
+      run_recovery undo ensures. Phase 7 final wording/evidence landed in this pass: scope exclusions now closed removed where accurate (internal bypass sealed, lock-table transition in conditional exchange form, literal commit/write-back/begin-end identity, relearn-after-removal retired for learned keys, tx-id wrap closed by AuthMaster allocation with exhaustion answering Corrupt); learn/base and physical-durability boundaries kept explicit; design/08, design/09, design/10 status and boundary sections, README, docs/VERIFICATION.md, PROOF_ABSTRACT.md and PROOF_ABSTRACT_JA.md updated to exact final claims/API/trust/residuals including exact conditional fallback, poisoned-commit exclusion, first-learn/base-map, untied-cell, locate-guard and tree-layer-map-alone non-claims, brand lifetime and trust base. Evidence re-captured in docs/verification-build-output.txt on master 9f20e4d plus phase-7 wording/evidence files only: clean verified build exit 0, axiom/unconfined greps, run-all green incl. C++ bidirectional compatibility, negative control refused. Load re-entry final: per-key tied + validate compare, no runtime image comparison, no open scan, no segment-key deposits. Optional separately-gated residuals: open scan, runtime image comparison, WAL byte content, dyn brand erasure.
+- [x] Docs: README, docs/VERIFICATION.md,
+      PROOF_ABSTRACT EN+JA, design/08/09/10 status and
+      this file updated to the Tier B phase-7 final
+      boundary; evidence re-captured in
+      `docs/verification-build-output.txt` on master
+      9f20e4d plus wording/evidence files only (clean
+      verified build exit 0, axiom/unconfined greps,
+      run-all incl. C++ compat, negative control refused)

@@ -15,21 +15,19 @@ detailed inventory in
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md). Where this
 document and those disagree, they win.
 
-**Status note.** This file describes the state of `master`
-including Tier B phases 1-3 (2026-12-21).
-Proof work is ongoing: the "Tier B" brand redesign
-(section 7) has a proved standalone algebra with the
-phase-0 delta and its transition helpers, and its
-plumbing into the running system has landed through
-phase 3 (brand plumbing, session fragments, and
-AuthMaster begin/end with the TxView bundle skeleton);
-phases 4-7 have not landed. This file is updated as that work lands,
-so some statements below will strengthen over time. Two
-terms used early: a *pinning access* is an operation that
-locks a key and observes or sets its value (section 4.4),
-and *Tier A / Tier B* distinguish the forms of the claims
-proved on the running system today (Tier A) from the
-literal brand-based forms still being built (Tier B).
+**Status note.** This file describes `master` at Tier B
+phase 7 (final wording and evidence, 2026-12-23): the
+brand redesign phases 0-6 have landed in code — public
+brand API, sealed internal surface, session/master/stripe/
+registry fragments, tied page assertions, and the recovery
+fold — and this pass states the final claims and
+boundaries. Two terms used early: a *pinning access* is an
+operation that locks a key and observes or sets its value
+(section 4.4), and *Tier A / Tier B* distinguish the
+earlier shadow/existential forms from the literal
+brand-based exchange forms now landed (conditional on the
+exchange succeeding; exact conditional fallback, section
+7).
 
 - Proof work plan and progress: [`TODO.md`](TODO.md)
 - Detailed inventory of proved / not proved:
@@ -64,13 +62,21 @@ committed or the transaction's own, and while a key is
 pinned the per-step invariant excludes conflicting grants
 and other actors' provenance transitions on it (phantoms
 in range scans are allowed, as ANSI REPEATABLE READ
-permits; the literal interleaving-level statement is
-section 7 territory); the on-disk codecs, CRC, key
+permits; a literal interleaving-level theorem over other threads' steps is section 7 territory); the on-disk codecs, CRC, key
 ordering, log analysis, page invariants, and split
 arithmetic are proved correct; and rollback, scan
 completeness, whole-tree invariants, and crash recovery to
 the committed state are proved over an abstract model whose
-connection to the real code is, for now, informal. That last
+connection to the real code is informal, alongside the
+real-code Tier B statements: conditional exchange-form
+lock-table transition with learned provenance retained
+after entry removal, tied-residency abstract map observed
+at pinning validation, literal agree-fragment commit and
+write-back identity, transaction ids allocated by the
+master fragment with exhaustion answering `Corrupt`
+instead of wrapping, and a recovery fold that is
+base-relative for normal recovery and complete for
+rebuild. That last
 qualification — and a few others — are spelled out in
 section 7, because an honest boundary is part of the result.
 
@@ -120,12 +126,13 @@ entries and log state below get their per-step facts.) Much of the interesting
 state of a database (lock table, buffer pool frames, tree
 pages) sits behind mutexes and read-write locks, so some
 statements that are easy to say in English — "the tree as a
-whole maps each key to its value" — cannot yet be stated
-as contracts on the real code. Where that happens, this
-project proves the strongest statement that *can* be
-stated, proves the corresponding statement over an abstract
-model in AnTT, and documents the gap. Closing that gap is
-the Tier B work in section 7.
+whole maps each key to its value" — cannot be stated
+directly over mutex contents. Tier B closes much of that
+gap with branded assertion fragments exchanged under the
+locks (conditional exchange form, section 7); where a
+statement still cannot be phrased that way, the project
+proves it over an abstract model in AnTT and documents
+the informal bridge.
 
 ## 3. The database in brief
 
@@ -233,12 +240,12 @@ On top of the shapes, **occupancy** ensures (Tier 2) bound
 what the writes cover, in terms of the history of file
 sessions. Two qualifiers matter throughout. Coverage is
 relative to `base`, the WAL end at open, so on reopen the
-pre-existing prefix is excluded. And because plain mutexes
-hide session identity above the disk layer, coverage there
-is a per-byte *union* over WAL-opened sessions — each byte
-was landed by some session, not necessarily one identified
-session — which is weaker than a literal "this session
-synced these bytes" statement.
+pre-existing prefix is excluded. Coverage above the disk layer is
+otherwise a per-byte *union* over WAL-opened sessions;
+the literal identity statements are exactly the
+agree-fragment commit/write-back and AuthMaster
+begin/end statements below, tied to the brand element
+name, and they compare watermarks, never bytes.
 
 - At the disk layer, a successful positioned WAL write
   covers its range and the contiguous prefix
@@ -278,8 +285,8 @@ The design, including the exact boundary (offsets and
 coverage are proved; the *bytes* are not compared; the
 commit and write-back statements above are literal
 agree-fragment statements tied to the brand element
-name since Tier B phase 2, the begin/end slot statements
-are literal AuthMaster statements since phase 3, and no
+name, the begin/end slot statements
+are literal AuthMaster statements, and no
 other literal same-session identity above the disk
 layer is claimed), is in
 [`design/07-io-claims.md`](design/07-io-claims.md).
@@ -300,13 +307,18 @@ before-images and read-your-writes), and each key a
    is exact: it stores the value itself, the cell bytes
    are compared against it at run time while the entry is
    alive, and a mismatch aborts rather than answering.
-   Within the stated scope — one `Db` in one process,
-   through the public API, transaction ids not wrapped —
-   this excludes observing another's uncommitted change,
-   including from a dropped or still-undoing writer, whose
-   locks are retained until undo completes. The one scoped
-   exception is relearn after lock-entry removal or
-   reopen (section 7).
+   The internal surface is sealed (`pub(crate)`), so
+   there is no public internal bypass; transaction ids
+   are allocated by the master fragment and exhaustion
+   answers `Corrupt` rather than wrapping. This excludes
+   observing another's uncommitted change, including from
+   a dropped or still-undoing writer, whose locks are
+   retained until undo completes. Learned provenance is
+   retained in the stripe deposit after holder-entry
+   removal, so relearn-after-removal is retired for
+   learned keys; first learn after reopen of an
+   untouched, untied key is the remaining boundary
+   (section 7).
 2. **Pinned-key stability.** While a transaction holds
    Shared or Exclusive on a key, no other transaction
    holds or can be granted Exclusive on it (nor Shared, if
@@ -328,8 +340,10 @@ before-images and read-your-writes), and each key a
 
 Together these are the load-bearing parts of REPEATABLE
 READ for point keys, in per-step and handle-shadow form.
-They are not yet a literal interleaving-level theorem over
-real thread execution (section 7). **Phantoms
+They are not a literal interleaving-level theorem over
+real thread execution (section 7); the lock-table
+transition itself is stated in conditional exchange form
+(section 7). **Phantoms
 are allowed**, explicitly: a scan locks only the keys it
 returns, so a key another transaction inserts into a
 scanned range can appear on rescan. That is ANSI
@@ -405,18 +419,17 @@ and lemmas in
 contracts strengthened until the default tactic plus a
 modest number of handwritten lemmas close every goal. The
 page-surgery contracts are conditional on the page
-invariant. Validation runs at load time, but the
-guard/buffer-pool contract does not yet carry the invariant
-through to surgery call sites on latch-held pages;
-discharging it there — the whole-tree invariant over real
-pages — is Tier B work (section 7).
+invariant. Tier B registry assertions tie selected
+cells/separators of real pages; untied cells, locate
+image-range as a guard ensures, and a tree-layer map
+alone are not claimed (section 7).
 
 ### 4.6 Abstract-model theorems: scan, tree, recovery, rollback
 
-Some statements cannot yet be phrased as contracts on the
-real code, because the state they mention sits behind
-locks whose contract model is trivial (section 2). For
-those, the project proves the statement over an abstract
+Some statements are still not phrased as contracts on
+the real code (scan completeness and whole-tree
+invariant in full, for example). For those, the project
+proves the statement over an abstract
 model in AnTT ([`crates/jomodb/specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt),
 [`design/11-abstract-model.md`](design/11-abstract-model.md)).
 The model is deliberately small: a leaf chain with a root
@@ -424,7 +437,7 @@ separator level (internal levels below the root, page ids,
 latches, buffer pool, and capacity are abstracted away),
 single-state scans, and content-level WAL events. Its
 theorems carry stated hypotheses where the corresponding
-code-side facts are not yet contracts:
+code-side facts are not contracts:
 
 - **Scan completeness and order**: filtering one abstract
   tree state returns exactly the in-range keys, ascending,
@@ -461,12 +474,12 @@ code-side facts are not yet contracts:
 
 These theorems are machine-checked, but the bridge from
 the abstract model to the running code is an informal
-correspondence argument, not a proof. They should be read
-as "the algorithm, as modelled, is correct; the code is
-argued and tested to implement the model", which is weaker
-than the contract results above and stronger than testing
-alone. Connecting the model to the code is precisely what
-Tier B is for.
+correspondence argument, not a proof. Tier B adds
+real-code statements beside them — tied-residency map
+theorems over composed assertions and the recovery fold
+(base-relative normal, complete rebuild) — in the
+conditional forms section 7 states; it does not turn the
+model bridge itself into a proof.
 
 ## 5. Proof and implementation, side by side
 
@@ -476,13 +489,13 @@ Tier B is for.
 | API validation, phases | `ensures` in [`tx.rt`](crates/jomodb/src/tx.rt), [`db.rt`](crates/jomodb/src/db.rt) | Bad arguments never succeed; internal abort really aborts |
 | IO claim, occupancy | [`design/07-io-claims.md`](design/07-io-claims.md), [`proofs/Tier2.antt`](crates/jomodb/proofs/Tier2.antt) | Only listed system calls; WAL coverage (base-relative, union over sessions) and `flush_exact` bound proved |
 | Lock grant rule, exclusion | [`proofs/RepeatableRead.antt`](crates/jomodb/proofs/RepeatableRead.antt), [`proofs/Pinned.antt`](crates/jomodb/proofs/Pinned.antt) | Conflicting locks never coexist; No-Wait denial names the holder |
-| No dirty reads | [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md), [`proofs/Prov.antt`](crates/jomodb/proofs/Prov.antt) | Observed values classified committed-or-own, byte-exact against provenance while the entry is alive (relearn scoped out) |
+| No dirty reads | [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md), [`proofs/Prov.antt`](crates/jomodb/proofs/Prov.antt) | Observed values classified committed-or-own, byte-exact against provenance; learned provenance retained after entry removal, first-learn boundary in section 7 |
 | Pinned stability, traces | [`design/08-repeatable-read.md`](design/08-repeatable-read.md), [`proofs/Trace.antt`](crates/jomodb/proofs/Trace.antt) | Per-step exclusion of other actors' transitions on pinned keys; induction over abstract traces |
 | Codecs, CRC, ordering | [`specs/Bytes.antt`](crates/jomodb/specs/Bytes.antt), [`specs/Codec.antt`](crates/jomodb/specs/Codec.antt), [`proofs/ErrCrc.antt`](crates/jomodb/proofs/ErrCrc.antt) | Round-trips hold; CRC matches spec and test vector; comparison is dictionary order |
 | Pages, split, search | [`specs/Page.antt`](crates/jomodb/specs/Page.antt), [`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | Page invariant, exact surgery effects, split partitions, search is lower bound |
 | Log analysis | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt), [`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | Longest valid prefix, committed/loser classification, true max tx id |
 | Scan/tree/recovery/rollback model | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt), [`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt), [`design/11-abstract-model.md`](design/11-abstract-model.md) | Model-level correctness; bridge to code informal |
-| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra with phase-0 specs delta proved standalone; plumbing landed through phase 3 (brand plumbing, session fragments, AuthMaster begin/end + TxView bundle), phases 4-7 not yet landed |
+| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra plumbed through phase 6 (brand API, session/master/stripe/registry fragments, tied pages, recovery fold); exchange claims conditional on exchange success, exact fallback otherwise |
 
 ## 6. Things found while formalising
 
@@ -519,343 +532,40 @@ design documents:
 
 ## 7. What is not proved (the honest boundary)
 
-- **Tier B phases 4-7 are not landed.** On this master,
-  Tier B consists of the standalone counted assertion
-  algebra with the phase-0 specs delta proved, plus
-  plumbing phases 1-3 in the running system: a public
-  branded API (`Db<B>`/`Tx<B>`), base/reservoir,
-  sealing, parked fragments (interim `known_pages`
-  empty), session fragments, and AuthMaster begin/end
-  with the `TxView` bundle skeleton (empty pinned list;
-  write-history append mirror extending the Tier A
-  write-set map by a suffix retained across undo pops).
-  The literal-identity
-  statements proved for the running system are exactly
-  the commit and write-back agree-fragment statements
-  in section 4.3 and the phase-3 begin/end slot
-  statements. The remaining plumbing — pin fragments
-  and a pinned mirror in `TxView`, the lock-table
-  transition in
-  exchange form and whole-tree abstract map connected
-  to real code — has not landed at that point (phases
-  4-6 below land pin/registry plumbing, tied residency
-  and the recovery fold), and no
-Phase 4 has landed in this working tree: stripe
-fragments and AuthKey mirrors are owned inside each stripe
-mutex, entry halves are removed, learned provenance is
-retained in a runtime deposit after entry removal (so
-relearn-after-removal is retired for learned keys in the
-runtime lock path), and the lock-manager / transaction
-plumbing performs the operated bundle+stripe and
-bundle+stripe+master exchanges for grant, denial, re-lock,
-upgrade, release-one, two shared holders, validate
-learn/compare, and every mark (first/duplicate write,
-commit, duplicate/poisoned commit, undo and
-duplicate-chain undo) on the running paths, populating
-the `TxView` pinned mirror, with mark-before-put
-sequencing in the exchange. The exact conditional
-fallback is: when bundle agreement fails (the bundle is
-absent, or its fragment does not agree with the stripe
-AuthKey mirror, pin mirror, holders, deposit, or write
-set), the operation drops the bundle fragment, moves the
-bundle state to `AbsentFinishing` where applicable, and
-continues on the exact runtime path; no exchange claim is
-made for that operation, and the runtime result is the
-exact conditional result stated in the contract (for
-example denial or validate-None leaves pin mirrors
-unchanged and bundle state unchanged or
-`AbsentFinishing`). Phase 5 is partially landed in this working tree: the
-registry fragment is parked in a registry mutex shared by
-the buffer pool, tree, and lock manager, with page-mirror,
-known-pages/bound, and tied/range/position reverse-index
-mirrors satisfying the registry completeness,
-leaf tied-disjointness, range-disjointness, and index
-invariants; the reservoir carries those mirrors and the
-AuthKey deposits across open attempts and its prepare
-adjustment resets tied state and deposits/auth_keys
-(final attempt auth_keys empty) with the shape epoch
-incremented (wiring fails before any exchange at the
-epoch cap u64::MAX - 1); and learn and every mark now
-join bundle+stripe+registry+master in that lock order,
-checking master/registry known-pages/bound agreement and
-that every leaf tying the key holds the expected lookup
-value (learn: the learned value; marks: the before/prev/
-new value stated for that mark), with the same exact
-conditional fallback (drop the bundle, no exchange claim
-for that operation) when the registry is absent, the
-agreement fails, or the tied lookup disagrees. Chunk 2 of phase 5 is also landed in this working
-tree: orphan creation after successful allocation,
-lazy page-assertion creation on routed fetch load of
-an unknown page, the load transition of a known page
-(any old variant) to the loaded leaf/internal variant,
-claim-time tied reset at victim reservation with pool
-state released (before victim write-back; the reset
-stands if the claim unwinds), and the separator tie
-on posting into an internal page under its write
-latch each join registry+master in that lock order,
-with candidate mirrors checked by the affected-pair
-condition (changed mirror canonical and self-ok,
-pair condition against every candidate assertion;
-unchanged pairs retain the old pairwise fact) and
-tied/range/position indexes maintained incrementally
-(remove the changed mirror's old entries, insert its
-new entries; creation also inserts its position
-entry). Loaded and claim-reset assertions are
-tied-empty `Keys(empty)` with header_tied and
-range_known false and deposits claiming nothing; the
-separator tie is separator-only (deposit entry becomes
-the posted child, `Keys(S)` becomes `Keys(S + {key})`,
-`FullRange` stays, header fields, header_tied, and
-range_known unchanged). Creation raises the bound to
-`max(bound, pg + 1)`; at `pg == u64::MAX` no
-representable bound exists, so the exchange is
-refused. Create/rebuild root assertion (fresh root
-leaf page 1, tied `FullRange`, empty cells) is wired
-after create/rebuild `build_inner` and lands only on
-the empty registry of a fresh wiring (empty mirrors,
-known_pages, and master auth_keys); carried known
-pages take the exact fallback. Guard snapshots are
-taken after latch acquisition (latch -> registry):
-historical for read guards, refreshed by write guards
-after their own registry exchanges. Every exchange
-above has the same exact conditional fallback: absent
-registry/master, master/registry known-pages/bound
-disagreement, already-known creation id (including an
-allocated id reused after rebuild, which retains its
-reset assertion), unknown load/claim/separator target
-where applicable, bound overflow, separator key
-outside the assertion range when range_known or
-outside the image high key, loaded-mirror
-construction failure, or a failed candidate check
-leaves mirrors, indexes, and fragments unchanged, the
-runtime operation proceeds exactly, and no exchange
-claim attaches to that operation. Chunk 3 of phase 5
-is also landed in this working tree: writer tie under
-the leaf write latch joins bundle+stripe+registry
-(no master), recovery redo/undo tie joins
-registry+master with master auth_keys empty and no
-AuthKey deposit created, ordinary abort undo ties the
-before image under bundle+stripe+registry before the
-mark exchange, and duplicate-key undo uses one
-combined tie + re-mark exchange joining
-bundle+stripe+registry+master (registry ties the
-before image while provenance moves
-Committed(prev) -> Committed(before), the pin
-observation moves Known(prev) -> Known(before), and
-the TxView write-set entry is popped atomically in
-ghost state; an absent-key erase whose tie re-marked
-returns Ok rather than NotFound). Each tie sets the
-target leaf deposit entry for the applied key to the
-applied presence/value (erase removes the cell and
-ties absence), adds the key to a Keys tied set, keeps
-FullRange only when the known range is retained
-(range_known was set, the key lies in [low, high),
-and the copied header high/right agree), otherwise
-downgrades FullRange to Keys((deposit intersect
-old_range) union {key}), copies header high/right/
-lsn/dirty from the latched page with header_tied
-true and low unchanged, and normalizes every other
-leaf tying the key (Keys(S) -> Keys(S - {key});
-FullRange containing the key downgrades to
-Keys((deposit intersect old_range) - {key}) retaining
-range_known, dropping absence ties and tying no
-out-of-range deposit cell); no whole-page re-tie is
-claimed. Successful writer/undo tie may reorder pin
-mirrors to set-pin form; the mirrors list is not
-claimed unchanged. Chunk 4 of phase 5 is also landed
-in this working tree (uncommitted): split activation
-for transactional, recovery and internal splits, in
-two-way and chain forms, plus root publication.
-Activation runs in the parent-rewrite latch hold:
-the parent assertion transitions to its shrunken
-group and each sibling transitions from OrphanPage
-to leaf/internal content in one joined exchange
-(transactional leaf bundle+stripe+registry+master;
-duplicate-key undo activation combined with the
-re-mark; recovery leaf registry+master under
-auth_keys empty; internal registry+master, the
-caller bundle not joined). Tied state is partitioned
-from the parent, never constructed from copied
-images: previously tied keys/separators move to the
-group whose range contains them, only the triggering
-key (leaf put key with its applied presence/value;
-internal separator whose posting caused the split,
-only if it lands in a group -- a cut separator is
-tied when posted above or by root publication) is
-newly tied, FullRange groups arise only from a
-FullRange parent, sibling ranges are exact, and the
-parent group retains its low bound only if it was
-known before (an unknown parent low is never
-asserted as -infinity). The same exchange normalizes
-non-group assertions: group tied keys are removed
-from other leaves, a FullRange leaf overlapping a
-group range, holding a group-tied deposit key, or
-containing a group-tied key in its range downgrades
-to Keys((deposit intersect old_range) minus
-group_tied_keys), and same-kind assertions (internal
-same-level only) with overlapping known ranges clear
-range_known/header_tied, internal FullRange
-downgrading to Keys(deposit separators intersect
-old_range). Separator posting after activation ties
-only the separator (deposit entry becomes the posted
-child, Keys(S) -> Keys(S union {key}), FullRange
-stays; no header copy, header_tied/range_known
-unchanged), including when posting itself splits the
-internal node. Root publication holds the prepared
-root frame write latch continuously from construction
-through exact image build, flush-under-guard (image
-copied from the held guard, never re-latching;
-dirty_requested cleared only on flush success),
-sync, expected-root swap under the root latch, and
-the joined registry+shape+master publication
-exchange (orphan activates to whole-range FullRange
-internal content at level+1 with header_tied and
-range_known, every non-root same-level internal
-assertion with a known range is range-normalized,
-and TreeShape(new_root, level+1, epoch+1) is
-published against the predecessor shape); the latch
-is released only after publication, or after a
-flush/sync/swap failure decides the page remains an
-orphan forever, and a competing prepared root that
-loses the swap publishes nothing. Raw test-helper
-application (kind 0) performs no activation and
-makes no claim. Candidate construction still
-scans/clones the mirror list; no stronger
-normalization cost bound is claimed. The exact
-conditional fallback applies throughout (absent
-registry/master/shape, known-pages/bound or
-shape disagreement, unknown/non-leaf/non-internal
-or non-orphan target, template/parent/candidate/
-partition/group-ties-trigger/trigger-lookup failure,
-bundle/stripe agreement failure, level or epoch
-overflow, publication disagreement after a
-successful runtime swap): runtime proceeds exactly,
-writer/undo bundle fallback drops the bundle
-(AbsentFinishing where applicable), mirrors,
-indexes and fragments are unchanged by the failed
-exchange, and no exchange claim attaches to that
-operation; if separator posting fails after a
-duplicate-undo remark activation, the caller
-mirrors/write-set view is restored and the bundle
-dropped so the undo step retries exactly. Tied
-residency claim is now stated in the section 6.2
-tied-residency form (chunk 5, working tree,
-uncommitted): the abstract map is `map_lookup` /
-`own_lookup` over the composed assertions, with
-theorems for the committed value, the uncommitted
-before-image (committed map) versus new image (writer
-own view, put `Some v` / erase `None`), the unknown-key
-tied cell or tied absence, validity agreement of tied
-cells and known pin observations with provenance, the
-tie target and tied registry holding exactly the
-applied image when the target page is in the registry,
-provenance-level framing of other keys across
-registry-only transitions, load/reservoir reset tying
-nothing, root-publication / separator-tie / internal
-transitions preserving the tied leaf lookup, locate
-range tying a FullRange leaf in range and claiming
-nothing for an untied Keys deposit cell, and per-entry
-`ScanMapOk`. The code ensures naming this form are the
-Tx observed/temporal and scan ordered/exact ensures,
-the tree writer-tie ctx/bundle/mirror ensures, and
-now guard snapshot identity through fetch/locate,
-tree get/lookup value bounds, and tree scan bound
-ensures. The reservoir tied/deposit reset is retested
-across a rebuild attempt (final attempt `auth_keys`
-empty; overwrite/delete/scan/reopen under a four-frame
-pool), and stress phase E covers split/evict/load/
-unposted-sibling descent under a four-frame pool with
-reopen. Scratch mutations refused: committed map
-reading the uncommitted new image, tied lookup
-ignoring tied state, tie normalization omitted, and
-reset keeping tied state. Exact conditional fallback
-throughout: a failed exchange attaches no claim to
-that operation and the runtime result is exact. Phase 6 (recovery fold on real code) has landed:
-the fold is stated over the application sequence the
-code applies -- redo committed after-images in log
-order, then per-key undo first before-images
-(`specs/Abstract.antt` `fold_images` / `redo_apps` /
-`undo_apps` / `recovery_apps` / `rebuild_apps`).
-Normal recovery is base-relative:
-`recovered = fold_images base_map (recovery_apps
-segment)`, hence `recover_abs base_map segment` and
-`target_image` at every key
-(`proofs/Abstract.antt` `recovery_fold`), where
-`base_map` is the map assembled from the DB file
-pages as loaded during recovery and is not
-enumerated; a key the segment never touched keeps
-its base value in the fold (`fold_images_frame`).
-Torn-page rebuild is complete:
-`rebuilt = fold_images empty_map (rebuild_apps
-whole_prefix)`, hence exactly `committed_content`
-(`rebuild_fold`); both paths agree under the
-no-span / accurate-before-image hypotheses
-(`fold_both_paths`). Redo/undo tied application
-joins registry+master with tie and own-target range
-normalization (downgrades intersecting `old_range`,
-target `Keys(S)` to `Keys(S ∪ {k})`, separator
-posting tying only the separator with no header
-copy/update and no `header_tied` set), and recovery
-split activation joins registry+master under
-`auth_keys` empty (leaf) or registry+master
-(internal), as landed in phase 5. The code-side undo
-half is `run_recovery`'s ensures: every
-non-committed loser entry's before-image is in the
-applied undo list the outcome returns (dropped at
-publication; transient state proportional to
-distinct loser keys), and `apply_image` ensures the
-applied key/image bounds. Publication ensures on
-`Db::open` (threaded through `open_existing_once` /
-`open_existing`): master seed active set and
-`auth_keys` empty and `master_next >= 1`. Owner
-decisions, final: no open scan (the lazy learn
-boundary is the claim wording) and no segment-key
-deposits (costing note, `design/10` section 5.7:
-memory proportional to distinct segment keys for
-the life of the `Db`, buying only segment-touched
-keys evicted and loaded before first lock), so
-`auth_keys` publishes empty and first-learn equality
-to the base map for an untouched, untied key is
-not claimed. Orphan and internal assertions
-contribute no tied cell to the abstract map
-(`proofs/Algebra.antt` `tied_lookup_orphan` /
-`tied_lookup_internal` /
-`map_lookup_orphan_internal`), tested at runtime
-with unreachable copied/zero pages appended to the
-DB file (exact scan, ghost absent, reopen), and the
-fold is tested with exact scans on both the normal
-and rebuild paths. Scratch mutation refused:
-omitting the undo before-image restoration
-(applying `None` instead) breaks `run_recovery`'s
-undo ensures, as `undo_omitted_not_fold` /
-`undo_after_not_before` witness on the abstract
-side. Exact conditional fallback throughout, as
-above. Not
-claimed: locate image-range/level as a guard ensures
-(the guard model does not export latched image
-identity), a tree-layer abstract map alone (the map
-statement is over composed assertions observed at Tx
-pinning validation), first-learn equality to the
-recovered base map for an unknown untied key (the
-`None` base case above; the lazy learn boundary is
-final, no open scan, no segment-key deposits),
-enumeration of the normal-recovery base map or a
-WAL-byte identity for the segment records, and a
-full Tier B claim for the
-running system. Load/learn boundary:
-learn is claimed only under the tied-lookup check
-above; the load transition now resets tied state to
-empty, so a tied claim learned before a claim/load
-cycle does not survive it.
-  further Tier B claim is made for the running system.
-  Design:
-  [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md).
-  Note that the status passages in
-  [`design/08-repeatable-read.md`](design/08-repeatable-read.md)
-  and [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)
-  predate some Tier A work; where they appear to conflict
-  with this file, [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
-  and `design/10` section 6.1 supersede them.
+- **Tier B exchange claims are conditional.** Phases 0-6
+  have landed and phase 7 is this final wording/evidence
+  pass. Where an exchange succeeds, the lock-table
+  transition, tied-cell agreement, abstract map
+  (`map_lookup`/`own_lookup` over composed assertions at
+  Tx pinning validation), split/root transitions and
+  recovery tied application are stated in exchange form.
+  Exact conditional fallback: if an exchange cannot be
+  made (absent fragment, mirror/agreement disagreement,
+  unknown or non-target page, candidate/partition
+  failure, bound/level/epoch overflow, publication
+  disagreement after a successful runtime swap), the
+  runtime operation proceeds with its exact stated
+  result, mirrors/fragments are unchanged by the failed
+  exchange, a writer/undo bundle is dropped where
+  applicable, and no Tier B exchange claim attaches to
+  that operation; public-API ensures still hold. Design:
+  [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)
+  sections 6.2-6.3.
+- **First learn / base map.** Normal recovery is
+  base-relative and rebuild is complete over the empty
+  map, but the normal-recovery base map is not
+  enumerated, WAL-byte segment identity is not claimed,
+  and first-learn equality to the base map for an
+  untouched, untied key is not claimed (no open scan, no
+  segment-key deposits; `auth_keys` publishes empty; a
+  load/claim reset clears tied state). Untied deposit
+  cells/separators, range disjointness for range-unknown
+  pages, locate image-range/level as a guard ensures,
+  and a tree-layer abstract map alone are not claimed.
+  A poisoned commit carries no durability ensures, its
+  values are not claimed observable, and pinning
+  observations on a poisoned `Db` are excluded from the
+  no-dirty-reads claim.
 - **Abstract-model bridges are informal.** Scan
   completeness, whole-tree invariant, Theorem-B recovery,
   redo idempotence, and content-level rollback are proved
@@ -869,12 +579,13 @@ cycle does not survive it.
   covered by crash tests (kill -9, torn-page rebuild,
   mutual crash recovery with the C++ implementation), not
   by proof.
-- **Stale-image relearning.** After a lock entry is
-  removed or the database reopened, the first observation
-  of a key is learned as committed provenance; a stale but
-  checksum-valid image at exactly that point is defined as
-  current content and scoped out of the exact-provenance
-  claim.
+- **Second process / brand lifetime.** Files are not
+  locked against another process. One brand type serves
+  one `Db` instance for the program's life, failed open
+  and reopen included; there is no verified reopen/retry
+  loop and verified instances are bounded by brand types
+  written in source. `DbAlgebra` is non-generic; the
+  brand tie is the `open` requires plus owner invariants.
 - **Deadlock freedom and fairness** are not stated, let
   alone proved. No-Wait means conflicting transactions
   abort and may starve under contention; latch ordering is
@@ -887,9 +598,12 @@ cycle does not survive it.
   implementation is tested in both directions, not proved.
 - **Trust base.** The result trusts the Rattle compiler,
   its standard-library contracts, and AnTT, at the commit
-  in section 8. No axioms are used and no user-defined
-  `Owns` instances have been added; if that changes, the
-  build prints axioms and this document must be updated.
+  in section 8, plus the caller's discharge of the
+  `Db::open` requires (element part exactly
+  `initial_part`, name instantiated as `B::element_name`).
+  No axioms are used and no user-defined `Owns` instances
+  have been added; if that changes, the build prints
+  axioms and this document must be updated.
 
 ## 8. How to verify it yourself
 
@@ -908,12 +622,12 @@ Rattle source tree at commit
 release"; the compiler has no version number, so the commit
 hash is the version identifier). A captured clean-build log
 is in
-[`docs/verification-build-output.txt`](docs/verification-build-output.txt);
-it was captured at commit `7f5b07b`, before the Tier B
-algebra gate, so it evidences the Tier A verified build —
-including a negative control that removes the
-`flush_exact` short-sync check and is rejected — rather
-than a captured build of the current master.
+[`docs/verification-build-output.txt`](docs/verification-build-output.txt),
+re-captured for phase 7 on master `9f20e4d` plus the
+phase-7 wording/evidence files only (clean verified
+build, axiom/unconfined greps, run-all with C++
+compatibility, and a negative control removing the
+`flush_exact` short-sync check, rejected).
 
 Behavioural tests, including crash suites and (unless
 skipped or the C++ tree is unavailable) C++
@@ -946,7 +660,7 @@ programme), and `pre-tier-b` (before the brand redesign).
 | Provenance | Per-key record of whether the current value is committed or some transaction's uncommitted write |
 | Pinning access | An operation that locks a key and observes or sets its value |
 | Phantom | A new key appearing in a repeated range scan; allowed by ANSI REPEATABLE READ |
-| WAL rule | Before a dirty page is written back, the WAL is synced up to that page's LSN (proved here in Tier A watermark form, section 4.3) |
+| WAL rule | Before a dirty page is written back, the WAL is synced up to that page's LSN (proved in watermark and literal agree-fragment form, section 4.3) |
 | Session / base / shadow | A file session is one open file's history; `base` is the WAL end at open; a shadow is a contract-visible copy of a watermark kept on a handle |
 | Brand (Tier B) | A type-level identity tying ghost state to one database instance, so contracts can name shared state |
 | Abstract model | A mathematical model of the algorithm, proved in AnTT, with an informal bridge to the code |
