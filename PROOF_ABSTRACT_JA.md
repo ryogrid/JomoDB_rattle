@@ -581,11 +581,54 @@ separator の対象が未知である、bound overflow、range_known
 外にある、loaded ミラー構築が失敗する、または candidate
 検査が失敗する場合は、ミラー、index、断片は不変で、
 runtime 操作は正確に続行し、その操作には交換の主張は
-付きません。writer／recovery／undo tie、split activation
-（posting で internal node が split する場合の separator tie
-を含む）、root publication、tied residency、木全体の抽象
-写像、第6.2節の locate／get／put／erase／scan ensures は
-主張せず、実行系に対する完全な Tier B の主張もありません。
+付きません。フェーズ5の chunk 3 もこの作業ツリーに
+実装済みです。leaf write latch 下の writer tie は
+bundle+stripe+registry を join し（master は join しません）、
+recovery redo／undo tie は master の auth_keys が空である
+ことを条件に registry+master を join して AuthKey deposit を
+作らず、通常の abort undo は mark 交換の前に before image を
+bundle+stripe+registry で tie し、同一キーの重複 undo は
+bundle+stripe+registry+master を join する単一の
+tie + re-mark 交換を使います（registry が before image を
+tie するのと同時に provenance が Committed(prev) から
+Committed(before) へ、pin observation が Known(prev) から
+Known(before) へ移り、TxView write-set エントリが ghost
+状態で原子的に pop されます。tie が re-mark した不在キー
+erase は NotFound ではなく Ok を返します）。各 tie は対象
+leaf の deposit エントリを適用後の存在／値に設定し（erase
+ではセルを除去して不在を tie します）、Keys tied 集合へ
+キーを加え、既知範囲が保持される場合（range_known が
+設定済みで、キーが [low, high) に入り、コピーした header の
+high／right が一致する場合）にのみ FullRange を維持し、
+そうでなければ FullRange を
+Keys((deposit ∩ old_range) ∪ {key}) へ降格させ、latched
+page から header high／right／lsn／dirty をコピーして
+header_tied を true とし low は変えず、そのキーを tie して
+いる他の全 leaf を正規化します（Keys(S) は S からキーを
+除いた集合へ、キーを含む FullRange は range_known を
+保持したまま Keys((deposit ∩ old_range) からキーを除いた
+集合) へ降格し、不在 tie を落として範囲外 deposit セルは
+tie しません）。ページ全体の再 tie は主張しません。
+context は Tree put／erase／delete と split シグネチャへ
+通されていますが、この chunk では split 適用時に tie を
+行わないため、split activation が入るまでは後の commit／
+undo mark が正確な条件付きフォールバックになる場合が
+あります。成功した writer／undo tie は pin mirrors を
+set-pin 形へ並べ替える場合があり、mirrors リスト不変は
+主張しません。candidate 構築は依然として mirror リストを
+走査／clone するため、それより強い正規化コスト上限は
+主張しません。同じ正確な条件付きフォールバックが適用
+されます（registry／master が無い、known-pages／bound の
+不一致、対象が未知または leaf でない、candidate 失敗、
+bundle／stripe 一致失敗、header 読み取り失敗、split
+適用）。runtime は正確に続行し、writer／undo bundle
+フォールバックは bundle を破棄し（該当する場合は
+AbsentFinishing）、その操作には交換の主張は付きません。
+split activation（posting で internal node が split する
+場合の separator tie を含む）、root publication、tied
+residency、木全体の抽象写像、第6.2節の
+locate／get／put／erase／scan ensures は主張せず、実行系に
+対する完全な Tier B の主張もありません。
 load／learn の境界として、learn は上記の tied-lookup 検査の
 下でのみ主張され、load 遷移は tied 状態を空へリセットする
 ため、claim／load サイクル前に学習された tied 主張は

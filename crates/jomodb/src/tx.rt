@@ -47,7 +47,7 @@ use crate::log_record::{
 };
 use crate::page::{compare_bytes, Lsn, TxId, ABSOLUTE_MAX_VALUE_SIZE, HEADER_SIZE,
                   LEAF_CELL_OVERHEAD, PAGE_SIZE, SLOT_SIZE};
-use crate::tree::{validate_key_arg, Entry};
+use crate::tree::{validate_key_arg, Entry, LeafTieCtx};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TxPhase {
@@ -1161,22 +1161,79 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut backoff_us = 100u64;
         loop {
+            // Undo tie context (design/10 sections 3.3,
+            // 5.2): tree application ties the restored
+            // before-image under the leaf write latch;
+            // duplicate-key undo ties and re-marks in one
+            // exchange (remarked), and the mark below is
+            // then skipped for this entry.
+            let mut ctx = LeafTieCtx {
+                kind: 3,
+                locks: Some(&inner.locks),
+                tx: state.id,
+                key: key.clone(),
+                before: before.clone(),
+                new: None,
+                remarked: false,
+            };
             let applied = match &before {
                 Some(value) => {
-                    inner.tree.put(&key[..], &value[..], abort_stamp)
+                    inner.tree.put(
+                        &key[..], &value[..], abort_stamp,
+                        &mut ctx, &mut state.bundle,
+                        &mut state.pin_mirrors,
+                        &mut state.view_write)
                 }
-                None => match inner.tree.erase(&key[..], abort_stamp) {
+                None => match inner.tree.erase(
+                    &key[..], abort_stamp, &mut ctx,
+                    &mut state.bundle,
+                    &mut state.pin_mirrors,
+                    &mut state.view_write) {
                     Ok(()) => Ok(()),
                     Err(e) => {
                         if e.error == Error::NotFound {
                             // Insert never landed; desired end
-                            // state already holds.
+                            // state already holds. The
+                            // absence was tied under the
+                            // leaf latch before NotFound.
                             Ok(())
                         } else {
                             Err(e)
                         }
                     }
                 },
+            };
+            let remarked = ctx.remarked;
+            drop(ctx);
+            note_bundle_absent_fields(
+                &state.bundle,
+                &mut state.bundle_state,
+            );
+            prove! {
+                ((k : _)
+                 → specs.Elem k
+                     (specs.pin_mirror_keys
+                         state.old.pin_mirrors)
+                 → specs.Elem k state.old.lock_keys)
+                × ((k : _)
+                   → specs.Elem k state.old.lock_keys
+                   → specs.Elem k
+                       (specs.pin_mirror_keys
+                           state.old.pin_mirrors))
+                × (remarked ≡ false
+                   → state.old.view_write
+                       ≡ specs.map_list
+                           (λ e. (e.key, e.before))
+                           state.old.write_set)
+                × (remarked ≡ true
+                   → state.old.view_write
+                         ++ [(key, before)]
+                       ≡ specs.map_list
+                           (λ e. (e.key, e.before))
+                           state.old.write_set)
+                × specs.Elem key
+                    (specs.pin_mirror_keys
+                        state.old.pin_mirrors)
             };
             match applied {
                 Ok(()) => {
@@ -1199,6 +1256,23 @@ pub(crate) fn abort_transaction<B: DbBrand>(
                         × entry.key ≡ key
                         × entry.before ≡ before
                     };
+                    if remarked {
+                        // Combined tie + re-mark already
+                        // moved provenance to
+                        // Committed(before), updated the
+                        // pin mirror, and popped the
+                        // TxView write-set entry.
+                        state.write_set.pop();
+                        note_bundle_absent_fields(
+                            &state.bundle,
+                            &mut state.bundle_state,
+                        );
+                        state.restored.push((
+                            key.clone(),
+                            before.clone(),
+                        ));
+                        break;
+                    }
                     match inner.locks.mark_undo_bundle(
                         state.id,
                         &key[..],
@@ -1232,6 +1306,13 @@ pub(crate) fn abort_transaction<B: DbBrand>(
                             };
                         }
                     }
+                    prove! {
+                        state.old.view_write
+                            ++ [(key, before)]
+                          ≡ specs.map_list
+                              (λ e. (e.key, e.before))
+                              state.old.write_set
+                    };
                     state.write_set.pop();
                     note_bundle_absent_fields(
             &state.bundle,
@@ -1641,7 +1722,29 @@ impl<B: DbBrand> Tx<B> {
             &new_value,
             &lookup.value,
         );
-        match inner.tree.put(key, value, lsn + (size as u64)) {
+        // Writer tie context (design/10 sections 3.3,
+        // 5.2): tree application ties the applied key
+        // under the leaf write latch, joining bundle +
+        // stripe + registry.
+        let mut ctx = LeafTieCtx {
+            kind: 2,
+            locks: Some(&inner.locks),
+            tx: state.id,
+            key: String::from(key),
+            before: lookup.value.clone(),
+            new: new_value.clone(),
+            remarked: false,
+        };
+        let applied = inner.tree.put(
+            key, value, lsn + (size as u64), &mut ctx,
+            &mut state.bundle, &mut state.pin_mirrors,
+            &mut state.view_write);
+        drop(ctx);
+        note_bundle_absent_fields(
+            &state.bundle,
+            &mut state.bundle_state,
+        );
+        match applied {
             Ok(()) => {
                 // Applied under the X lock (provenance
                 // already Uncommitted(id, present) from
@@ -2051,7 +2154,25 @@ impl<B: DbBrand> Tx<B> {
             &absent_value,
             &lookup.value,
         );
-        match inner.tree.erase(key, lsn + (size as u64)) {
+        let mut ctx = LeafTieCtx {
+            kind: 2,
+            locks: Some(&inner.locks),
+            tx: state.id,
+            key: String::from(key),
+            before: lookup.value.clone(),
+            new: absent_value.clone(),
+            remarked: false,
+        };
+        let applied = inner.tree.erase(
+            key, lsn + (size as u64), &mut ctx,
+            &mut state.bundle, &mut state.pin_mirrors,
+            &mut state.view_write);
+        drop(ctx);
+        note_bundle_absent_fields(
+            &state.bundle,
+            &mut state.bundle_state,
+        );
+        match applied {
             Ok(()) => {
                 // Applied under the X lock (provenance
                 // already Uncommitted(id, absent) from

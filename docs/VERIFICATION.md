@@ -541,13 +541,60 @@ outside the image high key, loaded-mirror
 construction failure, or a failed candidate check
 leaves mirrors, indexes, and fragments unchanged, the
 runtime operation proceeds exactly, and no exchange
-claim attaches to that operation. Writer/recovery/
-undo tie, split activation (including the separator
-tie when posting splits the internal node), root
-publication, tied residency, the whole-tree abstract
-map, and the section 6.2 locate/get/put/erase/scan
-ensures are not claimed, and there is no full Tier B
-claim for the running system. Load/learn boundary:
+claim attaches to that operation. Chunk 3 of phase 5
+is also landed in this working tree: writer tie under
+the leaf write latch joins bundle+stripe+registry
+(no master), recovery redo/undo tie joins
+registry+master with master auth_keys empty and no
+AuthKey deposit created, ordinary abort undo ties the
+before image under bundle+stripe+registry before the
+mark exchange, and duplicate-key undo uses one
+combined tie + re-mark exchange joining
+bundle+stripe+registry+master (registry ties the
+before image while provenance moves
+Committed(prev) -> Committed(before), the pin
+observation moves Known(prev) -> Known(before), and
+the TxView write-set entry is popped atomically in
+ghost state; an absent-key erase whose tie re-marked
+returns Ok rather than NotFound). Each tie sets the
+target leaf deposit entry for the applied key to the
+applied presence/value (erase removes the cell and
+ties absence), adds the key to a Keys tied set, keeps
+FullRange only when the known range is retained
+(range_known was set, the key lies in [low, high),
+and the copied header high/right agree), otherwise
+downgrades FullRange to Keys((deposit intersect
+old_range) union {key}), copies header high/right/
+lsn/dirty from the latched page with header_tied
+true and low unchanged, and normalizes every other
+leaf tying the key (Keys(S) -> Keys(S - {key});
+FullRange containing the key downgrades to
+Keys((deposit intersect old_range) - {key}) retaining
+range_known, dropping absence ties and tying no
+out-of-range deposit cell); no whole-page re-tie is
+claimed. Context is threaded through Tree put/erase/
+delete and the split signatures, but a split
+application performs no tie in this chunk, so a later
+commit/undo mark can take the exact conditional
+fallback until split activation lands. Successful
+writer/undo tie may reorder pin mirrors to set-pin
+form; the mirrors list is not claimed unchanged.
+Candidate construction still scans/clones the mirror
+list; no stronger normalization cost bound is
+claimed. The same exact conditional fallback applies
+(absent registry/master, known-pages/bound
+disagreement, unknown or non-leaf target, candidate
+failure, bundle/stripe agreement failure, header read
+failure, split application): runtime proceeds
+exactly, writer/undo bundle fallback drops the bundle
+(AbsentFinishing where applicable), and no exchange
+claim attaches to that operation. Split activation
+(including the separator tie when posting splits the
+internal node), root publication, tied residency,
+the whole-tree abstract map, and the section 6.2
+locate/get/put/erase/scan ensures are not claimed,
+and there is no full Tier B claim for the running
+system. Load/learn boundary:
 learn is claimed only under the tied-lookup check
 above; the load transition now resets tied state to
 empty, so a tied claim learned before a claim/load

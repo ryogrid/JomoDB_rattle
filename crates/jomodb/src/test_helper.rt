@@ -908,15 +908,15 @@ fn test_tree(c: &mut Checks) {
                 e.error == Error::NotFound),
             Ok(_) => c.check("tree get missing NotFound", false),
         }
-        t.put("b", b"2", 0).unwrap();
-        t.put("a", b"1", 0).unwrap();
-        t.put("d", b"", 0).unwrap();
-        t.put("c", b"3", 0).unwrap();
+        t.put_raw("b", b"2", 0).unwrap();
+        t.put_raw("a", b"1", 0).unwrap();
+        t.put_raw("d", b"", 0).unwrap();
+        t.put_raw("c", b"3", 0).unwrap();
         c.check("tree get a", t.get("a").unwrap() == b"1".to_vec());
         c.check("tree get empty value",
             t.get("d").unwrap().len() == 0);
         // Overwrite, smaller and larger.
-        t.put("a", b"one", 0).unwrap();
+        t.put_raw("a", b"one", 0).unwrap();
         c.check("tree overwrite", t.get("a").unwrap() == b"one".to_vec());
         let look = t.lookup("a").unwrap();
         c.check("tree lookup value+hk",
@@ -925,13 +925,13 @@ fn test_tree(c: &mut Checks) {
         let look = t.lookup("zz").unwrap();
         c.check("tree lookup missing", look.value.is_none());
         // Delete: present, then absent.
-        t.erase("b", 0).unwrap();
+        t.erase_raw("b", 0).unwrap();
         match t.get("b") {
             Err(e) => c.check("tree deleted gone",
                 e.error == Error::NotFound),
             Ok(_) => c.check("tree deleted gone", false),
         }
-        match t.delete_("b", 0) {
+        match t.delete_raw("b", 0) {
             Err(e) => c.check("tree delete absent NotFound",
                 e.error == Error::NotFound),
             Ok(_) => c.check("tree delete absent NotFound", false),
@@ -969,13 +969,13 @@ fn test_tree(c: &mut Checks) {
             Ok(_) => c.check("tree visit error propagates", false),
         }
         // Validation.
-        match t.put("", b"v", 0) {
+        match t.put_raw("", b"v", 0) {
             Err(e) => c.check("tree empty key InvalidArgument",
                 e.error == Error::InvalidArgument),
             Ok(_) => c.check("tree empty key InvalidArgument", false),
         }
         let long_key = "k".repeat(1025);
-        match t.put(&long_key[..], b"v", 0) {
+        match t.put_raw(&long_key[..], b"v", 0) {
             Err(e) => c.check("tree long key KeyTooLarge",
                 e.error == Error::KeyTooLarge),
             Ok(_) => c.check("tree long key KeyTooLarge", false),
@@ -1004,7 +1004,7 @@ fn test_tree(c: &mut Checks) {
         let t = &f.tree;
         let max_key = "k".repeat(1024);
         let guaranteed = vec![7u8; 1978];
-        t.put(&max_key[..], &guaranteed[..], 0).unwrap();
+        t.put_raw(&max_key[..], &guaranteed[..], 0).unwrap();
         c.check("tree max key + guaranteed value",
             t.get(&max_key[..]).unwrap().len() == 1978);
         // Per-operation limit with K=1024, HK=0 is 3002, but the
@@ -1014,17 +1014,17 @@ fn test_tree(c: &mut Checks) {
         let f = tree_fixture("bounds2", 64);
         let t = &f.tree;
         let exact = vec![8u8; 3002];
-        t.put(&max_key[..], &exact[..], 0).unwrap();
+        t.put_raw(&max_key[..], &exact[..], 0).unwrap();
         c.check("tree per-op exact limit fits",
             t.get(&max_key[..]).unwrap().len() == 3002);
         let over = vec![8u8; 3003];
-        match t.put(&max_key[..], &over[..], 0) {
+        match t.put_raw(&max_key[..], &over[..], 0) {
             Err(e) => c.check("tree per-op over limit ValueTooLarge",
                 e.error == Error::ValueTooLarge),
             Ok(_) => c.check("tree per-op over limit ValueTooLarge", false),
         }
         let huge = vec![8u8; 4026];
-        match t.put("x", &huge[..], 0) {
+        match t.put_raw("x", &huge[..], 0) {
             Err(e) => c.check("tree absolute ceiling ValueTooLarge",
                 e.error == Error::ValueTooLarge),
             Ok(_) => c.check("tree absolute ceiling ValueTooLarge", false),
@@ -1044,7 +1044,7 @@ fn test_tree(c: &mut Checks) {
         while i < n {
             let key = format!("key{i:06}");
             let value = format!("val{i}");
-            t.put(&key[..], value.as_bytes(), 0).unwrap();
+            t.put_raw(&key[..], value.as_bytes(), 0).unwrap();
             i += 1;
         }
         c.check("tree root moved after splits", t.root_page_id() != 1);
@@ -1088,9 +1088,9 @@ fn test_tree(c: &mut Checks) {
         let mut i = 0usize;
         while i < n {
             let key = format!("key{i:06}");
-            t.put(&key[..], &big[..], 0).unwrap();
+            t.put_raw(&key[..], &big[..], 0).unwrap();
             let del_key = format!("key{:06}", i + 1);
-            t.erase(&del_key[..], 0).unwrap();
+            t.erase_raw(&del_key[..], 0).unwrap();
             i += 100;
         }
         c.check("tree overwrite-large + delete",
@@ -1143,7 +1143,7 @@ fn test_tree(c: &mut Checks) {
                         _ => ((r >> 8) % 64) as usize,
                     };
                     let value = vec![(step % 251) as u8; vlen];
-                    match t.put(&key[..], &value[..], 0) {
+                    match t.put_raw(&key[..], &value[..], 0) {
                         Ok(()) => {
                             model.insert(key, value);
                         }
@@ -1163,7 +1163,7 @@ fn test_tree(c: &mut Checks) {
                 }
                 6..=7 => {
                     let existed = model.remove(&key).is_some();
-                    match t.erase(&key[..], 0) {
+                    match t.erase_raw(&key[..], 0) {
                         Ok(()) => {
                             if !existed {
                                 ok = false;
@@ -1226,7 +1226,7 @@ fn test_tree(c: &mut Checks) {
                 while i < per_writer {
                     let key = format!("w{w}k{i:05}");
                     let value = format!("v{w}-{i}");
-                    tree.put(&key[..], value.as_bytes(), 0).unwrap();
+                    tree.put_raw(&key[..], value.as_bytes(), 0).unwrap();
                     i += 1;
                 }
             }));

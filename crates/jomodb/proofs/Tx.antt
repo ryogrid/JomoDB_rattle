@@ -7,9 +7,17 @@ from Rattle.core.specs.Lemmas.Auto use with_lists, with_elements
 -- (design/08 section 2).
 
 from Rattle.jomodb.crate.needs use
+    tx-abort_transaction-erase-requires-clause-unnamed-1-goal,
+    tx-impl-Tx-B-put-invariant_of-state-in-Err-goal,
+    tx-impl-Tx-B-delete_-invariant_of-state-in-Err-goal,
+    tx-abort_transaction-put-applied-requires-clause-unnamed-1-goal,
+    tx-impl-Tx-B-put-invariant_of-state-in-Ok-goal,
+    tx-impl-Tx-B-delete_-invariant_of-state-in-Ok-goal,
     tx-abort_transaction-loop-state-preserved-goal,
     tx-abort_transaction-loop-state-2-init-goal,
     tx-abort_transaction-loop-state-2-preserved-goal,
+    tx-abort_transaction-loop-applied-preserved-goal,
+    tx-abort_transaction-prove-2-goal, tx-abort_transaction-prove-in-Ok-2-goal,
     tx-acquire_lock-invariant_of-state-goal,
     tx-acquire_lock-invariant_of-state-2-goal,
     tx-acquire_lock-invariant_of-state-then-eq-goal,
@@ -128,7 +136,7 @@ from Rattle.jomodb.crate.proofs.Algebra use
     key_eq_true, no_dup_remove_pin_mirror_keys
 from Rattle.jomodb.crate.proofs.Algebra use
     map_list_append_single, map_list_take_prefix,
-    map_list_take_pop, take_append_length, snoc_eq_take_last,
+    map_list_take_pop, take_append_length, length_append_single, snoc_eq_take_last,
     dec_list_enc, dec_bytes_enc, take_append_last_elem
 from std.List use append_assoc
 from Rattle.jomodb.types use tx-WriteEntry, tx-BundleState, tx-TxPhase
@@ -317,6 +325,23 @@ elem_drop_succ (y ∷ rest) zero k x elem neq get =
 elem_drop_succ (y ∷ rest) (suc i) k x elem neq get =
   grind (elem_drop_succ rest i k x elem neq get)
 
+pub append_single_inj : {A : Type 0} (xs ys : List A) (x : A)
+    → xs ++ [ x ] ≡ ys ++ [ x ] → xs ≡ ys
+append_single_inj [] [] x eq = refl
+append_single_inj [] (y ∷ ys) x eq = grind (eq, append_single_inj [] ys x)
+append_single_inj (y ∷ xs) [] x eq = grind (eq, append_single_inj xs [] x)
+append_single_inj (y ∷ xs) (z ∷ ys) x eq =
+  grind (eq, append_single_inj xs ys x)
+
+pub take_pop_prefix : {A : Type 0} (xs ys : List A) (y : A)
+    → xs ≡ ys ++ [ y ] → take (length xs - 1) xs ≡ ys
+take_pop_prefix xs ys y eq =
+  grind only (eq, take_append_length ys [ y ], length_append_single ys y)
+
+pub map_list_eq_of_eq : {A B : Type 0} (f : A → B) (xs ys : List A)
+    → xs ≡ ys → map_list f xs ≡ map_list f ys
+map_list_eq_of_eq f xs ys eq = grind only (eq)
+
 pub view_pop_eq : {E : Type 0}
     (key_of : E → List ℕ)
     (before_of : E → Option (List ℕ))
@@ -472,9 +497,9 @@ pub tx-abort_transaction-loop-state-2-preserved {𝓁} :
 tx-abort_transaction-loop-state-2-preserved generics known =
   (grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
    grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
-   λ k elem. let cases : k ≡ known.index-in-Ok.result.now ⊎ Elem k (pin_mirror_keys known.loop-state-2.state-pin_mirrors) = grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv) in elim cases [ inl eq ↦ subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) (sym eq) (let key-eq : known.element-value.value.key ≡ known.index-in-Ok.result.now = grind (known) in subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) key-eq (known.loop-state-2.invariant.6 (grind (known, known.loop-state-2.invariant)) known.element-value.value (let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in subst (λ xs. Elem known.element-value.value xs) (sym decomp) (elem_append_right known.element-value.value (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) [ known.element-value.value ] (inl refl))))) | inr old-pin ↦ known.loop-state-2.invariant.2 k old-pin ],
-   λ k elem. let old-pin : Elem k (pin_mirror_keys known.loop-state-2.state-pin_mirrors) = known.loop-state-2.invariant.3 k elem in let pin-eq : known.borrow-mark_undo_bundle-in-Ok.new ≡ set_pin_mirror known.loop-state-2.state-pin_mirrors known.index-in-Ok.result.now true (Some known.clone-before.result) = grind (known) in subst (λ m. Elem k (pin_mirror_keys m)) (sym pin-eq) (elem_keys_set_intro _ _ k true (Some known.clone-before.result) old-pin),
-   let prefix : _ = map_list (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) in let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in let step1 : known.loop-state-2.state-view_write ≡ map_list (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ]) = grind only (known.loop-state-2.invariant.4, decomp) in let step2 : map_list (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ]) ≡ prefix ++ [ (known.element-value.value.key, known.element-value.value.before) ] = map_list_append_single (λ e. (e.key, e.before)) (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) known.element-value.value in let ws-old : known.loop-state-2.state-view_write ≡ prefix ++ [ (known.index-in-Ok.result.now, known.clone-before.result) ] = grind only (known, step1, step2, known.prove-in-Ok, equal_clones) in let view-pop : known.borrow-mark_undo_bundle-in-Ok-2.new ≡ prefix = grind (known, known.mark_undo_bundle.ensures, ws-old) in let pop-eq : known.borrow-pop-in-Ok.new ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set = grind (known, decomp) in grind only (view-pop, pop-eq),
+   λ k elem. let rcases : known.match-before.ctx.remarked ≡ true ⊎ known.match-before.ctx.remarked ≡ false = grind only in elim rcases [ inl eq ↦ known.prove-2.0 k (grind (known, eq, elem, equal_clones)) | inr eq ↦ let cases : k ≡ known.clone-key.result ⊎ Elem k (pin_mirror_keys known.match-before.state-pin_mirrors) = elem_keys_set_inv known.match-before.state-pin_mirrors known.clone-key.result k true (Some known.clone-before.result) (grind (known, eq, elem, equal_clones)) in elim cases [ inl keq ↦ grind (known, keq, known.prove-2.0 known.clone-key.result known.prove-2.4, equal_clones) | inr old-pin ↦ known.prove-2.0 k old-pin ] ],
+   λ k elem. let old-pin = known.prove-2.1 k elem in let cases : key_eq k known.clone-key.result ≡ true ⊎ key_eq k known.clone-key.result ≡ false = grind only (key_eq) in elim cases [ inl eq ↦ grind (known, eq, key_eq_true k known.clone-key.result eq, equal_clones) | inr ne ↦ grind (known, equal_clones, elem_keys_remove_intro known.match-before.state-pin_mirrors known.clone-key.result k (λ same. grind (ne, same, key_eq_refl k)) old-pin) ],
+   let rcases : known.match-before.ctx.remarked ≡ true ⊎ known.match-before.ctx.remarked ≡ false = grind only in elim rcases [ inl eq ↦ let view-eq = known.prove-2.3 (grind (known, eq)) in let av : known.after-loop-applied.state-view_write ≡ known.match-before.state-view_write = grind (known, eq, equal_clones) in let aw : known.after-loop-applied.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set = grind (known, eq, equal_clones) in let tp : take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ≡ known.prove-in-Ok.0 = take_pop_prefix known.loop-state-2.state-write_set known.prove-in-Ok.0 known.prove-in-Ok.1 known.prove-in-Ok.2 in let meq : map_list {B = List ℕ × Option (List ℕ)} (λ e. (e.key, e.before)) known.loop-state-2.state-write_set ≡ map_list {B = List ℕ × Option (List ℕ)} (λ e. (e.key, e.before)) known.prove-in-Ok.0 ++ [(known.clone-key.result, known.clone-before.result)] = grind only (known.prove-in-Ok, map_list_append_single, equal_clones) in let veq : known.match-before.state-view_write ≡ map_list {B = List ℕ × Option (List ℕ)} (λ e. (e.key, e.before)) known.prove-in-Ok.0 = append_single_inj known.match-before.state-view_write (map_list (λ e. (e.key, e.before)) known.prove-in-Ok.0) (known.clone-key.result, known.clone-before.result) (grind only (view-eq, meq)) in let awp : known.after-loop-applied.state-write_set ≡ known.prove-in-Ok.0 = grind only (aw, tp) in subst (λ v. v ≡ map_list (λ e. (e.key, e.before)) known.after-loop-applied.state-write_set) (sym av) (subst (λ v. known.match-before.state-view_write ≡ v) (sym (map_list_eq_of_eq (λ e. (e.key, e.before)) known.after-loop-applied.state-write_set known.prove-in-Ok.0 awp)) veq) | inr eq ↦ let view-eq = known.prove-2.2 (grind (known, eq)) in let av : known.after-loop-applied.state-view_write ++ [(known.clone-key.result, known.clone-before.result)] ≡ known.match-before.state-view_write = grind (known, eq, equal_clones) steps 12000000 in let aw : known.after-loop-applied.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set = grind (known, eq, equal_clones) in let tp : take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ≡ known.prove-in-Ok.0 = take_pop_prefix known.loop-state-2.state-write_set known.prove-in-Ok.0 known.prove-in-Ok.1 known.prove-in-Ok.2 in let meq : map_list {B = List ℕ × Option (List ℕ)} (λ e. (e.key, e.before)) known.loop-state-2.state-write_set ≡ map_list {B = List ℕ × Option (List ℕ)} (λ e. (e.key, e.before)) known.prove-in-Ok.0 ++ [(known.clone-key.result, known.clone-before.result)] = grind only (known.prove-in-Ok, map_list_append_single, equal_clones) in let veq : known.after-loop-applied.state-view_write ≡ map_list {B = List ℕ × Option (List ℕ)} (λ e. (e.key, e.before)) known.prove-in-Ok.0 = append_single_inj known.after-loop-applied.state-view_write (map_list (λ e. (e.key, e.before)) known.prove-in-Ok.0) (known.clone-key.result, known.clone-before.result) (grind only (av, view-eq, meq)) in let awp : known.after-loop-applied.state-write_set ≡ known.prove-in-Ok.0 = grind only (aw, tp) in grind only (veq, awp) ],
    grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
    λ phase-or-pin e in-write. known.loop-state-2.invariant.6 (grind (known, phase-or-pin)) e (let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in grind (known, in-write, decomp, elem_append_left)),
    grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
@@ -1159,14 +1184,14 @@ tx-abort_transaction-invariant_of-state-in-None generics known =
       elem_append_right, map_list_append_single,
       equal_clones, nodup_append_single),
    grind (known, no_dup_remove_pin_mirror_keys),
-   λ k elem. grind (known, old, elem, elem_keys_set_inv,
-      elem_keys_remove_inv, elem_append_left,
-      elem_append_right),
-   λ k elem. grind (known, old, elem, elem_keys_set_intro,
-      elem_keys_remove_intro, elem_keys_of_lookup,
-      lookup_pin_mirror_set, elem_pin_mirror_keys),
-   grind (known, old, append_assoc, equal_clones,
-      map_list_append_single, suffix_pop, suffix_append),
+   λ k elem. let cases : k ≡ known.clone-key.result ⊎ Elem k (pin_mirror_keys known.loop-applied.state-pin_mirrors) = grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv) in elim cases [ inl eq ↦ subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) (sym eq) (subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) known.prove-in-Ok.3 (known.loop-applied.invariant.7 known.prove-in-Ok.1 (subst (λ xs. Elem known.prove-in-Ok.1 xs) (sym known.prove-in-Ok.2) (elem_append_right known.prove-in-Ok.1 known.prove-in-Ok.0 [ known.prove-in-Ok.1 ] (inl refl))))) | inr old-pin ↦ known.loop-applied.invariant.3 k old-pin ],
+
+
+   λ k elem. let old-pin = known.loop-applied.invariant.4 k elem in let cases : key_eq k known.clone-key.result ≡ true ⊎ key_eq k known.clone-key.result ≡ false = grind only (key_eq) in elim cases [ inl eq ↦ grind (known, eq, key_eq_true k known.clone-key.result eq, equal_clones) | inr ne ↦ grind (known, equal_clones, elem_keys_remove_intro known.loop-applied.state-pin_mirrors known.clone-key.result k (λ same. grind (ne, same, key_eq_refl k)) old-pin) ],
+
+
+   grind (known, old, known.loop-applied.invariant, equal_clones, map_list_append_single),
+
    grind (known),
    λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
       elem_append_left, elem_append_right),
@@ -1198,14 +1223,14 @@ tx-abort_transaction-invariant_of-state-then generics known =
       elem_append_right, map_list_append_single,
       equal_clones, nodup_append_single),
    grind (known, no_dup_remove_pin_mirror_keys),
-   λ k elem. grind (known, old, elem, elem_keys_set_inv,
-      elem_keys_remove_inv, elem_append_left,
-      elem_append_right),
-   λ k elem. grind (known, old, elem, elem_keys_set_intro,
-      elem_keys_remove_intro, elem_keys_of_lookup,
-      lookup_pin_mirror_set, elem_pin_mirror_keys),
-   grind (known, old, append_assoc, equal_clones,
-      map_list_append_single, suffix_pop, suffix_append),
+   λ k elem. let cases : k ≡ known.clone-key.result ⊎ Elem k (pin_mirror_keys known.loop-applied.state-pin_mirrors) = grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv) in elim cases [ inl eq ↦ grind (known, eq, known.loop-applied.invariant, equal_clones, elem_append_right) | inr old-pin ↦ known.loop-applied.invariant.3 k old-pin ],
+
+
+   λ k elem. let old-pin = known.loop-applied.invariant.4 k elem in let cases : key_eq k known.clone-key.result ≡ true ⊎ key_eq k known.clone-key.result ≡ false = grind only (key_eq) in elim cases [ inl eq ↦ grind (known, eq, key_eq_true k known.clone-key.result eq, equal_clones) | inr ne ↦ grind (known, equal_clones, elem_keys_remove_intro known.loop-applied.state-pin_mirrors known.clone-key.result k (λ same. grind (ne, same, key_eq_refl k)) old-pin) ],
+
+
+   grind (known, old, known.prove-2.2 (grind (known)), equal_clones),
+
    grind (known),
    λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
       elem_append_left, elem_append_right),
@@ -2347,3 +2372,227 @@ tx-mark_write_set_committed-loop-i-init generics known =
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro))
 
+pub tx-abort_transaction-put-applied-requires-clause-unnamed-1 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-put-applied-requires-clause-unnamed-1-goal {𝓁}
+tx-abort_transaction-put-applied-requires-clause-unnamed-1 generics known =
+  grind (known, known.loop-state-2.invariant, known.loop-applied.invariant, equal_clones)
+
+
+
+
+pub tx-impl-Tx-B-put-invariant_of-state-in-Ok {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-impl-Tx-B-put-invariant_of-state-in-Ok-goal {𝓁}
+tx-impl-Tx-B-put-invariant_of-state-in-Ok generics known =
+  let old = known in
+  record { rr_state =
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, old, no_dup_remove_pin_mirror_keys,
+      elem_keys_set_inv, elem_keys_set_intro),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
+      elem_append_right),
+   λ k elem. let cases : key_eq k known.args.key.now ≡ true
+       ⊎ key_eq k known.args.key.now ≡ false = grind only (key_eq) in
+     elim cases
+       [ inl eq ↦ grind (known, old, elem, eq, key_eq_true k known.args.key.now eq)
+       | inr ne ↦ let old-elem =
+           known.ranges-returned-state-4.state-invariant.rr_state.3
+             k (grind (known, elem)) in
+         grind (known, ne, old-elem,
+           elem_keys_remove_intro
+             known.borrow-mark_write.new.pin_mirrors
+             known.args.key.now k
+             (λ same. grind (ne, same, key_eq_refl k))
+             old-elem) ],
+
+
+
+
+
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
+   grind (known),
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
+pub tx-impl-Tx-B-delete_-invariant_of-state-in-Ok {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-impl-Tx-B-delete_-invariant_of-state-in-Ok-goal {𝓁}
+tx-impl-Tx-B-delete_-invariant_of-state-in-Ok generics known =
+  let old = known in
+  record { rr_state =
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, old, no_dup_remove_pin_mirror_keys,
+      elem_keys_set_inv, elem_keys_set_intro),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
+      elem_append_right),
+   λ k elem. let cases : key_eq k known.args.key.now ≡ true
+       ⊎ key_eq k known.args.key.now ≡ false = grind only (key_eq) in
+     elim cases
+       [ inl eq ↦ grind (known, old, elem, eq, key_eq_true k known.args.key.now eq)
+       | inr ne ↦ let old-elem =
+           known.ranges-returned-state-4.state-invariant.rr_state.3
+             k (grind (known, elem)) in
+         grind (known, ne, old-elem,
+           elem_keys_remove_intro
+             known.borrow-mark_write.new.pin_mirrors
+             known.args.key.now k
+             (λ same. grind (ne, same, key_eq_refl k))
+             old-elem) ],
+
+
+
+
+
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
+   grind (known),
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+pub tx-abort_transaction-erase-requires-clause-unnamed-1 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-erase-requires-clause-unnamed-1-goal {𝓁}
+tx-abort_transaction-erase-requires-clause-unnamed-1 generics known =
+  grind (known, known.loop-state-2.invariant, known.loop-applied.invariant, equal_clones)
+
+
+
+
+pub tx-impl-Tx-B-put-invariant_of-state-in-Err {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-impl-Tx-B-put-invariant_of-state-in-Err-goal {𝓁}
+tx-impl-Tx-B-put-invariant_of-state-in-Err generics known =
+  let old = known in
+  record { rr_state =
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, old, no_dup_remove_pin_mirror_keys,
+      elem_keys_set_inv, elem_keys_set_intro),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
+      elem_append_right),
+   λ k elem. let cases : key_eq k known.args.key.now ≡ true
+       ⊎ key_eq k known.args.key.now ≡ false = grind only (key_eq) in
+     elim cases
+       [ inl eq ↦ grind (known, old, elem, eq, key_eq_true k known.args.key.now eq)
+       | inr ne ↦ let old-elem =
+           known.ranges-returned-state-4.state-invariant.rr_state.3
+             k (grind (known, elem)) in
+         grind (known, ne, old-elem,
+           elem_keys_remove_intro
+             known.borrow-mark_write.new.pin_mirrors
+             known.args.key.now k
+             (λ same. grind (ne, same, key_eq_refl k))
+             old-elem) ],
+
+
+
+
+
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
+   grind (known),
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
+pub tx-impl-Tx-B-delete_-invariant_of-state-in-Err {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-impl-Tx-B-delete_-invariant_of-state-in-Err-goal {𝓁}
+tx-impl-Tx-B-delete_-invariant_of-state-in-Err generics known =
+  let old = known in
+  record { rr_state =
+  (grind (known, old, elem_append_cases, elem_append_left,
+      elem_append_right, map_list_append_single,
+      equal_clones, nodup_append_single),
+   grind (known, old, no_dup_remove_pin_mirror_keys,
+      elem_keys_set_inv, elem_keys_set_intro),
+   λ k elem. grind (known, old, elem, elem_keys_set_inv,
+      elem_keys_remove_inv, elem_append_left,
+      elem_append_right),
+   λ k elem. let cases : key_eq k known.args.key.now ≡ true
+       ⊎ key_eq k known.args.key.now ≡ false = grind only (key_eq) in
+     elim cases
+       [ inl eq ↦ grind (known, old, elem, eq, key_eq_true k known.args.key.now eq)
+       | inr ne ↦ let old-elem =
+           known.ranges-returned-state-4.state-invariant.rr_state.3
+             k (grind (known, elem)) in
+         grind (known, ne, old-elem,
+           elem_keys_remove_intro
+             known.borrow-mark_write.new.pin_mirrors
+             known.args.key.now k
+             (λ same. grind (ne, same, key_eq_refl k))
+             old-elem) ],
+
+
+
+
+
+   grind (known, old, append_assoc, equal_clones,
+      map_list_append_single, suffix_pop, suffix_append),
+   grind (known),
+   λ phase-or-pin e in-write. grind (known, old, phase-or-pin, e, in-write,
+      elem_append_left, elem_append_right),
+   grind (known),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   λ eq. grind (known, old, eq),
+   (λ eq. grind (known, old, eq),
+    λ eq. grind (known, eq))) }
+
+pub tx-abort_transaction-loop-applied-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-loop-applied-preserved-goal {𝓁}
+tx-abort_transaction-loop-applied-preserved generics known =
+  (grind (known, known.loop-applied.invariant),
+   grind (known, known.loop-applied.invariant),
+   grind (known, known.loop-applied.invariant, no_dup_remove_pin_mirror_keys),
+   λ k elem. known.prove-2.0 k (grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv)),
+   λ k elem. let old-pin = known.prove-2.1 k elem in let cases : key_eq k known.clone-key.result ≡ true ⊎ key_eq k known.clone-key.result ≡ false = grind only (key_eq) in elim cases [ inl eq ↦ grind (known, eq, key_eq_true k known.clone-key.result eq, equal_clones) | inr ne ↦ grind (known, equal_clones, elem_keys_remove_intro known.match-before.state-pin_mirrors known.clone-key.result k (λ same. grind (ne, same, key_eq_refl k)) old-pin) ],
+   grind only (known, known.prove-2.2 (grind (known)), equal_clones),
+   grind (known, known.loop-applied.invariant),
+   grind (known, known.loop-applied.invariant),
+   grind (known, known.loop-applied.invariant),
+   grind (known, known.loop-applied.invariant),
+   grind (known, known.loop-applied.invariant),
+   λ eq. grind (known, known.loop-applied.invariant, eq),
+   λ eq. grind (known, known.loop-applied.invariant, eq),
+   λ eq. grind (known, known.loop-applied.invariant, eq))
+
+pub tx-abort_transaction-prove-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-prove-2-goal {𝓁}
+tx-abort_transaction-prove-2 generics known =
+  (λ k elem. let cases : k ≡ known.clone-key.result ⊎ Elem k (pin_mirror_keys known.loop-applied.state-pin_mirrors) = grind only (known, elem, elem_keys_set_inv, elem_keys_remove_inv) in elim cases [ inl eq ↦ subst (λ x. Elem x known.after-if-abort_record_owed.state.lock_keys) (sym eq) (grind (known, equal_clones, known.loop-applied.invariant.7 known.element-value.value (let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in subst (λ xs. Elem known.element-value.value xs) (sym decomp) (elem_append_right known.element-value.value (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) [ known.element-value.value ] (inl refl))))) | inr old-pin ↦ known.loop-applied.invariant.3 k old-pin ],
+   λ k elem. let old-pin = known.loop-applied.invariant.4 k elem in let cases : key_eq k known.clone-key.result ≡ true ⊎ key_eq k known.clone-key.result ≡ false = grind only (key_eq) in elim cases [ inl eq ↦ grind (known, eq, key_eq_true k known.clone-key.result eq, equal_clones) | inr ne ↦ grind (known, equal_clones, elem_keys_remove_intro known.loop-applied.state-pin_mirrors known.clone-key.result k (λ same. grind (ne, same, key_eq_refl k)) old-pin) ],
+   λ eq. grind (known, eq, known.loop-applied.invariant.5, equal_clones, map_list_append_single),
+   λ eq. let ws-eq : known.match-before.state-view_write ++ [(known.clone-key.result, known.clone-before.result)] ≡ known.loop-applied.state-view_write = grind (known, eq, equal_clones) in grind only (ws-eq, known.loop-applied.invariant.5),
+   grind (known, equal_clones, elem_keys_set_intro, known.loop-applied.invariant.4 known.clone-key.result (grind (known, equal_clones, known.loop-applied.invariant.7 known.element-value.value (let decomp : known.loop-state-2.state-write_set ≡ take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set ++ [ known.element-value.value ] = take_append_last_elem _ _ _ (grind (known)) (grind (known)) in subst (λ xs. Elem known.element-value.value xs) (sym decomp) (elem_append_right known.element-value.value (take (length known.loop-state-2.state-write_set - 1) known.loop-state-2.state-write_set) [ known.element-value.value ] (inl refl)))))) )
+
+pub tx-abort_transaction-prove-in-Ok-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-prove-in-Ok-2-goal {𝓁}
+tx-abort_transaction-prove-in-Ok-2 generics known = grind (known, known.prove-2.2, equal_clones, map_list_append_single) steps 12000000

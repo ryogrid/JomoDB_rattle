@@ -27,7 +27,7 @@
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+        agree_session, auth_db_session, auth_master, auth_session, bundle_part, composition, encode_part, initial_part, no_dup_keys, pin_mirror_keys, reservoir_part, set_pin_mirror, tree_shape
 };
 
 use std::cell::HasKey;
@@ -39,9 +39,10 @@ use std::sync::{Arc, KeyedMutex, RwLock};
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    DbBrand, Fragment, MasterState, RegistryState,
-    ShapeState,
+    DbBrand, Fragment, MasterState, PinMirrorRt,
+    RegistryState, ShapeState,
 };
+use crate::lock_manager::LockManager;
 
 use crate::buffer_pool::{BufferPool, LatchMode, PageGuard};
 use crate::disk::{DiskManager, MetaAllocator};
@@ -559,6 +560,230 @@ fn stamp_dirty<B: DbBrand>(guard: &mut PageGuard<'_, B>, stamp: Lsn)
     guard.mark_dirty();
 }
 
+/// Leaf-tie context threaded through Tree::put/erase
+/// (design/10 sections 3.3, 3.4, 5.2, 5.3): who is
+/// applying the key, so tree application can tie the
+/// applied key under the leaf write latch before
+/// unlatching. Kind 0: raw application, no tie and no
+/// exchange claim (test helper). Kind 1: recovery
+/// redo/undo, registry + master tie. Kind 2: writer,
+/// bundle + stripe + registry tie after
+/// mark-before-put/erase. Kind 3: abort undo,
+/// bundle + stripe + registry tie, or the combined
+/// tie + re-mark exchange for duplicate-key undo
+/// (remarked set, mirrors/ws already updated).
+/// The bundle/mirrors/ws fields are owned by the
+/// context for the duration of the tree operation; the
+/// caller moves them out of TxState and back, so the
+/// bundle invariant is stated on the context here.
+/// Split application threads the context through the
+/// split signatures but performs no tie in this chunk:
+/// split activation (partitioning tied sets and adding
+/// the triggering key) is a later chunk, so a split
+/// application may leave the tied lookup disagreeing
+/// and a later mark takes the exact conditional
+/// fallback until activation lands.
+#[derive(Drop)]
+#[keyed_by(DbBrand)]
+#[keyed_by(HasKey)]
+pub(crate) struct LeafTieCtx<'a, B: DbBrand> {
+    pub(crate) kind: u8,
+    pub(crate) locks: Option<&'a LockManager<B>>,
+    pub(crate) tx: u64,
+    pub(crate) key: String,
+    pub(crate) before: Option<Vec<u8>>,
+    pub(crate) new: Option<Vec<u8>>,
+    pub(crate) remarked: bool,
+}
+
+impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
+    pub(crate) fn none() -> LeafTieCtx<'a, B>
+        ensures {
+            result.kind ≡ 0
+            × result.remarked ≡ false
+        }
+    {
+        LeafTieCtx {
+            kind: 0,
+            locks: None,
+            tx: 0,
+            key: String::new(),
+            before: None,
+            new: None,
+            remarked: false,
+        }
+    }
+
+    pub(crate) fn recovery() -> LeafTieCtx<'a, B>
+        ensures {
+            result.kind ≡ 1
+            × result.remarked ≡ false
+        }
+    {
+        LeafTieCtx {
+            kind: 1,
+            locks: None,
+            tx: 0,
+            key: String::new(),
+            before: None,
+            new: None,
+            remarked: false,
+        }
+    }
+
+    /// Tie the applied key under the held leaf write
+    /// latch. Header high/right/lsn are copied from the
+    /// latched page after application; dirty is the
+    /// caller's post-application dirty claim (true after
+    /// stamp_dirty, the snapshot claim for an erase
+    /// NotFound absence tie). Any mismatch between the
+    /// context and the applied key/value, or a header
+    /// read failure, is the exact fallback: no exchange
+    /// claim, and a writer/undo bundle is dropped.
+    pub(crate) fn tie(
+        &mut self,
+        pool: &BufferPool<B>,
+        guard: &mut PageGuard<'_, B>,
+        key: &str,
+        applied: &Option<Vec<u8>>,
+        dirty: bool,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    )
+        requires {
+            self.old.kind ≤ 3
+            × self.old.remarked ≡ false
+            × (self.old.kind ≡ 2 ⊎ self.old.kind ≡ 3
+               → self.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              self.old.tx
+                              mirrors.old
+                              ws.old))
+                 × self.old.key ≡ key.now)
+            × (self.old.kind ≡ 2
+               → applied.now ≡ self.old.new)
+            × (self.old.kind ≡ 3
+               → applied.now ≡ self.old.before)
+        }
+        ensures {
+            self.new.kind ≡ self.old.kind
+            × self.new.tx ≡ self.old.tx
+            × self.new.key ≡ self.old.key
+            × self.new.before ≡ self.old.before
+            × self.new.new ≡ self.old.new
+            × (self.old.kind ≡ 2 ⊎ self.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              self.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (self.new.remarked ≡ false
+
+               → (mirrors.new ≡ mirrors.old
+
+                  ⊎ (obs : _)
+
+                      × mirrors.new
+
+                          ≡ specs.set_pin_mirror
+
+                              mirrors.old key.now
+
+                              true obs
+
+                      × specs.lookup_pin_mirror
+
+                          mirrors.old key.now
+
+                          ≡ Some (true, obs))
+
+                 × ws.new ≡ ws.old)
+            × (self.new.remarked ≡ true
+               → self.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some self.old.before)
+                 × ws.new ++ [(key.now, self.old.before)] ≡ ws.old)
+        }
+    {
+        if self.kind == 0 {
+            return;
+        }
+        let high = match guard.page().high_key() {
+            Ok(k) => {
+                if k.is_empty() {
+                    None
+                } else {
+                    Some(k)
+                }
+            }
+            Err(_) => {
+                if self.kind == 2 || self.kind == 3 {
+                    *bundle = None;
+                }
+                return;
+            }
+        };
+        let right = if guard.page().right_link() == 0 {
+            None
+        } else {
+            Some(guard.page().right_link())
+        };
+        let lsn = guard.page().page_lsn();
+        let pg = guard.page_id();
+        if self.kind == 1 {
+            pool.recovery_tie(
+                pg, key.as_bytes(), applied, &high,
+                &right, lsn, dirty);
+            guard.refresh_snapshot();
+            return;
+        }
+        let locks = match self.locks {
+            Some(locks) => locks,
+            None => {
+                *bundle = None;
+                return;
+            }
+        };
+        if self.kind == 2 {
+            locks.writer_tie_bundle(
+                self.tx, key, &self.before, &self.new,
+                bundle, mirrors, ws, pg, &high, &right, lsn,
+                dirty);
+        } else if self.kind == 3 {
+            let outcome = locks.undo_tie_bundle(
+                self.tx, key, &self.before,
+                bundle, mirrors, ws, pg, &high, &right, lsn,
+                dirty);
+            if outcome == 2 {
+                self.remarked = true;
+            }
+        }
+        guard.refresh_snapshot();
+    }
+}
+
 /// The B-link tree over the buffer pool. Shared state: the pool,
 /// the disk manager and the meta allocator are `Arc`s owned by
 /// `DbInner` in Phase 4; the root PageID is guarded by the root
@@ -896,10 +1121,84 @@ impl<B: DbBrand> Tree<B> {
     // TODO(proof): ensures Ok implies the abstract map afterwards
     // maps key to value and is otherwise unchanged (same
     // boundary as get: design/08 section 3).
-    pub(crate) fn put(&self, key: &str, value: &[u8], stamp: Lsn) -> Result<()>
+    pub(crate) fn put(
+        &self, key: &str, value: &[u8], stamp: Lsn,
+        ctx: &mut LeafTieCtx<'_, B>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures { length value.now > 4025 → result ≢ Ok tt }
+        ensures { ctx.new.remarked ≡ true → result ≡ Ok tt }
+        requires {
+            ctx.old.kind ≤ 3
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → ctx.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.old.tx
+                              mirrors.old
+                              ws.old))
+                 × ctx.old.key ≡ key.now)
+            × (ctx.old.kind ≡ 2 → ctx.old.new ≡ Some value.now)
+            × (ctx.old.kind ≡ 3 → ctx.old.before ≡ Some value.now)
+            × ctx.old.remarked ≡ false
+        }
+        ensures {
+            ctx.new.kind ≡ ctx.old.kind
+            × ctx.new.tx ≡ ctx.old.tx
+            × ctx.new.key ≡ ctx.old.key
+            × ctx.new.before ≡ ctx.old.before
+            × ctx.new.new ≡ ctx.old.new
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (ctx.new.remarked ≡ false
+
+               → (mirrors.new ≡ mirrors.old
+
+                  ⊎ (obs : _)
+
+                      × mirrors.new
+
+                          ≡ specs.set_pin_mirror
+
+                              mirrors.old key.now
+
+                              true obs
+
+                      × specs.lookup_pin_mirror
+
+                          mirrors.old key.now
+
+                          ≡ Some (true, obs))
+
+                 × ws.new ≡ ws.old)
+            × (ctx.new.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some ctx.old.before)
+                 × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         if self.fail_next_put.swap(false, Ordering::SeqCst) {
@@ -983,6 +1282,10 @@ impl<B: DbBrand> Tree<B> {
                     return Err(ErrorState::corrupt());
                 }
                 stamp_dirty(&mut guard, stamp);
+                ctx.tie(
+                    &self.pool, &mut guard, key,
+                    &Some(value.to_vec()), true,
+                    bundle, mirrors, ws);
                 return Ok(());
             }
             let mut merged = read_leaf_cells(guard.page())?;
@@ -990,11 +1293,15 @@ impl<B: DbBrand> Tree<B> {
                 Some(cell) => cell.value = value.to_vec(),
                 None => return Err(ErrorState::corrupt()),
             }
-            return self.split_leaf(guard, &merged[..], stamp);
+            return self.split_leaf(guard, &merged[..], stamp, ctx, bundle, mirrors, ws);
         }
 
         if guard.page_mut().insert_leaf_cell(pos, key.as_bytes(), value)? {
             stamp_dirty(&mut guard, stamp);
+            ctx.tie(
+                &self.pool, &mut guard, key,
+                &Some(value.to_vec()), true,
+                bundle, mirrors, ws);
             return Ok(());
         }
         // Does not fit even after compaction: split with the
@@ -1004,7 +1311,27 @@ impl<B: DbBrand> Tree<B> {
             pos,
             LeafData { key: key.as_bytes().to_vec(), value: value.to_vec() },
         );
-        self.split_leaf(guard, &merged[..], stamp)
+        self.split_leaf(guard, &merged[..], stamp, ctx, bundle, mirrors, ws)
+    }
+
+    /// Raw put with no leaf tie and no exchange claim
+    /// (test helper only; production application always
+    /// carries a writer/undo/recovery context).
+    pub(crate) fn put_raw(
+        &self, key: &str, value: &[u8], stamp: Lsn,
+    ) -> Result<()>
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
+        ensures { length value.now > 4025 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        let mut bundle: Option<Fragment> = None;
+        let mut mirrors: Vec<PinMirrorRt> = Vec::new();
+        let mut ws: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+            Vec::new();
+        let mut ctx = LeafTieCtx::none();
+        self.put(key, value, stamp, &mut ctx,
+            &mut bundle, &mut mirrors, &mut ws)
     }
 
     // Splits the write-latched leaf so that it holds the merged
@@ -1017,8 +1344,27 @@ impl<B: DbBrand> Tree<B> {
         mut leaf: PageGuard<'_, B>,
         merged: &[LeafData],
         stamp: Lsn,
+        ctx: &mut LeafTieCtx<'_, B>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
     ) -> Result<()>
         requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires {
+            ctx.old.kind ≤ 3
+            × ctx.old.remarked ≡ false
+        }
+        ensures {
+            ctx.new.kind ≡ ctx.old.kind
+            × ctx.new.tx ≡ ctx.old.tx
+            × ctx.new.key ≡ ctx.old.key
+            × ctx.new.before ≡ ctx.old.before
+            × ctx.new.new ≡ ctx.old.new
+            × bundle.new ≡ bundle.old
+            × mirrors.new ≡ mirrors.old
+            × ws.new ≡ ws.old
+            × ctx.new.remarked ≡ false
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let old_high = leaf.page().high_key()?;
@@ -1038,7 +1384,7 @@ impl<B: DbBrand> Tree<B> {
                 };
                 return self.split_leaf_chain(
                     leaf, merged, &starts[..], &old_high[..], old_right,
-                    stamp,
+                    stamp, ctx, bundle, mirrors, ws,
                 );
             }
         };
@@ -1112,8 +1458,27 @@ impl<B: DbBrand> Tree<B> {
         old_high: &[u8],
         old_right: PageId,
         stamp: Lsn,
+        ctx: &mut LeafTieCtx<'_, B>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
     ) -> Result<()>
         requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires {
+            ctx.old.kind ≤ 3
+            × ctx.old.remarked ≡ false
+        }
+        ensures {
+            ctx.new.kind ≡ ctx.old.kind
+            × ctx.new.tx ≡ ctx.old.tx
+            × ctx.new.key ≡ ctx.old.key
+            × ctx.new.before ≡ ctx.old.before
+            × ctx.new.new ≡ ctx.old.new
+            × bundle.new ≡ bundle.old
+            × mirrors.new ≡ mirrors.old
+            × ws.new ≡ ws.old
+            × ctx.new.remarked ≡ false
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let leaf_id = leaf.page_id();
@@ -1681,9 +2046,83 @@ impl<B: DbBrand> Tree<B> {
     // TODO(proof): ensures Ok implies key absent from the abstract
     // map afterwards and the map otherwise unchanged (same
     // boundary as get: design/08 section 3).
-    pub(crate) fn erase(&self, key: &str, stamp: Lsn) -> Result<()>
+    pub(crate) fn erase(
+        &self, key: &str, stamp: Lsn,
+        ctx: &mut LeafTieCtx<'_, B>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        ensures { ctx.new.remarked ≡ true → result ≡ Ok tt }
+        requires {
+            ctx.old.kind ≤ 3
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → ctx.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.old.tx
+                              mirrors.old
+                              ws.old))
+                 × ctx.old.key ≡ key.now)
+            × (ctx.old.kind ≡ 2 → ctx.old.new ≡ None)
+            × (ctx.old.kind ≡ 3 → ctx.old.before ≡ None)
+            × ctx.old.remarked ≡ false
+        }
+        ensures {
+            ctx.new.kind ≡ ctx.old.kind
+            × ctx.new.tx ≡ ctx.old.tx
+            × ctx.new.key ≡ ctx.old.key
+            × ctx.new.before ≡ ctx.old.before
+            × ctx.new.new ≡ ctx.old.new
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (ctx.new.remarked ≡ false
+
+               → (mirrors.new ≡ mirrors.old
+
+                  ⊎ (obs : _)
+
+                      × mirrors.new
+
+                          ≡ specs.set_pin_mirror
+
+                              mirrors.old key.now
+
+                              true obs
+
+                      × specs.lookup_pin_mirror
+
+                          mirrors.old key.now
+
+                          ≡ Some (true, obs))
+
+                 × ws.new ≡ ws.old)
+            × (ctx.new.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some ctx.old.before)
+                 × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
@@ -1706,26 +2145,153 @@ impl<B: DbBrand> Tree<B> {
               × pos ≡ lower_bound_of
                   (page_keys page_image) key.now };
         if pos >= guard.page().cell_count() as usize {
+            // Absence tie under the leaf write latch:
+            // the desired end state already holds, and
+            // tying absence lets a following mark check
+            // the tied lookup (undo/recovery) or records
+            // the writer erase of an absent key.
+            let dirty = match guard.snapshot() {
+                Some(m) => m.1.3,
+                None => false,
+            };
+            ctx.tie(
+                &self.pool, &mut guard, key, &None,
+                dirty, bundle, mirrors, ws);
+            if ctx.remarked {
+                return Ok(());
+            }
             return Err(ErrorState::new(Error::NotFound));
         }
         let cell = guard.page().leaf_cell(pos)?;
         if compare_bytes(&cell.key[..], key.as_bytes()) != 0 {
+            let dirty = match guard.snapshot() {
+                Some(m) => m.1.3,
+                None => false,
+            };
+            ctx.tie(
+                &self.pool, &mut guard, key, &None,
+                dirty, bundle, mirrors, ws);
+            if ctx.remarked {
+                return Ok(());
+            }
             return Err(ErrorState::new(Error::NotFound));
         }
         // The content becomes a hole; no merge.
         guard.page_mut().erase_cell(pos)?;
         stamp_dirty(&mut guard, stamp);
+        ctx.tie(&self.pool, &mut guard, key, &None, true, bundle, mirrors, ws);
         Ok(())
     }
 
     /// Alias matching the public API name (the transaction layer
     /// exposes `Tx::delete_`).
-    pub(crate) fn delete_(&self, key: &str, stamp: Lsn) -> Result<()>
+    pub(crate) fn delete_(
+        &self, key: &str, stamp: Lsn,
+        ctx: &mut LeafTieCtx<'_, B>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    ) -> Result<()>
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
+        ensures { ctx.new.remarked ≡ true → result ≡ Ok tt }
+        requires {
+            ctx.old.kind ≤ 3
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → ctx.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.old.tx
+                              mirrors.old
+                              ws.old))
+                 × ctx.old.key ≡ key.now)
+            × (ctx.old.kind ≡ 2 → ctx.old.new ≡ None)
+            × (ctx.old.kind ≡ 3 → ctx.old.before ≡ None)
+            × ctx.old.remarked ≡ false
+        }
+        ensures {
+            ctx.new.kind ≡ ctx.old.kind
+            × ctx.new.tx ≡ ctx.old.tx
+            × ctx.new.key ≡ ctx.old.key
+            × ctx.new.before ≡ ctx.old.before
+            × ctx.new.new ≡ ctx.old.new
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (ctx.new.remarked ≡ false
+
+               → (mirrors.new ≡ mirrors.old
+
+                  ⊎ (obs : _)
+
+                      × mirrors.new
+
+                          ≡ specs.set_pin_mirror
+
+                              mirrors.old key.now
+
+                              true obs
+
+                      × specs.lookup_pin_mirror
+
+                          mirrors.old key.now
+
+                          ≡ Some (true, obs))
+
+                 × ws.new ≡ ws.old)
+            × (ctx.new.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some ctx.old.before)
+                 × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
+        }
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        self.erase(key, stamp, ctx, bundle, mirrors, ws)
+    }
+
+    /// Raw erase/delete with no leaf tie (test helper).
+    pub(crate) fn erase_raw(
+        &self, key: &str, stamp: Lsn,
+    ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        self.erase(key, stamp)
+        let mut bundle: Option<Fragment> = None;
+        let mut mirrors: Vec<PinMirrorRt> = Vec::new();
+        let mut ws: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+            Vec::new();
+        let mut ctx = LeafTieCtx::none();
+        self.erase(key, stamp, &mut ctx,
+            &mut bundle, &mut mirrors, &mut ws)
+    }
+
+    pub(crate) fn delete_raw(
+        &self, key: &str, stamp: Lsn,
+    ) -> Result<()>
+        ensures { length key.now ≡ 0 → result ≢ Ok tt }
+        ensures { length key.now > 1024 → result ≢ Ok tt }
+        requires claim { specs.IsClaim File-ghosts.allows }
+    {
+        self.erase_raw(key, stamp)
     }
 
     // ------------------------------------------------------------------

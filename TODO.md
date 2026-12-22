@@ -743,12 +743,35 @@ semantics stay compatible; verified build green at each commit.
       assertion)/unknown target/bound overflow/
       separator out of range/mirror construction or
       candidate failure, runtime proceeding exactly
-      with no exchange claim. Not yet: writer/recovery/
-      undo tie, split activation (incl. separator tie
-      when posting splits), root publication, section
-      6.2 ensures/abstract-map theorems, phase-5
-      stress/mutation gate; tied residency and full
-      Tier B for the running system not claimed.
+      with no exchange claim.
+      Phase 5 chunk 3 landed (working tree,
+      uncommitted): writer tie bundle+stripe+registry
+      under leaf write latch (no master), recovery
+      redo/undo tie registry+master (auth_keys empty,
+      no AuthKey deposit), ordinary abort undo tie
+      before mark, duplicate-key undo combined
+      tie+re-mark bundle+stripe+registry+master
+      (Committed(prev)->Committed(before), pin
+      Known(prev)->Known(before), TxView entry popped
+      atomically; remarked absent erase returns Ok);
+      target deposit/tied/header normalization with
+      FullRange downgrade via deposit intersect
+      old_range, other-leaf normalization, no
+      whole-page re-tie; context threaded through
+      Tree put/erase/delete and split signatures with
+      no tie on split application (later mark may
+      exact-fallback until activation); pin mirrors
+      may reorder to set-pin form; candidate
+      construction scans/clones mirrors, no stronger
+      cost bound claimed; exact conditional fallback
+      on absent/disagreement/unknown or non-leaf
+      target/candidate or agreement or header failure/
+      split, bundle dropped where applicable, no
+      exchange claim. Not yet: split activation
+      (incl. separator tie when posting splits), root
+      publication, section 6.2 ensures/abstract-map
+      theorems, phase-5 stress/mutation gate; tied
+      residency and full Tier B not claimed.
       Load/learn boundary: learn claimed only under
       the tied-lookup check; load transition resets
       tied state to empty.

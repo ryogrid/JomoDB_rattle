@@ -8,6 +8,15 @@ from Rattle.core.specs.Lemmas.Auto use with_lists, with_elements
 -- RepeatableRead.antt.
 
 from Rattle.jomodb.crate.needs use
+    lock_manager-impl-LockManager-B-2-undo_tie_bundle-returns-then-auth-eq2-goal,
+    lock_manager-impl-LockManager-B-2-undo_tie_bundle-put_bundle_pin-requires-goal,
+    lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-in-Some-2-goal,
+    lock_manager-impl-LockManager-B-2-writer_tie_bundle-returns-in-Some-goal,
+    lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-3-goal,
+    lock_manager-impl-LockManager-B-2-writer_tie_bundle-writer_tie-tied-requires-goal,
+    lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-then-opt_bytes_eq-goal,
+    lock_manager-impl-LockManager-B-2-writer_tie_bundle-prove-goal,
+    lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-goal,
     lock_manager-grantable-loop-i-preserved-goal,
     lock_manager-grantable-returns-goal,
     lock_manager-grantable-returns-then-held_x-clause-unnamed-2-goal,
@@ -3597,3 +3606,227 @@ lock_manager-impl-LockManager-B-2-try_acquire_bundle-prove-in-Some-2 generics kn
     obs_agrees_prov_uncommitted, prov_ok_of_kind,
     lookup_pinned_of_mirrors_some, key_eq_true,
     key_eq_refl, exact_clones, exact_copies)
+pub lock_manager-impl-LockManager-B-2-writer_tie_bundle-prove {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-writer_tie_bundle-prove-goal {𝓁}
+lock_manager-impl-LockManager-B-2-writer_tie_bundle-prove generics known =
+  grind (known, auth_asserts_of_set_auth_mirror,
+    encode_auth_asserts_set_some, lookup_auth_mirror_remove,
+    lookup_pin_mirror_remove, no_dup_auth_mirror_keys_set,
+    allb_auth_mirror_self_ok_remove,
+    auth_mirror_self_ok_of_lookup,
+    no_dup_pin_mirror_keys_set, pin_mirror_keys_remove,
+    no_dup_pin_mirror_keys_cons_remove,
+    pinned_of_remove_pin_mirror, pinned_of_set_pin_mirror,
+    lookup_pin_mirror_set,
+    remove_pin_mirror_of_lookup_none,
+    bundle_part_set_pin_mirror_none,
+    lookup_auth_mirror_key_eq, lookup_pin_mirror_key_eq,
+    remove_auth_mirror_key_eq, remove_pin_mirror_key_eq,
+    no_dup_remove_pin_mirror_keys,
+    no_dup_remove_auth_mirror_keys,
+    allb_auth_mirror_self_ok_cons_remove,
+    no_dup_auth_mirror_keys_cons_remove,
+    remove_auth_mirror_of_lookup_none,
+    auth_view_ok_of_kind, auth_view_ok_uncommitted,
+    obs_agrees_prov_pending, obs_agrees_prov_committed,
+    obs_agrees_prov_uncommitted, prov_ok_of_kind,
+    lookup_pinned_of_mirrors_some, key_eq_true,
+    key_eq_refl, exact_clones, exact_copies, equal_clones, with_lists)
+
+pub lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-goal {𝓁}
+lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove generics known =
+  let decomp : known.args.ws.old
+        ≡ take (length known.args.ws.old - 1)
+            known.args.ws.old
+          ++ [(known.args.key.now,
+               known.args.before.now)] =
+    take_append_last_elem known.args.ws.old
+      (length known.args.ws.old - 1)
+      (known.args.key.now, known.args.before.now)
+      (grind (known))
+      (grind (known, key_eq_true, exact_clones,
+          exact_copies, equal_clones, with_lists,
+          known.key_eq_vec.ensures,
+          known.if-key_eq_vec.is)) in
+  let prefix-eq : known.clone_ws_prefix-ws_prefix.result
+        ≡ take (length known.args.ws.old - 1)
+            known.args.ws.old =
+    grind (known,
+      known.clone_ws_prefix-ws_prefix.ensures) in
+  subst (λ p. known.args.ws.old
+      ≡ p ++ [(known.args.key.now,
+                known.args.before.now)])
+    (sym prefix-eq) decomp
+pub lock_manager-impl-LockManager-B-2-writer_tie_bundle-writer_tie-tied-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-writer_tie_bundle-writer_tie-tied-requires-goal {𝓁}
+lock_manager-impl-LockManager-B-2-writer_tie_bundle-writer_tie-tied-requires generics known =
+  grind (known, auth_asserts_of_set_auth_mirror,
+    encode_auth_asserts_set_some, lookup_auth_mirror_remove,
+    lookup_pin_mirror_remove, no_dup_auth_mirror_keys_set,
+    allb_auth_mirror_self_ok_remove,
+    auth_mirror_self_ok_of_lookup,
+    no_dup_pin_mirror_keys_set, pin_mirror_keys_remove,
+    no_dup_pin_mirror_keys_cons_remove,
+    pinned_of_remove_pin_mirror, pinned_of_set_pin_mirror,
+    lookup_pin_mirror_set,
+    remove_pin_mirror_of_lookup_none,
+    bundle_part_set_pin_mirror_none,
+    lookup_auth_mirror_key_eq, lookup_pin_mirror_key_eq,
+    remove_auth_mirror_key_eq, remove_pin_mirror_key_eq,
+    no_dup_remove_pin_mirror_keys,
+    no_dup_remove_auth_mirror_keys,
+    allb_auth_mirror_self_ok_cons_remove,
+    no_dup_auth_mirror_keys_cons_remove,
+    remove_auth_mirror_of_lookup_none,
+    auth_view_ok_of_kind, auth_view_ok_uncommitted,
+    obs_agrees_prov_pending, obs_agrees_prov_committed,
+    obs_agrees_prov_uncommitted, prov_ok_of_kind,
+    lookup_pinned_of_mirrors_some, key_eq_true,
+    key_eq_refl, exact_clones, exact_copies, equal_clones, with_lists)
+
+pub lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-then-opt_bytes_eq {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-then-opt_bytes_eq-goal {𝓁}
+lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-then-opt_bytes_eq generics known =
+  grind (known, known.prove,
+    lookup_last_append
+      known.clone_ws_prefix-ws_prefix.result
+      known.args.key.now known.args.key.now
+      known.args.before.now,
+    key_eq_refl known.args.key.now)
+pub lock_manager-impl-LockManager-B-2-writer_tie_bundle-returns-in-Some {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-writer_tie_bundle-returns-in-Some-goal {𝓁}
+lock_manager-impl-LockManager-B-2-writer_tie_bundle-returns-in-Some generics known =
+  grind (known, auth_asserts_of_set_auth_mirror,
+    encode_auth_asserts_set_some, lookup_auth_mirror_remove,
+    lookup_pin_mirror_remove, no_dup_auth_mirror_keys_set,
+    allb_auth_mirror_self_ok_remove,
+    auth_mirror_self_ok_of_lookup,
+    no_dup_pin_mirror_keys_set, pin_mirror_keys_remove,
+    no_dup_pin_mirror_keys_cons_remove,
+    pinned_of_remove_pin_mirror, pinned_of_set_pin_mirror,
+    lookup_pin_mirror_set,
+    remove_pin_mirror_of_lookup_none,
+    bundle_part_set_pin_mirror_none,
+    lookup_auth_mirror_key_eq, lookup_pin_mirror_key_eq,
+    remove_auth_mirror_key_eq, remove_pin_mirror_key_eq,
+    no_dup_remove_pin_mirror_keys,
+    no_dup_remove_auth_mirror_keys,
+    allb_auth_mirror_self_ok_cons_remove,
+    no_dup_auth_mirror_keys_cons_remove,
+    remove_auth_mirror_of_lookup_none,
+    auth_view_ok_of_kind, auth_view_ok_uncommitted,
+    obs_agrees_prov_pending, obs_agrees_prov_committed,
+    obs_agrees_prov_uncommitted, prov_ok_of_kind,
+    lookup_pinned_of_mirrors_some, key_eq_true,
+    key_eq_refl, exact_clones, exact_copies, equal_clones, with_lists)
+
+pub lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-3 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-3-goal {𝓁}
+lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-3 generics known =
+  λ prefix decomp. elim known.if-len-gt0.branch
+    [ inl way ↦ elim way.after-if-key_eq_vec.branch
+        [ inl way2 ↦ grind (known, decomp, way, way2)
+        | inr way2 ↦ let last-eq :
+              get_elem? known.args.ws.old
+                  (length known.args.ws.old - 1)
+                ≡ Some (known.args.key.now,
+                    known.args.before.now) =
+              subst (λ n. get_elem? known.args.ws.old n
+                  ≡ Some (known.args.key.now,
+                    known.args.before.now))
+                (let len-eq : length known.args.ws.old - 1
+                      ≡ length prefix =
+                    grind only (ap length decomp,
+                      length_append_single prefix
+                        (known.args.key.now,
+                          known.args.before.now)) in
+                  sym len-eq)
+                (subst (λ xs. get_elem? xs
+                    (length prefix)
+                  ≡ Some (known.args.key.now,
+                    known.args.before.now))
+                  (sym decomp)
+                  (get_elem_append_single prefix
+                    (known.args.key.now,
+                      known.args.before.now))) in
+            elim way2.not-then-key_eq_vec.branch
+              [ inl way3 ↦ grind (known, decomp, way,
+                  way2, way3, last-eq, exact_clones,
+                  key_eq_refl known.args.key.now)
+              | inr way3 ↦ grind (known, decomp, way,
+                  way2, way3, last-eq, exact_clones,
+                  way.key_eq_vec.ensures,
+                  way.element-value-2.is,
+                  way3.if-opt_bytes_eq.is,
+                  way3.opt_bytes_eq.ensures) ] ]
+    | inr way ↦ grind (known, decomp, way) ]
+pub lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-in-Some-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-in-Some-2-goal {𝓁}
+lock_manager-impl-LockManager-B-2-undo_tie_bundle-prove-in-Some-2 generics known =
+  grind (known, auth_asserts_of_set_auth_mirror,
+    encode_auth_asserts_set_some, lookup_auth_mirror_remove,
+    lookup_pin_mirror_remove, no_dup_auth_mirror_keys_set,
+    allb_auth_mirror_self_ok_remove,
+    auth_mirror_self_ok_of_lookup,
+    no_dup_pin_mirror_keys_set, pin_mirror_keys_remove,
+    no_dup_pin_mirror_keys_cons_remove,
+    pinned_of_remove_pin_mirror, pinned_of_set_pin_mirror,
+    lookup_pin_mirror_set,
+    remove_pin_mirror_of_lookup_none,
+    bundle_part_set_pin_mirror_none,
+    lookup_auth_mirror_key_eq, lookup_pin_mirror_key_eq,
+    remove_auth_mirror_key_eq, remove_pin_mirror_key_eq,
+    no_dup_remove_pin_mirror_keys,
+    no_dup_remove_auth_mirror_keys,
+    allb_auth_mirror_self_ok_cons_remove,
+    no_dup_auth_mirror_keys_cons_remove,
+    remove_auth_mirror_of_lookup_none,
+    auth_view_ok_of_kind, auth_view_ok_uncommitted,
+    obs_agrees_prov_pending, obs_agrees_prov_committed,
+    obs_agrees_prov_uncommitted, prov_ok_of_kind,
+    lookup_pinned_of_mirrors_some, key_eq_true,
+    key_eq_refl, exact_clones, exact_copies, equal_clones, with_lists)
+pub lock_manager-impl-LockManager-B-2-undo_tie_bundle-put_bundle_pin-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-undo_tie_bundle-put_bundle_pin-requires-goal {𝓁}
+lock_manager-impl-LockManager-B-2-undo_tie_bundle-put_bundle_pin-requires generics known =
+  grind (known, auth_asserts_of_set_auth_mirror,
+    encode_auth_asserts_set_some, lookup_auth_mirror_remove,
+    lookup_pin_mirror_remove, no_dup_auth_mirror_keys_set,
+    allb_auth_mirror_self_ok_remove,
+    auth_mirror_self_ok_of_lookup,
+    no_dup_pin_mirror_keys_set, pin_mirror_keys_remove,
+    no_dup_pin_mirror_keys_cons_remove,
+    pinned_of_remove_pin_mirror, pinned_of_set_pin_mirror,
+    lookup_pin_mirror_set,
+    remove_pin_mirror_of_lookup_none,
+    bundle_part_set_pin_mirror_none,
+    lookup_auth_mirror_key_eq, lookup_pin_mirror_key_eq,
+    remove_auth_mirror_key_eq, remove_pin_mirror_key_eq,
+    no_dup_remove_pin_mirror_keys,
+    no_dup_remove_auth_mirror_keys,
+    allb_auth_mirror_self_ok_cons_remove,
+    no_dup_auth_mirror_keys_cons_remove,
+    remove_auth_mirror_of_lookup_none,
+    auth_view_ok_of_kind, auth_view_ok_uncommitted,
+    obs_agrees_prov_pending, obs_agrees_prov_committed,
+    obs_agrees_prov_uncommitted, prov_ok_of_kind,
+    lookup_pinned_of_mirrors_some, key_eq_true,
+    key_eq_refl, exact_clones, exact_copies, equal_clones, with_lists)
+pub lock_manager-impl-LockManager-B-2-undo_tie_bundle-returns-then-auth-eq2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → lock_manager-impl-LockManager-B-2-undo_tie_bundle-returns-then-auth-eq2-goal {𝓁}
+lock_manager-impl-LockManager-B-2-undo_tie_bundle-returns-then-auth-eq2 generics known =
+  grind (known, auth_asserts_of_set_auth_mirror,
+    encode_auth_asserts_set_some, lookup_auth_mirror_remove,
+    lookup_pin_mirror_remove, no_dup_auth_mirror_keys_set,
+    allb_auth_mirror_self_ok_remove,
+    auth_mirror_self_ok_of_lookup,
+    no_dup_pin_mirror_keys_set, pin_mirror_keys_remove,
+    no_dup_pin_mirror_keys_cons_remove,
+    pinned_of_remove_pin_mirror, pinned_of_set_pin_mirror,
+    lookup_pin_mirror_set,
+    remove_pin_mirror_of_lookup_none,
+    bundle_part_set_pin_mirror_none,
+    lookup_auth_mirror_key_eq, lookup_pin_mirror_key_eq,
+    remove_auth_mirror_key_eq, remove_pin_mirror_key_eq,
+    no_dup_remove_pin_mirror_keys,
+    no_dup_remove_auth_mirror_keys,
+    allb_auth_mirror_self_ok_cons_remove,
+    no_dup_auth_mirror_keys_cons_remove,
+    remove_auth_mirror_of_lookup_none,
+    auth_view_ok_of_kind, auth_view_ok_uncommitted,
+    obs_agrees_prov_pending, obs_agrees_prov_committed,
+    obs_agrees_prov_uncommitted, prov_ok_of_kind,
+    lookup_pinned_of_mirrors_some, key_eq_true,
+    key_eq_refl, exact_clones, exact_copies, equal_clones, with_lists)

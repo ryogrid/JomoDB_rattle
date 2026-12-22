@@ -2147,6 +2147,21 @@ mirror_tie_registry k pg target mirrors =
             (page_assert_of target) (tie_normalize_leaf k a))
         mirrors
 
+-- Pages a leaf tie (design/10 sections 3.3, 5.4) can
+-- change: the target page plus every leaf currently
+-- tying the applied key (Keys containing it, or
+-- FullRange whose known range contains it). The runtime
+-- affected-pair candidate check and the reverse-index
+-- update are over exactly this list; every other mirror
+-- is unchanged by mirror_tie_registry.
+abbrev pub tie_changed_pages : AlgKey → ℕ
+    → List PageMirror → List ℕ
+tie_changed_pages k pg mirrors =
+    pg ∷ map_list mirror_pg
+        (filter_list
+            (λ m. leaf_ties (page_assert_of m) k)
+            mirrors)
+
 abbrev pub mirror_activate_leaf : List PageMirror
     → List PageMirror → List PageMirror
 mirror_activate_leaf groups mirrors =

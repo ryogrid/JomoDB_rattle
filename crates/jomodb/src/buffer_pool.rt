@@ -458,6 +458,22 @@ impl<B: DbBrand> BufferPool<B> {
             child)
     }
 
+    /// Recovery tie exchange on a leaf application
+    /// during recovery, under its write latch (design/10
+    /// sections 3.3, 5.7): registry + master, no
+    /// AuthKey deposit. False is the exact fallback.
+    pub(crate) fn recovery_tie(
+        &self, page_id: PageId, key: &[u8],
+        applied: &Option<Vec<u8>>,
+        new_high: &Option<Vec<u8>>,
+        new_right: &Option<u64>,
+        lsn: u64, dirty: bool,
+    ) -> bool {
+        RegistryState::recovery_tie(
+            &self.registry, &self.master, page_id, key,
+            applied, new_high, new_right, lsn, dirty)
+    }
+
     /// Writes back every dirty frame (shutdown; rebuild).
     /// Attempts all frames; returns the first error encountered.
     /// Frames being loaded or evicted are skipped: their write-back
