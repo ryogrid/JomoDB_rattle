@@ -812,19 +812,52 @@ semantics stay compatible; verified build green at each commit.
       omitted, downgrade omitting old_range
       intersection, flush-under-guard leaving
       dirty_requested set, separator posting setting
-      header_tied. Not yet: section 6.2
-      ensures/abstract-map theorems, remaining
-      phase-5 gate (reservoir tied/deposit reset
-      retest, prepared-latch/sibling-ordering
-      mutation exhibits are by construction/stress,
-      not proof-refused); tied residency and full
-      Tier B not claimed.
+      header_tied.
+      Phase 5 chunk 5 landed (working tree,
+      uncommitted): section 6.2 locate/get/put/erase/
+      scan ensures in tied-residency form plus
+      abstract-map theorems over map_lookup/own_lookup
+      (committed, uncommitted before vs own new,
+      unknown tied presence/absence, untied-unknown
+      base None non-claim, validity tied/pin agreement,
+      tie target + tied registry exact applied image
+      conditional on target page in registry,
+      provenance frame, load/reservoir reset tied
+      none, root/sep/internal tied preservation,
+      locate FullRange vs Keys untied no claim,
+      ScanMapOk); code ensures strengthened with no
+      behaviour change (guard snapshot identity
+      through fetch/locate, tree get/lookup value
+      bounds, tree scan bound ensures; Tx observed/
+      temporal/scan ordered already named the form);
+      reservoir tied/deposit reset retested across a
+      rebuild attempt (final auth_keys empty,
+      overwrite/delete/scan/reopen, four-frame pool);
+      stress phase E split/evict/load/unposted-sibling
+      four-frame pool with reopen. Gates: verified
+      build //crates/jomodb +
+      //crates/jomodb-cli:jomodb_cli exit 0, no
+      axioms, no new Owns/unconfined, run-all green
+      (298 unit, repl, crash, stress incl. phases D+E,
+      C++ compat both directions); scratch mutations
+      refused: committed map reading uncommitted new,
+      tied_lookup ignoring tied state, tie
+      normalization omitted, reset keeping tied state.
+      Exact conditional fallback throughout: failed
+      exchange attaches no claim, runtime exact.
+      Remaining phase-5 gate gaps: locate image-range/
+      level not a guard ensures (latched image identity
+      not exported by guard model), tree-layer map
+      alone not claimed, prepared-latch/sibling-order
+      exhibits by construction/stress not
+      proof-refused, first-learn base equality and
+      recovery fold (phase 6) open; full Tier B not
+      claimed.
       Load/learn boundary: learn claimed only under
       the tied-lookup check; load transition resets
       tied state to empty.
-      Phases 5-7 with gates in design/10 section 9
-      remain; reservoir tied/deposit reset retest is
-      the phase 5 gate. Open owner decisions before
+      Phases 6-7 with gates in design/10 section 9
+      remain. Open owner decisions before
       their phases: load re-entry confirmation
       (per-key tied + validate compare vs runtime image
       comparison); recovery open scan vs lazy learn

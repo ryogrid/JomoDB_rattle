@@ -2282,6 +2282,46 @@ abbrev pub map_lookup : Part → AlgKey → Option AlgVal
 map_lookup part key =
     map_of_prov (auth_lookup part key) part key
 
+-- Phase 5 chunk 5 (sections 6.2, 9): the observable forms
+-- of the abstract map. The writer own view differs from
+-- the committed map only at its uncommitted key, where it
+-- is the new image (pin obs Known(new) in the put/erase
+-- ensures); every other key reads as the committed map.
+-- A scan result is map-exact per returned entry; keys not
+-- returned carry no claim (phantoms). Locate range is a
+-- statement about a leaf assertion range: it yields a
+-- tied claim only for a FullRange leaf, or for a Keys leaf
+-- at a tied key; an untied deposit cell in range claims
+-- nothing (K1).
+abbrev pub own_of_prov : Option AProv → Part → AlgKey
+    → Option AlgVal
+own_of_prov (Some (committed v)) _ _ = Some v
+own_of_prov (Some (uncommitted _ new _)) _ _ = Some new
+own_of_prov _ part key = tied_lookup part key
+
+abbrev pub own_lookup : Part → AlgKey → Option AlgVal
+own_lookup part key =
+    own_of_prov (auth_lookup part key) part key
+
+abbrev pub ScanMapOk : Part → List (AlgKey × List ℕ)
+    → Type 0
+ScanMapOk _ [] = ⊤
+ScanMapOk part (entry ∷ rest) =
+    (map_lookup part entry.0 ≡ Some (Some entry.1))
+    × ScanMapOk part rest
+
+abbrev pub ascending_keys : List AlgKey → Bool
+ascending_keys [] = true
+ascending_keys [ _ ] = true
+ascending_keys (a ∷ b ∷ rest) =
+    key_lt a b && ascending_keys (b ∷ rest)
+
+abbrev pub leaf_range_contains : Assert → AlgKey → Bool
+leaf_range_contains
+    (leaf_content _ low high _ _ _ _ _ range_known _) k =
+    range_known && in_range low high k
+leaf_range_contains _ _ = false
+
 -- Affected-pair check for a registry candidate: every
 -- changed page (by id) is pairwise disjoint from every
 -- page in the candidate. Unchanged pairs keep the old

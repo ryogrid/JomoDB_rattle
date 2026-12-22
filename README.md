@@ -436,10 +436,48 @@ operation; if separator posting fails after a
 duplicate-undo remark activation, the caller
 mirrors/write-set view is restored and the bundle
 dropped so the undo step retries exactly. Tied
-residency as a whole, the whole-tree abstract map,
-and the section 6.2 locate/get/put/erase/scan
-ensures are not claimed, and there is no full
-Tier B claim for the running system. Load/learn boundary:
+residency claim is now stated in the section 6.2
+tied-residency form (chunk 5, working tree,
+uncommitted): the abstract map is `map_lookup` /
+`own_lookup` over the composed assertions, with
+theorems for the committed value, the uncommitted
+before-image (committed map) versus new image (writer
+own view, put `Some v` / erase `None`), the unknown-key
+tied cell or tied absence, validity agreement of tied
+cells and known pin observations with provenance, the
+tie target and tied registry holding exactly the
+applied image when the target page is in the registry,
+provenance-level framing of other keys across
+registry-only transitions, load/reservoir reset tying
+nothing, root-publication / separator-tie / internal
+transitions preserving the tied leaf lookup, locate
+range tying a FullRange leaf in range and claiming
+nothing for an untied Keys deposit cell, and per-entry
+`ScanMapOk`. The code ensures naming this form are the
+Tx observed/temporal and scan ordered/exact ensures,
+the tree writer-tie ctx/bundle/mirror ensures, and
+now guard snapshot identity through fetch/locate,
+tree get/lookup value bounds, and tree scan bound
+ensures. The reservoir tied/deposit reset is retested
+across a rebuild attempt (final attempt `auth_keys`
+empty; overwrite/delete/scan/reopen under a four-frame
+pool), and stress phase E covers split/evict/load/
+unposted-sibling descent under a four-frame pool with
+reopen. Scratch mutations refused: committed map
+reading the uncommitted new image, tied lookup
+ignoring tied state, tie normalization omitted, and
+reset keeping tied state. Exact conditional fallback
+throughout: a failed exchange attaches no claim to
+that operation and the runtime result is exact. Not
+claimed: locate image-range/level as a guard ensures
+(the guard model does not export latched image
+identity), a tree-layer abstract map alone (the map
+statement is over composed assertions observed at Tx
+pinning validation), first-learn equality to the
+recovered base map for an unknown untied key (the
+`None` base case above), the recovery fold on real
+code (phase 6), and a full Tier B claim for the
+running system. Load/learn boundary:
 learn is claimed only under the tied-lookup check
 above; the load transition now resets tied state to
 empty, so a tied claim learned before a claim/load
@@ -614,7 +652,7 @@ Notes:
 ```
 
 Runs, in order: the sealing audit
-(`tests/sealing-audit.sh`), the unit suite (259 checks:
+(`tests/sealing-audit.sh`), the unit suite (298 checks:
 page surgery, CRC
 vectors, buffer pool, tree model tests, lock/log/tx/db,
 recovery), the REPL transcript suite, the crash harness

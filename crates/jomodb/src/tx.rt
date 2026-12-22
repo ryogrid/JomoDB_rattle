@@ -1564,15 +1564,15 @@ impl<B: DbBrand> Tx<B> {
     /// per-operation ValueTooLarge leave the tx active; lock
     /// conflict and any post-append failure abort it
     /// (design/04 section 1.1).
-    // TODO(proof): ensures Ok implies the abstract map maps key
-    // to value for this tx and no other tx observes it pre-commit;
-    // validation errors (InvalidArgument/KeyTooLarge/per-operation
-    // ValueTooLarge) leave the phase Active and the write set
-    // unchanged, every other Err leaves it Aborted or Aborting
-    // (pending undo, design/04 section 1.1). The abstract-map
-    // and cross-transaction parts are inexpressible on the
-    // current API (state behind Arc<Mutex<..>>): design/08
-    // sections 2-3 state and prove the bookkeeping core.
+    // Section 6.2 put form: observed/temporal ensures
+    // below are the code form (pin obs Known(new),
+    // before-image exact); algebra form is
+    // map_lookup_uncommitted (own view new, committed
+    // map before, so no other tx observes new
+    // pre-commit) plus the writer tie in tree.rt.
+    // Phase/write-set error classification remains
+    // design/04 section 1.1 behaviour, not an ensures
+    // here.
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }

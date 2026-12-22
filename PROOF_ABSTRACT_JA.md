@@ -680,9 +680,47 @@ mirrors、index、断片は不変で、その操作には交換の主張は
 separator posting が失敗した場合は、呼び出し側の
 mirrors／write-set ビューを復元して bundle を破棄し、
 undo ステップが正確に再試行できるようにします。
-tied residency 全体、木全体の抽象写像、第6.2節の
-locate／get／put／erase／scan ensures は主張せず、実行系に
-対する完全な Tier B の主張もありません。
+tied residency の主張は、第6.2節の tied-residency 形式で
+述べられるようになりました（chunk 5、作業ツリー、
+未コミット）。抽象写像は、合成されたアサーション上の
+`map_lookup`／`own_lookup` であり、コミット済みの値、
+未コミットの before-image（コミット済み写像）と
+new image（書き手自身のビュー。put では `Some v`、
+erase では `None`）、未知キーに対する tied セルまたは
+tied な不在、tied セルと既知の pin 観測が provenance と
+一致すること、対象ページが registry にある場合に
+tie 対象と tie 済み registry が適用イメージを正確に
+保持すること、registry のみの遷移に対する他キーの
+provenance レベルでのフレーム、load／reservoir リセットが
+何も tie しないこと、root publication／separator tie／
+internal 遷移が tied leaf lookup を保存すること、
+範囲内の FullRange leaf を locate が tie し、untied な
+Keys deposit セルには何も主張しないこと、エントリごとの
+`ScanMapOk` についての定理が証明されています。
+この形式を名指しするコードの ensures は、Tx の
+observed／temporal および scan の順序／正確さの ensures、
+tree の writer-tie ctx／bundle／mirror ensures、そして
+今回追加された fetch／locate を通じた guard snapshot の
+同一性、tree get／lookup の値の上限、tree scan の境界
+ensures です。reservoir の tied／deposit リセットは
+rebuild 試行をまたいで再テストされ（最終試行では
+`auth_keys` が空。4フレームのプールで上書き／削除／
+scan／再オープン）、stress phase E は4フレームのプールで
+split／evict／load／未投稿 sibling への下降と再オープンを
+カバーします。scratch mutation は拒否されました。
+コミット済み写像が未コミットの new image を読むこと、
+tied lookup が tied 状態を無視すること、tie 正規化の省略、
+リセットが tied 状態を保持することです。正確な条件付き
+フォールバックは全体を通じて適用されます。失敗した交換は
+その操作に主張を付けず、runtime の結果は正確です。
+主張しないものは、guard ensures としての locate の
+イメージ範囲／level（guard モデルはラッチされたイメージの
+同一性を公開しません）、tree 層だけの抽象写像（写像の
+主張は Tx の pinning validation で観測される合成
+アサーション上のものです）、未知で untied なキーに対する
+復旧ベース写像との初回 learn の等式（上記の `None`
+ベースケース）、実コード上の recovery fold（フェーズ6）、
+実行系に対する完全な Tier B の主張です。
 load／learn の境界として、learn は上記の tied-lookup 検査の
 下でのみ主張され、load 遷移は tied 状態を空へリセットする
 ため、claim／load サイクル前に学習された tied 主張は

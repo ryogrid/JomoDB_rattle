@@ -128,12 +128,16 @@ pub(crate) struct PageGuard<'a, B: DbBrand> {
 
 impl<'a, B: DbBrand> PageGuard<'a, B> {
     #[total]
-    pub(crate) fn page_id(&self) -> PageId {
+    pub(crate) fn page_id(&self) -> PageId
+        ensures { result ≡ self.now.page_id }
+    {
         self.page_id
     }
 
     #[total]
-    pub(crate) fn mode(&self) -> LatchMode {
+    pub(crate) fn mode(&self) -> LatchMode
+        ensures { result ≡ self.now.mode }
+    {
         self.mode
     }
 
@@ -183,7 +187,9 @@ impl<'a, B: DbBrand> PageGuard<'a, B> {
     /// The registry snapshot taken at latch acquisition
     /// (or last refresh). If Some, its page id is this
     /// guard's page.
-    pub(crate) fn snapshot(&self) -> Option<PageMirrorRt> {
+    pub(crate) fn snapshot(&self) -> Option<PageMirrorRt>
+        ensures { result ≡ self.now.snapshot }
+    {
         match &self.snapshot {
             Some(m) => Some(clone_page_mirror(m)),
             None => None,
@@ -401,6 +407,11 @@ impl<B: DbBrand> BufferPool<B> {
         -> Result<PageGuard<'_, B>>
         requires { page_id ≥ 1 }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
+        ensures {
+            (v : _) → result ≡ Ok v → v.page_id ≡ page_id
+              × ((m : _) → v.snapshot ≡ Some m
+                 → m.0.1 ≡ page_id)
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         self.get_frame(page_id, mode, false)
@@ -415,6 +426,11 @@ impl<B: DbBrand> BufferPool<B> {
         requires { page_id ≥ 1 }
         ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
+        ensures {
+            (v : _) → result ≡ Ok v → v.page_id ≡ page_id
+              × ((m : _) → v.snapshot ≡ Some m
+                 → m.0.1 ≡ page_id)
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         if mode != LatchMode::Write {
@@ -807,6 +823,11 @@ impl<B: DbBrand> BufferPool<B> {
     fn get_frame(&self, page_id: PageId, mode: LatchMode, create: bool)
         -> Result<PageGuard<'_, B>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
+        ensures {
+            (v : _) → result ≡ Ok v → v.page_id ≡ page_id
+              × ((m : _) → v.snapshot ≡ Some m
+                 → m.0.1 ≡ page_id)
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         loop {
@@ -1064,6 +1085,11 @@ impl<B: DbBrand> BufferPool<B> {
     fn latch_guard(&self, frame: usize, page_id: PageId, mode: LatchMode)
         -> PageGuard<'_, B>
         ensures { result.mode ≡ mode }
+        ensures {
+            result.page_id ≡ page_id
+            × ((m : _) → result.snapshot ≡ Some m
+               → m.0.1 ≡ page_id)
+        }
     {
         let frame_ref = match self.frames.get(frame) {
             Some(f) => f,

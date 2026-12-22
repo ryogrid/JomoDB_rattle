@@ -1211,8 +1211,14 @@ impl<B: DbBrand> Tree<B> {
     // key). Ancestors are always latched shared. With `has_key`
     // false (scan from the beginning) there is no move-right and
     // descent always takes the leftmost child.
-    // TODO(proof): ensures the returned page's range contains key
-    // (low <= key < high key) and its level is stop_level.
+    // Section 6.2 locate form, tied-residency part: the
+    // returned guard names its page and carries the
+    // registry snapshot of that same page (historical for
+    // read guards, refreshed by write guards after their
+    // own exchanges). The image-range half (key below the
+    // latched high key, level stop_level) is not stated
+    // over the guard model, which does not export the
+    // latched image identity; see TODO.md chunk 5 gap.
     fn locate(
         &self,
         key: &[u8],
@@ -1221,6 +1227,11 @@ impl<B: DbBrand> Tree<B> {
         leaf_mode: LatchMode,
     ) -> Result<PageGuard<'_, B>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ leaf_mode }
+        ensures {
+            (v : _) → result ≡ Ok v
+            → ((m : _) → v.snapshot ≡ Some m
+               → m.0.1 ≡ v.page_id)
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut page_id = self.root_page_id();
@@ -1282,13 +1293,23 @@ impl<B: DbBrand> Tree<B> {
     /// The value stored for `key` (an owned copy, copied out under
     /// the leaf read latch), or `Error::NotFound`. An empty value
     /// is success with length 0, distinct from missing.
-    // TODO(proof): ensures Ok value is the abstract map's value
-    // for key; NotFound iff key is absent from the map. No
-    // contract-visible abstract map exists to state this over
-    // (&self, pages behind RwLocks): design/08 section 3.
+    // Section 6.2 get form: the abstract-map statement is
+    // map_lookup over the composed assertions
+    // (proofs/Algebra.antt map_lookup_committed/tied/
+    // untied_unknown, valid_pin_obs_*), observed at the
+    // Tx layer pinning validation (ObservedExact in
+    // tx.rt). This tree layer is transaction-less and
+    // names no fragment, so its ensures state only the
+    // argument/value bounds; a stale untied cell here is
+    // exactly what validate compare/learn rejects or
+    // learns above, and no map claim attaches to this
+    // layer alone.
     pub(crate) fn get(&self, key: &str) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
+        ensures {
+            (v : _) → result ≡ Ok v → length v ≤ 4025
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
@@ -1323,6 +1344,10 @@ impl<B: DbBrand> Tree<B> {
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.high_key_length ≤ 1024 }
+        ensures {
+            (v : _) (bytes : _) → result ≡ Ok v
+            → v.value ≡ Some bytes → length bytes ≤ 4025
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
@@ -1375,9 +1400,16 @@ impl<B: DbBrand> Tree<B> {
     /// against the target leaf's high key (detected before any
     /// change) and the residual split-placement case (no partition
     /// can hold the cell; the transaction layer aborts on it).
-    // TODO(proof): ensures Ok implies the abstract map afterwards
-    // maps key to value and is otherwise unchanged (same
-    // boundary as get: design/08 section 3).
+    // Section 6.2 put form: mark-before-put plus the
+    // writer tie (ctx.tie / split activation) is the
+    // map update; algebra form is
+    // tie_target_ties_applied + tie_registry_tied_lookup
+    // + map_lookup_uncommitted (own view new, committed
+    // map before) with other keys framed at provenance
+    // level. The ctx/bundle/mirror ensures below are the
+    // code form; on exact conditional fallback (bundle
+    // dropped / no exchange) no tie claim attaches to
+    // that operation and the runtime result is exact.
 
     fn split_put_result(
         outcome: Result<()>,
@@ -2778,9 +2810,9 @@ impl<B: DbBrand> Tree<B> {
     /// merge, no redistribution, no parent update: separators
     /// naming the deleted key may remain as routing fences.
     /// `stamp` is as in `put`.
-    // TODO(proof): ensures Ok implies key absent from the abstract
-    // map afterwards and the map otherwise unchanged (same
-    // boundary as get: design/08 section 3).
+    // Section 6.2 erase form: as put with applied image
+    // None (tied absence); remarked absent erase returns
+    // Ok exactly as the ensures below state.
     pub(crate) fn erase(
         &self, key: &str, stamp: Lsn,
         ctx: &mut LeafTieCtx<'_, B>,
@@ -3048,9 +3080,14 @@ impl<B: DbBrand> Tree<B> {
     /// an empty `end` means "to the end of the tree"; both
     /// non-empty with `start >= end` is empty success. The scan
     /// is not a snapshot: phantoms are possible.
-    // TODO(proof): ensures visited keys are strictly ascending,
-    // each in [start, end), none repeated (same boundary as
-    // get: design/08 section 3).
+    // Section 6.2 scan form: per-entry pinning exactness
+    // and ascending/in-range/duplicate-free are stated
+    // at the Tx layer (ScanObservedExact + ScanOrdered,
+    // runtime correspondence/order/range checks there);
+    // algebra per-entry form is ScanMapOk /
+    // valid_pin_obs_*. This visitor layer states only
+    // the bound-argument ensures; unreturned keys carry
+    // no claim (phantoms).
     pub(crate) fn scan_range_visit<F>(
         &self,
         start: &str,
@@ -3059,6 +3096,14 @@ impl<B: DbBrand> Tree<B> {
     ) -> Result<bool>
     where
         F: FnMut(&str, &[u8]) -> Result<bool>,
+        ensures {
+            length start.now > 1024
+            → (v : _) → result ≢ Ok v
+        }
+        ensures {
+            length end.now > 1024
+            → (v : _) → result ≢ Ok v
+        }
         requires {
             (state : F) (k v : List ℕ)
             → F-FnMut.pre state (record { now = k }, record { now = v })
@@ -3148,6 +3193,14 @@ impl<B: DbBrand> Tree<B> {
     /// order, materialized as owned copies. Bounds and error
     /// behaviour are `scan_range_visit`'s.
     pub(crate) fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>>
+        ensures {
+            length start.now > 1024
+            → (v : _) → result ≢ Ok v
+        }
+        ensures {
+            length end.now > 1024
+            → (v : _) → result ≢ Ok v
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut out: Vec<Entry> = Vec::new();

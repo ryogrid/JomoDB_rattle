@@ -123,6 +123,12 @@ impl DbBrand for ModeBrand {
     ghost element_name = { 0 };
 }
 
+#[derive(Drop)]
+struct EvictBrand;
+impl DbBrand for EvictBrand {
+    ghost element_name = { 0 };
+}
+
 fn open_db<B: DbBrand>(path: &str) -> Result<Db<B>> {
     Db::<B>::open(path, Options::default(), Element::new())
 }
@@ -2481,6 +2487,94 @@ fn test_recovery(c: &mut Checks) {
     }
     rec_cleanup(&db_path[..]);
 
+    // Reservoir tied/deposit reset retest (design/10
+    // sections 5.7, 9 phase 5 gate): the first open
+    // attempt runs recovery over a torn leaf (creating
+    // AuthKey deposits and tied page assertions), fails,
+    // and the rebuild attempt must start from the reset
+    // reservoir (auth_keys empty, tied state reset,
+    // reverse indexes rebuilt empty). A stale deposit or
+    // tied claim would abort the overwrite/read cycle
+    // below at validate compare/learn; a small frame
+    // count forces evict/load through the reset state.
+    let db_path = rec_db_path("reservoir-reset");
+    {
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        let mut i = 0usize;
+        while i < 300 {
+            let key = format!("k{i:04}");
+            let value = vec![b'v'; 100];
+            tx.put(&key[..], &value[..]).unwrap();
+            i += 1;
+        }
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    let db_len = fs::metadata(&db_path[..]).unwrap().len() as usize;
+    rec_corrupt_byte(&db_path[..], db_len - 100);
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(901, 0, b"k0299".to_vec(),
+            Some(vec![b'v'; 100]), Some(b"new".to_vec())))[..]);
+    rec_append_wal(&db_path[..],
+        &encode_log_record(&LogRecord::commit(901, 0))[..]);
+    {
+        let db = open_db_options::<RecoveryBrand>(
+            &db_path[..], Options { frame_count: 4 })
+            .unwrap();
+        c.check("reservoir reset rebuild recovered",
+            rec_get(&db, "k0299") == Some(b"new".to_vec()));
+        // Overwrite every key, delete the even half, and
+        // read back through evict/load cycles.
+        let mut tx = db.begin().unwrap();
+        let mut i = 0usize;
+        while i < 300 {
+            let key = format!("k{i:04}");
+            let value = format!("w{i}");
+            tx.put(&key[..], value.as_bytes()).unwrap();
+            i += 1;
+        }
+        tx.commit().unwrap();
+        let mut tx = db.begin().unwrap();
+        let mut i = 0usize;
+        while i < 300 {
+            let key = format!("k{i:04}");
+            if i % 2 == 0 {
+                tx.delete_(&key[..]).unwrap();
+            }
+            i += 1;
+        }
+        tx.commit().unwrap();
+        let mut tx = db.begin().unwrap();
+        let entries = tx.scan_range("", "").unwrap();
+        let mut values_ok = entries.len() == 150;
+        let mut j = 0usize;
+        while j < entries.len() {
+            let expect = format!("w{}", j * 2 + 1);
+            if entries[j].value != expect.as_bytes().to_vec() {
+                values_ok = false;
+            }
+            j += 1;
+        }
+        c.check("reservoir reset overwrite delete scan",
+            values_ok);
+        tx.rollback().unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        // Reopen after the rebuild: reset state must not
+        // resurrect deposits or tied claims either.
+        let db = open_db_options::<RecoveryBrand>(
+            &db_path[..], Options { frame_count: 4 })
+            .unwrap();
+        c.check("reservoir reset reopen odd present",
+            rec_get(&db, "k0001") == Some(b"w1".to_vec()));
+        c.check("reservoir reset reopen even absent",
+            rec_get(&db, "k0000").is_none());
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
     // Checkpoint-start recovery vs full-log rebuild
     // equivalence: same WAL, both paths yield a + b.
     let db_path = rec_db_path("ckpt-equiv");
@@ -3176,6 +3270,184 @@ fn mode_stress(db_path: &str, threads: u64, ops: u64) -> i32 {
             }
         }
         let _ = tx.rollback();
+    }
+
+    // Phase E: split/evict/load/unposted-sibling stress
+    // (design/10 section 9 phase 5 gate). A four-frame
+    // pool forces constant eviction and load (tied reset
+    // on claim, lazy creation on routed fetch) while
+    // disjoint writers split leaves/internal/root and
+    // scanners descend through unposted siblings; every
+    // key must land exactly once and survive reopen.
+    {
+        let evict_path = format!("{db_path}.evict");
+        let per_writer = 200u64;
+        let db2 = match open_db_options::<EvictBrand>(
+            &evict_path[..], Options { frame_count: 4 }) {
+            Ok(db2) => db2,
+            Err(e) => {
+                eprintln!("stress: evict open {}",
+                    e.error.name());
+                *failures.lock() += 1;
+                // Fall through to verification of the main
+                // database; failures already recorded.
+                open_db_options::<EvictBrand>(
+                    &evict_path[..],
+                    Options { frame_count: 4 }).unwrap()
+            }
+        };
+        let mut handles = Vec::new();
+        let mut t = 0u64;
+        while t < threads {
+            let dbc = db2.clone();
+            let failures = failures.clone();
+            handles.push(thread::spawn(move || {
+                let mut i = 0u64;
+                while i < per_writer {
+                    let key = format!("e{t}-{i:05}");
+                    let mut value =
+                        format!("evict-{t}-{i}-").into_bytes();
+                    while value.len() < 800 {
+                        value.push(b'y');
+                    }
+                    let mut done = false;
+                    let mut tries = 0u64;
+                    while !done && tries < 1000 {
+                        tries += 1;
+                        let mut tx = match dbc.begin() {
+                            Ok(tx) => tx,
+                            Err(_) => break,
+                        };
+                        match tx.put(&key[..], &value[..]) {
+                            Ok(()) => match tx.commit() {
+                                Ok(()) => done = true,
+                                Err(e) => {
+                                    if e.error
+                                        != Error::TxAborted
+                                        && e.error
+                                            != Error::BufferFull
+                                    {
+                                        *failures.lock() += 1;
+                                        done = true;
+                                    }
+                                }
+                            },
+                            Err(e) => {
+                                if e.error != Error::TxAborted
+                                    && e.error
+                                        != Error::BufferFull
+                                {
+                                    *failures.lock() += 1;
+                                    done = true;
+                                }
+                            }
+                        }
+                    }
+                    if !done {
+                        *failures.lock() += 1;
+                    }
+                    i += 1;
+                }
+            }));
+            t += 1;
+        }
+        let mut sc = 0u64;
+        while sc < 2 {
+            let dbc = db2.clone();
+            let failures = failures.clone();
+            handles.push(thread::spawn(move || {
+                let mut round = 0u64;
+                while round < 30 {
+                    let mut tx = match dbc.begin() {
+                        Ok(tx) => tx,
+                        Err(_) => break,
+                    };
+                    match tx.scan_range("e", "f") {
+                        Ok(entries) => {
+                            let mut j = 1usize;
+                            while j < entries.len() {
+                                if entries[j - 1].key
+                                    >= entries[j].key
+                                {
+                                    *failures.lock() += 1;
+                                }
+                                j += 1;
+                            }
+                        }
+                        Err(e) => {
+                            if e.error != Error::TxAborted
+                                && e.error != Error::BufferFull
+                            {
+                                *failures.lock() += 1;
+                            }
+                        }
+                    }
+                    let _ = tx.rollback();
+                    round += 1;
+                }
+            }));
+            sc += 1;
+        }
+        for h in handles {
+            h.join();
+        }
+        let mut tx = db2.begin().unwrap();
+        match tx.scan_range("e", "f") {
+            Ok(entries) => {
+                if entries.len() as u64
+                    != threads * per_writer
+                {
+                    eprintln!(
+                        "stress: evict count {} != {}",
+                        entries.len(),
+                        threads * per_writer
+                    );
+                    *failures.lock() += 1;
+                }
+                let mut j = 0usize;
+                while j < entries.len() {
+                    if entries[j].value.len() != 800 {
+                        *failures.lock() += 1;
+                    }
+                    j += 1;
+                }
+            }
+            Err(e) => {
+                eprintln!("stress: evict scan {}",
+                    e.error.name());
+                *failures.lock() += 1;
+            }
+        }
+        let _ = tx.rollback();
+        let _ = db2.shutdown();
+        drop(db2);
+        // Reopen through the same small pool: load
+        // transitions must not resurrect stale tied state.
+        let db3 = open_db_options::<EvictBrand>(
+            &evict_path[..], Options { frame_count: 4 })
+            .unwrap();
+        let mut tx = db3.begin().unwrap();
+        match tx.scan_range("e", "f") {
+            Ok(entries) => {
+                if entries.len() as u64
+                    != threads * per_writer
+                {
+                    eprintln!(
+                        "stress: evict reopen count {} != {}",
+                        entries.len(),
+                        threads * per_writer
+                    );
+                    *failures.lock() += 1;
+                }
+            }
+            Err(e) => {
+                eprintln!("stress: evict reopen scan {}",
+                    e.error.name());
+                *failures.lock() += 1;
+            }
+        }
+        let _ = tx.rollback();
+        let _ = db3.shutdown();
     }
 
     // Verify disjoint phase + counter.
