@@ -2763,6 +2763,16 @@ db-open_existing_once-returns generics known =
            known.borrow-build_inner,
            known.ranges-returned-reservoir,
            known.before);
+       publication = λ inner result-eq.
+         let wired = known.build_inner.ensures.wired
+               known.in-Ok-build_inner.field-0
+               known.in-Ok-build_inner.is in
+         let seed-ok = known.seed_after_wal.ensures.value
+               known.in-Some.field-0 known.in-Some.is in
+         grind only (result-eq, wired, seed-ok,
+           known.in-Ok-build_inner.is, known.before,
+           known.borrow-build_inner,
+           known.ranges-returned-reservoir);
        failed_reservoir = λ e result-eq.
          (grind only (result-eq,
             known.build_inner.ensures.failed,

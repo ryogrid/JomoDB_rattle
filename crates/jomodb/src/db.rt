@@ -1044,6 +1044,12 @@ fn open_existing_once<B: DbBrand>(
         → reservoir.new.state
             ≡ types.brand-ReservoirState.Wired
     }
+    ensures publication {
+        (inner : _) → result ≡ Ok inner
+        → specs.master_next inner.master_next ≥ 1
+          × inner.master.first.seed_active ≡ []
+          × inner.master.first.seed_auth_keys ≡ []
+    }
     ensures failed_reservoir {
         (e : _) → result ≡ Err e
         → (reservoir.new.state
@@ -1213,7 +1219,11 @@ fn open_existing_once<B: DbBrand>(
     // losers. A checksum failure during replay is a torn DB
     // page: Error::Corrupt, and a rebuild trigger.
     match run_recovery(&inner.tree, &inner.disk, &analysis) {
-        Ok(()) => {
+        // The outcome (undo applications + facts) is
+        // dropped here, at publication: transient open
+        // state, not retained for the life of the Db
+        // (no segment-key deposits, design/10 5.7).
+        Ok(_outcome) => {
             diag.analysis = Some(analysis);
             Ok(inner)
         }
@@ -1395,6 +1405,12 @@ fn open_existing<B: DbBrand>(
         reservoir.old.state
             ≡ types.brand-ReservoirState.Initial
     }
+    ensures publication {
+        (inner : _) → result ≡ Ok inner
+        → specs.master_next inner.master_next ≥ 1
+          × inner.master.first.seed_active ≡ []
+          × inner.master.first.seed_auth_keys ≡ []
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
     requires path { specs.IsDbPath filepath.now }
     always io { specs.Kept specs.AllExpected io.log }
@@ -1465,6 +1481,27 @@ impl<B: DbBrand> Db<B> {
         elem: Element<DbAlgebra>,
     ) -> Result<Db<B>>
         ensures { options.frame_count ≡ 0 → (v : _) → result ≢ Ok v }
+        // Publication ensures (design/10 sections 5.7,
+        // 6.2, 9 phase 6): the published handle's master
+        // seed has no active transaction and no AuthKey
+        // deposit (auth_keys empty -- lazy learn boundary
+        // final, no open scan, no segment-key deposits),
+        // and its next_tx seed is at least 1. The
+        // recovered-map fold statement itself is
+        // specs/Abstract.antt RecoveredFold (normal,
+        // base-relative) / RebuildFold (rebuild,
+        // complete), proved in proofs/Abstract.antt
+        // recovery_fold / rebuild_fold, with the undo
+        // half as run_recovery's ensures; known_pages is
+        // the pages routed to during recovery (plus
+        // create/rebuild root), carried in the reservoir
+        // mirrors build_inner states.
+        ensures publication {
+            (db : _) → result ≡ Ok db
+            → specs.master_next db.inner.master_next ≥ 1
+              × db.inner.master.first.seed_active ≡ []
+              × db.inner.master.first.seed_auth_keys ≡ []
+        }
         requires {
             elem.part ≡ specs.encode_part
                 specs.initial_part

@@ -18,10 +18,11 @@ The port is complete and the full test suite passes (see
 Tests below). In [`TODO.md`](TODO.md) every item is done
 except the literal Tier B / brand claims listed there
 (dynamic counted pin-fragment algebra, lock-table
-transition in exchange form, whole-tree abstract map and
-recovery fold on real code, literal same-session WAL
-identity); the Tier A forms of those claims are proved,
-with the boundaries below.
+transition in exchange form, whole-tree abstract map,
+literal same-session WAL identity; the recovery fold
+on real code landed in phase 6, below); the Tier A
+forms of those claims are proved, with the boundaries
+below.
 
 - **Plain rattle with contracts; verification complete for
   the library and the CLI, including the Tier 1 IO claim and
@@ -46,7 +47,8 @@ with the boundaries below.
   with the precise boundaries `docs/VERIFICATION.md`
   states (no literal same-session identity above the disk
   layer, no WAL byte contents, no whole-tree abstract map
-  or recovery fold on real code, no public brand API). The one
+  alone, and the recovery fold only in the phase-6
+  base-relative / rebuild-complete form below). The one
   deliberate REPL behaviour change: the prompt is printed by
   default and suppressed with `--no-prompt` (`is_terminal` has
   no claimed form), where the original printed it only on a
@@ -468,21 +470,83 @@ reading the uncommitted new image, tied lookup
 ignoring tied state, tie normalization omitted, and
 reset keeping tied state. Exact conditional fallback
 throughout: a failed exchange attaches no claim to
-that operation and the runtime result is exact. Not
+that operation and the runtime result is exact. Phase 6 (recovery fold on real code) has landed:
+the fold is stated over the application sequence the
+code applies -- redo committed after-images in log
+order, then per-key undo first before-images
+(`specs/Abstract.antt` `fold_images` / `redo_apps` /
+`undo_apps` / `recovery_apps` / `rebuild_apps`).
+Normal recovery is base-relative:
+`recovered = fold_images base_map (recovery_apps
+segment)`, hence `recover_abs base_map segment` and
+`target_image` at every key
+(`proofs/Abstract.antt` `recovery_fold`), where
+`base_map` is the map assembled from the DB file
+pages as loaded during recovery and is not
+enumerated; a key the segment never touched keeps
+its base value in the fold (`fold_images_frame`).
+Torn-page rebuild is complete:
+`rebuilt = fold_images empty_map (rebuild_apps
+whole_prefix)`, hence exactly `committed_content`
+(`rebuild_fold`); both paths agree under the
+no-span / accurate-before-image hypotheses
+(`fold_both_paths`). Redo/undo tied application
+joins registry+master with tie and own-target range
+normalization (downgrades intersecting `old_range`,
+target `Keys(S)` to `Keys(S ∪ {k})`, separator
+posting tying only the separator with no header
+copy/update and no `header_tied` set), and recovery
+split activation joins registry+master under
+`auth_keys` empty (leaf) or registry+master
+(internal), as landed in phase 5. The code-side undo
+half is `run_recovery`'s ensures: every
+non-committed loser entry's before-image is in the
+applied undo list the outcome returns (dropped at
+publication; transient state proportional to
+distinct loser keys), and `apply_image` ensures the
+applied key/image bounds. Publication ensures on
+`Db::open` (threaded through `open_existing_once` /
+`open_existing`): master seed active set and
+`auth_keys` empty and `master_next >= 1`. Owner
+decisions, final: no open scan (the lazy learn
+boundary is the claim wording) and no segment-key
+deposits (costing note, `design/10` section 5.7:
+memory proportional to distinct segment keys for
+the life of the `Db`, buying only segment-touched
+keys evicted and loaded before first lock), so
+`auth_keys` publishes empty and first-learn equality
+to the base map for an untouched, untied key is
+not claimed. Orphan and internal assertions
+contribute no tied cell to the abstract map
+(`proofs/Algebra.antt` `tied_lookup_orphan` /
+`tied_lookup_internal` /
+`map_lookup_orphan_internal`), tested at runtime
+with unreachable copied/zero pages appended to the
+DB file (exact scan, ghost absent, reopen), and the
+fold is tested with exact scans on both the normal
+and rebuild paths. Scratch mutation refused:
+omitting the undo before-image restoration
+(applying `None` instead) breaks `run_recovery`'s
+undo ensures, as `undo_omitted_not_fold` /
+`undo_after_not_before` witness on the abstract
+side. Exact conditional fallback throughout, as
+above. Not
 claimed: locate image-range/level as a guard ensures
 (the guard model does not export latched image
 identity), a tree-layer abstract map alone (the map
 statement is over composed assertions observed at Tx
 pinning validation), first-learn equality to the
 recovered base map for an unknown untied key (the
-`None` base case above), the recovery fold on real
-code (phase 6), and a full Tier B claim for the
+`None` base case above; the lazy learn boundary is
+final, no open scan, no segment-key deposits),
+enumeration of the normal-recovery base map or a
+WAL-byte identity for the segment records, and a
+full Tier B claim for the
 running system. Load/learn boundary:
 learn is claimed only under the tied-lookup check
 above; the load transition now resets tied state to
 empty, so a tied claim learned before a claim/load
-cycle does not survive it.
-recovery content fold on real code; byte contents and
+cycle does not survive it. Byte contents and
 physical durability are also not proved. The full
 inventory and boundaries are in
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
@@ -744,8 +808,9 @@ Inherited from the original design, plus port-specific notes:
   literal durability statement are not proved
   (`design/07-io-claims.md` section 6 boundary), and the
   stronger functional properties marked `TODO(proof)`
-  (whole-tree abstract map, locate range, recovery fold
-  on real code) are not proved.
+  (whole-tree abstract map alone, locate image range)
+  are not proved; the recovery fold is proved in the
+  phase-6 form stated above.
 - Paths are `&str`; a non-UTF-8 filesystem path cannot be named
   through the API.
 - x86_64 Linux only (`#![targets("x86_64-linux")]`).

@@ -2822,6 +2822,15 @@ impl<B: DbBrand> Tree<B> {
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        // An invalid key is never NotFound: validate_key_arg
+        // runs first and its error is not NotFound, so a
+        // caller tolerating NotFound as absence (recovery
+        // apply_image) still rejects invalid keys.
+        ensures {
+            (length key.now ≡ 0 ⊎ length key.now > 1024)
+            → (e : _) → result ≡ Err e
+            → e.error ≢ types.error-Error.NotFound
+        }
         ensures { ctx.new.remarked ≡ true → result ≡ Ok tt }
         requires {
             ctx.old.kind ≤ 3

@@ -2691,6 +2691,146 @@ fn test_recovery(c: &mut Checks) {
 }
 
 
+// Phase 6 recovery fold / orphan-internal exclusion
+// (design/10 sections 5.7, 6.2, 9 phase 6).
+fn test_recovery_phase6(c: &mut Checks) {
+    use crate::log_record::{encode_log_record, LogRecord};
+
+    // Fold, both paths, exact scan: base a=b=c=1 at the
+    // checkpoint; segment loser steals a and b, committed
+    // tx rewrites a and deletes c. Normal recovery folds
+    // the segment over the base (a=final by redo, b=1 by
+    // undo before-image, c absent by redo delete);
+    // corrupting the root then rebuilds by folding the
+    // whole committed prefix over empty, same scan.
+    let db_path = rec_db_path("phase6-fold");
+    {
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        tx.put("a", b"1").unwrap();
+        tx.put("b", b"1").unwrap();
+        tx.put("c", b"1").unwrap();
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(200, 0, b"a".to_vec(),
+            Some(b"1".to_vec()), Some(b"stolen".to_vec())))[..]);
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(200, 0, b"b".to_vec(),
+            Some(b"1".to_vec()), Some(b"stolen".to_vec())))[..]);
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(201, 0, b"a".to_vec(),
+            Some(b"1".to_vec()), Some(b"final".to_vec())))[..]);
+    rec_append_wal(&db_path[..], &encode_log_record(
+        &LogRecord::update(201, 0, b"c".to_vec(),
+            Some(b"1".to_vec()), None))[..]);
+    rec_append_wal(&db_path[..],
+        &encode_log_record(&LogRecord::commit(201, 0))[..]);
+    {
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        let entries = tx.scan_range("", "").unwrap();
+        c.check("phase6 fold normal exact scan",
+            entries.len() == 2
+                && entries[0].key == "a"
+                && entries[0].value == b"final".to_vec()
+                && entries[1].key == "b"
+                && entries[1].value == b"1".to_vec());
+        tx.rollback().unwrap();
+        drop(db);
+    }
+    rec_corrupt_byte(&db_path[..], 4096 + 100);
+    {
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        let entries = tx.scan_range("", "").unwrap();
+        c.check("phase6 fold rebuild exact scan",
+            entries.len() == 2
+                && entries[0].key == "a"
+                && entries[0].value == b"final".to_vec()
+                && entries[1].key == "b"
+                && entries[1].value == b"1".to_vec());
+        tx.rollback().unwrap();
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+
+    // Orphan/internal exclusion: append unreachable pages
+    // to the DB file -- a copy of an existing page (leaf
+    // or internal, holding real cells/separators), a copy
+    // of the last page, and an allocated-unwritten zero
+    // page. None is routed to, so recovery and scan must
+    // see exactly the committed keys: no duplicate cells
+    // from the orphan copy, no separator-as-key from an
+    // internal copy, no failure from the zero page.
+    let db_path = rec_db_path("phase6-orphan");
+    {
+        let db = open_db::<RecoveryBrand>(&db_path[..]).unwrap();
+        let mut tx = db.begin().unwrap();
+        let mut i = 0usize;
+        while i < 500 {
+            let key = format!("k{i:04}");
+            let value = vec![b'v'; 100];
+            tx.put(&key[..], &value[..]).unwrap();
+            i += 1;
+        }
+        tx.commit().unwrap();
+        db.shutdown().unwrap();
+    }
+    {
+        let mut bytes = fs::read(&db_path[..]).unwrap();
+        let first_page = bytes[4096..8192].to_vec();
+        let last_start = bytes.len() - 4096;
+        let last_page = bytes[last_start..].to_vec();
+        bytes.extend_from_slice(&first_page[..]);
+        bytes.extend_from_slice(&last_page[..]);
+        bytes.extend_from_slice(&vec![0u8; 4096][..]);
+        fs::write(&db_path[..], &bytes[..]).unwrap();
+    }
+    {
+        let db = open_db_options::<RecoveryBrand>(
+            &db_path[..], Options { frame_count: 4 })
+            .unwrap();
+        let mut tx = db.begin().unwrap();
+        let entries = tx.scan_range("", "").unwrap();
+        let mut exact = entries.len() == 500;
+        let mut j = 0usize;
+        while j < entries.len() {
+            let expect = format!("k{j:04}");
+            if entries[j].key != expect
+                || entries[j].value != vec![b'v'; 100]
+            {
+                exact = false;
+            }
+            j += 1;
+        }
+        c.check("phase6 orphan internal excluded scan",
+            exact);
+        tx.rollback().unwrap();
+        c.check("phase6 orphan ghost absent",
+            rec_get(&db, "ghost").is_none());
+        let mut tx = db.begin().unwrap();
+        tx.put("zz-new", b"new").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+    }
+    {
+        let db = open_db_options::<RecoveryBrand>(
+            &db_path[..], Options { frame_count: 4 })
+            .unwrap();
+        let mut tx = db.begin().unwrap();
+        let entries = tx.scan_range("", "").unwrap();
+        c.check("phase6 orphan reopen exact count",
+            entries.len() == 501
+                && entries[500].key == "zz-new");
+        tx.rollback().unwrap();
+        db.shutdown().unwrap();
+    }
+    rec_cleanup(&db_path[..]);
+}
+
+
 // ---- Phase 7 harness modes (design/05 section 3.2-3.3) ----
 
 fn harness_key(i: u64) -> String {
@@ -3576,6 +3716,7 @@ fn main() {
     }
     if area == "recovery" || area == "all" {
         test_recovery(&mut c);
+        test_recovery_phase6(&mut c);
     }
     if area != "crc" && area != "page" && area != "disk" && area != "pool" && area != "tree" && area != "log" && area != "lock" && area != "tx" && area != "db" && area != "recovery" && area != "all" {
         eprintln!("unknown area: {area}");

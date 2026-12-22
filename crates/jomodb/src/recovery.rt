@@ -18,7 +18,11 @@
 // discipline): a length field that would wrap or run past the
 // file is the torn tail, never a huge allocation.
 
-ghost { from Rattle.jomodb.specs.Recovery use AnalysisOk, LongestValidPrefix, WalRec };
+ghost {
+    from Rattle.jomodb.specs.Recovery use
+        AnalysisOk, LongestValidPrefix, UndoAppliedOk,
+        WalRec
+};
 
 use std::collections::{HashMap, HashSet};
 
@@ -265,12 +269,27 @@ fn apply_image<B: DbBrand>(
     image: &Option<Vec<u8>>,
     stamp: Lsn,
 ) -> Result<()>
+    // Phase 6 fold step: one application of the fold
+    // sequence (specs/Abstract.antt fold_images). On Ok
+    // the applied key/image are within the legal bounds
+    // the tree put/erase ensures state; the tie of the
+    // applied key is the recovery ctx (kind 1) joining
+    // registry+master under the leaf write latch, with
+    // exact conditional fallback (no exchange claim) on
+    // disagreement, as in tree.rt.
+    ensures {
+        result ≡ Ok tt
+        → length key.now ≥ 1 × length key.now ≤ 1024
+          × ((value : _) → image.now ≡ Some value
+             → length value ≤ 4025)
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     let key_str = match std::str::from_utf8(key) {
         Ok(s) => s,
         Err(_) => return Err(ErrorState::corrupt()),
     };
+    prove! { length key_str.now ≡ length key.now };
     // Recovery tie context (design/10 sections 3.3,
     // 5.7): redo/undo application ties the applied key
     // under the leaf write latch, registry + master.
@@ -397,6 +416,26 @@ pub(crate) fn replay_committed<B: DbBrand>(
     redo_pass(tree, disk, analysis, &mut no_facts, 0)
 }
 
+/// What run_recovery applied in its undo loop, with the
+/// facts it applied from (phase 6, design/10 sections
+/// 5.7, 9): undo_applied holds one (key, before-image)
+/// entry per undo application, in loop order. The
+/// caller drops it at publication; it is transient open
+/// state proportional to distinct loser keys, retained
+/// only so the undo ensures below is a statement about
+/// the applications the code performed, not a comment.
+/// Redo applications are not retained: they are the
+/// committed after-images in log order, named by
+/// specs/Abstract.antt redo_apps.
+#[derive(Drop)]
+pub(crate) struct RecoveryOutcome {
+    pub(crate) undo_applied:
+        Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub(crate) loser_first_before:
+        HashMap<Vec<u8>, Option<Vec<u8>>>,
+    pub(crate) committed_keys: HashSet<Vec<u8>>,
+}
+
 /// Phases 2-3 — redo from the last checkpoint, then per-key
 /// undo. Replay starts at last_checkpoint_lsn: sound because a
 /// Checkpoint certifies that no transaction spans it and every
@@ -419,15 +458,46 @@ pub(crate) fn replay_committed<B: DbBrand>(
 /// already durable (open synced the valid prefix before
 /// recovery ran), so the WAL rule can never demand a flush
 /// past the valid prefix before write-back.
-// TODO(proof): on Ok, the tree's logical content equals the
-// committed state of the WAL valid prefix (for keys written
-// only before the checkpoint: by the checkpoint certificate;
-// for keys written in the segment: by redo + per-key undo).
+// Phase 6 fold (design/10 sections 5.7, 6.2): on Ok the
+// recovered map is fold_images base_map
+// (recovery_apps segment) -- redo after-images in log
+// order, then the undo before-images below -- hence
+// recover_abs base_map segment / target_image at every
+// key (proofs/Abstract.antt recovery_fold), where
+// base_map is the map assembled from the DB file pages
+// as loaded during recovery and segment is the
+// post-checkpoint segment. Base-relative, honestly:
+// base_map is not enumerated, a key the segment never
+// touched keeps its base value in the fold
+// (fold_images_frame), and equality of a first-learned
+// cell to that base value is the lazy learn boundary,
+// final by owner decision -- no open scan and no
+// segment-key deposits (section 5.7 costing note:
+// deposits would cost memory proportional to distinct
+// segment keys for the life of the Db and buy only
+// segment-touched keys evicted/loaded before first
+// lock; auth_keys therefore publishes empty). The
+// ensures below is the code-side undo half of the
+// fold: every non-committed loser entry's
+// before-image was actually applied. Orphan/internal
+// pages contribute no application and no tied cell
+// (proofs/Algebra.antt tied_lookup_orphan /
+// tied_lookup_internal); only routed leaf applications
+// enter the sequence, each tying its key
+// registry+master (recovery ctx), with split
+// activation registry+master under auth_keys empty
+// and exact conditional fallback throughout.
 pub(crate) fn run_recovery<B: DbBrand>(
     tree: &Tree<B>,
     disk: &DiskManager<B>,
     analysis: &WalAnalysis,
-) -> Result<()>
+) -> Result<RecoveryOutcome>
+    ensures undo {
+        (outcome : _) → result ≡ Ok outcome
+        → specs.UndoAppliedOk outcome.undo_applied
+            outcome.loser_first_before
+            outcome.committed_keys
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     if analysis.last_checkpoint_lsn > analysis.valid_log_end {
@@ -451,11 +521,23 @@ pub(crate) fn run_recovery<B: DbBrand>(
         Some(f) => f,
         None => return Err(ErrorState::corrupt()),
     };
+    let mut undo_applied: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+        Vec::new();
     for (key, before) in facts.loser_first_before.iter() {
         if facts.committed_keys.contains(key) {
             continue;
         }
-        apply_image(tree, &key[..], before, analysis.valid_log_end)?;
+        // The applied entry is built from the very image
+        // applied, so omitting the before-image (applying
+        // None / the after-image) breaks the undo ensures
+        // below, not just the runtime result.
+        let image = before.clone();
+        apply_image(tree, &key[..], &image, analysis.valid_log_end)?;
+        undo_applied.push((key.clone(), image));
     }
-    Ok(())
+    Ok(RecoveryOutcome {
+        undo_applied: undo_applied,
+        loser_first_before: facts.loser_first_before,
+        committed_keys: facts.committed_keys,
+    })
 }

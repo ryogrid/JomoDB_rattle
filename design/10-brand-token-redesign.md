@@ -3927,6 +3927,33 @@ existing ensures to make room.
   losing the swap, split crash leaving unposted sibling
   and allocated-unwritten page); mutation check: undo
   exchange omitting before-image restoration refused.
+  Landed (working tree, uncommitted): fold stated over
+  the application sequence (`fold_images`/`redo_apps`/
+  `undo_apps`/`recovery_apps`/`rebuild_apps` in
+  `specs/Abstract.antt`; `recovery_fold` base-relative,
+  `rebuild_fold` complete over empty, `fold_both_paths`,
+  frame/last-applied/commute lemmas and undo-omission
+  witnesses in `proofs/Abstract.antt`); redo/undo tie
+  and recovery activation as landed in phase 5;
+  `run_recovery` undo ensures over the returned
+  `RecoveryOutcome` applied list (dropped at
+  publication), `apply_image` bounds ensures, erase
+  invalid-key never-NotFound ensures; `Db::open`
+  publication ensures (master seed active/`auth_keys`
+  empty, `master_next >= 1`) threaded through the open
+  paths; orphan/internal exclusion theorems
+  (`tied_lookup_orphan`/`tied_lookup_internal`/
+  `map_lookup_orphan_internal`) and runtime tests
+  (unreachable copied/zero pages; fold exact scan on
+  both paths); owner decisions final by the design
+  defaults: no open scan (lazy learn boundary final),
+  no segment-key deposits (section 5.7 costing note),
+  `auth_keys` publishes empty. Scratch mutation
+  omitting the undo before-image (applying `None`)
+  refused by the undo ensures. Not claimed:
+  first-learn base equality, base-map enumeration,
+  WAL-byte segment identity, full Tier B (phase 7
+  wording/evidence remains).
 - **Phase 7 — final wording and evidence.** Remove scope
   exclusions now closed (internal bypass, table
   transition, literal identity, relearn-after-removal for
@@ -4153,17 +4180,16 @@ before the phase that depends on each:
    rejected as default (unbounded deposit memory,
    corrupt-media semantics change, reopen still open) and
    retained only as an optional separately-gated phase.
-7. **Recovery: two-stage lazy construction, no open scan
-   by default** (section 5.7), with the first-learn
-   boundary stated in claim wording. The open scan —
-   O(database) open time/I/O, O(keys + pages) memory,
-   failure-classification change — is the owner's to
-   choose before phase 6 if unconditional first-read
-   recovered equality is wanted; segment-key deposits at
-   publication are the smaller optional variant, decided
-   in phase 6 with the costing note of section 5.7
-   (distinct segment keys retained for the life of the
-   `Db`, first-read exactness for segment keys only).
+7. **Recovery: two-stage lazy construction, no open scan**
+   (section 5.7), decided final at phase 6 by the design
+   default: the lazy learn boundary is the claim
+   wording, and segment-key deposits are not taken
+   (costing note of section 5.7: distinct segment keys
+   retained for the life of the `Db`, buying only
+   segment-touched keys evicted and loaded before first
+   lock), so `auth_keys` publishes empty. The open scan
+   remains an optional separately-gated phase
+   (decision 14), not a Tier B prerequisite.
 8. **Brand lifetime restriction** (section 7.1, J6): one
    brand type per `Db` instance for the program's life,
    reopen included; a failed `open` burns its brand type;

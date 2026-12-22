@@ -168,3 +168,52 @@ abbrev pub LongestValidPrefix
 LongestValidPrefix candidates records =
     (records ≡ valid_prefix candidates)
     × (candidates ≡ some_recs records ++ [ None ])
+
+-- Phase 6 undo-application membership (design/10
+-- sections 5.7, 9 phase 6): the undo loop of
+-- run_recovery applies, for every loser key no
+-- committed segment writer touched, exactly the
+-- first before-image collected in
+-- RedoFacts.loser_first_before. UndoAppliedOk is that
+-- statement over the model values: loser_first_before
+-- is a HashMap model (list of (key, before) entries),
+-- committed_keys a HashSet model (list of (key, unit)
+-- entries), and undo_applied the list of (key, image)
+-- applications the loop performed, in loop order.
+-- Omitting the before-image restoration (applying
+-- None, the after-image, or nothing) breaks this
+-- predicate for any non-committed loser entry, which
+-- is the phase-6 mutation gate; the abstract fold
+-- side is proofs/Abstract.antt recovery_fold /
+-- undo_omitted_not_fold.
+abbrev pub InKeySet : List ℕ
+    → List (List ℕ × Unit {0}) → Type 0
+InKeySet _ [] = ⊥
+InKeySet key (entry ∷ rest) =
+    (entry.0 ≡ key) ⊎ InKeySet key rest
+
+abbrev pub InImageList : List ℕ → Option (List ℕ)
+    → List (List ℕ × Option (List ℕ)) → Type 0
+InImageList _ _ [] = ⊥
+InImageList key image (entry ∷ rest) =
+    (entry.0 ≡ key × entry.1 ≡ image)
+    ⊎ InImageList key image rest
+
+abbrev pub UndoAppliedOk
+    : List (List ℕ × Option (List ℕ))
+    → List (List ℕ × Option (List ℕ))
+    → List (List ℕ × Unit {0}) → Type 0
+UndoAppliedOk applied loser_first_before committed_keys =
+    (key : List ℕ) (before : Option (List ℕ))
+    → InImageList key before loser_first_before
+    → ¬ InKeySet key committed_keys
+    → InImageList key before applied
+
+-- Decidable byte-string equality, for the HashSet
+-- contains bridge over Vec<u8> keys (proofs/Recovery
+-- contains_in_key_set).
+abbrev pub bytes_eq : List ℕ → List ℕ → Bool
+bytes_eq [] [] = true
+bytes_eq [] (_ ∷ _) = false
+bytes_eq (_ ∷ _) [] = false
+bytes_eq (x ∷ xs) (y ∷ ys) = eqb x y && bytes_eq xs ys

@@ -59,7 +59,8 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.jomodb.specs.Recovery use
     AllValid, AnalysisOk, ElemTx, HasKind, InRecs, InTxSet,
-    LongestValidPrefix, ScanOk, ValidRec, WalRec, ckpt_at,
+    InImageList, InKeySet, LongestValidPrefix, ScanOk,
+    UndoAppliedOk, ValidRec, WalRec, bytes_eq, ckpt_at,
     last_checkpoint, log_end, max_tx, some_recs, tx_list,
     valid_prefix, valid_rec
 from Rattle.std.specs.Collections.Hashed use Adds, has
@@ -68,8 +69,11 @@ use Rattle.jomodb.crate.needs as needs
 from Rattle.std.contracts use sync-keyed_mutex-KeyedMutex-read-Hidden,
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
     collections-hash_set-HashSet-read-Hidden,
+    collections-hash_map-map-HashMap-read-Hidden,
     string-String-read-Hidden
 from Rattle.std.specs.Lemmas.Lookups use with_maps
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 
 
 -- ---- ValidRec and the boolean test ----
@@ -631,7 +635,8 @@ recovery-analyze_wal-loop-tx-preserved generics known =
               : ¬ InTxSet key known.loop-disk.analysis-committed
               = (contains_in_tx_set
                    known.loop-disk.analysis-committed key _
-                   known.contains.result (λ k. grind)
+                   known.contains.result
+                   (λ k. grind)
                    (known.contains.ensures.value
                       (grind (with_maps)))).1
                   way.if-not-contains.is in
@@ -669,7 +674,8 @@ recovery-analyze_wal-loop-tx-preserved generics known =
               : InTxSet key known.loop-disk.analysis-committed
               = (contains_in_tx_set
                    known.loop-disk.analysis-committed key _
-                   known.contains.result (λ k. grind)
+                   known.contains.result
+                   (λ k. grind)
                    (known.contains.ensures.value
                       (grind (with_maps)))).0
                   way.if-not-contains.is in
@@ -735,3 +741,264 @@ recovery-analyze_wal-returns-clause-analysis generics known =
                 known.loop-disk.has_update
                 known.loop-tx.analysis-losers inv.2 losers-char),
        grind (known, inv, eq, valid_prefix_terminal))
+
+pub recovery-apply_image-returns {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → needs.recovery-apply_image-returns-goal {𝓁}
+recovery-apply_image-returns generics known =
+    elim known.match-image.branch
+      [ inl way ↦ grind (known, way)
+      | inr way ↦ grind (known, way) ]
+
+pub bytes_eq_true : (a b : List ℕ) → bytes_eq a b ≡ true
+    → a ≡ b
+bytes_eq_true [] [] _ = refl
+bytes_eq_true [] (_ ∷ _) h = grind (h)
+bytes_eq_true (_ ∷ _) [] h = grind (h)
+bytes_eq_true (x ∷ xs) (y ∷ ys) h =
+    grind (h, bytes_eq_true xs ys (grind only (h)))
+
+pub bytes_eq_refl : (a : List ℕ) → bytes_eq a a ≡ true
+bytes_eq_refl [] = refl
+bytes_eq_refl (x ∷ xs) = grind (bytes_eq_refl xs)
+
+pub has_in_key_set :
+    (set : List (List ℕ × Unit {0})) (key : List ℕ)
+    (test : List ℕ → Bool)
+    → (((k : List ℕ) → test k ≡ true → k ≡ key)
+       × ((k : List ℕ) → k ≡ key → test k ≡ true))
+    → has set test ≡ true → InKeySet key set
+has_in_key_set [] _ _ _ ok = grind (ok)
+has_in_key_set (entry ∷ rest) key test test-eq ok =
+    let cases : (entry.0 ≡ key) ⊎ (entry.0 ≢ key)
+        = grind in
+    elim cases
+      [ inl here ↦ inl here
+      | inr ne ↦
+          inr (has_in_key_set rest key test test-eq
+              (grind (ok, ne, test-eq.0 entry.0))) ]
+
+pub in_key_set_has :
+    (set : List (List ℕ × Unit {0})) (key : List ℕ)
+    (test : List ℕ → Bool)
+    → (((k : List ℕ) → test k ≡ true → k ≡ key)
+       × ((k : List ℕ) → k ≡ key → test k ≡ true))
+    → InKeySet key set → has set test ≡ true
+in_key_set_has [] _ _ _ found = grind (found)
+in_key_set_has (entry ∷ rest) key test test-eq found =
+    elim found
+      [ inl here ↦ grind (test-eq.1 entry.0 here)
+      | inr there ↦
+          grind (in_key_set_has rest key test test-eq
+              there) ]
+
+pub not_in_key_set_has :
+    (set : List (List ℕ × Unit {0})) (key : List ℕ)
+    (test : List ℕ → Bool)
+    → (((k : List ℕ) → test k ≡ true → k ≡ key)
+       × ((k : List ℕ) → k ≡ key → test k ≡ true))
+    → ¬ InKeySet key set → has set test ≡ false
+not_in_key_set_has [] _ _ _ _ = refl
+not_in_key_set_has (entry ∷ rest) key test test-eq
+    absent =
+    let ne : entry.0 ≢ key = λ here. absent (inl here) in
+    grind (not_in_key_set_has rest key test test-eq
+             (λ found. absent (inr found)), ne,
+           test-eq.0 entry.0)
+
+pub contains_in_key_set :
+    (set : List (List ℕ × Unit {0})) (key : List ℕ)
+    (test : List ℕ → Bool) (answer : Bool)
+    → (((k : List ℕ) → test k ≡ true → k ≡ key)
+       × ((k : List ℕ) → k ≡ key → test k ≡ true))
+    → answer ≡ has set test
+    → (answer ≡ true → InKeySet key set)
+      × (answer ≡ false → ¬ InKeySet key set)
+      × (InKeySet key set → answer ≡ true)
+      × (¬ InKeySet key set → answer ≡ false)
+contains_in_key_set set key test answer test-eq eq =
+    (λ ok. has_in_key_set set key test test-eq
+         (grind (eq, ok)),
+     λ ok found.
+       grind (eq, ok,
+           in_key_set_has set key test test-eq found),
+     λ found.
+       grind (eq, in_key_set_has set key test test-eq
+           found),
+     λ absent.
+       grind (eq, not_in_key_set_has set key test
+           test-eq absent))
+
+-- ---- Phase 6 undo-application lemmas ----
+
+pub in_image_list_append_left :
+    (key : List ℕ) (image : Option (List ℕ))
+    (xs ys : List (List ℕ × Option (List ℕ)))
+    → InImageList key image xs
+    → InImageList key image (xs ++ ys)
+in_image_list_append_left key image [] ys found =
+    grind (found)
+in_image_list_append_left key image (entry ∷ rest) ys
+    found =
+    elim found
+      [ inl here ↦ inl here
+      | inr there ↦
+          inr (in_image_list_append_left key image rest
+              ys there) ]
+
+pub in_image_list_append_right :
+    (key : List ℕ) (image : Option (List ℕ))
+    (xs ys : List (List ℕ × Option (List ℕ)))
+    → InImageList key image ys
+    → InImageList key image (xs ++ ys)
+in_image_list_append_right key image [] ys found = found
+in_image_list_append_right key image (entry ∷ rest) ys
+    found =
+    inr (in_image_list_append_right key image rest ys
+        found)
+
+pub in_image_list_append_cases :
+    (key : List ℕ) (image : Option (List ℕ))
+    (xs ys : List (List ℕ × Option (List ℕ)))
+    → InImageList key image (xs ++ ys)
+    → InImageList key image xs
+      ⊎ InImageList key image ys
+in_image_list_append_cases key image [] ys found =
+    inr found
+in_image_list_append_cases key image (entry ∷ rest) ys
+    found =
+    elim found
+      [ inl here ↦ inl (inl here)
+      | inr there ↦
+          elim (in_image_list_append_cases key image rest
+              ys there)
+            [ inl left ↦ inl (inr left)
+            | inr right ↦ inr right ] ]
+
+-- One applied undo step extends the invariant: the
+-- entry just applied is in the applied list, earlier
+-- visited entries keep their applications.
+pub undo_applied_ok_apply :
+    (applied visited
+        : List (List ℕ × Option (List ℕ)))
+    (committed : List (List ℕ × Unit {0}))
+    (key : List ℕ) (before : Option (List ℕ))
+    → UndoAppliedOk applied visited committed
+    → UndoAppliedOk (applied ++ [ (key, before) ])
+        (visited ++ [ (key, before) ]) committed
+undo_applied_ok_apply applied visited committed key
+    before ok =
+    λ k image found absent.
+      elim (in_image_list_append_cases k image visited
+          [ (key, before) ] found)
+        [ inl was-visited ↦
+            in_image_list_append_left k image applied
+                [ (key, before) ]
+                (ok k image was-visited absent)
+        | inr just-applied ↦
+            in_image_list_append_right k image applied
+                [ (key, before) ] just-applied ]
+
+-- One skipped undo step (committed writer key) extends
+-- the invariant without an application: the skipped
+-- entry's key is committed, so the absent hypothesis
+-- excludes it, and earlier entries are unchanged.
+pub undo_applied_ok_skip :
+    (applied visited
+        : List (List ℕ × Option (List ℕ)))
+    (committed : List (List ℕ × Unit {0}))
+    (key : List ℕ) (before : Option (List ℕ))
+    → UndoAppliedOk applied visited committed
+    → InKeySet key committed
+    → UndoAppliedOk applied
+        (visited ++ [ (key, before) ]) committed
+undo_applied_ok_skip applied visited committed key
+    before ok is-committed =
+    λ k image found absent.
+      elim (in_image_list_append_cases k image visited
+          [ (key, before) ] found)
+        [ inl was-visited ↦
+            ok k image was-visited absent
+        | inr skipped ↦
+            elim skipped
+              [ inl here ↦
+                  grind (absent, here, is-committed)
+              | inr there ↦ grind (there) ] ]
+
+pub recovery-run_recovery-loop-key-preserved {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → needs.recovery-run_recovery-loop-key-preserved-goal {𝓁}
+recovery-run_recovery-loop-key-preserved generics known =
+    let inv = known.loop-key.invariant in
+    let key = known.in-Some-next.field-0.0.now in
+    let before = known.in-Some-next.field-0.1.now in
+    let is-committed
+        : InKeySet key known.in-Some.field-0.committed_keys
+        = (contains_in_key_set
+             known.in-Some.field-0.committed_keys key _
+             known.contains.result
+             ((λ k h. grind (h, with_lists, elements)),
+              (λ k eq. grind (eq, with_lists, elements)))
+             (known.contains.ensures.value
+                (grind (with_maps)))).0
+            (grind (known)) in
+    (inv.0 ++ [ (key, before) ],
+     grind (known, inv, append_assoc),
+     undo_applied_ok_skip known.loop-key.undo_applied
+         inv.0 known.in-Some.field-0.committed_keys
+         key before inv.2 is-committed)
+
+pub recovery-run_recovery-returns-clause-undo {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → needs.recovery-run_recovery-returns-clause-undo-goal {𝓁}
+recovery-run_recovery-returns-clause-undo generics known =
+    grind (known, append-nil)
+
+pub recovery-run_recovery-loop-key-preserved-2 {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → ⦃the-collections-hash_set-HashSet-read :
+      collections-hash_set-HashSet-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-read :
+      sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
+    ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants :
+      sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
+    ⦃the-collections-hash_map-map-HashMap-read :
+      collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
+    → needs.recovery-run_recovery-loop-key-preserved-2-goal {𝓁}
+recovery-run_recovery-loop-key-preserved-2 generics known =
+    let inv = known.loop-key.invariant in
+    let key = known.in-Some-next.field-0.0.now in
+    let before = known.in-Some-next.field-0.1.now in
+    (inv.0 ++ [ (key, before) ],
+     grind (known, inv, append_assoc),
+     let ok2 : UndoAppliedOk
+             (known.loop-key.undo_applied
+              ++ [ (key, before) ])
+             (inv.0 ++ [ (key, before) ])
+             known.in-Some.field-0.committed_keys =
+         undo_applied_ok_apply known.loop-key.undo_applied
+             inv.0 known.in-Some.field-0.committed_keys
+             key before inv.2 in
+     grind (known, ok2, equal_clones))

@@ -713,14 +713,76 @@ tied lookup が tied 状態を無視すること、tie 正規化の省略、
 リセットが tied 状態を保持することです。正確な条件付き
 フォールバックは全体を通じて適用されます。失敗した交換は
 その操作に主張を付けず、runtime の結果は正確です。
-主張しないものは、guard ensures としての locate の
+フェーズ6（実コード上の recovery fold）も着地しました。
+fold は、コードが実際に適用する列の上で述べられます。
+すなわち、コミット済み after-image をログ順に redo し、
+続いてキーごとに最初の before-image を undo する列です
+（`specs/Abstract.antt` の `fold_images`／`redo_apps`／
+`undo_apps`／`recovery_apps`／`rebuild_apps`）。
+通常の復旧はベース相対です。
+`recovered = fold_images base_map (recovery_apps
+segment)` であり、したがって `recover_abs base_map
+segment` と等しく、すべてのキーで `target_image` と
+一致します（`proofs/Abstract.antt` の `recovery_fold`）。
+ここで `base_map` は復旧中に読み込まれた DB ファイルの
+ページから組み立てられる写像で、列挙はされません。
+セグメントが触れなかったキーは fold の中でベース値を
+保ちます（`fold_images_frame`）。torn-page rebuild は
+完全です。`rebuilt = fold_images empty_map
+(rebuild_apps whole_prefix)` であり、したがって
+`committed_content` そのものと一致します
+（`rebuild_fold`）。checkpoint をまたがないことと
+最初の before-image が正確であることの仮定の下では、
+両経路は一致します（`fold_both_paths`）。
+redo／undo の tied application は registry+master に
+join し、tie 正規化と対象自身の範囲正規化を伴います
+（downgrade は `old_range` と交わり、対象は
+`Keys(S)` から `Keys(S ∪ {k})` へ、separator posting は
+separator のみを tie して header のコピー／更新も
+`header_tied` の設定も行いません）。復旧時の split
+activation は、`auth_keys` が空の下で registry+master に
+join します（leaf。internal も registry+master）。
+いずれもフェーズ5で着地した形です。コード側の undo の
+半分は `run_recovery` の ensures です。コミット済みで
+ない loser エントリの before-image はすべて、outcome が
+返す applied undo list に含まれます（publication で
+破棄される、相異なる loser キー数に比例する一時状態）。
+`apply_image` は適用キー／イメージの上限を ensures
+します。`Db::open` の publication ensures は
+（`open_existing_once`／`open_existing` を通して）
+master seed の active 集合と `auth_keys` が空で、
+`master_next >= 1` であることです。所有者の決定は
+最終です。open scan は行わず（lazy learn 境界が主張の
+文言そのものです）、segment-key deposit も作りません
+（`design/10` 第5.7節の costing note。`Db` の存続期間
+全体にわたり相異なるセグメントキー数に比例するメモリを
+要し、買えるのは初回 lock 前に evict／load された
+セグメント接触キーだけです）。したがって `auth_keys` は
+空で公開され、触れられていない untied キーに対する
+ベース写像との初回 learn の等式は主張しません。
+orphan と internal のアサーションは抽象写像に tied cell を
+寄与しません（`proofs/Algebra.antt` の
+`tied_lookup_orphan`／`tied_lookup_internal`／
+`map_lookup_orphan_internal`）。到達不能なコピー／ゼロ
+ページを DB ファイルへ追加した runtime テスト（正確な
+scan、ghost の不在、再オープン）でも確認され、fold は
+通常経路と rebuild 経路の双方で正確な scan により
+テストされます。scratch mutation は拒否されました。
+undo の before-image 復元を省略すること（代わりに
+`None` を適用すること）は `run_recovery` の undo
+ensures を破ります。抽象側の witness は
+`undo_omitted_not_fold`／`undo_after_not_before` です。
+正確な条件付きフォールバックは上記のとおり全体に
+適用されます。主張しないものは、guard ensures としての locate の
 イメージ範囲／level（guard モデルはラッチされたイメージの
 同一性を公開しません）、tree 層だけの抽象写像（写像の
 主張は Tx の pinning validation で観測される合成
 アサーション上のものです）、未知で untied なキーに対する
 復旧ベース写像との初回 learn の等式（上記の `None`
-ベースケース）、実コード上の recovery fold（フェーズ6）、
-実行系に対する完全な Tier B の主張です。
+ベースケース。lazy learn 境界は最終で、open scan も
+segment-key deposit もありません）、通常復旧のベース
+写像の列挙やセグメントレコードに対する WAL バイトの
+同一性、実行系に対する完全な Tier B の主張です。
 load／learn の境界として、learn は上記の tied-lookup 検査の
 下でのみ主張され、load 遷移は tied 状態を空へリセットする
 ため、claim／load サイクル前に学習された tied 主張は

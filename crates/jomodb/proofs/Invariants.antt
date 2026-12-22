@@ -7,6 +7,7 @@ from Rattle.jomodb.crate.given use
     disk-remove_rebuild_if_exists-given, db-rebuild_from_log-given,
     tx-abort_transaction-given, db-impl-DbInner-B-active_tx_count-given,
     recovery-analyze_wal-given, recovery-redo_pass-given,
+    recovery-run_recovery-given,
     crc32c-build_table-given, crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given, page-impl-TreePage-validate-given,
     page-impl-TreePage-erase_cell-given,
     page-impl-TreePage-insert_cell-given,
@@ -360,7 +361,8 @@ from RattleLanguage.Options use all
 from Rattle.jomodb.specs.Codec use init_page_bytes, meta_magic, zeros
 from Rattle.jomodb.types use page-PageType
 from Rattle.jomodb.specs.Recovery use
-    ElemTx, HasKind, InTxSet, ScanOk, WalRec, tx_list
+    ElemTx, HasKind, InTxSet, ScanOk, UndoAppliedOk,
+    WalRec, tx_list
 
 abbrev pub page-impl-TreePage-live_content_bytes {𝓁} :
     page-impl-TreePage-live_content_bytes-given {𝓁, _}
@@ -911,6 +913,16 @@ recovery-analyze_wal generics = record {
          × (HasKind 1 tx records → ¬ HasKind 2 tx records
             → ElemTx tx visited
             → InTxSet tx now.analysis.losers));
+}
+
+abbrev pub recovery-run_recovery {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → recovery-run_recovery-given {𝓁, _} generics
+recovery-run_recovery generics = record {
+  loop-key = λ now.
+    (visited : List (List ℕ × Option (List ℕ)))
+    × visited ++ now.key-iterator
+      ≡ now.facts.loser_first_before
+    × UndoAppliedOk now.undo_applied visited
+        now.facts.committed_keys;
 }
 
 abbrev pub recovery-redo_pass {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → recovery-redo_pass-given {𝓁, _} generics

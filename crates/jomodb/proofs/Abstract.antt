@@ -41,7 +41,10 @@ from Rattle.jomodb.specs.Abstract use
     target_image, tree_content, tree_erase, tree_insert,
     tree_split, tx_in, undo_abs, undo_seen, upsert_entries,
     write_keys, abs_abort, abs_checkpoint, abs_commit,
-    abs_upd
+    abs_upd, AppliedImage, RecoveredFold, RebuildFold,
+    applied_keys, fold_images, last_applied, redo_apps,
+    recovery_apps, rebuild_apps, undo_apps,
+    undo_apps_seen
 from Rattle.jomodb.crate.proofs.Bytes use
     lex_le_antisym, lex_le_refl, lex_le_total, lex_le_trans,
     lex_lt_irrefl, lex_lt_trans, lex_trichotomy
@@ -2474,3 +2477,300 @@ theorem_b_both_paths pre seg no-span accurate =
            k,
          rebuild_committed (pre ++ seg) k),
      λ k. rebuild_committed (pre ++ seg) k)
+
+-- ---- Phase 6: recovery fold on the application
+-- sequence (design/10 sections 5.7, 6.2, 9 phase 6) ----
+
+pub fold_images_append : (m : AbsMap)
+    (xs ys : List AppliedImage)
+    → MapEq (fold_images m (xs ++ ys))
+        (fold_images (fold_images m xs) ys)
+fold_images_append m [] ys = λ k. refl
+fold_images_append m (app ∷ rest) ys =
+    fold_images_append (apply_image m app.0 app.1) rest ys
+
+-- Frame: a key no application touches keeps its base
+-- value. This is the untouched-key case of the fold:
+-- recovery neither creates nor destroys it, and the
+-- first-learn boundary (section 5.7) is about whether
+-- the loaded cell equals this base value, not about
+-- the fold changing it.
+pub fold_images_frame : (m : AbsMap)
+    (apps : List AppliedImage) (k : AbsKey)
+    → key_in k (applied_keys apps) ≡ false
+    → fold_images m apps k ≡ m k
+fold_images_frame m [] k _ = refl
+fold_images_frame m (app ∷ rest) k absent =
+    grind only (absent,
+        fold_images_frame (apply_image m app.0 app.1)
+            rest k (grind only (absent)),
+        apply_image_other m app.0 k app.1
+            (λ eq. grind only (absent,
+                key_eq_of_eq k app.0 eq)))
+
+-- The fold at a key is the last image applied to it,
+-- or the base value when none was.
+pub fold_images_at : (m : AbsMap)
+    (apps : List AppliedImage) (k : AbsKey)
+    → fold_images m apps k
+      ≡ image_or (last_applied apps k) (m k)
+fold_images_at m [] k = refl
+fold_images_at m (app ∷ rest) k =
+    elim (let cases : key_eq k app.0 ≡ true
+              ⊎ key_eq k app.0 ≡ false = grind in cases)
+      [ inl eqb ↦
+          elim (let cases2
+                  : last_applied rest k ≡ None
+                    ⊎ (image : Option AbsVal)
+                      × last_applied rest k ≡ Some image
+                  = grind in cases2)
+            [ inl none ↦ grind only (eqb, none,
+                  fold_images_at
+                      (apply_image m app.0 app.1) rest k,
+                  apply_image_same m app.0 app.1,
+                  key_eq_true k app.0 eqb)
+            | inr some ↦ grind only (eqb, some.1,
+                  fold_images_at
+                      (apply_image m app.0 app.1) rest k) ]
+      | inr neb ↦ grind only (neb,
+            fold_images_at (apply_image m app.0 app.1)
+                rest k,
+            apply_image_other m app.0 k app.1
+                (λ eq. grind only (neb,
+                    key_eq_of_eq k app.0 eq))) ]
+
+-- Distinct-key applications commute: the undo loop's
+-- HashMap order over distinct loser keys is the same
+-- fold as segment order.
+pub apply_image_commute : (m : AbsMap)
+    (k1 k2 : AbsKey) (image1 image2 : Option AbsVal)
+    → k1 ≢ k2
+    → MapEq
+        (apply_image (apply_image m k1 image1) k2 image2)
+        (apply_image (apply_image m k2 image2) k1 image1)
+apply_image_commute m k1 k2 image1 image2 ne =
+    λ k. elim (let cases : key_eq k k1 ≡ true
+                    ⊎ key_eq k k1 ≡ false = grind in cases)
+      [ inl eq1 ↦ grind only (key_eq_true k k1 eq1,
+            apply_image_other (apply_image m k1 image1)
+                k2 k image2
+                (λ eq. ne
+                    (sym (key_eq_true k k1 eq1) ∙ eq)),
+            apply_image_same m k1 image1,
+            apply_image_same (apply_image m k2 image2)
+                k1 image1)
+      | inr ne1 ↦
+          elim (let cases2 : key_eq k k2 ≡ true
+                    ⊎ key_eq k k2 ≡ false = grind in cases2)
+            [ inl eq2 ↦ grind only (key_eq_true k k2 eq2,
+                  apply_image_same
+                      (apply_image m k1 image1) k2 image2,
+                  apply_image_other
+                      (apply_image m k2 image2) k1 k image1
+                      (λ eq. grind only (ne1,
+                          key_eq_of_eq k k1 eq)),
+                  apply_image_same m k2 image2)
+            | inr ne2 ↦ grind only (
+                  apply_image_other
+                      (apply_image m k1 image1) k2 k image2
+                      (λ eq. grind only (ne2,
+                          key_eq_of_eq k k2 eq)),
+                  apply_image_other m k1 k image1
+                      (λ eq. grind only (ne1,
+                          key_eq_of_eq k k1 eq)),
+                  apply_image_other
+                      (apply_image m k2 image2) k1 k image1
+                      (λ eq. grind only (ne1,
+                          key_eq_of_eq k k1 eq)),
+                  apply_image_other m k2 k image2
+                      (λ eq. grind only (ne2,
+                          key_eq_of_eq k k2 eq))) ] ]
+
+pub fold_images_congr : (m1 m2 : AbsMap)
+    (apps : List AppliedImage)
+    → MapEq m1 m2
+    → MapEq (fold_images m1 apps) (fold_images m2 apps)
+fold_images_congr m1 m2 [] eq = eq
+fold_images_congr m1 m2 (app ∷ rest) eq =
+    fold_images_congr (apply_image m1 app.0 app.1)
+        (apply_image m2 app.0 app.1) rest
+        (λ k. elim (let cases : key_eq k app.0 ≡ true
+                        ⊎ key_eq k app.0 ≡ false
+                        = grind in cases)
+          [ inl eqb ↦ grind only (eqb,
+                apply_image_same m1 app.0 app.1,
+                apply_image_same m2 app.0 app.1,
+                key_eq_true k app.0 eqb)
+          | inr neb ↦ grind only (neb, eq k,
+                apply_image_other m1 app.0 k app.1
+                    (λ e. grind only (neb,
+                        key_eq_of_eq k app.0 e)),
+                apply_image_other m2 app.0 k app.1
+                    (λ e. grind only (neb,
+                        key_eq_of_eq k app.0 e))) ])
+
+-- Folding the redo applications is redo_from.
+pub fold_redo_apps : (committed : List ℕ) (m : AbsMap)
+    (evs : List AbsEv)
+    → MapEq (fold_images m (redo_apps committed evs))
+        (redo_from committed m evs)
+fold_redo_apps committed m [] = λ k. refl
+fold_redo_apps committed m (abs_upd u ∷ rest) =
+    elim (let cases : tx_in u.tx committed ≡ true
+              ⊎ tx_in u.tx committed ≡ false = grind in cases)
+      [ inl hit ↦ grind only (hit,
+            fold_redo_apps committed
+                (apply_image m u.key u.after) rest)
+      | inr miss ↦ grind only (miss,
+            fold_redo_apps committed m rest) ]
+fold_redo_apps committed m (abs_commit _ ∷ rest) =
+    fold_redo_apps committed m rest
+fold_redo_apps committed m (abs_abort _ ∷ rest) =
+    fold_redo_apps committed m rest
+fold_redo_apps committed m (abs_checkpoint ∷ rest) =
+    fold_redo_apps committed m rest
+
+-- Folding the undo applications is undo_seen.
+pub fold_undo_apps_seen : (seen cw : List AbsKey)
+    (m : AbsMap) (evs : List AbsEv)
+    → MapEq
+        (fold_images m (undo_apps_seen seen cw evs))
+        (undo_seen seen cw m evs)
+fold_undo_apps_seen seen cw m [] = λ k. refl
+fold_undo_apps_seen seen cw m (abs_upd u ∷ rest) =
+    elim (let cases
+            : (key_in u.key seen || key_in u.key cw)
+              ≡ true
+              ⊎ (key_in u.key seen || key_in u.key cw)
+                ≡ false = grind in cases)
+      [ inl skip ↦ grind only (skip,
+            fold_undo_apps_seen (u.key ∷ seen) cw m rest)
+      | inr apply ↦ grind only (apply,
+            fold_undo_apps_seen (u.key ∷ seen) cw
+                (apply_image m u.key u.before) rest) ]
+fold_undo_apps_seen seen cw m (abs_commit _ ∷ rest) =
+    fold_undo_apps_seen seen cw m rest
+fold_undo_apps_seen seen cw m (abs_abort _ ∷ rest) =
+    fold_undo_apps_seen seen cw m rest
+fold_undo_apps_seen seen cw m (abs_checkpoint ∷ rest) =
+    fold_undo_apps_seen seen cw m rest
+
+-- The phase-6 fold theorem, normal path (base-relative):
+-- folding the application sequence the code applies
+-- (redo after-images in log order, then per-key undo
+-- before-images) over the base map is recover_abs, and
+-- target_image at every key. base is not enumerated:
+-- for a key the segment never touched the fold is the
+-- base value (fold_images_frame), and equality of a
+-- first-learned cell to that base value is the lazy
+-- learn boundary, not claimed here.
+pub recovery_fold : (base : AbsMap) (seg : List AbsEv)
+    → RecoveredFold base seg
+        (fold_images base (recovery_apps seg))
+recovery_fold base seg =
+    (λ k. refl,
+     λ k. fold_images_append base
+             (redo_apps (committed_txs seg) seg)
+             (undo_apps seg) k
+         ∙ fold_images_congr
+             (fold_images base
+                 (redo_apps (committed_txs seg) seg))
+             (redo_abs base seg) (undo_apps seg)
+             (fold_redo_apps (committed_txs seg) base seg) k
+         ∙ fold_undo_apps_seen []
+             (committed_writer_keys (committed_txs seg)
+                 seg)
+             (redo_abs base seg) seg k,
+     λ k. fold_images_append base
+             (redo_apps (committed_txs seg) seg)
+             (undo_apps seg) k
+         ∙ fold_images_congr
+             (fold_images base
+                 (redo_apps (committed_txs seg) seg))
+             (redo_abs base seg) (undo_apps seg)
+             (fold_redo_apps (committed_txs seg) base seg) k
+         ∙ fold_undo_apps_seen []
+             (committed_writer_keys (committed_txs seg)
+                 seg)
+             (redo_abs base seg) seg k
+         ∙ recover_target base seg k)
+
+-- The phase-6 fold theorem, rebuild path (complete):
+-- folding the redo applications of the whole committed
+-- prefix over the empty map is exactly the committed
+-- content; losers contribute no application.
+pub rebuild_fold : (evs : List AbsEv)
+    → RebuildFold evs
+        (fold_images empty_map (rebuild_apps evs))
+rebuild_fold evs =
+    (λ k. refl,
+     λ k. fold_redo_apps (committed_txs evs)
+         empty_map evs k,
+     λ k. grind only
+         (fold_redo_apps (committed_txs evs)
+             empty_map evs k,
+          rebuild_committed evs k))
+
+-- Both paths as folds: checkpoint recovery folds the
+-- segment over the pre-checkpoint committed content and
+-- rebuild folds the whole log over empty; under the
+-- no-span / accurate-before-image hypotheses both are
+-- the committed content of the whole log.
+pub fold_both_paths : (pre seg : List AbsEv)
+    → NoSpanCommit pre seg
+    → FirstBeforeAccurate pre seg
+    → MapEq
+        (fold_images
+            (λ key. committed_content pre key)
+            (recovery_apps seg))
+        (fold_images empty_map (rebuild_apps (pre ++ seg)))
+fold_both_paths pre seg no-span accurate =
+    λ k. grind only
+        ((recovery_fold
+            (λ key. committed_content pre key) seg).1 k,
+         (rebuild_fold (pre ++ seg)).1 k,
+         (theorem_b_both_paths pre seg no-span
+             accurate).0 k)
+
+-- Mutation witness: omitting the undo before-image
+-- restoration is not the recovery fold. A loser wrote
+-- [97] from before Some [49] to after Some [50] over a
+-- stolen base holding [50]; redo alone (the mutated
+-- code) leaves the stolen value the fold must correct
+-- to the before-image, and applying the after-image
+-- instead of the before-image is likewise refused.
+-- The code-side gate is run_recovery's undo ensures
+-- (src/recovery.rt): every non-committed loser entry's
+-- before-image is in the applied undo list.
+pub undo_omitted_not_fold :
+    fold_images (λ _. Some [ 50 ])
+        (redo_apps (committed_txs
+            [ abs_upd (record {
+                tx = 7; key = [ 97 ];
+                before = Some [ 49 ];
+                after = Some [ 50 ] }) ])
+            [ abs_upd (record {
+                tx = 7; key = [ 97 ];
+                before = Some [ 49 ];
+                after = Some [ 50 ] }) ])
+        [ 97 ]
+    ≢ fold_images (λ _. Some [ 48 ])
+        (recovery_apps
+            [ abs_upd (record {
+                tx = 7; key = [ 97 ];
+                before = Some [ 49 ];
+                after = Some [ 50 ] }) ])
+        [ 97 ]
+undo_omitted_not_fold = grind
+
+pub undo_after_not_before :
+    fold_images (λ _. Some [ 48 ])
+        [ ([ 97 ], Some [ 50 ]) ] [ 97 ]
+    ≢ fold_images (λ _. Some [ 48 ])
+        (undo_apps
+            [ abs_upd (record {
+                tx = 7; key = [ 97 ];
+                before = Some [ 49 ];
+                after = Some [ 50 ] }) ])
+        [ 97 ]
+undo_after_not_before = grind

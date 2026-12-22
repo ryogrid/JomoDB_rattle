@@ -613,3 +613,128 @@ FirstBeforeAccurate pre seg =
     → last_committed_image (committed_txs seg) seg k
       ≡ None
     → image ≡ committed_content pre k
+
+-- ---- Phase 6: the recovery fold as an application
+-- sequence (design/10 sections 5.7, 6.2, 9 phase 6) ----
+--
+-- Real recovery (src/recovery.rt) does not evaluate
+-- recover_abs directly: redo_pass applies committed
+-- after-images in log order through the tree, then the
+-- undo loop applies, for each key no committed segment
+-- writer touched, the first before-image collected in
+-- RedoFacts.loser_first_before (HashMap iteration order,
+-- hence any order of distinct keys). The vocabulary
+-- below names that application sequence so the fold
+-- theorem is about the sequence the code applies:
+-- recovered = fold_images base_map (recovery_apps seg)
+-- for normal recovery, with base_map the map assembled
+-- from the DB file pages as loaded during recovery
+-- (base-relative: base_map is not enumerated, and the
+-- first-learn boundary of section 5.7 applies to keys
+-- the segment never touched), and
+-- rebuilt = fold_images empty_map (rebuild_apps evs)
+-- for torn-page rebuild over the whole committed
+-- prefix (complete: the base is empty). Undo
+-- applications are listed in segment order here; the
+-- code applies them in HashMap order over distinct
+-- keys, and distinct-key applications commute
+-- (proofs: apply_image_commute, fold_images_frame),
+-- so that order does not change the fold. Orphan and internal pages contribute
+-- no application and no tied cell (proofs/Algebra.antt
+-- tied_lookup_orphan / tied_lookup_internal): only
+-- routed leaf applications enter the sequence.
+
+abbrev pub AppliedImage : Type 0
+AppliedImage = AbsKey × Option AbsVal
+
+abbrev pub fold_images : AbsMap → List AppliedImage
+    → AbsMap
+fold_images m [] = m
+fold_images m (app ∷ rest) =
+    fold_images (apply_image m app.0 app.1) rest
+
+abbrev pub applied_keys : List AppliedImage
+    → List AbsKey
+applied_keys [] = []
+applied_keys (app ∷ rest) = app.0 ∷ applied_keys rest
+
+-- The redo applications, in log order: the after-image
+-- of every Update whose transaction committed.
+abbrev pub redo_apps : List ℕ → List AbsEv
+    → List AppliedImage
+redo_apps _ [] = []
+redo_apps committed (abs_upd u ∷ rest) =
+    cond (tx_in u.tx committed) [ (u.key, u.after) ] []
+    ++ redo_apps committed rest
+redo_apps committed (_ ∷ rest) = redo_apps committed rest
+
+-- The undo applications: for each key with no committed
+-- writer in the segment, the before-image of its first
+-- Update in the segment, in segment order of first
+-- occurrence. `seen`/`cw` mirror undo_seen.
+abbrev pub undo_apps_seen : List AbsKey → List AbsKey
+    → List AbsEv → List AppliedImage
+undo_apps_seen _ _ [] = []
+undo_apps_seen seen cw (abs_upd u ∷ rest) =
+    cond (key_in u.key seen || key_in u.key cw) []
+        [ (u.key, u.before) ]
+    ++ undo_apps_seen (u.key ∷ seen) cw rest
+undo_apps_seen seen cw (_ ∷ rest) =
+    undo_apps_seen seen cw rest
+
+abbrev pub undo_apps : List AbsEv → List AppliedImage
+undo_apps evs = undo_apps_seen []
+    (committed_writer_keys (committed_txs evs) evs) evs
+
+-- The whole application sequence of normal recovery of
+-- a segment: redo applications, then undo applications.
+abbrev pub recovery_apps : List AbsEv
+    → List AppliedImage
+recovery_apps evs =
+    redo_apps (committed_txs evs) evs ++ undo_apps evs
+
+-- The application sequence of torn-page rebuild: redo
+-- of the whole valid prefix only, no undo.
+abbrev pub rebuild_apps : List AbsEv
+    → List AppliedImage
+rebuild_apps evs = redo_apps (committed_txs evs) evs
+
+-- The fold statement for normal recovery, with its base
+-- honest (section 5.7): the recovered map is the fold
+-- of the application sequence over base_map, hence
+-- recover_abs base_map seg, hence target_image at every
+-- key. Nothing here enumerates base_map or claims a
+-- first-learned value for a key the segment never
+-- touched equals base_map at that key; that is the
+-- lazy learn boundary, final by owner decision (no
+-- open scan, no segment-key deposits: section 5.7
+-- costing note, design/10 section 14).
+abbrev pub RecoveredFold : AbsMap → List AbsEv
+    → AbsMap → Type 0
+RecoveredFold base seg recovered =
+    MapEq recovered (fold_images base (recovery_apps seg))
+    × MapEq recovered (recover_abs base seg)
+    × ((k : AbsKey)
+       → recovered k ≡ target_image base seg k)
+
+-- The fold statement for rebuild, complete: the base
+-- is the empty map of the fresh file and the segment
+-- is the whole committed prefix, so the rebuilt map is
+-- exactly the committed content.
+abbrev pub RebuildFold : List AbsEv → AbsMap → Type 0
+RebuildFold evs rebuilt =
+    MapEq rebuilt (fold_images empty_map (rebuild_apps evs))
+    × MapEq rebuilt (rebuild_abs evs)
+    × ((k : AbsKey)
+       → rebuilt k ≡ committed_content evs k)
+
+-- The last image applied to a key in a sequence, if
+-- any: what the fold leaves at that key
+-- (proofs: fold_images_at).
+abbrev pub last_applied : List AppliedImage → AbsKey
+    → Option (Option AbsVal)
+last_applied [] _ = None
+last_applied (app ∷ rest) k =
+    cond (key_eq k app.0)
+        (match_last (last_applied rest k) app.1)
+        (last_applied rest k)

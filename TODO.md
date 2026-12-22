@@ -850,18 +850,54 @@ semantics stay compatible; verified build green at each commit.
       not exported by guard model), tree-layer map
       alone not claimed, prepared-latch/sibling-order
       exhibits by construction/stress not
-      proof-refused, first-learn base equality and
-      recovery fold (phase 6) open; full Tier B not
-      claimed.
+      proof-refused, first-learn base equality open
+      (lazy learn boundary final, phase 6); full Tier B
+      not claimed.
       Load/learn boundary: learn claimed only under
       the tied-lookup check; load transition resets
       tied state to empty.
-      Phases 6-7 with gates in design/10 section 9
-      remain. Open owner decisions before
-      their phases: load re-entry confirmation
-      (per-key tied + validate compare vs runtime image
-      comparison); recovery open scan vs lazy learn
-      boundary (before phase 6)
+      Phase 6 landed (working tree, uncommitted):
+      recovery fold on real code as the application
+      sequence fold (specs/Abstract.antt fold_images/
+      redo_apps/undo_apps/recovery_apps/rebuild_apps;
+      proofs/Abstract.antt recovery_fold base-relative,
+      rebuild_fold complete over empty, fold_both_paths,
+      fold_images_frame/at, apply_image_commute,
+      undo_omitted_not_fold/undo_after_not_before);
+      redo/undo tied application registry+master with
+      tie/own-target normalization and recovery split
+      activation registry+master under auth_keys empty
+      (phase 5), separator tie separator-only;
+      run_recovery undo ensures over the returned
+      RecoveryOutcome applied list (dropped at
+      publication, transient distinct-loser-key state),
+      apply_image bounds ensures, erase invalid-key
+      never-NotFound ensures; Db::open publication
+      ensures (master seed active/auth_keys empty,
+      master_next >= 1) threaded through
+      open_existing_once/open_existing; orphan/internal
+      exclusion theorems (tied_lookup_orphan/internal,
+      map_lookup_orphan_internal) plus runtime tests
+      (unreachable copied/zero pages, exact scan/ghost/
+      reopen; fold exact scan normal + rebuild).
+      Owner decisions final by design default: no open
+      scan, lazy learn boundary is the claim wording;
+      no segment-key deposits per section 5.7 costing
+      note (distinct segment keys retained for Db life
+      buying only evicted/loaded segment keys), so
+      auth_keys publishes empty. Gates: verified build
+      exit 0, no axioms, no new Owns/unconfined,
+      run-all green (303 unit, repl, crash, stress,
+      C++ compat both directions); scratch mutation undo
+      omitting before-image (applying None) refused by
+      run_recovery undo ensures. Remaining: phase 7
+      final wording/evidence; locate image-range guard
+      ensures, tree-layer map alone, first-learn base
+      equality, base-map enumeration / WAL-byte segment
+      identity not claimed; full Tier B not claimed.
+      Open owner decision before phase 7: load re-entry
+      confirmation (per-key tied + validate compare vs
+      runtime image comparison)
 - [x] Docs: VERIFICATION/README/design10 status updated
       to the Tier A boundary; evidence re-captured in
       `docs/verification-build-output.txt` at 7f5b07b

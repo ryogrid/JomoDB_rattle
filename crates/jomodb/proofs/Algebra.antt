@@ -26024,3 +26024,58 @@ sep_tie_tied_preserve pg sep_key child registry key =
                   grind only (is_target)
               | inr not_target ↦
                   grind only (not_target) ])
+
+-- Phase 6 orphan/internal exclusion (design/10
+-- sections 5.7, 6.2, 9 phase 6): an orphan assertion
+-- (allocated-unwritten page, prepared root that lost
+-- the swap, unposted sibling before activation) and an
+-- internal assertion contribute no tied cell to the
+-- abstract map, wherever they sit in the composed
+-- part. Only leaf_content ties a key (leaf_ties), so
+-- recovery routing that never fetches an orphan, and
+-- internal pages asserted only as internal, cannot
+-- inject a cell into map_lookup / own_lookup.
+pub tied_lookup_orphan : (pg : ℕ) (part : Part)
+    (key : AlgKey)
+    → tied_lookup (orphan_page pg ∷ part) key
+      ≡ tied_lookup part key
+tied_lookup_orphan pg part key = refl
+
+pub tied_lookup_internal : (pg level : ℕ)
+    (low high : Option AlgKey) (right : Option ℕ)
+    (leftmost : Option ℕ)
+    (seps : List (AlgKey × ℕ)) (lsn : ℕ)
+    (dirty header_tied range_known : Bool)
+    (tied : Tied) (part : Part) (key : AlgKey)
+    → tied_lookup
+        (internal_content pg level low high right
+            leftmost seps lsn dirty header_tied
+            range_known tied ∷ part) key
+      ≡ tied_lookup part key
+tied_lookup_internal pg level low high right leftmost
+    seps lsn dirty header_tied range_known tied part
+    key = refl
+
+pub map_lookup_orphan_internal : (pg pg2 level : ℕ)
+    (low high : Option AlgKey) (right : Option ℕ)
+    (leftmost : Option ℕ)
+    (seps : List (AlgKey × ℕ)) (lsn : ℕ)
+    (dirty header_tied range_known : Bool)
+    (tied : Tied) (part : Part) (key : AlgKey)
+    → map_lookup
+        (orphan_page pg
+         ∷ internal_content pg2 level low high right
+             leftmost seps lsn dirty header_tied
+             range_known tied
+         ∷ part) key
+      ≡ map_lookup part key
+      × own_lookup
+          (orphan_page pg
+           ∷ internal_content pg2 level low high right
+               leftmost seps lsn dirty header_tied
+               range_known tied
+           ∷ part) key
+        ≡ own_lookup part key
+map_lookup_orphan_internal pg pg2 level low high right
+    leftmost seps lsn dirty header_tied range_known tied
+    part key = (grind, grind)
