@@ -795,6 +795,7 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     )
         requires {
             self.old.kind ≤ 3
@@ -871,6 +872,8 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
                          (Some self.old.before)
                  × ws.new ++ [(key.now, self.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ rank_token.old.level }
     {
         if self.kind == 0 {
             return;
@@ -900,8 +903,8 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
         if self.kind == 1 {
             pool.recovery_tie(
                 pg, key.as_bytes(), applied, &high,
-                &right, lsn, dirty);
-            guard.refresh_snapshot();
+                &right, lsn, dirty, rank_token);
+            guard.refresh_snapshot(rank_token);
             return;
         }
         let locks = match self.locks {
@@ -915,17 +918,17 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
             locks.writer_tie_bundle(
                 self.tx, key, &self.before, &self.new,
                 bundle, mirrors, ws, pg, &high, &right, lsn,
-                dirty);
+                dirty, rank_token);
         } else if self.kind == 3 {
             let outcome = locks.undo_tie_bundle(
                 self.tx, key, &self.before,
                 bundle, mirrors, ws, pg, &high, &right, lsn,
-                dirty);
+                dirty, rank_token);
             if outcome == 2 {
                 self.remarked = true;
             }
         }
-        guard.refresh_snapshot();
+        guard.refresh_snapshot(rank_token);
     }
 
     /// Activate split groups under the held parent
@@ -947,6 +950,7 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     )
         requires {
             self.old.kind ≤ 3
@@ -1013,6 +1017,8 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
                          (Some self.old.before)
                  × ws.new ++ [(key.now, self.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ rank_token.old.level }
     {
         if self.kind == 0 {
             return;
@@ -1021,8 +1027,8 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
         if self.kind == 1 {
             pool.activate_leaf_recovery(
                 key.as_bytes(), applied, parent_pg,
-                templates);
-            guard.refresh_snapshot();
+                templates, rank_token);
+            guard.refresh_snapshot(rank_token);
             return;
         }
         let locks = match self.locks {
@@ -1036,17 +1042,17 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
             locks.activate_leaf_writer_bundle(
                 self.tx, key, &self.before, &self.new,
                 bundle, mirrors, ws, parent_pg,
-                templates);
+                templates, rank_token);
         } else if self.kind == 3 {
             let outcome = locks.activate_leaf_undo_bundle(
                 self.tx, key, &self.before,
                 bundle, mirrors, ws, parent_pg,
-                templates);
+                templates, rank_token);
             if outcome == 2 {
                 self.remarked = true;
             }
         }
-        guard.refresh_snapshot();
+        guard.refresh_snapshot(rank_token);
     }
 }
 
@@ -1148,21 +1154,17 @@ impl<B: DbBrand> Tree<B> {
     /// shared side. Always names a valid node (invariant I7):
     /// during a root split the old root remains reachable and
     /// searches move right.
-    pub(crate) fn root_page_id(&self) -> PageId
+    pub(crate) fn root_page_id(&self, rank_token: &mut RankToken) -> PageId
         ensures { result ≥ 1 }
+        requires { rank_token.old.level > 100 }
+        ensures rank { rank_token.new.level ≡ rank_token.old.level }
     {
-        // TODO(B2/B3): interim boundary at frame rank.
-        // Callers hold at most frame latches (descent
-        // start holds none; the split check holds the
-        // split page), so frame is the conservative
-        // minimum held rank; root read (100) nests below
-        // it. B2 threads the frame token here.
-        let mut rank_token =
-            RankToken::boundary(RANK_FRAME);
+        // Frame/TxState rank token threaded
+        // from the caller (design/12 B2/B3).
         let (guard, save) = read_at(
-            &mut rank_token, RANK_ROOT, &self.root_latch);
+            rank_token, RANK_ROOT, &self.root_latch);
         let id = *guard;
-        unlock_read_at(&mut rank_token, guard, save);
+        unlock_read_at(rank_token, guard, save);
         if id == 0 {
             1
         } else {
@@ -1206,34 +1208,32 @@ impl<B: DbBrand> Tree<B> {
         &self,
         expected: PageId,
         new_root: PageId,
+        rank_token: &mut RankToken,
     ) -> Result<bool>
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≡ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        // TODO(B2/B3): interim boundary at frame rank;
-        // the caller holds the prepared-root frame write
-        // latch. Root write (100) then meta (90) then
-        // db_file/auth_db nest below it, token-threaded
-        // from here.
-        let mut rank_token =
-            RankToken::boundary(RANK_FRAME);
+        // Frame/TxState rank token threaded
+        // from the caller (design/12 B2/B3).
         let (mut guard, save) = write_at(
-            &mut rank_token, RANK_ROOT, &self.root_latch);
+            rank_token, RANK_ROOT, &self.root_latch);
         if *guard != expected {
-            unlock_write_at(&mut rank_token, guard, save);
+            unlock_write_at(rank_token, guard, save);
             return Ok(false);
         }
         match self.meta.set_root(
-            &self.disk, new_root, &mut rank_token)
+            &self.disk, new_root, rank_token)
         {
             Ok(()) => {}
             Err(e) => {
                 unlock_write_at(
-                    &mut rank_token, guard, save);
+                    rank_token, guard, save);
                 return Err(e);
             }
         }
         *guard = new_root;
-        unlock_write_at(&mut rank_token, guard, save);
+        unlock_write_at(rank_token, guard, save);
         Ok(true)
     }
 
@@ -1264,6 +1264,7 @@ impl<B: DbBrand> Tree<B> {
         has_key: bool,
         stop_level: u16,
         leaf_mode: LatchMode,
+        rank_token: &mut RankToken,
     ) -> Result<PageGuard<'_, B>>
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ leaf_mode }
         ensures {
@@ -1271,9 +1272,11 @@ impl<B: DbBrand> Tree<B> {
             → ((m : _) → v.snapshot ≡ Some m
                → m.0.1 ≡ v.page_id)
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level × ((v : _) → result ≡ Ok v → rank_token.new.level ≡ 150) }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        let mut page_id = self.root_page_id();
+        let mut page_id = self.root_page_id(rank_token);
         // Coupling: the page we came from, held while the next
         // page is being fetched, released once it is latched.
         let mut parent: Option<PageGuard<'_, B>> = None;
@@ -1293,14 +1296,10 @@ impl<B: DbBrand> Tree<B> {
         let mut last_high: Vec<u8> = Vec::new();
         let mut have_last_high = false;
         loop {
-            // TODO(B2/B3): interim boundary at frame
-            // rank (parent frame held while coupling, or
-            // none at descent start); pool_state and the
-            // B1 chain below it are checked under it.
-            let mut rank_token =
-                RankToken::boundary(RANK_FRAME);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             let page = self.pool.fetch(
-                page_id, mode, &mut rank_token)?;
+                page_id, mode, rank_token)?;
             parent = None; // child is latched: release the parent
             let level = page.page().level();
             if level < stop_level {
@@ -1392,17 +1391,19 @@ impl<B: DbBrand> Tree<B> {
     // exactly what validate compare/learn rejects or
     // learns above, and no map claim attaches to this
     // layer alone.
-    pub(crate) fn get(&self, key: &str) -> Result<Vec<u8>>
+    pub(crate) fn get(&self, key: &str, rank_token: &mut RankToken) -> Result<Vec<u8>>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures {
             (v : _) → result ≡ Ok v → length v ≤ 4025
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
-        let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read)?;
+        let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read, rank_token)?;
         let page_ref = guard.page();
         let page_image = page_ref.image;
         let pos = leaf_lower_bound(page_ref, key.as_bytes())?;
@@ -1428,7 +1429,7 @@ impl<B: DbBrand> Tree<B> {
 
     /// Before-image read for the transaction layer: current value
     /// (or `None`) plus the target leaf's high-key length.
-    pub(crate) fn lookup(&self, key: &str) -> Result<Lookup>
+    pub(crate) fn lookup(&self, key: &str, rank_token: &mut RankToken) -> Result<Lookup>
         ensures { length key.now ≡ 0 → (v : _) → result ≢ Ok v }
         ensures { length key.now > 1024 → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.high_key_length ≤ 1024 }
@@ -1436,11 +1437,13 @@ impl<B: DbBrand> Tree<B> {
             (v : _) (bytes : _) → result ≡ Ok v
             → v.value ≡ Some bytes → length bytes ≤ 4025
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
         self.check_open()?;
-        let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read)?;
+        let guard = self.locate(key.as_bytes(), true, 0, LatchMode::Read, rank_token)?;
         let high_key_length = guard.page().high_key_length() as usize;
         if high_key_length > 1024 {
             // A valid leaf high key is a key (<= 1024); anything
@@ -1613,6 +1616,7 @@ impl<B: DbBrand> Tree<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
@@ -1685,6 +1689,8 @@ impl<B: DbBrand> Tree<B> {
                          (Some ctx.old.before)
                  × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         if self.fail_next_put.swap(false, Ordering::SeqCst) {
@@ -1697,7 +1703,7 @@ impl<B: DbBrand> Tree<B> {
         }
         self.check_open()?;
         let mut guard =
-            self.locate(key.as_bytes(), true, 0, LatchMode::Write)?;
+            self.locate(key.as_bytes(), true, 0, LatchMode::Write, rank_token)?;
 
         // The per-operation value limit, against the high key of
         // the leaf the key lands in: V <= 4026 - K - HK.
@@ -1771,7 +1777,7 @@ impl<B: DbBrand> Tree<B> {
                 ctx.tie(
                     &self.pool, &mut guard, key,
                     &Some(value.to_vec()), true,
-                    bundle, mirrors, ws);
+                    bundle, mirrors, ws, rank_token);
                 return Ok(());
             }
             let mut merged = read_leaf_cells(guard.page())?;
@@ -1781,7 +1787,7 @@ impl<B: DbBrand> Tree<B> {
             }
             let saved_mirrors = clone_pin_mirrors(&mirrors[..]);
             let saved_ws = clone_ws(&ws[..]);
-            return Self::split_put_result(self.split_leaf(guard, &merged[..], stamp, key, &Some(value.to_vec()), ctx, bundle, mirrors, ws), key, ctx, bundle, mirrors, ws, saved_mirrors, saved_ws);
+            return Self::split_put_result(self.split_leaf(guard, &merged[..], stamp, key, &Some(value.to_vec()), ctx, bundle, mirrors, ws, rank_token), key, ctx, bundle, mirrors, ws, saved_mirrors, saved_ws);
         }
 
         if guard.page_mut().insert_leaf_cell(pos, key.as_bytes(), value)? {
@@ -1789,7 +1795,7 @@ impl<B: DbBrand> Tree<B> {
             ctx.tie(
                 &self.pool, &mut guard, key,
                 &Some(value.to_vec()), true,
-                bundle, mirrors, ws);
+                bundle, mirrors, ws, rank_token);
             return Ok(());
         }
         // Does not fit even after compaction: split with the
@@ -1801,7 +1807,7 @@ impl<B: DbBrand> Tree<B> {
         );
         let saved_mirrors = clone_pin_mirrors(&mirrors[..]);
         let saved_ws = clone_ws(&ws[..]);
-        Self::split_put_result(self.split_leaf(guard, &merged[..], stamp, key, &Some(value.to_vec()), ctx, bundle, mirrors, ws), key, ctx, bundle, mirrors, ws, saved_mirrors, saved_ws)
+        Self::split_put_result(self.split_leaf(guard, &merged[..], stamp, key, &Some(value.to_vec()), ctx, bundle, mirrors, ws, rank_token), key, ctx, bundle, mirrors, ws, saved_mirrors, saved_ws)
     }
 
     /// Raw put with no leaf tie and no exchange claim
@@ -1809,10 +1815,13 @@ impl<B: DbBrand> Tree<B> {
     /// carries a writer/undo/recovery context).
     pub(crate) fn put_raw(
         &self, key: &str, value: &[u8], stamp: Lsn,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
         ensures { length value.now > 4025 → result ≢ Ok tt }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut bundle: Option<Fragment> = None;
@@ -1821,7 +1830,8 @@ impl<B: DbBrand> Tree<B> {
             Vec::new();
         let mut ctx = LeafTieCtx::none();
         self.put(key, value, stamp, &mut ctx,
-            &mut bundle, &mut mirrors, &mut ws)
+            &mut bundle, &mut mirrors, &mut ws,
+            rank_token)
     }
 
     // Splits the write-latched leaf so that it holds the merged
@@ -1840,6 +1850,7 @@ impl<B: DbBrand> Tree<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
         requires {
@@ -1907,6 +1918,8 @@ impl<B: DbBrand> Tree<B> {
                          (Some ctx.old.before)
                  × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let old_high = leaf.page().high_key()?;
@@ -1926,26 +1939,23 @@ impl<B: DbBrand> Tree<B> {
                 };
                 return self.split_leaf_chain(
                     leaf, merged, &starts[..], &old_high[..], old_right,
-                    stamp, key, applied, ctx, bundle, mirrors, ws,
+                    stamp, key, applied, ctx, bundle, mirrors, ws, rank_token,
                 );
             }
         };
 
-        // TODO(B2/B3): interim boundary at
-        // frame rank (split page latch held);
-        // meta (90) nests below it.
-        let mut rank_token =
-            RankToken::boundary(RANK_FRAME);
-        let sibling_id = self.meta.allocate_page(&self.disk, &mut rank_token)?;
+        // Frame/TxState rank token threaded
+        // from the caller (design/12 B2/B3).
+        let sibling_id = self.meta.allocate_page(&self.disk, rank_token)?;
         if sibling_id == 0 {
             return Err(ErrorState::corrupt());
         }
         // Orphan creation exchange after successful
         // allocation (design/10 section 5.3); exact
         // fallback leaves behavior unchanged.
-        self.pool.create_orphan(sibling_id);
+        self.pool.create_orphan(sibling_id, rank_token);
         let mut sibling = self.pool.fetch_new(
-            sibling_id, LatchMode::Write, &mut rank_token)?;
+            sibling_id, LatchMode::Write, rank_token)?;
 
         // The right sibling: upper half, the old high key and
         // right link. (Two pages latched: leaf + sibling, left to
@@ -2004,15 +2014,15 @@ impl<B: DbBrand> Tree<B> {
         ];
         ctx.activate_leaf(
             &self.pool, &mut leaf, key, applied,
-            &templates[..], bundle, mirrors, ws);
-        sibling.refresh_snapshot();
+            &templates[..], bundle, mirrors, ws, rank_token);
+        sibling.refresh_snapshot(rank_token);
 
         // Both pages are published through the right link before
         // the separator exists; unlatch both, then post the
         // separator by re-descent.
         drop(sibling);
         drop(leaf);
-        self.post_separator(split_key, sibling_id, leaf_id, 0, stamp)
+        self.post_separator(split_key, sibling_id, leaf_id, 0, stamp, rank_token)
     }
 
     // The multi-page form of split_leaf, used when no two-way
@@ -2035,6 +2045,7 @@ impl<B: DbBrand> Tree<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         requires { leaf.mode ≡ types.buffer_pool-LatchMode.Write }
         requires {
@@ -2102,6 +2113,8 @@ impl<B: DbBrand> Tree<B> {
                          (Some ctx.old.before)
                  × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let leaf_id = leaf.page_id();
@@ -2119,15 +2132,12 @@ impl<B: DbBrand> Tree<B> {
         ids.push(leaf_id);
         let mut g = 1usize;
         while g < groups {
-            // TODO(B2/B3): interim boundary at
-            // frame rank (split page latch held);
-            // meta (90) nests below it.
-            let mut rank_token =
-                RankToken::boundary(RANK_FRAME);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             let allocated_id = self.meta
-                .allocate_page(&self.disk, &mut rank_token)?;
+                .allocate_page(&self.disk, rank_token)?;
             if allocated_id != 0 {
-                self.pool.create_orphan(allocated_id);
+                self.pool.create_orphan(allocated_id, rank_token);
             }
             ids.push(allocated_id);
             g += 1;
@@ -2154,12 +2164,10 @@ impl<B: DbBrand> Tree<B> {
             if id_g == 0 {
                 return Err(ErrorState::corrupt());
             }
-            // TODO(B2/B3): interim boundary at
-            // frame rank (split page latch held).
-            let mut rank_token =
-                RankToken::boundary(RANK_FRAME);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             let mut guard = self.pool.fetch_new(
-                id_g, LatchMode::Write, &mut rank_token)?;
+                id_g, LatchMode::Write, rank_token)?;
             let last = g + 1 == groups;
             let high: Vec<u8> = if last {
                 old_high.to_vec()
@@ -2311,7 +2319,7 @@ impl<B: DbBrand> Tree<B> {
         }
         ctx.activate_leaf(
             &self.pool, &mut leaf, key, applied,
-            &templates[..], bundle, mirrors, ws);
+            &templates[..], bundle, mirrors, ws, rank_token);
         drop(leaf);
         // Post one separator per new sibling, in key order.
         let mut g = 1usize;
@@ -2328,7 +2336,7 @@ impl<B: DbBrand> Tree<B> {
                 Some(&v) => v,
                 None => return Err(ErrorState::corrupt()),
             };
-            self.post_separator(split_key, id_g, leaf_id, 0, stamp)?;
+            self.post_separator(split_key, id_g, leaf_id, 0, stamp, rank_token)?;
             g += 1;
         }
         Ok(())
@@ -2350,19 +2358,23 @@ impl<B: DbBrand> Tree<B> {
         split_page: PageId,
         split_level: u16,
         stamp: Lsn,
+        rank_token: &mut RankToken,
     ) -> Result<()>
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         if split_level == u16::MAX {
             return Err(ErrorState::corrupt());
         }
-        if self.root_page_id() == split_page {
+        if self.root_page_id(rank_token) == split_page {
             if self.install_root(
                 &split_key[..],
                 new_page,
                 split_page,
                 split_level,
                 stamp,
+                rank_token,
             )? {
                 return Ok(());
             }
@@ -2375,6 +2387,7 @@ impl<B: DbBrand> Tree<B> {
             true,
             target_level,
             LatchMode::Write,
+            rank_token,
         )?;
         if guard.page().cell_count() == 0 {
             return Err(ErrorState::corrupt());
@@ -2420,8 +2433,8 @@ impl<B: DbBrand> Tree<B> {
             {
                 self.pool.sep_tie(
                     guard.page_id(), &split_key[..],
-                    new_page);
-                guard.refresh_snapshot();
+                    new_page, rank_token);
+                guard.refresh_snapshot(rank_token);
             }
             return Ok(());
         }
@@ -2429,7 +2442,8 @@ impl<B: DbBrand> Tree<B> {
         seps.insert(idx, SepData { key: split_key, child: new_page });
         self.split_internal(
             guard, &seps[..], leftmost, target_level,
-            stamp, &trigger_key[..], new_page)
+            stamp, &trigger_key[..], new_page,
+            rank_token)
     }
 
     // Splits the write-latched internal node at `level` so that it
@@ -2444,8 +2458,11 @@ impl<B: DbBrand> Tree<B> {
         stamp: Lsn,
         trigger_key: &[u8],
         trigger_child: PageId,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let old_high = node.page().high_key()?;
@@ -2471,26 +2488,24 @@ impl<B: DbBrand> Tree<B> {
                     stamp,
                     trigger_key,
                     trigger_child,
+                    rank_token,
                 );
             }
         };
         let up_key = merged[m].key.clone();
 
-        // TODO(B2/B3): interim boundary at
-        // frame rank (split page latch held);
-        // meta (90) nests below it.
-        let mut rank_token =
-            RankToken::boundary(RANK_FRAME);
-        let sibling_id = self.meta.allocate_page(&self.disk, &mut rank_token)?;
+        // Frame/TxState rank token threaded
+        // from the caller (design/12 B2/B3).
+        let sibling_id = self.meta.allocate_page(&self.disk, rank_token)?;
         if sibling_id == 0 {
             return Err(ErrorState::corrupt());
         }
         // Orphan creation exchange after successful
         // allocation (design/10 section 5.3); exact
         // fallback leaves behavior unchanged.
-        self.pool.create_orphan(sibling_id);
+        self.pool.create_orphan(sibling_id, rank_token);
         let mut sibling = self.pool.fetch_new(
-            sibling_id, LatchMode::Write, &mut rank_token)?;
+            sibling_id, LatchMode::Write, rank_token)?;
 
         // The right sibling: separators after the one that moves
         // up; its leftmost child is the moved-up separator's child.
@@ -2555,13 +2570,13 @@ impl<B: DbBrand> Tree<B> {
         ];
         self.pool.activate_internal(
             level as u64, trigger_key, trigger_child,
-            node_id, &templates[..]);
-        node.refresh_snapshot();
-        sibling.refresh_snapshot();
+            node_id, &templates[..], rank_token);
+        node.refresh_snapshot(rank_token);
+        sibling.refresh_snapshot(rank_token);
 
         drop(sibling);
         drop(node);
-        self.post_separator(up_key, sibling_id, node_id, level, stamp)
+        self.post_separator(up_key, sibling_id, node_id, level, stamp, rank_token)
     }
 
     // The multi-page form of split_internal: `starts` delimits
@@ -2580,8 +2595,11 @@ impl<B: DbBrand> Tree<B> {
         stamp: Lsn,
         trigger_key: &[u8],
         trigger_child: PageId,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let node_id = node.page_id();
@@ -2593,15 +2611,12 @@ impl<B: DbBrand> Tree<B> {
         ids.push(node_id);
         let mut g = 1usize;
         while g < groups {
-            // TODO(B2/B3): interim boundary at
-            // frame rank (split page latch held);
-            // meta (90) nests below it.
-            let mut rank_token =
-                RankToken::boundary(RANK_FRAME);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             let allocated_id = self.meta
-                .allocate_page(&self.disk, &mut rank_token)?;
+                .allocate_page(&self.disk, rank_token)?;
             if allocated_id != 0 {
-                self.pool.create_orphan(allocated_id);
+                self.pool.create_orphan(allocated_id, rank_token);
             }
             ids.push(allocated_id);
             g += 1;
@@ -2633,12 +2648,10 @@ impl<B: DbBrand> Tree<B> {
             if id_g == 0 {
                 return Err(ErrorState::corrupt());
             }
-            // TODO(B2/B3): interim boundary at
-            // frame rank (split page latch held).
-            let mut rank_token =
-                RankToken::boundary(RANK_FRAME);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             let mut guard = self.pool.fetch_new(
-                id_g, LatchMode::Write, &mut rank_token)?;
+                id_g, LatchMode::Write, rank_token)?;
             let last = g + 1 == groups;
             let high: Vec<u8> = if last {
                 old_high.to_vec()
@@ -2819,8 +2832,8 @@ impl<B: DbBrand> Tree<B> {
         }
         self.pool.activate_internal(
             level as u64, trigger_key, trigger_child,
-            node_id, &templates[..]);
-        node.refresh_snapshot();
+            node_id, &templates[..], rank_token);
+        node.refresh_snapshot(rank_token);
         drop(node);
         // Post each cut separator, in key order; each points at
         // the page of the group that follows it.
@@ -2841,7 +2854,7 @@ impl<B: DbBrand> Tree<B> {
                 Some(&v) => v,
                 None => return Err(ErrorState::corrupt()),
             };
-            self.post_separator(cut_key, id_next, node_id, level, stamp)?;
+            self.post_separator(cut_key, id_next, node_id, level, stamp, rank_token)?;
             g += 1;
         }
         Ok(())
@@ -2858,27 +2871,27 @@ impl<B: DbBrand> Tree<B> {
         split_page: PageId,
         split_level: u16,
         stamp: Lsn,
+        rank_token: &mut RankToken,
     ) -> Result<bool>
+        requires { rank_token.old.level ≡ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         if split_level == u16::MAX {
             return Err(ErrorState::corrupt());
         }
-        // TODO(B2/B3): interim boundary at
-        // frame rank (split page latch held);
-        // meta (90) nests below it.
-        let mut rank_token =
-            RankToken::boundary(RANK_FRAME);
-        let root_id = self.meta.allocate_page(&self.disk, &mut rank_token)?;
+        // Frame/TxState rank token threaded
+        // from the caller (design/12 B2/B3).
+        let root_id = self.meta.allocate_page(&self.disk, rank_token)?;
         if root_id == 0 {
             return Err(ErrorState::corrupt());
         }
         // Orphan creation exchange after successful
         // allocation (design/10 section 5.3); exact
         // fallback leaves behavior unchanged.
-        self.pool.create_orphan(root_id);
+        self.pool.create_orphan(root_id, rank_token);
         let mut guard = self.pool.fetch_new(
-            root_id, LatchMode::Write, &mut rank_token)?;
+            root_id, LatchMode::Write, rank_token)?;
         *guard.page_mut() =
             TreePage::init(PageType::Internal, split_level + 1, &[])?;
         if !guard.page_mut().set_leftmost_child(split_page)? {
@@ -2909,15 +2922,12 @@ impl<B: DbBrand> Tree<B> {
         // fallback: the runtime root has moved, shape
         // and registry are unchanged, and no
         // publication claim attaches.
-        // TODO(B2/B3): interim boundary at frame rank
-        // (prepared-root write latch held across flush,
-        // sync, and root installation).
-        let mut rank_token =
-            RankToken::boundary(RANK_FRAME);
-        self.pool.flush_guard(&mut guard, &mut rank_token)?;
-        self.disk.sync_db(&mut rank_token)?;
+        // Frame/TxState rank token threaded
+        // from the caller (design/12 B2/B3).
+        self.pool.flush_guard(&mut guard, rank_token)?;
+        self.disk.sync_db(rank_token)?;
         let swapped =
-            self.swap_root_page_id(split_page, root_id)?;
+            self.swap_root_page_id(split_page, root_id, rank_token)?;
         if swapped {
             let seps = vec![(
                 clone_bytes(split_key), new_page)];
@@ -2926,8 +2936,8 @@ impl<B: DbBrand> Tree<B> {
                 &self.master, split_page,
                 split_level as u64, root_id,
                 split_page, &seps[..],
-                guard.page().page_lsn(), false);
-            guard.refresh_snapshot();
+                guard.page().page_lsn(), false, rank_token);
+            guard.refresh_snapshot(rank_token);
         }
         drop(guard);
         Ok(swapped)
@@ -2950,6 +2960,7 @@ impl<B: DbBrand> Tree<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
@@ -3030,13 +3041,15 @@ impl<B: DbBrand> Tree<B> {
                          (Some ctx.old.before)
                  × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(key, false)?;
         prove! { length key.now ≥ 1 };
         self.check_open()?;
         let mut guard =
-            self.locate(key.as_bytes(), true, 0, LatchMode::Write)?;
+            self.locate(key.as_bytes(), true, 0, LatchMode::Write, rank_token)?;
         let page_ref = guard.page();
         let page_image = page_ref.image;
         let pos = leaf_lower_bound(page_ref, key.as_bytes())?;
@@ -3063,7 +3076,7 @@ impl<B: DbBrand> Tree<B> {
             };
             ctx.tie(
                 &self.pool, &mut guard, key, &None,
-                dirty, bundle, mirrors, ws);
+                dirty, bundle, mirrors, ws, rank_token);
             if ctx.remarked {
                 return Ok(());
             }
@@ -3077,7 +3090,7 @@ impl<B: DbBrand> Tree<B> {
             };
             ctx.tie(
                 &self.pool, &mut guard, key, &None,
-                dirty, bundle, mirrors, ws);
+                dirty, bundle, mirrors, ws, rank_token);
             if ctx.remarked {
                 return Ok(());
             }
@@ -3086,7 +3099,7 @@ impl<B: DbBrand> Tree<B> {
         // The content becomes a hole; no merge.
         guard.page_mut().erase_cell(pos)?;
         stamp_dirty(&mut guard, stamp);
-        ctx.tie(&self.pool, &mut guard, key, &None, true, bundle, mirrors, ws);
+        ctx.tie(&self.pool, &mut guard, key, &None, true, bundle, mirrors, ws, rank_token);
         Ok(())
     }
 
@@ -3098,6 +3111,7 @@ impl<B: DbBrand> Tree<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
@@ -3169,17 +3183,22 @@ impl<B: DbBrand> Tree<B> {
                          (Some ctx.old.before)
                  × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        self.erase(key, stamp, ctx, bundle, mirrors, ws)
+        self.erase(key, stamp, ctx, bundle, mirrors, ws, rank_token)
     }
 
     /// Raw erase/delete with no leaf tie (test helper).
     pub(crate) fn erase_raw(
         &self, key: &str, stamp: Lsn,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut bundle: Option<Fragment> = None;
@@ -3188,17 +3207,21 @@ impl<B: DbBrand> Tree<B> {
             Vec::new();
         let mut ctx = LeafTieCtx::none();
         self.erase(key, stamp, &mut ctx,
-            &mut bundle, &mut mirrors, &mut ws)
+            &mut bundle, &mut mirrors, &mut ws,
+            rank_token)
     }
 
     pub(crate) fn delete_raw(
         &self, key: &str, stamp: Lsn,
+        rank_token: &mut RankToken,
     ) -> Result<()>
         ensures { length key.now ≡ 0 → result ≢ Ok tt }
         ensures { length key.now > 1024 → result ≢ Ok tt }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
-        self.erase_raw(key, stamp)
+        self.erase_raw(key, stamp, rank_token)
     }
 
     // ------------------------------------------------------------------
@@ -3233,9 +3256,10 @@ impl<B: DbBrand> Tree<B> {
         start: &str,
         end: &str,
         visit: &mut F,
+        rank_token: &mut RankToken,
     ) -> Result<bool>
     where
-        F: FnMut(&str, &[u8]) -> Result<bool>,
+        F: FnMut(&str, &[u8], &mut RankToken) -> Result<bool>,
         ensures {
             length start.now > 1024
             → (v : _) → result ≢ Ok v
@@ -3245,9 +3269,20 @@ impl<B: DbBrand> Tree<B> {
             → (v : _) → result ≢ Ok v
         }
         requires {
-            (state : F) (k v : List ℕ)
-            → F-FnMut.pre state (record { now = k }, record { now = v })
+            (state : F) (k v : List ℕ) (t : _)
+            → t.old.level ≡ 150
+            → F-FnMut.pre state (record { now = k }, record { now = v }, t)
         }
+        requires {
+            (state : F) (k v : List ℕ) (t : _) (r : _) (state2 : F)
+            → t.old.level ≡ 150
+            → F-FnMut.post state
+                (record { now = k }, record { now = v }, t)
+                r state2
+            → t.new.level ≡ 150
+        }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         validate_key_arg(start, true)?;
@@ -3262,7 +3297,7 @@ impl<B: DbBrand> Tree<B> {
         let has_end = end.len() > 0;
 
         let mut guard =
-            self.locate(start.as_bytes(), has_start, 0, LatchMode::Read)?;
+            self.locate(start.as_bytes(), has_start, 0, LatchMode::Read, rank_token)?;
         let mut last_key: Vec<u8> = Vec::new();
         let mut have_last = false;
         // Corrupt-cycle guard (design/12 section 7):
@@ -3313,7 +3348,7 @@ impl<B: DbBrand> Tree<B> {
                         Ok(s) => s,
                         Err(_) => return Err(ErrorState::corrupt()),
                     };
-                    if !visit(key_str, &cell.value[..])? {
+                    if !visit(key_str, &cell.value[..], rank_token)? {
                         return Ok(false); // stopped early
                     }
                     last_key = cell.key;
@@ -3350,12 +3385,10 @@ impl<B: DbBrand> Tree<B> {
             have_last_high = true;
             // Move right by coupling: the next leaf is latched
             // before the current one is released.
-            // TODO(B2/B3): interim boundary at frame
-            // rank (current leaf held while coupling).
-            let mut rank_token =
-                RankToken::boundary(RANK_FRAME);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             let next = self.pool.fetch(
-                right, LatchMode::Read, &mut rank_token)?;
+                right, LatchMode::Read, rank_token)?;
             guard = next;
         }
         Ok(true)
@@ -3364,7 +3397,7 @@ impl<B: DbBrand> Tree<B> {
     /// All entries with `start <= key < end`, in ascending key
     /// order, materialized as owned copies. Bounds and error
     /// behaviour are `scan_range_visit`'s.
-    pub(crate) fn scan_range(&self, start: &str, end: &str) -> Result<Vec<Entry>>
+    pub(crate) fn scan_range(&self, start: &str, end: &str, rank_token: &mut RankToken) -> Result<Vec<Entry>>
         ensures {
             length start.now > 1024
             → (v : _) → result ≢ Ok v
@@ -3373,17 +3406,22 @@ impl<B: DbBrand> Tree<B> {
             length end.now > 1024
             → (v : _) → result ≢ Ok v
         }
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
         let mut out: Vec<Entry> = Vec::new();
-        let mut collect = |key: &str, value: &[u8]| -> Result<bool> {
+        let mut collect = |key: &str, value: &[u8], _rank_token: &mut RankToken| -> Result<bool>
+            requires { _rank_token.old.level ≡ 150 }
+            ensures { _rank_token.new.level ≡ 150 }
+        {
             out.push(Entry {
                 key: String::from(key),
                 value: value.to_vec(),
             });
             Ok(true)
         };
-        self.scan_range_visit(start, end, &mut collect)?;
+        self.scan_range_visit(start, end, &mut collect, rank_token)?;
         Ok(out)
     }
 }

@@ -49,8 +49,10 @@ use crate::brand::{
 
 use crate::disk::DiskManager;
 use crate::rank::{
-    lock_at, unlock_at, wait_at, RankToken, RANK_FRAME,
-    RANK_POOL_STATE,
+    lock_at, read_frame, unlock_at,
+    unlock_frame_read, unlock_frame_write, wait_at,
+    write_frame, RankSave,
+    RankToken, RANK_FRAME, RANK_POOL_STATE,
 };
 use crate::log_manager::LogManager;
 use crate::error::{Error, ErrorState, Result};
@@ -132,6 +134,14 @@ pub(crate) struct PageGuard<'a, B: DbBrand> {
     // exchanges. None when the page is unknown to the
     // registry or the registry is absent.
     snapshot: Option<PageMirrorRt>,
+    // Rank save issued by enter_frame at latch
+    // acquisition (design/12 B2): Drop converts it
+    // to a frame-rank token for the unpin; explicit
+    // release consumes it to restore the caller
+    // token capped at TxState rank. None only after
+    // release has consumed it (guard then dropped
+    // with no unpin: release already unpinned).
+    rank_save: Option<RankSave>,
 }
 
 impl<'a, B: DbBrand> PageGuard<'a, B> {
@@ -204,20 +214,59 @@ impl<'a, B: DbBrand> PageGuard<'a, B> {
         }
     }
 
+    /// Explicit release: unlatch, unpin under the
+    /// caller token (frame rank), then restore the
+    /// caller token from the carried save capped at
+    /// TxState rank (rank.rt exit_frame). Implicit
+    /// Drop is equally sound for deadlock (caller
+    /// token stays at frame rank, conservative), so
+    /// call sites may use either; release is for
+    /// points that need the level raised again.
+    pub(crate) fn release(
+        mut self, rank_token: &mut RankToken)
+        requires { rank_token.old.level ≡ 150 }
+        requires {
+            (sv : _) → self.rank_save ≡ Some sv
+            → sv.level ≥ 150
+        }
+        ensures {
+            rank_token.new.level ≥ 150
+            × rank_token.new.level ≤ 160
+        }
+    {
+        self.read = None;
+        self.write = None;
+        let save = match self.rank_save.take() {
+            Some(save) => save,
+            None => return,
+        };
+        self.pool.unpin(
+            self.frame, self.dirty_requested,
+            rank_token);
+        self.dirty_requested = false;
+        rank_token.exit_frame(save);
+    }
+
     /// Refresh the snapshot from the registry, under
     /// the held latch (latch -> registry lock order).
     /// Write guards call this after a registry exchange
     /// they performed so ensures quantify over the
     /// refreshed snapshot.
-    pub(crate) fn refresh_snapshot(&mut self)
+    pub(crate) fn refresh_snapshot(
+        &mut self, rank_token: &mut RankToken)
+        requires { rank_token.old.level ≡ 150 }
         ensures { self.new.mode ≡ self.old.mode }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures {
             (m : _) → self.new.snapshot ≡ Some m
             → m.0.1 ≡ self.new.page_id
         }
     {
         self.snapshot = RegistryState::snapshot(
-            &self.pool.registry, self.page_id);
+            &self.pool.registry, self.page_id,
+            rank_token);
     }
 }
 
@@ -227,18 +276,22 @@ impl<B: DbBrand> Drop for PageGuard<'_, B> {
         // unpin (and the dirty mark applied with it).
         self.read = None;
         self.write = None;
-        // Drop cannot take a token (no precondition, the
-        // design/07 section 4 shape): mint the interim
-        // boundary at frame rank, the minimum rank this
-        // guard's latch represented and a conservative
-        // bound for any other guard the thread holds;
-        // pool_state (80) nests below it. TODO(B2): the
-        // guard carries its save/token once frame latches
-        // are token-threaded, and this mint is removed.
-        let mut rank_token = RankToken::boundary(RANK_FRAME);
-        self.pool.unpin(
-            self.frame, self.dirty_requested,
-            &mut rank_token);
+        // Drop cannot take the caller token, so the
+        // carried save (issued by enter_frame at latch
+        // acquisition) is converted to a frame-rank
+        // token for the unpin; pool_state (80) nests
+        // below frame. After explicit release the save
+        // is gone and the unpin already happened.
+        match self.rank_save.take() {
+            Some(save) => {
+                let mut rank_token =
+                    save.into_frame_token();
+                self.pool.unpin(
+                    self.frame, self.dirty_requested,
+                    &mut rank_token);
+            }
+            None => {}
+        }
         self.dirty_requested = false;
     }
 }
@@ -435,10 +488,14 @@ impl<B: DbBrand> BufferPool<B> {
         rank_token: &mut RankToken,
     ) -> Result<PageGuard<'_, B>>
         requires {
-            page_id ≥ 1 × rank_token.old.level > 80
+            page_id ≥ 1 × rank_token.old.level ≥ 150
         }
-        ensures {
-            rank_token.new.level ≡ rank_token.old.level
+        ensures rank {
+            rank_token.new.level ≥ 150
+            × rank_token.new.level
+              ≤ rank_token.old.level
+            × ((v : _) → result ≡ Ok v
+               → rank_token.new.level ≡ 150)
         }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         ensures {
@@ -462,10 +519,14 @@ impl<B: DbBrand> BufferPool<B> {
         rank_token: &mut RankToken,
     ) -> Result<PageGuard<'_, B>>
         requires {
-            page_id ≥ 1 × rank_token.old.level > 80
+            page_id ≥ 1 × rank_token.old.level ≥ 150
         }
-        ensures {
-            rank_token.new.level ≡ rank_token.old.level
+        ensures rank {
+            rank_token.new.level ≥ 150
+            × rank_token.new.level
+              ≤ rank_token.old.level
+            × ((v : _) → result ≡ Ok v
+               → rank_token.new.level ≡ 150)
         }
         ensures { mode ≡ types.buffer_pool-LatchMode.Read → (v : _) → result ≢ Ok v }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
@@ -488,11 +549,18 @@ impl<B: DbBrand> BufferPool<B> {
     /// OrphanPage assertion, bound raise. False is the
     /// exact conditional fallback; the caller proceeds
     /// exactly either way.
-    pub(crate) fn create_orphan(&self, page_id: PageId)
-        -> bool
+    pub(crate) fn create_orphan(
+        &self, page_id: PageId,
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
     {
         RegistryState::create_orphan(
-            &self.registry, &self.master, page_id)
+            &self.registry, &self.master, page_id,
+            rank_token)
     }
 
     /// Create/rebuild root assertion (design/10 section
@@ -500,10 +568,16 @@ impl<B: DbBrand> BufferPool<B> {
     /// fresh wiring; false is the exact fallback.
     pub(crate) fn create_root(
         &self, page_id: PageId, lsn: Lsn, dirty: bool,
-    ) -> bool {
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         RegistryState::create_root(
             &self.registry, &self.master, page_id, lsn,
-            dirty)
+            dirty, rank_token)
     }
 
     /// Separator tie exchange on posting into an
@@ -511,10 +585,16 @@ impl<B: DbBrand> BufferPool<B> {
     /// sections 5.3, 5.4). False is the exact fallback.
     pub(crate) fn sep_tie(
         &self, page_id: PageId, key: &[u8], child: PageId,
-    ) -> bool {
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         RegistryState::sep_tie(
             &self.registry, &self.master, page_id, key,
-            child)
+            child, rank_token)
     }
 
     /// Recovery tie exchange on a leaf application
@@ -527,10 +607,17 @@ impl<B: DbBrand> BufferPool<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
-    ) -> bool {
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         RegistryState::recovery_tie(
             &self.registry, &self.master, page_id, key,
-            applied, new_high, new_right, lsn, dirty)
+            applied, new_high, new_right, lsn, dirty,
+            rank_token)
     }
 
     /// Writes back every dirty frame (shutdown; rebuild).
@@ -541,7 +628,7 @@ impl<B: DbBrand> BufferPool<B> {
         &self,
         rank_token: &mut RankToken,
     ) -> Result<()>
-        requires { rank_token.old.level > 80 }
+        requires { rank_token.old.level ≥ 150 }
         ensures {
             rank_token.new.level ≡ rank_token.old.level
         }
@@ -614,7 +701,7 @@ impl<B: DbBrand> BufferPool<B> {
         page_id: PageId,
         rank_token: &mut RankToken,
     ) -> Result<()>
-        requires { rank_token.old.level > 80 }
+        requires { rank_token.old.level ≥ 150 }
         ensures {
             rank_token.new.level ≡ rank_token.old.level
         }
@@ -675,10 +762,16 @@ impl<B: DbBrand> BufferPool<B> {
         applied: &Option<Vec<u8>>,
         parent_pg: PageId,
         templates: &[PageMirrorRt],
-    ) -> bool {
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         RegistryState::activate_leaf_recovery(
             &self.registry, &self.master, key, applied,
-            parent_pg, templates)
+            parent_pg, templates, rank_token)
     }
 
     /// Internal split activation (design/10 sections
@@ -690,10 +783,17 @@ impl<B: DbBrand> BufferPool<B> {
         &self, level: u64, sep_key: &[u8],
         child: PageId, parent_pg: PageId,
         templates: &[PageMirrorRt],
-    ) -> bool {
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         RegistryState::activate_internal(
             &self.registry, &self.master, level,
-            sep_key, child, parent_pg, templates)
+            sep_key, child, parent_pg, templates,
+            rank_token)
     }
 
     /// Write-back under a held write guard (design/10
@@ -719,7 +819,7 @@ impl<B: DbBrand> BufferPool<B> {
         requires {
             guard.old.mode
               ≡ types.buffer_pool-LatchMode.Write
-            × rank_token.old.level > 80
+            × rank_token.old.level ≥ 150
         }
         ensures {
             rank_token.new.level ≡ rank_token.old.level
@@ -749,9 +849,8 @@ impl<B: DbBrand> BufferPool<B> {
         let _written = self.disk.write_page(
             page_id, &copy, rank_token)?;
         {
-            // pool_state (80) under the held frame latch:
-            // token level is the caller's frame-class
-            // boundary in B1 (TODO(B2) frame threading).
+            // pool_state (80) under the held frame latch
+            // (token at frame rank).
             let (mut state, save_state) = lock_at(
                 rank_token, RANK_POOL_STATE, &self.state);
             if let Some(meta) = state.meta.get_mut(frame) {
@@ -835,7 +934,7 @@ impl<B: DbBrand> BufferPool<B> {
         scratch: &mut AgreeSession<B>,
         rank_token: &mut RankToken,
     ) -> Result<AgreeDbWritten<B>>
-        requires { rank_token.old.level > 80 }
+        requires { rank_token.old.level ≥ 150 }
         ensures {
             rank_token.new.level ≡ rank_token.old.level
         }
@@ -879,27 +978,38 @@ impl<B: DbBrand> BufferPool<B> {
             Some(f) => f,
             None => return Err(ErrorState::corrupt()),
         };
-        // Frame read latch: B2 token threading; in B1 the
-        // token level stays at the caller's level across
-        // it, and the B1 acquisitions below (agree via
-        // flush_exact's test/flush/log/file chain, then
-        // pool_state for the dirty clear) are checked
-        // below that level. The pin protocol makes this
-        // latch non-blocking in the eviction case
-        // (design/12 section 3): the victim is pin-claimed
-        // and unpinned frames have no latch holder.
-        let read_guard = frame_ref.latch.read();
+        // Frame read latch under enter_frame: token at
+        // frame rank across it, so the acquisitions
+        // below (agree via flush_exact's
+        // test/flush/log/file chain, then pool_state
+        // for the dirty clear) are checked below frame.
+        // The pin protocol makes this latch
+        // non-blocking in the eviction case
+        // (design/12 section 3): the victim is
+        // pin-claimed and unpinned frames have no latch
+        // holder. Errors are captured, not `?`-returned,
+        // so the latch is released and the token level
+        // restored exactly on every path.
+        let (read_guard, save_frame) = read_frame(
+            rank_token, &frame_ref.latch);
         let mut copy = read_guard.image;
         // WAL rule: flush the WAL up to the page LSN (the end
         // offset of the modifying record) before writing the page.
         let lsn = TreePage::from_image(copy).page_lsn();
-        self.wal.flush_exact(lsn, scratch, rank_token)?;
+        match self.wal.flush_exact(lsn, scratch, rank_token) {
+            Ok(()) => {}
+            Err(e) => {
+                unlock_frame_read(
+                    rank_token, read_guard, save_frame);
+                return Err(e);
+            }
+        }
         let mut sealed = TreePage::from_image(copy);
         sealed.seal_checksum();
         copy = sealed.image;
         let written = self.disk.write_page(
-            page_id, &copy, rank_token)?;
-        {
+            page_id, &copy, rank_token);
+        if written.is_ok() {
             let (mut state, save_state) = lock_at(
                 rank_token, RANK_POOL_STATE, &self.state);
             if let Some(meta) = state.meta.get_mut(frame) {
@@ -909,8 +1019,9 @@ impl<B: DbBrand> BufferPool<B> {
             }
             unlock_at(rank_token, state, save_state);
         }
-        drop(read_guard);
-        Ok(written)
+        unlock_frame_read(
+            rank_token, read_guard, save_frame);
+        written
     }
 
     fn unpin(
@@ -946,9 +1057,13 @@ impl<B: DbBrand> BufferPool<B> {
         create: bool,
         rank_token: &mut RankToken,
     ) -> Result<PageGuard<'_, B>>
-        requires { rank_token.old.level > 80 }
-        ensures {
-            rank_token.new.level ≡ rank_token.old.level
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank {
+            rank_token.new.level ≥ 150
+            × rank_token.new.level
+              ≤ rank_token.old.level
+            × ((v : _) → result ≡ Ok v
+               → rank_token.new.level ≡ 150)
         }
         ensures { (v : _) → result ≡ Ok v → v.mode ≡ mode }
         ensures {
@@ -1037,7 +1152,9 @@ impl<B: DbBrand> BufferPool<B> {
                             // latch itself is B2.
                             unlock_at(
                                 rank_token, state, save_state);
-                            let guard = self.latch_guard(frame, page_id, mode);
+                            let guard = self.latch_guard(
+                                frame, page_id, mode,
+                                rank_token);
                             return Ok(guard);
                         }
                     }
@@ -1103,7 +1220,8 @@ impl<B: DbBrand> BufferPool<B> {
             // relaxed the assertion).
             if !create {
                 RegistryState::claim_reset(
-                    &self.registry, &self.master, page_id);
+                    &self.registry, &self.master, page_id,
+                    rank_token);
             }
 
             // Phase B, no state mutex: write back the victim if
@@ -1163,9 +1281,14 @@ impl<B: DbBrand> BufferPool<B> {
             let loaded: Result<()> = if create {
                 match self.frames.get(frame) {
                     Some(frame_ref) => {
-                        let mut write_guard = frame_ref.latch.write();
+                        let (mut write_guard, save_frame) =
+                            write_frame(
+                                rank_token,
+                                &frame_ref.latch);
                         write_guard.image = [0u8; PAGE_SIZE];
-                        drop(write_guard);
+                        unlock_frame_write(
+                            rank_token, write_guard,
+                            save_frame);
                         Ok(())
                     }
                     None => Err(ErrorState::corrupt()),
@@ -1187,10 +1310,16 @@ impl<B: DbBrand> BufferPool<B> {
                                     &page, page_id);
                             match self.frames.get(frame) {
                                 Some(frame_ref) => {
-                                    let mut write_guard =
-                                        frame_ref.latch.write();
+                                    let (mut write_guard,
+                                         save_frame) =
+                                        write_frame(
+                                            rank_token,
+                                            &frame_ref.latch);
                                     *write_guard = page;
-                                    drop(write_guard);
+                                    unlock_frame_write(
+                                        rank_token,
+                                        write_guard,
+                                        save_frame);
                                     Ok(())
                                 }
                                 None => Err(ErrorState::corrupt()),
@@ -1215,7 +1344,7 @@ impl<B: DbBrand> BufferPool<B> {
                 if let Some(mirror) = loaded_mirror {
                     RegistryState::load_or_create(
                         &self.registry, &self.master,
-                        mirror);
+                        mirror, rank_token);
                 }
             }
             {
@@ -1247,7 +1376,8 @@ impl<B: DbBrand> BufferPool<B> {
                 self.load_cv.notify_all();
             }
             match loaded {
-                Ok(()) => return Ok(self.latch_guard(frame, page_id, mode)),
+                Ok(()) => return Ok(self.latch_guard(
+                    frame, page_id, mode, rank_token)),
                 Err(e) => return Err(e),
             }
         }
@@ -1255,13 +1385,21 @@ impl<B: DbBrand> BufferPool<B> {
 
     // Takes the frame latch in the requested mode. The caller has
     // already pinned the frame under the state mutex.
-    fn latch_guard(&self, frame: usize, page_id: PageId, mode: LatchMode)
-        -> PageGuard<'_, B>
+    fn latch_guard(
+        &self, frame: usize, page_id: PageId,
+        mode: LatchMode, rank_token: &mut RankToken,
+    ) -> PageGuard<'_, B>
+        requires { rank_token.old.level ≥ 150 }
+        ensures rank { rank_token.new.level ≡ 150 }
         ensures { result.mode ≡ mode }
         ensures {
             result.page_id ≡ page_id
             × ((m : _) → result.snapshot ≡ Some m
                → m.0.1 ≡ page_id)
+        }
+        ensures {
+            (sv : _) → result.rank_save ≡ Some sv
+            → sv.level ≥ 150
         }
     {
         let frame_ref = match self.frames.get(frame) {
@@ -1274,9 +1412,10 @@ impl<B: DbBrand> BufferPool<B> {
         // held).
         match mode {
             LatchMode::Read => {
-                let read = frame_ref.latch.read();
+                let (read, save_frame) = read_frame(
+                    rank_token, &frame_ref.latch);
                 let snapshot = RegistryState::snapshot(
-                    &self.registry, page_id);
+                    &self.registry, page_id, rank_token);
                 PageGuard {
                     pool: self,
                     frame: frame,
@@ -1286,12 +1425,14 @@ impl<B: DbBrand> BufferPool<B> {
                     write: None,
                     dirty_requested: false,
                     snapshot: snapshot,
+                    rank_save: Some(save_frame),
                 }
             }
             LatchMode::Write => {
-                let write = frame_ref.latch.write();
+                let (write, save_frame) = write_frame(
+                    rank_token, &frame_ref.latch);
                 let snapshot = RegistryState::snapshot(
-                    &self.registry, page_id);
+                    &self.registry, page_id, rank_token);
                 PageGuard {
                     pool: self,
                     frame: frame,
@@ -1301,6 +1442,7 @@ impl<B: DbBrand> BufferPool<B> {
                     write: Some(write),
                     dirty_requested: false,
                     snapshot: snapshot,
+                    rank_save: Some(save_frame),
                 }
             }
         }

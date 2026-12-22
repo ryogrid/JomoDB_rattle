@@ -907,7 +907,9 @@ fn scan_matches_model(
     tree: &Tree<TreeBrand>,
     model: &BTreeMap<String, Vec<u8>>,
 ) -> bool {
-    let entries = match tree.scan_range("", "") {
+    // Test driver, no internal lock held.
+    let mut rank_token = RankToken::entry();
+    let entries = match tree.scan_range("", "", &mut rank_token) {
         Ok(e) => e,
         Err(_) => return false,
     };
@@ -931,84 +933,90 @@ fn test_tree(c: &mut Checks) {
     {
         let f = tree_fixture("basic", 64);
         let t = &f.tree;
-        match t.get("missing") {
+        match t.get("missing", &mut rank_token) {
             Err(e) => c.check("tree get missing NotFound",
                 e.error == Error::NotFound),
             Ok(_) => c.check("tree get missing NotFound", false),
         }
-        t.put_raw("b", b"2", 0).unwrap();
-        t.put_raw("a", b"1", 0).unwrap();
-        t.put_raw("d", b"", 0).unwrap();
-        t.put_raw("c", b"3", 0).unwrap();
-        c.check("tree get a", t.get("a").unwrap() == b"1".to_vec());
+        t.put_raw("b", b"2", 0, &mut rank_token).unwrap();
+        t.put_raw("a", b"1", 0, &mut rank_token).unwrap();
+        t.put_raw("d", b"", 0, &mut rank_token).unwrap();
+        t.put_raw("c", b"3", 0, &mut rank_token).unwrap();
+        c.check("tree get a", t.get("a", &mut rank_token).unwrap() == b"1".to_vec());
         c.check("tree get empty value",
-            t.get("d").unwrap().len() == 0);
+            t.get("d", &mut rank_token).unwrap().len() == 0);
         // Overwrite, smaller and larger.
-        t.put_raw("a", b"one", 0).unwrap();
-        c.check("tree overwrite", t.get("a").unwrap() == b"one".to_vec());
-        let look = t.lookup("a").unwrap();
+        t.put_raw("a", b"one", 0, &mut rank_token).unwrap();
+        c.check("tree overwrite", t.get("a", &mut rank_token).unwrap() == b"one".to_vec());
+        let look = t.lookup("a", &mut rank_token).unwrap();
         c.check("tree lookup value+hk",
             look.value == Some(b"one".to_vec())
                 && look.high_key_length == 0);
-        let look = t.lookup("zz").unwrap();
+        let look = t.lookup("zz", &mut rank_token).unwrap();
         c.check("tree lookup missing", look.value.is_none());
         // Delete: present, then absent.
-        t.erase_raw("b", 0).unwrap();
-        match t.get("b") {
+        t.erase_raw("b", 0, &mut rank_token).unwrap();
+        match t.get("b", &mut rank_token) {
             Err(e) => c.check("tree deleted gone",
                 e.error == Error::NotFound),
             Ok(_) => c.check("tree deleted gone", false),
         }
-        match t.delete_raw("b", 0) {
+        match t.delete_raw("b", 0, &mut rank_token) {
             Err(e) => c.check("tree delete absent NotFound",
                 e.error == Error::NotFound),
             Ok(_) => c.check("tree delete absent NotFound", false),
         }
         // Scan ranges: full, half-open, empty bounds, start>=end.
-        let all = t.scan_range("", "").unwrap();
+        let all = t.scan_range("", "", &mut rank_token).unwrap();
         c.check("tree scan all",
             all.len() == 3 && all[0].key == "a" && all[2].key == "d");
-        let mid = t.scan_range("c", "d").unwrap();
+        let mid = t.scan_range("c", "d", &mut rank_token).unwrap();
         c.check("tree scan half-open",
             mid.len() == 1 && mid[0].key == "c");
-        let tail = t.scan_range("c", "").unwrap();
+        let tail = t.scan_range("c", "", &mut rank_token).unwrap();
         c.check("tree scan open end", tail.len() == 2);
-        let head = t.scan_range("", "c").unwrap();
+        let head = t.scan_range("", "c", &mut rank_token).unwrap();
         c.check("tree scan open start", head.len() == 1);
         c.check("tree scan start>=end empty",
-            t.scan_range("d", "c").unwrap().len() == 0);
+            t.scan_range("d", "c", &mut rank_token).unwrap().len() == 0);
         c.check("tree scan start==end empty",
-            t.scan_range("c", "c").unwrap().len() == 0);
+            t.scan_range("c", "c", &mut rank_token).unwrap().len() == 0);
         // Visitor: early stop and error propagation (the tx
         // layer's lock-hook shape).
         let mut seen: Vec<String> = Vec::new();
-        let mut visit = |key: &str, _value: &[u8]| -> DbResult<bool> {
+        let mut visit = |key: &str, _value: &[u8], _rank_token: &mut RankToken| -> DbResult<bool>
+            requires { _rank_token.old.level ≡ 150 }
+            ensures { _rank_token.new.level ≡ 150 }
+        {
             seen.push(String::from(key));
             Ok(seen.len() < 2)
         };
-        let done = t.scan_range_visit("", "", &mut visit).unwrap();
+        let done = t.scan_range_visit("", "", &mut visit, &mut rank_token).unwrap();
         c.check("tree visit early stop", !done && seen.len() == 2);
-        let mut fail_visit = |_key: &str, _value: &[u8]| -> DbResult<bool> {
+        let mut fail_visit = |_key: &str, _value: &[u8], _rank_token: &mut RankToken| -> DbResult<bool>
+            requires { _rank_token.old.level ≡ 150 }
+            ensures { _rank_token.new.level ≡ 150 }
+        {
             Err(ErrorState::new(Error::TxAborted))
         };
-        match t.scan_range_visit("", "", &mut fail_visit) {
+        match t.scan_range_visit("", "", &mut fail_visit, &mut rank_token) {
             Err(e) => c.check("tree visit error propagates",
                 e.error == Error::TxAborted),
             Ok(_) => c.check("tree visit error propagates", false),
         }
         // Validation.
-        match t.put_raw("", b"v", 0) {
+        match t.put_raw("", b"v", 0, &mut rank_token) {
             Err(e) => c.check("tree empty key InvalidArgument",
                 e.error == Error::InvalidArgument),
             Ok(_) => c.check("tree empty key InvalidArgument", false),
         }
         let long_key = "k".repeat(1025);
-        match t.put_raw(&long_key[..], b"v", 0) {
+        match t.put_raw(&long_key[..], b"v", 0, &mut rank_token) {
             Err(e) => c.check("tree long key KeyTooLarge",
                 e.error == Error::KeyTooLarge),
             Ok(_) => c.check("tree long key KeyTooLarge", false),
         }
-        match t.scan_range(&long_key[..], "") {
+        match t.scan_range(&long_key[..], "", &mut rank_token) {
             Err(e) => c.check("tree long bound KeyTooLarge",
                 e.error == Error::KeyTooLarge),
             Ok(_) => c.check("tree long bound KeyTooLarge", false),
@@ -1017,7 +1025,7 @@ fn test_tree(c: &mut Checks) {
             validate_key_arg("", true).is_ok());
         // Closed tree refuses operations (validation first).
         t.set_closed();
-        match t.get("a") {
+        match t.get("a", &mut rank_token) {
             Err(e) => c.check("tree closed DbClosed",
                 e.error == Error::DbClosed),
             Ok(_) => c.check("tree closed DbClosed", false),
@@ -1032,9 +1040,9 @@ fn test_tree(c: &mut Checks) {
         let t = &f.tree;
         let max_key = "k".repeat(1024);
         let guaranteed = vec![7u8; 1978];
-        t.put_raw(&max_key[..], &guaranteed[..], 0).unwrap();
+        t.put_raw(&max_key[..], &guaranteed[..], 0, &mut rank_token).unwrap();
         c.check("tree max key + guaranteed value",
-            t.get(&max_key[..]).unwrap().len() == 1978);
+            t.get(&max_key[..], &mut rank_token).unwrap().len() == 1978);
         // Per-operation limit with K=1024, HK=0 is 3002, but the
         // leaf now has a high key after splits may apply; use a
         // fresh tree for the exact-limit cell.
@@ -1042,17 +1050,17 @@ fn test_tree(c: &mut Checks) {
         let f = tree_fixture("bounds2", 64);
         let t = &f.tree;
         let exact = vec![8u8; 3002];
-        t.put_raw(&max_key[..], &exact[..], 0).unwrap();
+        t.put_raw(&max_key[..], &exact[..], 0, &mut rank_token).unwrap();
         c.check("tree per-op exact limit fits",
-            t.get(&max_key[..]).unwrap().len() == 3002);
+            t.get(&max_key[..], &mut rank_token).unwrap().len() == 3002);
         let over = vec![8u8; 3003];
-        match t.put_raw(&max_key[..], &over[..], 0) {
+        match t.put_raw(&max_key[..], &over[..], 0, &mut rank_token) {
             Err(e) => c.check("tree per-op over limit ValueTooLarge",
                 e.error == Error::ValueTooLarge),
             Ok(_) => c.check("tree per-op over limit ValueTooLarge", false),
         }
         let huge = vec![8u8; 4026];
-        match t.put_raw("x", &huge[..], 0) {
+        match t.put_raw("x", &huge[..], 0, &mut rank_token) {
             Err(e) => c.check("tree absolute ceiling ValueTooLarge",
                 e.error == Error::ValueTooLarge),
             Ok(_) => c.check("tree absolute ceiling ValueTooLarge", false),
@@ -1072,12 +1080,12 @@ fn test_tree(c: &mut Checks) {
         while i < n {
             let key = format!("key{i:06}");
             let value = format!("val{i}");
-            t.put_raw(&key[..], value.as_bytes(), 0).unwrap();
+            t.put_raw(&key[..], value.as_bytes(), 0, &mut rank_token).unwrap();
             i += 1;
         }
-        c.check("tree root moved after splits", t.root_page_id() != 1);
+        c.check("tree root moved after splits", t.root_page_id(&mut rank_token) != 1);
         let root_guard =
-            f.pool.fetch(t.root_page_id(), LatchMode::Read, &mut rank_token).unwrap();
+            f.pool.fetch(t.root_page_id(&mut rank_token), LatchMode::Read, &mut rank_token).unwrap();
         let root_level = root_guard.page().level();
         drop(root_guard);
         c.check("tree root level >= 2", root_level >= 2);
@@ -1085,7 +1093,7 @@ fn test_tree(c: &mut Checks) {
         let mut i = 0usize;
         while i < n {
             let key = format!("key{i:06}");
-            match t.get(&key[..]) {
+            match t.get(&key[..], &mut rank_token) {
                 Ok(v) => {
                     if v != format!("val{i}").as_bytes().to_vec() {
                         ok = false;
@@ -1100,7 +1108,7 @@ fn test_tree(c: &mut Checks) {
             i += 997; // sample
         }
         c.check("tree split point lookups", ok);
-        let all = t.scan_range("", "").unwrap();
+        let all = t.scan_range("", "", &mut rank_token).unwrap();
         let mut ordered = all.len() == n;
         let mut i = 1usize;
         while ordered && i < all.len() {
@@ -1116,22 +1124,22 @@ fn test_tree(c: &mut Checks) {
         let mut i = 0usize;
         while i < n {
             let key = format!("key{i:06}");
-            t.put_raw(&key[..], &big[..], 0).unwrap();
+            t.put_raw(&key[..], &big[..], 0, &mut rank_token).unwrap();
             let del_key = format!("key{:06}", i + 1);
-            t.erase_raw(&del_key[..], 0).unwrap();
+            t.erase_raw(&del_key[..], 0, &mut rank_token).unwrap();
             i += 100;
         }
         c.check("tree overwrite-large + delete",
-            t.get("key000000").unwrap().len() == 1978
-                && t.get("key000001").is_err()
-                && t.scan_range("", "").unwrap().len() == n - 200);
+            t.get("key000000", &mut rank_token).unwrap().len() == 1978
+                && t.get("key000001", &mut rank_token).is_err()
+                && t.scan_range("", "", &mut rank_token).unwrap().len() == n - 200);
         // Flush and reopen through a fresh pool/tree: meta root
         // and page count must describe the grown tree.
         f.pool.flush_all_dirty(&mut rank_token).unwrap();
         f.disk.sync_db(&mut rank_token).unwrap();
         let meta_snapshot = f.meta.snapshot(&mut rank_token);
         c.check("tree meta root updated",
-            meta_snapshot.root_page_id == t.root_page_id());
+            meta_snapshot.root_page_id == t.root_page_id(&mut rank_token));
         let wal = make_wal::<TreeBrand>(f.disk.clone());
         let pool2 = Arc::new(
             make_pool::<TreeBrand>(f.disk.clone(), 64, wal)
@@ -1144,8 +1152,8 @@ fn test_tree(c: &mut Checks) {
             meta_snapshot.root_page_id,
         );
         c.check("tree reopened from disk",
-            tree2.get("key010000").unwrap().len() == 1978
-                && tree2.scan_range("", "").unwrap().len() == n - 200);
+            tree2.get("key010000", &mut rank_token).unwrap().len() == 1978
+                && tree2.scan_range("", "", &mut rank_token).unwrap().len() == n - 200);
         tree_cleanup(&f);
     }
 
@@ -1171,7 +1179,7 @@ fn test_tree(c: &mut Checks) {
                         _ => ((r >> 8) % 64) as usize,
                     };
                     let value = vec![(step % 251) as u8; vlen];
-                    match t.put_raw(&key[..], &value[..], 0) {
+                    match t.put_raw(&key[..], &value[..], 0, &mut rank_token) {
                         Ok(()) => {
                             model.insert(key, value);
                         }
@@ -1191,7 +1199,7 @@ fn test_tree(c: &mut Checks) {
                 }
                 6..=7 => {
                     let existed = model.remove(&key).is_some();
-                    match t.erase_raw(&key[..], 0) {
+                    match t.erase_raw(&key[..], 0, &mut rank_token) {
                         Ok(()) => {
                             if !existed {
                                 ok = false;
@@ -1206,7 +1214,7 @@ fn test_tree(c: &mut Checks) {
                         }
                     }
                 }
-                _ => match (t.get(&key[..]), model.get(&key)) {
+                _ => match (t.get(&key[..], &mut rank_token), model.get(&key)) {
                     (Ok(v), Some(mv)) => {
                         if v != *mv {
                             ok = false;
@@ -1250,11 +1258,13 @@ fn test_tree(c: &mut Checks) {
         while w < writers {
             let tree = f.tree.clone();
             handles.push(thread::spawn(move || {
+                // Test driver thread, no internal lock held.
+                let mut rank_token = RankToken::entry();
                 let mut i = 0usize;
                 while i < per_writer {
                     let key = format!("w{w}k{i:05}");
                     let value = format!("v{w}-{i}");
-                    tree.put_raw(&key[..], value.as_bytes(), 0).unwrap();
+                    tree.put_raw(&key[..], value.as_bytes(), 0, &mut rank_token).unwrap();
                     i += 1;
                 }
             }));
@@ -1265,9 +1275,11 @@ fn test_tree(c: &mut Checks) {
             let tree = f.tree.clone();
             let scan_ok = scan_ok.clone();
             handles.push(thread::spawn(move || {
+                // Test driver thread, no internal lock held.
+                let mut rank_token = RankToken::entry();
                 let mut round = 0usize;
                 while round < 20 {
-                    let entries = tree.scan_range("", "").unwrap();
+                    let entries = tree.scan_range("", "", &mut rank_token).unwrap();
                     let mut i = 1usize;
                     while i < entries.len() {
                         if entries[i - 1].key >= entries[i].key {
@@ -1284,7 +1296,7 @@ fn test_tree(c: &mut Checks) {
             h.join();
         }
         c.check("tree concurrent scans ordered", *scan_ok.lock());
-        let all = f.tree.scan_range("", "").unwrap();
+        let all = f.tree.scan_range("", "", &mut rank_token).unwrap();
         c.check("tree concurrent inserts complete",
             all.len() == writers * per_writer);
         let mut ok = true;
@@ -1293,7 +1305,7 @@ fn test_tree(c: &mut Checks) {
             let mut i = 0usize;
             while i < per_writer {
                 let key = format!("w{w}k{i:05}");
-                match f.tree.get(&key[..]) {
+                match f.tree.get(&key[..], &mut rank_token) {
                     Ok(v) => {
                         if v != format!("v{w}-{i}").as_bytes().to_vec() {
                             ok = false;
@@ -1502,6 +1514,8 @@ fn test_log(c: &mut Checks) {
 }
 
 fn test_lock(c: &mut Checks) {
+    // Test driver, no internal lock held.
+    let mut rank_token = RankToken::entry();
     use crate::brand::{Fragment, PinMirrorRt};
     use crate::lock_manager::{stripe_index, LockManager, LockMode};
     let locks = make_locks::<LockBrand>();
@@ -1520,35 +1534,35 @@ fn test_lock(c: &mut Checks) {
     let mut m3: Vec<PinMirrorRt> = Vec::new();
     let mut w3: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     // S/S compatible (two shared holders).
-    c.check("lock S grant", locks.try_acquire_bundle(1, "a", LockMode::Shared, &mut b1, &mut m1, &mut w1));
-    c.check("lock S/S grant", locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
+    c.check("lock S grant", locks.try_acquire_bundle(1, "a", LockMode::Shared, &mut b1, &mut m1, &mut w1, &mut rank_token));
+    c.check("lock S/S grant", locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2, &mut rank_token));
     // X conflicts with other S holders; upgrade denied (not sole).
     c.check("lock upgrade denied with other reader",
-        !locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1));
+        !locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1, &mut rank_token));
     c.check("lock X denied vs S",
-        !locks.try_acquire_bundle(3, "a", LockMode::Exclusive, &mut b3, &mut m3, &mut w3));
+        !locks.try_acquire_bundle(3, "a", LockMode::Exclusive, &mut b3, &mut m3, &mut w3, &mut rank_token));
     // Denied request left table unchanged: tx2 can still re-request S.
-    c.check("lock re-request S", locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
-    locks.release_one_bundle(2, "a", &mut b2, &mut m2, &mut w2);
+    c.check("lock re-request S", locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2, &mut rank_token));
+    locks.release_one_bundle(2, "a", &mut b2, &mut m2, &mut w2, &mut rank_token);
     // Now tx1 is sole holder: upgrade granted.
     c.check("lock upgrade sole holder",
-        locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1));
+        locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1, &mut rank_token));
     c.check("lock S denied vs X",
-        !locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
+        !locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2, &mut rank_token));
     c.check("lock X re-request own",
-        locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1));
+        locks.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut b1, &mut m1, &mut w1, &mut rank_token));
     c.check("lock S re-request own X (no downgrade issue)",
-        locks.try_acquire_bundle(1, "a", LockMode::Shared, &mut b1, &mut m1, &mut w1));
+        locks.try_acquire_bundle(1, "a", LockMode::Shared, &mut b1, &mut m1, &mut w1, &mut rank_token));
     c.check("lock still X after S re-request",
-        !locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2));
-    locks.release_one_bundle(1, "a", &mut b1, &mut m1, &mut w1);
+        !locks.try_acquire_bundle(2, "a", LockMode::Shared, &mut b2, &mut m2, &mut w2, &mut rank_token));
+    locks.release_one_bundle(1, "a", &mut b1, &mut m1, &mut w1, &mut rank_token);
     c.check("lock grant after release",
-        locks.try_acquire_bundle(2, "a", LockMode::Exclusive, &mut b2, &mut m2, &mut w2));
+        locks.try_acquire_bundle(2, "a", LockMode::Exclusive, &mut b2, &mut m2, &mut w2, &mut rank_token));
     // Disjoint keys do not conflict.
     c.check("lock disjoint X",
-        locks.try_acquire_bundle(3, "b", LockMode::Exclusive, &mut b3, &mut m3, &mut w3));
-    locks.release_one_bundle(2, "a", &mut b2, &mut m2, &mut w2);
-    locks.release_one_bundle(3, "b", &mut b3, &mut m3, &mut w3);
+        locks.try_acquire_bundle(3, "b", LockMode::Exclusive, &mut b3, &mut m3, &mut w3, &mut rank_token));
+    locks.release_one_bundle(2, "a", &mut b2, &mut m2, &mut w2, &mut rank_token);
+    locks.release_one_bundle(3, "b", &mut b3, &mut m3, &mut w3, &mut rank_token);
     // Exact provenance (design/10 Tier A): first validate
     // learns, mismatch under a live entry is refused, mark
     // returns the exact value; learned provenance is
@@ -1561,54 +1575,54 @@ fn test_lock(c: &mut Checks) {
     let mut bq: Option<Fragment> = None;
     let mut mq: Vec<PinMirrorRt> = Vec::new();
     let mut wq: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
-    c.check("prov acquire", locks2.try_acquire_bundle(1, "k", LockMode::Shared, &mut bp, &mut mp, &mut wp));
+    c.check("prov acquire", locks2.try_acquire_bundle(1, "k", LockMode::Shared, &mut bp, &mut mp, &mut wp, &mut rank_token));
     let v1: Option<Vec<u8>> = Some(b"one".to_vec());
-    match locks2.validate_bundle(1, "k", &v1, true, &mut bp, &mut mp, &mut wp) {
+    match locks2.validate_bundle(1, "k", &v1, true, &mut bp, &mut mp, &mut wp, &mut rank_token) {
         Some((own, prov)) => c.check("prov learn exact",
             !own && prov == v1),
         None => c.check("prov learn exact", false),
     }
     let v2: Option<Vec<u8>> = Some(b"two".to_vec());
     c.check("prov mismatch refused",
-        locks2.validate_bundle(1, "k", &v2, true, &mut bp, &mut mp, &mut wp).is_none());
+        locks2.validate_bundle(1, "k", &v2, true, &mut bp, &mut mp, &mut wp, &mut rank_token).is_none());
     c.check("prov absent mismatch refused",
-        locks2.validate_bundle(1, "k", &None, false, &mut bp, &mut mp, &mut wp).is_none());
-    locks2.release_one_bundle(1, "k", &mut bp, &mut mp, &mut wp);
-    c.check("prov reacquire", locks2.try_acquire_bundle(2, "k", LockMode::Exclusive, &mut bq, &mut mq, &mut wq));
+        locks2.validate_bundle(1, "k", &None, false, &mut bp, &mut mp, &mut wp, &mut rank_token).is_none());
+    locks2.release_one_bundle(1, "k", &mut bp, &mut mp, &mut wp, &mut rank_token);
+    c.check("prov reacquire", locks2.try_acquire_bundle(2, "k", LockMode::Exclusive, &mut bq, &mut mq, &mut wq, &mut rank_token));
     c.check("prov relearn after release retired",
-        locks2.validate_bundle(2, "k", &v2, true, &mut bq, &mut mq, &mut wq).is_none());
-    match locks2.validate_bundle(2, "k", &v1, true, &mut bq, &mut mq, &mut wq) {
+        locks2.validate_bundle(2, "k", &v2, true, &mut bq, &mut mq, &mut wq, &mut rank_token).is_none());
+    match locks2.validate_bundle(2, "k", &v1, true, &mut bq, &mut mq, &mut wq, &mut rank_token) {
         Some((own, prov)) => c.check("prov deposit retained",
             own && prov == v1),
         None => c.check("prov deposit retained", false),
     }
     let v3: Option<Vec<u8>> = Some(b"three".to_vec());
-    match locks2.mark_write_bundle(2, "k", &v3, &v1, &mut bq, &mut mq, &mut wq) {
+    match locks2.mark_write_bundle(2, "k", &v3, &v1, &mut bq, &mut mq, &mut wq, &mut rank_token) {
         Some(prov) => c.check("prov mark exact", prov == v3),
         None => c.check("prov mark exact", false),
     }
     c.check("prov stale cell refused after mark",
-        locks2.validate_bundle(2, "k", &v2, true, &mut bq, &mut mq, &mut wq).is_none());
-    match locks2.mark_undo_bundle(2, "k", &v1, &mut bq, &mut mq, &mut wq) {
+        locks2.validate_bundle(2, "k", &v2, true, &mut bq, &mut mq, &mut wq, &mut rank_token).is_none());
+    match locks2.mark_undo_bundle(2, "k", &v1, &mut bq, &mut mq, &mut wq, &mut rank_token) {
         Some(prov) => c.check("prov undo mark exact", prov == v1),
         None => c.check("prov undo mark exact", false),
     }
-    match locks2.validate_bundle(2, "k", &v1, true, &mut bq, &mut mq, &mut wq) {
+    match locks2.validate_bundle(2, "k", &v1, true, &mut bq, &mut mq, &mut wq, &mut rank_token) {
         Some((_, prov)) => c.check("prov validate after undo",
             prov == v1),
         None => c.check("prov validate after undo", false),
     }
-    match locks2.mark_commit_bundle(2, "k", &mut bq, &mut mq, &mut wq) {
+    match locks2.mark_commit_bundle(2, "k", &mut bq, &mut mq, &mut wq, &mut rank_token) {
         Some(prov) => c.check("prov duplicate keep exact",
             prov == v1),
         None => c.check("prov duplicate keep exact", false),
     }
-    match locks2.mark_commit_bundle(2, "k", &mut bq, &mut mq, &mut wq) {
+    match locks2.mark_commit_bundle(2, "k", &mut bq, &mut mq, &mut wq, &mut rank_token) {
         Some(prov) => c.check("prov duplicate keep idempotent",
             prov == v1),
         None => c.check("prov duplicate keep idempotent", false),
     }
-    locks2.release_one_bundle(2, "k", &mut bq, &mut mq, &mut wq);
+    locks2.release_one_bundle(2, "k", &mut bq, &mut mq, &mut wq, &mut rank_token);
 
     // Bundle-present agreement (Tier B phase 4): every
     // operation below must keep the bundle, i.e. the
@@ -1628,99 +1642,99 @@ fn test_lock(c: &mut Checks) {
     let mut mm3: Vec<PinMirrorRt> = Vec::new();
     let mut ww3: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     c.check("bundle first grant S",
-        locks3.try_acquire_bundle(1, "a", LockMode::Shared, &mut bb1, &mut mm1, &mut ww1)
+        locks3.try_acquire_bundle(1, "a", LockMode::Shared, &mut bb1, &mut mm1, &mut ww1, &mut rank_token)
         && bb1.is_some() && mm1.len() == 1);
     c.check("bundle second shared holder",
-        locks3.try_acquire_bundle(2, "a", LockMode::Shared, &mut bb2, &mut mm2, &mut ww2)
+        locks3.try_acquire_bundle(2, "a", LockMode::Shared, &mut bb2, &mut mm2, &mut ww2, &mut rank_token)
         && bb2.is_some() && mm2.len() == 1);
-    match locks3.validate_bundle(1, "a", &v1, true, &mut bb1, &mut mm1, &mut ww1) {
+    match locks3.validate_bundle(1, "a", &v1, true, &mut bb1, &mut mm1, &mut ww1, &mut rank_token) {
         Some((own, prov)) => c.check("bundle learn joins master",
             !own && prov == v1 && bb1.is_some()),
         None => c.check("bundle learn joins master", false),
     }
-    match locks3.validate_bundle(2, "a", &v1, true, &mut bb2, &mut mm2, &mut ww2) {
+    match locks3.validate_bundle(2, "a", &v1, true, &mut bb2, &mut mm2, &mut ww2, &mut rank_token) {
         Some((own, prov)) => c.check("bundle validate compare",
             !own && prov == v1 && bb2.is_some()),
         None => c.check("bundle validate compare", false),
     }
     c.check("bundle denial no exchange",
-        !locks3.try_acquire_bundle(3, "a", LockMode::Exclusive, &mut bb3, &mut mm3, &mut ww3)
+        !locks3.try_acquire_bundle(3, "a", LockMode::Exclusive, &mut bb3, &mut mm3, &mut ww3, &mut rank_token)
         && bb3.is_some() && mm3.len() == 0);
     c.check("bundle re-lock no exchange",
-        locks3.try_acquire_bundle(2, "a", LockMode::Shared, &mut bb2, &mut mm2, &mut ww2)
+        locks3.try_acquire_bundle(2, "a", LockMode::Shared, &mut bb2, &mut mm2, &mut ww2, &mut rank_token)
         && bb2.is_some());
-    locks3.release_one_bundle(2, "a", &mut bb2, &mut mm2, &mut ww2);
+    locks3.release_one_bundle(2, "a", &mut bb2, &mut mm2, &mut ww2, &mut rank_token);
     c.check("bundle release shared 2 to 1",
         bb2.is_some() && mm2.len() == 0);
     c.check("bundle upgrade sole holder",
-        locks3.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut bb1, &mut mm1, &mut ww1)
+        locks3.try_acquire_bundle(1, "a", LockMode::Exclusive, &mut bb1, &mut mm1, &mut ww1, &mut rank_token)
         && bb1.is_some());
-    match locks3.mark_write_bundle(1, "a", &v3, &v1, &mut bb1, &mut mm1, &mut ww1) {
+    match locks3.mark_write_bundle(1, "a", &v3, &v1, &mut bb1, &mut mm1, &mut ww1, &mut rank_token) {
         Some(prov) => c.check("bundle mark first write",
             prov == v3 && bb1.is_some() && ww1.len() == 1),
         None => c.check("bundle mark first write", false),
     }
     let v4: Option<Vec<u8>> = Some(b"four".to_vec());
-    match locks3.mark_write_bundle(1, "a", &v4, &v3, &mut bb1, &mut mm1, &mut ww1) {
+    match locks3.mark_write_bundle(1, "a", &v4, &v3, &mut bb1, &mut mm1, &mut ww1, &mut rank_token) {
         Some(prov) => c.check("bundle mark duplicate write",
             prov == v4 && bb1.is_some() && ww1.len() == 2),
         None => c.check("bundle mark duplicate write", false),
     }
-    match locks3.validate_bundle(1, "a", &v4, true, &mut bb1, &mut mm1, &mut ww1) {
+    match locks3.validate_bundle(1, "a", &v4, true, &mut bb1, &mut mm1, &mut ww1, &mut rank_token) {
         Some((own, prov)) => c.check("bundle validate own write",
             own && prov == v4 && bb1.is_some()),
         None => c.check("bundle validate own write", false),
     }
-    match locks3.mark_commit_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1) {
+    match locks3.mark_commit_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1, &mut rank_token) {
         Some(prov) => c.check("bundle mark commit",
             prov == v4 && bb1.is_some()),
         None => c.check("bundle mark commit", false),
     }
-    match locks3.mark_commit_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1) {
+    match locks3.mark_commit_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1, &mut rank_token) {
         Some(prov) => c.check("bundle mark commit duplicate",
             prov == v4 && bb1.is_some()),
         None => c.check("bundle mark commit duplicate", false),
     }
-    locks3.release_one_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1);
+    locks3.release_one_bundle(1, "a", &mut bb1, &mut mm1, &mut ww1, &mut rank_token);
     c.check("bundle release last holder deposit",
         bb1.is_some() && mm1.len() == 0);
     c.check("bundle grant against deposit",
-        locks3.try_acquire_bundle(2, "a", LockMode::Exclusive, &mut bb2, &mut mm2, &mut ww2)
+        locks3.try_acquire_bundle(2, "a", LockMode::Exclusive, &mut bb2, &mut mm2, &mut ww2, &mut rank_token)
         && bb2.is_some());
     c.check("bundle deposit relearn retired",
-        locks3.validate_bundle(2, "a", &v1, true, &mut bb2, &mut mm2, &mut ww2).is_none()
+        locks3.validate_bundle(2, "a", &v1, true, &mut bb2, &mut mm2, &mut ww2, &mut rank_token).is_none()
         && bb2.is_some());
-    match locks3.validate_bundle(2, "a", &v4, true, &mut bb2, &mut mm2, &mut ww2) {
+    match locks3.validate_bundle(2, "a", &v4, true, &mut bb2, &mut mm2, &mut ww2, &mut rank_token) {
         Some((own, prov)) => c.check("bundle deposit compare",
             own && prov == v4 && bb2.is_some()),
         None => c.check("bundle deposit compare", false),
     }
     let v5: Option<Vec<u8>> = Some(b"five".to_vec());
     let v6: Option<Vec<u8>> = Some(b"six".to_vec());
-    match locks3.mark_write_bundle(2, "a", &v5, &v4, &mut bb2, &mut mm2, &mut ww2) {
+    match locks3.mark_write_bundle(2, "a", &v5, &v4, &mut bb2, &mut mm2, &mut ww2, &mut rank_token) {
         Some(prov) => c.check("bundle mark after deposit",
             prov == v5 && bb2.is_some() && ww2.len() == 1),
         None => c.check("bundle mark after deposit", false),
     }
-    match locks3.mark_write_bundle(2, "a", &v6, &v5, &mut bb2, &mut mm2, &mut ww2) {
+    match locks3.mark_write_bundle(2, "a", &v6, &v5, &mut bb2, &mut mm2, &mut ww2, &mut rank_token) {
         Some(prov) => c.check("bundle mark duplicate chain",
             prov == v6 && bb2.is_some() && ww2.len() == 2),
         None => c.check("bundle mark duplicate chain", false),
     }
-    match locks3.mark_undo_bundle(2, "a", &v5, &mut bb2, &mut mm2, &mut ww2) {
+    match locks3.mark_undo_bundle(2, "a", &v5, &mut bb2, &mut mm2, &mut ww2, &mut rank_token) {
         Some(prov) => c.check("bundle undo duplicate last",
             prov == v5 && bb2.is_some() && ww2.len() == 1),
         None => c.check("bundle undo duplicate last", false),
     }
-    match locks3.mark_undo_bundle(2, "a", &v4, &mut bb2, &mut mm2, &mut ww2) {
+    match locks3.mark_undo_bundle(2, "a", &v4, &mut bb2, &mut mm2, &mut ww2, &mut rank_token) {
         Some(prov) => c.check("bundle undo duplicate first",
             prov == v4 && bb2.is_some() && ww2.len() == 0),
         None => c.check("bundle undo duplicate first", false),
     }
-    locks3.release_one_bundle(2, "a", &mut bb2, &mut mm2, &mut ww2);
+    locks3.release_one_bundle(2, "a", &mut bb2, &mut mm2, &mut ww2, &mut rank_token);
     c.check("bundle release after undo",
         bb2.is_some() && mm2.len() == 0);
-    locks3.release_one_bundle(3, "a", &mut bb3, &mut mm3, &mut ww3);
+    locks3.release_one_bundle(3, "a", &mut bb3, &mut mm3, &mut ww3, &mut rank_token);
     c.check("bundle release non-holder no-op",
         bb3.is_some() && mm3.len() == 0);
 }

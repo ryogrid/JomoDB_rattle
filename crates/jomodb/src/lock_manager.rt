@@ -85,6 +85,9 @@ use crate::brand::{
     split_bundle_view, split_stripe_head,
 };
 use crate::page::TxId;
+use crate::rank::{
+    lock_at, unlock_at, RankToken, RANK_STRIPE,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LockMode {
@@ -473,10 +476,16 @@ impl<B: DbBrand> LockManager<B> {
     /// pristine (no exchange has run), so each fragment
     /// is the empty part; anything else is an invariant
     /// violation and panics, as MasterState::take does.
-    pub(crate) fn take_stripes(&mut self) -> Vec<Fragment>
-        requires { self.old.stripes_present ≡ true }
+    pub(crate) fn take_stripes(
+        &mut self, rank_token: &mut RankToken,
+    ) -> Vec<Fragment>
+        requires {
+            rank_token.old.level > 140
+            × self.old.stripes_present ≡ true
+        }
         ensures {
-            self.new.stripes_present ≡ false
+            rank_token.new.level ≡ rank_token.old.level
+            × self.new.stripes_present ≡ false
             × length result ≡ 64
             × ((f : _) → specs.Elem f result
               → f.name ≡ B-DbBrand.element_name
@@ -491,7 +500,9 @@ impl<B: DbBrand> LockManager<B> {
                 break;
             }
             {
-                let mut stripe = self.stripes[i].lock();
+                let (mut stripe, save_stripe) = lock_at(
+                    rank_token, RANK_STRIPE,
+                    &self.stripes[i]);
                 if !stripe.present || !stripe.pristine {
                     panic!("stripe reclaim after use");
                 }
@@ -502,6 +513,7 @@ impl<B: DbBrand> LockManager<B> {
                     Element::new(),
                 );
                 out.push(fragment);
+                unlock_at(rank_token, stripe, save_stripe);
             }
             i += 1;
         }
@@ -1265,8 +1277,10 @@ impl<B: DbBrand> LockManager<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> bool
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -1279,6 +1293,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             ws.new ≡ ws.old
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
@@ -1330,8 +1346,9 @@ impl<B: DbBrand> LockManager<B> {
             LockMode::Exclusive => true,
             LockMode::Shared => false,
         };
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         // Snapshots (owned; borrows end before mutation).
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
@@ -1374,6 +1391,7 @@ impl<B: DbBrand> LockManager<B> {
             if let Some(entry) = entry_owned {
                 stripe.table.insert(String::from(key), entry);
             }
+            unlock_at(rank_token, stripe, save_stripe);
             return false;
         }
         prove! {
@@ -1392,7 +1410,7 @@ impl<B: DbBrand> LockManager<B> {
         } else {
             None
         };
-        match held {
+        let result_rank = match held {
             Some(held_mode) => {
                 let held_exclusive = match held_mode {
                     LockMode::Exclusive => true,
@@ -1483,6 +1501,7 @@ impl<B: DbBrand> LockManager<B> {
                             .table
                             .insert(String::from(key), entry);
                     }
+                    unlock_at(rank_token, stripe, save_stripe);
                     return true;
                 }
                 // Upgrade: sole shared holder (grantable
@@ -2200,6 +2219,7 @@ impl<B: DbBrand> LockManager<B> {
                                     &ws[..],
                                     &key_bytes[..],
                                     exclusive,
+                                    rank_token,
                                 ) {
                                     Some(stripe_head) => {
                                         put_bundle_grant::<B>(
@@ -2285,7 +2305,9 @@ impl<B: DbBrand> LockManager<B> {
                     true
                 }
             }
-        }
+        };
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Pinning-observation validation as a bundle
@@ -2308,8 +2330,10 @@ impl<B: DbBrand> LockManager<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Option<(bool, Option<Vec<u8>>)>
         requires {
+            rank_token.old.level > 140 ×
             present ≡ specs.present_of value.now
             × tx ≥ 1
             × specs.no_dup_keys
@@ -2323,6 +2347,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             ws.new ≡ ws.old
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
@@ -2351,8 +2377,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -2372,14 +2399,16 @@ impl<B: DbBrand> LockManager<B> {
             None => {}
         }
         if !entry_present {
+            unlock_at(rank_token, stripe, save_stripe);
             return None;
         }
         let own = match holder_mode(&holders[..], tx) {
             Some(LockMode::Exclusive) => true,
             Some(LockMode::Shared) => false,
-            None => return None,
+            None => { unlock_at(rank_token, stripe, save_stripe); return None; }
         };
         if prov_known && !opt_bytes_eq(&prov_value, value) {
+            unlock_at(rank_token, stripe, save_stripe);
             return None;
         }
         let deposit = find_deposit(&stripe.deposits[..], key);
@@ -2438,7 +2467,7 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() && agree {
             let auth = match &auth_lookup {
                 Some(auth) => clone_auth_entry(auth),
-                None => return None,
+                None => { unlock_at(rank_token, stripe, save_stripe); return None; }
             };
             let tail =
                 remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
@@ -2530,6 +2559,7 @@ impl<B: DbBrand> LockManager<B> {
                             &ws[..],
                             value,
                             auth.6,
+                            rank_token,
                         );
                         if learned {
                             put_bundle_pin::<B>(
@@ -2803,7 +2833,9 @@ impl<B: DbBrand> LockManager<B> {
                 specs.ObservedExact tx false value.now
             };
         }
-        Some((own, clone_opt_bytes(value)))
+        let result_rank = Some((own, clone_opt_bytes(value)));
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Mark-before-put as a bundle operation
@@ -2826,8 +2858,10 @@ impl<B: DbBrand> LockManager<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Option<Option<Vec<u8>>>
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -2840,6 +2874,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
               ≡ true
@@ -2873,8 +2909,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -2905,6 +2942,7 @@ impl<B: DbBrand> LockManager<B> {
             if let Some(entry) = entry_owned {
                 stripe.table.insert(String::from(key), entry);
             }
+            unlock_at(rank_token, stripe, save_stripe);
             return None;
         }
         let deposit = find_deposit(&stripe.deposits[..], key);
@@ -3078,6 +3116,7 @@ impl<B: DbBrand> LockManager<B> {
                             &ws[..],
                             before,
                             new_value,
+                            rank_token,
                         )
                     } else {
                         MasterState::mark_dup(
@@ -3093,6 +3132,7 @@ impl<B: DbBrand> LockManager<B> {
                             &auth.4,
                             before,
                             new_value,
+                            rank_token,
                         )
                     };
                     if marked {
@@ -3221,7 +3261,9 @@ impl<B: DbBrand> LockManager<B> {
             clone_bytes(&key_bytes[..]),
             clone_opt_bytes(before),
         ));
-        Some(clone_opt_bytes(new_value))
+        let result_rank = Some(clone_opt_bytes(new_value));
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Commit / poisoned-commit / duplicate commit
@@ -3239,8 +3281,10 @@ impl<B: DbBrand> LockManager<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Option<Option<Vec<u8>>>
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -3253,6 +3297,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             ws.new ≡ ws.old
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
@@ -3281,8 +3327,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -3305,6 +3352,7 @@ impl<B: DbBrand> LockManager<B> {
             || holder_mode(&holders[..], tx)
                 != Some(LockMode::Exclusive)
         {
+            unlock_at(rank_token, stripe, save_stripe);
             return None;
         }
         let deposit = find_deposit(&stripe.deposits[..], key);
@@ -3369,7 +3417,7 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() && agree {
             let auth = match &auth_lookup {
                 Some(auth) => clone_auth_entry(auth),
-                None => return None,
+                None => { unlock_at(rank_token, stripe, save_stripe); return None; }
             };
             let tail =
                 remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
@@ -3455,6 +3503,7 @@ impl<B: DbBrand> LockManager<B> {
                             &ws[..],
                             &auth.4,
                             &prov_value,
+                            rank_token,
                         )
                     } else {
                         MasterState::mark_dup_commit(
@@ -3468,6 +3517,7 @@ impl<B: DbBrand> LockManager<B> {
                             &tail[..],
                             &ws[..],
                             &prov_value,
+                            rank_token,
                         )
                     };
                     if marked {
@@ -3562,7 +3612,9 @@ impl<B: DbBrand> LockManager<B> {
             true,
             &obs_saved,
         );
-        Some(clone_opt_bytes(&prov_value))
+        let result_rank = Some(clone_opt_bytes(&prov_value));
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Abort undo mark as a bundle operation, after
@@ -3601,8 +3653,10 @@ impl<B: DbBrand> LockManager<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
+        rank_token: &mut RankToken,
     ) -> bool
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -3615,6 +3669,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             (result ≡ true
                → mirrors.new
                    ≡ specs.set_pin_mirror mirrors.old
@@ -3640,8 +3696,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -3667,6 +3724,7 @@ impl<B: DbBrand> LockManager<B> {
             if bundle.is_some() {
                 *bundle = None;
             }
+            unlock_at(rank_token, stripe, save_stripe);
             return false;
         }
         let deposit = find_deposit(&stripe.deposits[..], key);
@@ -3726,6 +3784,7 @@ impl<B: DbBrand> LockManager<B> {
                 Some(auth) => clone_auth_entry(auth),
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return false;
                 }
             };
@@ -3789,6 +3848,7 @@ impl<B: DbBrand> LockManager<B> {
                         new_high,
                         new_right,
                         lsn, dirty,
+                        rank_token,
                     );
                     put_bundle_pin::<B>(
                         bundle,
@@ -3825,10 +3885,12 @@ impl<B: DbBrand> LockManager<B> {
                     } else {
                         *mirrors = mirrors_full;
                     }
+                    unlock_at(rank_token, stripe, save_stripe);
                     return tied;
                 }
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return false;
                 }
             }
@@ -3836,7 +3898,9 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() {
             *bundle = None;
         }
-        false
+        let result_rank = false;
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Undo tie as a bundle operation (design/10
@@ -3867,8 +3931,10 @@ impl<B: DbBrand> LockManager<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
+        rank_token: &mut RankToken,
     ) -> u8
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -3881,6 +3947,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
               ≡ true
@@ -3919,8 +3987,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -3946,6 +4015,7 @@ impl<B: DbBrand> LockManager<B> {
             if bundle.is_some() {
                 *bundle = None;
             }
+            unlock_at(rank_token, stripe, save_stripe);
             return 0;
         }
         let mut ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)> =
@@ -4042,6 +4112,7 @@ impl<B: DbBrand> LockManager<B> {
                 Some(auth) => clone_auth_entry(auth),
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return 0;
                 }
             };
@@ -4148,6 +4219,7 @@ impl<B: DbBrand> LockManager<B> {
                             new_high,
                             new_right,
                             lsn, dirty,
+                            rank_token,
                         );
                         put_bundle_pin::<B>(
                             bundle,
@@ -4181,9 +4253,11 @@ impl<B: DbBrand> LockManager<B> {
                         );
                         if !tied {
                             *bundle = None;
+                            unlock_at(rank_token, stripe, save_stripe);
                             return 0;
                         }
                         *mirrors = mirrors_full;
+                        unlock_at(rank_token, stripe, save_stripe);
                         return 1;
                     }
                     let remarked =
@@ -4204,6 +4278,7 @@ impl<B: DbBrand> LockManager<B> {
                             new_high,
                             new_right,
                             lsn, dirty,
+                            rank_token,
                         );
                     if remarked {
                         put_bundle_pin::<B>(
@@ -4267,6 +4342,7 @@ impl<B: DbBrand> LockManager<B> {
                                 args.ws.new ≡ ws_prefix
                             };
                         }
+                        unlock_at(rank_token, stripe, save_stripe);
                         return 2;
                     }
                     put_bundle_pin::<B>(
@@ -4300,10 +4376,12 @@ impl<B: DbBrand> LockManager<B> {
                         &mirrors_old_auth[..],
                     );
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return 0;
                 }
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return 0;
                 }
             }
@@ -4311,7 +4389,9 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() {
             *bundle = None;
         }
-        0
+        let result_rank = 0;
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Writer split activation as a bundle
@@ -4336,8 +4416,10 @@ impl<B: DbBrand> LockManager<B> {
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
         parent_pg: u64,
         templates: &[PageMirrorRt],
+        rank_token: &mut RankToken,
     ) -> bool
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -4350,6 +4432,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             (result ≡ true
                → mirrors.new
                    ≡ specs.set_pin_mirror mirrors.old
@@ -4375,8 +4459,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -4402,6 +4487,7 @@ impl<B: DbBrand> LockManager<B> {
             if bundle.is_some() {
                 *bundle = None;
             }
+            unlock_at(rank_token, stripe, save_stripe);
             return false;
         }
         let deposit = find_deposit(&stripe.deposits[..], key);
@@ -4461,6 +4547,7 @@ impl<B: DbBrand> LockManager<B> {
                 Some(auth) => clone_auth_entry(auth),
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return false;
                 }
             };
@@ -4523,6 +4610,7 @@ impl<B: DbBrand> LockManager<B> {
                             &ws[..],
                             parent_pg,
                             templates,
+                            rank_token,
                         );
                     put_bundle_pin::<B>(
                         bundle,
@@ -4559,10 +4647,12 @@ impl<B: DbBrand> LockManager<B> {
                     } else {
                         *mirrors = mirrors_full;
                     }
+                    unlock_at(rank_token, stripe, save_stripe);
                     return tied;
                 }
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return false;
                 }
             }
@@ -4570,7 +4660,9 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() {
             *bundle = None;
         }
-        false
+        let result_rank = false;
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
 
@@ -4592,8 +4684,10 @@ impl<B: DbBrand> LockManager<B> {
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
         parent_pg: u64,
         templates: &[PageMirrorRt],
+        rank_token: &mut RankToken,
     ) -> u8
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -4606,6 +4700,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
               ≡ true
@@ -4644,8 +4740,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -4671,6 +4768,7 @@ impl<B: DbBrand> LockManager<B> {
             if bundle.is_some() {
                 *bundle = None;
             }
+            unlock_at(rank_token, stripe, save_stripe);
             return 0;
         }
         let mut ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)> =
@@ -4767,6 +4865,7 @@ impl<B: DbBrand> LockManager<B> {
                 Some(auth) => clone_auth_entry(auth),
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return 0;
                 }
             };
@@ -4871,6 +4970,7 @@ impl<B: DbBrand> LockManager<B> {
                                 &ws_prefix[..],
                                 parent_pg,
                                 templates,
+                                rank_token,
                             );
                         put_bundle_pin::<B>(
                             bundle,
@@ -4904,9 +5004,11 @@ impl<B: DbBrand> LockManager<B> {
                         );
                         if !tied {
                             *bundle = None;
+                            unlock_at(rank_token, stripe, save_stripe);
                             return 0;
                         }
                         *mirrors = mirrors_full;
+                        unlock_at(rank_token, stripe, save_stripe);
                         return 1;
                     }
                     let remarked =
@@ -4923,6 +5025,7 @@ impl<B: DbBrand> LockManager<B> {
                             &auth.3,
                             parent_pg,
                             templates,
+                            rank_token,
                         );
                     if remarked {
                         put_bundle_pin::<B>(
@@ -4986,6 +5089,7 @@ impl<B: DbBrand> LockManager<B> {
                                 args.ws.new ≡ ws_prefix
                             };
                         }
+                        unlock_at(rank_token, stripe, save_stripe);
                         return 2;
                     }
                     put_bundle_pin::<B>(
@@ -5019,10 +5123,12 @@ impl<B: DbBrand> LockManager<B> {
                         &mirrors_old_auth[..],
                     );
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return 0;
                 }
                 None => {
                     *bundle = None;
+                    unlock_at(rank_token, stripe, save_stripe);
                     return 0;
                 }
             }
@@ -5030,7 +5136,9 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() {
             *bundle = None;
         }
-        0
+        let result_rank = 0;
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
 
@@ -5042,8 +5150,10 @@ impl<B: DbBrand> LockManager<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     ) -> Option<Option<Vec<u8>>>
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -5056,6 +5166,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.new)
               ≡ true
@@ -5093,8 +5205,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -5117,6 +5230,7 @@ impl<B: DbBrand> LockManager<B> {
             || holder_mode(&holders[..], tx)
                 != Some(LockMode::Exclusive)
         {
+            unlock_at(rank_token, stripe, save_stripe);
             return None;
         }
         // Write-set prefix before this undo entry.
@@ -5212,7 +5326,7 @@ impl<B: DbBrand> LockManager<B> {
         if bundle.is_some() && agree {
             let auth = match &auth_lookup {
                 Some(auth) => clone_auth_entry(auth),
-                None => return None,
+                None => { unlock_at(rank_token, stripe, save_stripe); return None; }
             };
             let tail =
                 remove_pin_mirror_rt(&mirrors[..], &key_bytes[..]);
@@ -5314,6 +5428,7 @@ impl<B: DbBrand> LockManager<B> {
                             &ws_prefix[..],
                             before,
                             &auth.3,
+                            rank_token,
                         )
                     } else {
                         MasterState::mark_undo_committed(
@@ -5329,6 +5444,7 @@ impl<B: DbBrand> LockManager<B> {
                             &ws_prefix[..],
                             before,
                             &auth.3,
+                            rank_token,
                         )
                     };
                     if marked {
@@ -5429,7 +5545,9 @@ impl<B: DbBrand> LockManager<B> {
             ws.pop();
             prove! { args.ws.new ≡ ws_prefix };
         }
-        Some(clone_opt_bytes(before))
+        let result_rank = Some(clone_opt_bytes(before));
+        unlock_at(rank_token, stripe, save_stripe);
+        result_rank
     }
 
     /// Release one key as a bundle operation
@@ -5451,8 +5569,10 @@ impl<B: DbBrand> LockManager<B> {
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
         ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        rank_token: &mut RankToken,
     )
         requires {
+            rank_token.old.level > 140 ×
             tx ≥ 1
             × specs.no_dup_keys
                 (specs.pin_mirror_keys mirrors.old)
@@ -5465,6 +5585,8 @@ impl<B: DbBrand> LockManager<B> {
                          ws.old))
         }
         ensures {
+            rank_token.new.level
+              ≡ rank_token.old.level ×
             ws.new ≡ ws.old
             × mirrors.new
               ≡ specs.remove_pin_mirror key.now
@@ -5482,8 +5604,9 @@ impl<B: DbBrand> LockManager<B> {
         }
     {
         let key_bytes = clone_bytes(key.as_bytes());
-        let mut stripe =
-            self.stripes[stripe_index(key)].lock();
+        let (mut stripe, save_stripe) = lock_at(
+            rank_token, RANK_STRIPE,
+            &self.stripes[stripe_index(key)]);
         let mut holders: Vec<(TxId, LockMode)> = Vec::new();
         let mut entry_present = false;
         let mut prov_value: Option<Vec<u8>> = None;
@@ -5902,5 +6025,6 @@ impl<B: DbBrand> LockManager<B> {
                 );
             }
         }
+        unlock_at(rank_token, stripe, save_stripe);
     }
 }

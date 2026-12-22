@@ -275,7 +275,13 @@ fn apply_image<B: DbBrand>(
     key: &[u8],
     image: &Option<Vec<u8>>,
     stamp: Lsn,
+    rank_token: &mut RankToken,
 ) -> Result<()>
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank {
+        rank_token.new.level ≥ 150
+        × rank_token.new.level ≤ rank_token.old.level
+    }
     // Phase 6 fold step: one application of the fold
     // sequence (specs/Abstract.antt fold_images). On Ok
     // the applied key/image are within the legal bounds
@@ -309,7 +315,7 @@ fn apply_image<B: DbBrand>(
         Some(value) => match tree.put(
             key_str, &value[..], stamp, &mut ctx,
             &mut dummy_bundle, &mut dummy_mirrors,
-            &mut dummy_ws) {
+            &mut dummy_ws, rank_token) {
             Ok(()) => Ok(()),
             Err(e) => {
                 if e.error == Error::ValueTooLarge {
@@ -322,7 +328,7 @@ fn apply_image<B: DbBrand>(
         None => match tree.erase(
             key_str, stamp, &mut ctx,
             &mut dummy_bundle, &mut dummy_mirrors,
-            &mut dummy_ws) {
+            &mut dummy_ws, rank_token) {
             Ok(()) => Ok(()),
             Err(e) => {
                 if e.error == Error::NotFound {
@@ -364,7 +370,13 @@ fn redo_pass<B: DbBrand>(
     analysis: &WalAnalysis,
     facts: &mut Option<RedoFacts>,
     replay_start: Lsn,
+    rank_token: &mut RankToken,
 ) -> Result<()>
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank {
+        rank_token.new.level ≥ 150
+        × rank_token.new.level ≤ rank_token.old.level
+    }
     requires { replay_start ≤ analysis.now.valid_log_end }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
@@ -389,7 +401,7 @@ fn redo_pass<B: DbBrand>(
                 // offset + total_length <= wal_size, checked in
                 // read_record_at.
                 let stamp = offset + decoded.total_length as u64;
-                apply_image(tree, &record.key[..], &record.after, stamp)?;
+                apply_image(tree, &record.key[..], &record.after, stamp, rank_token)?;
             } else if analysis.losers.contains(&record.tx_id) {
                 if let Some(f) = facts {
                     if !f.loser_first_before.contains_key(&record.key) {
@@ -416,11 +428,17 @@ pub(crate) fn replay_committed<B: DbBrand>(
     tree: &Tree<B>,
     disk: &DiskManager<B>,
     analysis: &WalAnalysis,
+    rank_token: &mut RankToken,
 ) -> Result<()>
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank {
+        rank_token.new.level ≥ 150
+        × rank_token.new.level ≤ rank_token.old.level
+    }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     let mut no_facts: Option<RedoFacts> = None;
-    redo_pass(tree, disk, analysis, &mut no_facts, 0)
+    redo_pass(tree, disk, analysis, &mut no_facts, 0, rank_token)
 }
 
 /// What run_recovery applied in its undo loop, with the
@@ -498,7 +516,13 @@ pub(crate) fn run_recovery<B: DbBrand>(
     tree: &Tree<B>,
     disk: &DiskManager<B>,
     analysis: &WalAnalysis,
+    rank_token: &mut RankToken,
 ) -> Result<RecoveryOutcome>
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank {
+        rank_token.new.level ≥ 150
+        × rank_token.new.level ≤ rank_token.old.level
+    }
     ensures undo {
         (outcome : _) → result ≡ Ok outcome
         → specs.UndoAppliedOk outcome.undo_applied
@@ -523,6 +547,7 @@ pub(crate) fn run_recovery<B: DbBrand>(
         analysis,
         &mut facts,
         analysis.last_checkpoint_lsn,
+        rank_token,
     )?;
     let facts = match facts {
         Some(f) => f,
@@ -539,7 +564,7 @@ pub(crate) fn run_recovery<B: DbBrand>(
         // None / the after-image) breaks the undo ensures
         // below, not just the runtime result.
         let image = before.clone();
-        apply_image(tree, &key[..], &image, analysis.valid_log_end)?;
+        apply_image(tree, &key[..], &image, analysis.valid_log_end, rank_token)?;
         undo_applied.push((key.clone(), image));
     }
     Ok(RecoveryOutcome {

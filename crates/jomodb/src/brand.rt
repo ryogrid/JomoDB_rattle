@@ -112,7 +112,7 @@ use std::sync::{Arc, KeyedMutex};
 
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
-use crate::rank::{RankToken, RANK_AGREE};
+use crate::rank::{RankToken, RANK_AGREE, RANK_MASTER, RANK_REGISTRY, RANK_SHAPE};
 
 /// One brand type serves one Db instance for the life of
 /// the program, reopen and failed-open retry included
@@ -340,8 +340,13 @@ impl<B: DbBrand> MasterState<B> {
         bound: u64,
         known_pages: Vec<u64>,
         require_page_pristine: bool,
+        rank_token: &mut RankToken,
     ) -> (Fragment, Option<u64>, Vec<u64>, Vec<Vec<u8>>,
         Vec<u64>, u64)
+        requires { rank_token.old.level > 110 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
             count token.old ≡ 0
             × token.old.name ≡ state.now.first.half.name
@@ -376,6 +381,7 @@ impl<B: DbBrand> MasterState<B> {
             × count token.new ≡ 1
         }
     {
+        let save_master = rank_token.enter(RANK_MASTER);
         let taken = state.with(move |state|
             requires {
                 count token.old ≡ 0
@@ -467,6 +473,7 @@ impl<B: DbBrand> MasterState<B> {
                 state.bound,
             )
         });
+        rank_token.exit(save_master);
         match taken.0 {
             Some(fragment) => {
                 (fragment, taken.1, taken.2, taken.3,
@@ -488,7 +495,12 @@ impl<B: DbBrand> MasterState<B> {
     /// id and change no mirror.
     pub(crate) fn begin(
         state: &KeyedMutex<MasterState<B>>,
+        rank_token: &mut RankToken,
     ) -> MasterBegin
+        requires { rank_token.old.level > 110 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures {
             (id : _) (bundle : _) (agree : _)
             → result ≡ types.brand-MasterBegin.Begun
@@ -502,7 +514,8 @@ impl<B: DbBrand> MasterState<B> {
                   [ specs.agree_session 0 0 ]
         }
     {
-        state.with(move |state|
+        let save_master = rank_token.enter(RANK_MASTER);
+        let result = state.with(move |state|
             ensures key {
                 specs.master_next state.new.seed_next
                   ≡ specs.master_next state.old.seed_next
@@ -581,7 +594,9 @@ impl<B: DbBrand> MasterState<B> {
                 written_add(&state.active[..], id);
             state.next_tx = id.checked_add(1);
             MasterBegin::Begun(id, bundle, agree)
-        })
+        });
+        rank_token.exit(save_master);
+        result
     }
 
     /// End exchange (design/10 section 5.2 table): join
@@ -598,7 +613,12 @@ impl<B: DbBrand> MasterState<B> {
         bundle: Fragment,
         tx: u64,
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 110 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
             bundle.name ≡ B-DbBrand.element_name
             × bundle.part ≡ specs.encode_part
@@ -606,7 +626,8 @@ impl<B: DbBrand> MasterState<B> {
             × tx ≥ 1
         }
     {
-        state.with(move |state|
+        let save_master = rank_token.enter(RANK_MASTER);
+        let result_rank = state.with(move |state|
             requires {
                 bundle.name ≡ B-DbBrand.element_name
                 × bundle.part ≡ specs.encode_part
@@ -670,20 +691,28 @@ impl<B: DbBrand> MasterState<B> {
             state.active =
                 remove_nat_vec(&state.active[..], tx);
             true
-        })
+        });
+        rank_token.exit(save_master);
+        result_rank
     }
 
     /// Runtime mirrors snapshot (tests): next_tx and
     /// active_set.
     pub(crate) fn mirrors(
         state: &KeyedMutex<MasterState<B>>,
+        rank_token: &mut RankToken,
     ) -> (Option<u64>, Vec<u64>)
+        requires { rank_token.old.level > 110 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures {
             specs.master_next result.0 ≥ 1
             × specs.no_dup_nat result.1 ≡ true
         }
     {
-        state.with(move |state|
+        let save_master = rank_token.enter(RANK_MASTER);
+        let result_rank = state.with(move |state|
             ensures key {
                 specs.master_next state.new.seed_next
                   ≡ specs.master_next state.old.seed_next
@@ -708,7 +737,9 @@ impl<B: DbBrand> MasterState<B> {
             }
         {
             (state.next_tx, state.active.clone())
-        })
+        });
+        rank_token.exit(save_master);
+        result_rank
     }
 }
 
@@ -985,7 +1016,12 @@ impl<B: DbBrand> ShapeState<B> {
     pub(crate) fn take(
         state: &KeyedMutex<ShapeState<B>>,
         token: &mut Half,
+        rank_token: &mut RankToken,
     ) -> (Fragment, u64, u64, u64)
+        requires { rank_token.old.level > 120 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
             count token.old ≡ 0
             × token.old.name ≡ state.now.first.half.name
@@ -999,6 +1035,7 @@ impl<B: DbBrand> ShapeState<B> {
             × result.3 < 18446744073709551615
         }
     {
+        let save_shape = rank_token.enter(RANK_SHAPE);
         let taken = state.with(move |state|
             requires {
                 count token.old ≡ 0
@@ -1030,6 +1067,7 @@ impl<B: DbBrand> ShapeState<B> {
                 state.epoch,
             )
         });
+        rank_token.exit(save_shape);
         match taken.0 {
             Some(fragment) => {
                 (fragment, taken.1, taken.2, taken.3)
@@ -1796,9 +1834,14 @@ impl<B: DbBrand> RegistryState<B> {
     pub(crate) fn take(
         state: &KeyedMutex<RegistryState<B>>,
         token: &mut Half,
+        rank_token: &mut RankToken,
     ) -> (Fragment, Vec<PageMirrorRt>, Vec<u64>, u64,
         Vec<TiedIndexEntryRt>, Vec<RangeIndexEntryRt>,
         Vec<(u64, u64)>)
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
             count token.old ≡ 0
             × token.old.name ≡ state.now.first.half.name
@@ -1815,6 +1858,7 @@ impl<B: DbBrand> RegistryState<B> {
             × count token.new ≡ 1
         }
     {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
         let taken = state.with(move |state|
             requires {
                 count token.old ≡ 0
@@ -1866,6 +1910,7 @@ impl<B: DbBrand> RegistryState<B> {
                 ),
             )
         });
+        rank_token.exit(save_registry);
         match taken.0 {
             Some(fragment) => {
                 (fragment, taken.1, taken.2, taken.3,
@@ -3782,7 +3827,12 @@ impl<B: DbBrand> MasterState<B> {
         tx: u64, mirrors: &[PinMirrorRt],
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
         key: &[u8], exclusive: bool,
+        rank_token: &mut RankToken,
     ) -> Option<Fragment>
+        requires { rank_token.old.level > 110 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ]
         × tx ≥ 1
@@ -3797,7 +3847,8 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ None → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ])
         }
     {
-        state.with(move |state|
+        let save_master = rank_token.enter(RANK_MASTER);
+        let result_rank = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors mirrors.now) ws.now ]
         × tx ≥ 1
@@ -3871,7 +3922,9 @@ impl<B: DbBrand> MasterState<B> {
                 &state.auth_keys[..], key);
             state.fragment = Some(fragment);
             Some(stripe_new)
-        })
+        });
+        rank_token.exit(save_master);
+        result_rank
     }
 
     pub(crate) fn learn(
@@ -3884,7 +3937,12 @@ impl<B: DbBrand> MasterState<B> {
         tail: &[PinMirrorRt],
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
         value: &Option<Vec<u8>>, count: u64,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ]
@@ -3903,7 +3961,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ]
@@ -3924,6 +3984,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 0, 0, None, None, cond exclusive 2 1, count) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -3942,6 +4008,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, exclusive, None)] ++ tail.now)) ws.now, specs.pin tx key.now (specs.mode_of_bool exclusive) specs.obs_pending ]
@@ -4037,9 +4104,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
 }
@@ -4057,7 +4127,12 @@ impl<B: DbBrand> MasterState<B> {
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
         before: &Option<Vec<u8>>,
         new: &Option<Vec<u8>>,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
@@ -4075,7 +4150,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ]
@@ -4095,6 +4172,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -4113,6 +4196,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ]
@@ -4207,9 +4291,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     pub(crate) fn mark_dup(
@@ -4224,7 +4311,12 @@ impl<B: DbBrand> MasterState<B> {
         prev_before: &Option<Vec<u8>>,
         prev: &Option<Vec<u8>>,
         new: &Option<Vec<u8>>,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ]
@@ -4244,7 +4336,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ]
@@ -4266,6 +4360,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, prev.now, prev_before.now, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -4284,6 +4384,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
@@ -4381,9 +4482,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     pub(crate) fn mark_commit(
@@ -4397,7 +4501,12 @@ impl<B: DbBrand> MasterState<B> {
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
         before: &Option<Vec<u8>>,
         new: &Option<Vec<u8>>,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -4417,7 +4526,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -4439,6 +4550,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -4457,6 +4574,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
@@ -4553,9 +4671,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     pub(crate) fn mark_dup_commit(
@@ -4568,7 +4689,12 @@ impl<B: DbBrand> MasterState<B> {
         tail: &[PinMirrorRt],
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
         new: &Option<Vec<u8>>,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
@@ -4586,7 +4712,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ]
@@ -4606,6 +4734,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, new.now, None, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -4624,6 +4758,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
@@ -4718,9 +4853,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     pub(crate) fn mark_undo(
@@ -4735,7 +4873,12 @@ impl<B: DbBrand> MasterState<B> {
         ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
         before: &Option<Vec<u8>>,
         new: &Option<Vec<u8>>,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -4755,7 +4898,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -4777,6 +4922,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -4795,6 +4946,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
@@ -4892,9 +5044,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     pub(crate) fn mark_undo_committed(
@@ -4909,7 +5064,12 @@ impl<B: DbBrand> MasterState<B> {
         ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
         before: &Option<Vec<u8>>,
         prev: &Option<Vec<u8>>,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
@@ -4929,7 +5089,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
@@ -4951,6 +5113,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             if !reg.present {
                 return false;
@@ -4969,6 +5137,7 @@ impl<B: DbBrand> MasterState<B> {
             let reg_bound = reg.bound;
             let reg_mirrors =
                 clone_page_mirrors(&reg.mirrors[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) = state.with(move |state|
             requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
@@ -5066,9 +5235,12 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Duplicate-undo combined tie + re-mark
@@ -5099,7 +5271,12 @@ impl<B: DbBrand> MasterState<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
@@ -5119,7 +5296,9 @@ impl<B: DbBrand> MasterState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
@@ -5141,6 +5320,12 @@ impl<B: DbBrand> MasterState<B> {
             × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
         }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
+            }
         {
             let _ = mirrors_full;
             if !reg.present {
@@ -5204,6 +5389,7 @@ impl<B: DbBrand> MasterState<B> {
                 &reg.tied_index[..],
                 &reg.range_index[..],
                 &reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (result, registry_fragment_new) =
                 state.with(move |state|
             requires {
@@ -5360,6 +5546,7 @@ impl<B: DbBrand> MasterState<B> {
             state.fragment = Some(fragment);
             (true, registry_fragment)
         });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if result {
                 reg.mirrors = candidate_install;
@@ -5368,7 +5555,9 @@ impl<B: DbBrand> MasterState<B> {
                 reg.pos_index = pos2_install;
             }
             result
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
 }
@@ -8927,8 +9116,16 @@ impl<B: DbBrand> RegistryState<B> {
         registry: &KeyedMutex<RegistryState<B>>,
         master: &KeyedMutex<MasterState<B>>,
         pg: u64,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -8947,6 +9144,12 @@ impl<B: DbBrand> RegistryState<B> {
                   × reg.new.range_index
                       ≡ reg.old.range_index
                   × reg.new.pos_index ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -9009,6 +9212,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&range2[..]);
             let pos2_install =
                 clone_pos_index(&pos2[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) = master.with(move |state|
             requires {
                 registry_fragment.name ≡ B-DbBrand.element_name
@@ -9115,6 +9319,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -9125,7 +9330,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Create/rebuild root assertion (design/10 section
@@ -9141,8 +9348,16 @@ impl<B: DbBrand> RegistryState<B> {
         pg: u64,
         lsn: u64,
         dirty: bool,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -9161,6 +9376,12 @@ impl<B: DbBrand> RegistryState<B> {
                   × reg.new.range_index
                       ≡ reg.old.range_index
                   × reg.new.pos_index ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -9224,6 +9445,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&range2[..]);
             let pos2_install =
                 clone_pos_index(&pos2[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) = master.with(move |state|
             requires {
                 registry_fragment.name ≡ B-DbBrand.element_name
@@ -9337,6 +9559,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -9347,7 +9570,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Claim-time tied reset (design/10 sections 3.3,
@@ -9361,8 +9586,16 @@ impl<B: DbBrand> RegistryState<B> {
         registry: &KeyedMutex<RegistryState<B>>,
         master: &KeyedMutex<MasterState<B>>,
         pg: u64,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -9381,6 +9614,12 @@ impl<B: DbBrand> RegistryState<B> {
                   × reg.new.range_index
                       ≡ reg.old.range_index
                   × reg.new.pos_index ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -9439,6 +9678,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&range2[..]);
             let pos2_install =
                 clone_pos_index(&pos2[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) = master.with(move |state|
             requires {
                 registry_fragment.name ≡ B-DbBrand.element_name
@@ -9546,6 +9786,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -9556,7 +9797,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Separator tie (design/10 sections 5.3, 5.4):
@@ -9576,8 +9819,16 @@ impl<B: DbBrand> RegistryState<B> {
         pg: u64,
         key: &[u8],
         child: u64,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -9596,6 +9847,12 @@ impl<B: DbBrand> RegistryState<B> {
                   × reg.new.range_index
                       ≡ reg.old.range_index
                   × reg.new.pos_index ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -9665,6 +9922,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&range2[..]);
             let pos2_install =
                 clone_pos_index(&pos2[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) = master.with(move |state|
             requires {
                 registry_fragment.name ≡ B-DbBrand.element_name
@@ -9783,6 +10041,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -9793,7 +10052,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Writer tie (design/10 sections 3.3, 3.4, 5.2):
@@ -9822,7 +10083,12 @@ impl<B: DbBrand> RegistryState<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -9840,7 +10106,8 @@ impl<B: DbBrand> RegistryState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -9937,7 +10204,9 @@ impl<B: DbBrand> RegistryState<B> {
             reg.range_index = range2_install;
             reg.pos_index = pos2_install;
             true
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Undo tie (design/10 sections 3.3, 5.2): under
@@ -9961,7 +10230,12 @@ impl<B: DbBrand> RegistryState<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -9977,7 +10251,8 @@ impl<B: DbBrand> RegistryState<B> {
               × stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let result_rank = registry.with(move |reg|
         requires {
         bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
         × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -10072,7 +10347,9 @@ impl<B: DbBrand> RegistryState<B> {
             reg.range_index = range2_install;
             reg.pos_index = pos2_install;
             true
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Recovery tie (design/10 sections 3.3, 5.7):
@@ -10096,8 +10373,16 @@ impl<B: DbBrand> RegistryState<B> {
         new_high: &Option<Vec<u8>>,
         new_right: &Option<u64>,
         lsn: u64, dirty: bool,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -10119,6 +10404,12 @@ impl<B: DbBrand> RegistryState<B> {
                       ≡ reg.old.range_index
                   × reg.new.pos_index
                       ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -10182,6 +10473,7 @@ impl<B: DbBrand> RegistryState<B> {
                 &reg.tied_index[..],
                 &reg.range_index[..],
                 &reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) =
                 master.with(move |state|
             requires {
@@ -10325,6 +10617,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -10333,7 +10626,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Lazy creation / load transition (design/10
@@ -10352,8 +10647,16 @@ impl<B: DbBrand> RegistryState<B> {
         registry: &KeyedMutex<RegistryState<B>>,
         master: &KeyedMutex<MasterState<B>>,
         loaded: PageMirrorRt,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -10369,6 +10672,12 @@ impl<B: DbBrand> RegistryState<B> {
                       ≡ reg.old.range_index
                   × reg.new.pos_index ≡ reg.old.pos_index)
                 × (result ≡ true → reg.new.present ≡ true)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -10439,6 +10748,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&range2[..]);
             let pos2_install =
                 clone_pos_index(&pos2[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) = master.with(move |state|
             requires {
                 registry_fragment.name ≡ B-DbBrand.element_name
@@ -10592,6 +10902,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -10651,6 +10962,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&range2[..]);
             let pos2_install =
                 clone_pos_index(&pos2[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) = master.with(move |state|
             requires {
                 registry_fragment.name ≡ B-DbBrand.element_name
@@ -10802,6 +11114,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -10814,7 +11127,9 @@ impl<B: DbBrand> RegistryState<B> {
             done
                 }
             }
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Guard snapshot read (design/10 section 5.4):
@@ -10824,12 +11139,18 @@ impl<B: DbBrand> RegistryState<B> {
     pub(crate) fn snapshot(
         registry: &KeyedMutex<RegistryState<B>>,
         pg: u64,
+        rank_token: &mut RankToken,
     ) -> Option<PageMirrorRt>
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         ensures {
             (m : _) → result ≡ Some m → m.0.1 ≡ pg
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -10841,7 +11162,9 @@ impl<B: DbBrand> RegistryState<B> {
                 return None;
             }
             mirror_lookup_rt(&reg.mirrors[..], pg)
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 }
 
@@ -13731,7 +14054,12 @@ impl<B: DbBrand> RegistryState<B> {
         ws: &[(Vec<u8>, Option<Vec<u8>>)],
         parent_pg: u64,
         templates: &[PageMirrorRt],
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
                 bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
                 × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -13749,7 +14077,9 @@ impl<B: DbBrand> RegistryState<B> {
                 × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
                 bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
                 × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -13785,6 +14115,12 @@ impl<B: DbBrand> RegistryState<B> {
                 × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
                 × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
                 × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -13869,6 +14205,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&reg.range_index[..]);
             let pos_old =
                 clone_pos_index(&reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) =
                 master.with(move |state|
             requires frag {
@@ -14052,6 +14389,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -14060,7 +14398,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Ordinary abort-undo split activation: join bundle + stripe + registry + master and tie the before-image by the group partition while provenance is Uncommitted(tx, new, before) and the pin is Known(new). Exact conditional fallback as in activate_leaf_writer.
@@ -14076,7 +14416,12 @@ impl<B: DbBrand> RegistryState<B> {
         ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
         parent_pg: u64,
         templates: &[PageMirrorRt],
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
                 bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
                 × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -14092,7 +14437,9 @@ impl<B: DbBrand> RegistryState<B> {
                 × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
                 bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
                 × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
@@ -14126,6 +14473,12 @@ impl<B: DbBrand> RegistryState<B> {
                 × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
                 × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
                 × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -14210,6 +14563,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&reg.range_index[..]);
             let pos_old =
                 clone_pos_index(&reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) =
                 master.with(move |state|
             requires {
@@ -14385,6 +14739,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -14393,7 +14748,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Duplicate-undo combined split activation + re-mark: one joined bundle + stripe + registry + master exchange activates the groups tying the before-image and re-marks provenance Committed(prev) to Committed(before), pin to Known(before), popping the write-set entry. Exact conditional fallback as in activate_leaf_writer.
@@ -14409,7 +14766,12 @@ impl<B: DbBrand> RegistryState<B> {
         prev: &Option<Vec<u8>>,
         parent_pg: u64,
         templates: &[PageMirrorRt],
+        rank_token: &mut RankToken,
     ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires {
                 bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
                 × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
@@ -14425,7 +14787,9 @@ impl<B: DbBrand> RegistryState<B> {
                 × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
         }
     {
-        registry.with(move |reg|
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
         requires {
                 bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
                 × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
@@ -14459,6 +14823,12 @@ impl<B: DbBrand> RegistryState<B> {
                 × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
                 × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ])
                 × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -14543,6 +14913,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&reg.range_index[..]);
             let pos_old =
                 clone_pos_index(&reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) =
                 master.with(move |state|
             requires {
@@ -14729,6 +15100,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -14737,7 +15109,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Recovery split activation: registry + master
@@ -14751,8 +15125,16 @@ impl<B: DbBrand> RegistryState<B> {
         applied: &Option<Vec<u8>>,
         parent_pg: u64,
         templates: &[PageMirrorRt],
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -14774,6 +15156,12 @@ impl<B: DbBrand> RegistryState<B> {
                       ≡ reg.old.range_index
                   × reg.new.pos_index
                       ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -14858,6 +15246,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&reg.range_index[..]);
             let pos_old =
                 clone_pos_index(&reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) =
                 master.with(move |state|
             requires {
@@ -15007,6 +15396,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -15015,7 +15405,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Internal split activation: registry + master;
@@ -15033,8 +15425,16 @@ impl<B: DbBrand> RegistryState<B> {
         child: u64,
         parent_pg: u64,
         templates: &[PageMirrorRt],
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -15056,6 +15456,12 @@ impl<B: DbBrand> RegistryState<B> {
                       ≡ reg.old.range_index
                   × reg.new.pos_index
                       ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present {
@@ -15142,6 +15548,7 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&reg.range_index[..]);
             let pos_old =
                 clone_pos_index(&reg.pos_index[..]);
+            let save_master = rank_token_inner.enter(RANK_MASTER);
             let (done, registry_fragment_new) =
                 master.with(move |state|
             requires {
@@ -15295,6 +15702,7 @@ impl<B: DbBrand> RegistryState<B> {
                 state.fragment = Some(master_fragment);
                 (true, registry_fragment)
             });
+            rank_token_inner.exit(save_master);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -15303,7 +15711,9 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 
     /// Root publication (design/10 sections 3.3, 3.4,
@@ -15332,8 +15742,16 @@ impl<B: DbBrand> RegistryState<B> {
         seps: &[(Vec<u8>, u64)],
         lsn: u64,
         dirty: bool,
-    ) -> bool {
-        registry.with(move |reg|
+        rank_token: &mut RankToken,
+    ) -> bool
+        requires { rank_token.old.level > 130 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let save_registry = rank_token.enter(RANK_REGISTRY);
+        let rank_token_inner = &mut *rank_token;
+        let result_rank = registry.with(move |reg|
             ensures key {
                 reg.new.half.name ≡ reg.old.half.name
             }
@@ -15355,6 +15773,12 @@ impl<B: DbBrand> RegistryState<B> {
                       ≡ reg.old.range_index
                   × reg.new.pos_index
                       ≡ reg.old.pos_index)
+            }
+            requires rank {
+                rank_token_inner.old.level ≡ 130
+            }
+            ensures rank {
+                rank_token_inner.new.level ≡ rank_token_inner.old.level
             }
         {
             if !reg.present
@@ -15419,6 +15843,8 @@ impl<B: DbBrand> RegistryState<B> {
                 clone_range_index(&reg.range_index[..]);
             let pos_old =
                 clone_pos_index(&reg.pos_index[..]);
+            let save_shape = rank_token_inner.enter(RANK_SHAPE);
+            let rank_token_inner2 = &mut *rank_token_inner;
             let (done, registry_fragment_new) =
                 shape.with(move |shape_state|
             requires {
@@ -15486,6 +15912,12 @@ impl<B: DbBrand> RegistryState<B> {
                   × result.1.part ≡ specs.encode_part
                       (specs.registry_part mirrors_old))
             }
+            requires rank {
+                rank_token_inner2.old.level ≡ 120
+            }
+            ensures rank {
+                rank_token_inner2.new.level ≡ rank_token_inner2.old.level
+            }
             {
                 let _keep = (tied_old.len(),
                     range_old.len(), pos_old.len(),
@@ -15505,6 +15937,8 @@ impl<B: DbBrand> RegistryState<B> {
                         Some(fragment) => fragment,
                         None => Element::new(),
                     };
+                let save_master =
+                    rank_token_inner2.enter(RANK_MASTER);
                 let (done2, registry_fragment2,
                     shape_fragment2) =
                     master.with(move |state|
@@ -15658,6 +16092,7 @@ impl<B: DbBrand> RegistryState<B> {
                         (true, registry_fragment,
                             shape_fragment)
                     });
+                    rank_token_inner2.exit(save_master);
                 shape_state.fragment =
                     Some(shape_fragment2);
                 if done2 {
@@ -15667,6 +16102,7 @@ impl<B: DbBrand> RegistryState<B> {
                 }
                 (done2, registry_fragment2)
             });
+            rank_token_inner.exit(save_shape);
             reg.fragment = Some(registry_fragment_new);
             if done {
                 reg.mirrors = candidate_install;
@@ -15675,6 +16111,8 @@ impl<B: DbBrand> RegistryState<B> {
                 reg.pos_index = pos2_install;
             }
             done
-        })
+        });
+        rank_token.exit(save_registry);
+        result_rank
     }
 }

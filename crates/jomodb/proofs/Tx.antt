@@ -71,7 +71,7 @@ from Rattle.jomodb.crate.needs use
     tx-impl-Tx-B-scan_range-abort_transaction-then-not-eq-requires-goal,
     tx-impl-Tx-B-scan_range-abort_transaction-in-Err-requires-goal,
     tx-impl-ScanAcc-push_validated-invariant_of-self-goal,
-    tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires-goal,
+    tx-impl-Tx-B-scan_range-closure-1-FnMut-call_mut-push_validated-requires-goal,
     tx-impl-Tx-B-put-prove-goal,
     tx-impl-Tx-B-get-prove-goal,
     tx-impl-Tx-B-delete_-prove-goal,
@@ -512,7 +512,9 @@ tx-abort_transaction-loop-state-2-preserved generics known =
    grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
    grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
    grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
-   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones))
+   grind (known, known.loop-state-2.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, suffix_pop, suffix_append, append_assoc, equal_clones),
+   grind (known),
+   grind (known))
 
 
 pub tx-impl-Tx-B-put-invariant_of-state-2 {𝓁} :
@@ -663,6 +665,7 @@ tx-abort_transaction-returns-then-eq generics known =
     unnamed-6 = λ a. grind (known, a);
     unnamed-7 = λ a. grind (known, a);
     unnamed-8 = λ a. grind (known, a);
+      rank = grind (known);
     };
     io = grind known;
   }
@@ -687,6 +690,7 @@ tx-abort_transaction-returns generics known =
     unnamed-6 = λ a. grind (known, a);
     unnamed-7 = λ a. grind (known, a);
     unnamed-8 = λ a. grind (known, a);
+      rank = grind (known);
     };
     io = grind known;
   }
@@ -905,7 +909,7 @@ tx-impl-ScanAcc-push_validated-invariant_of-self known =
            grind only (known, e, new, last, eq,
              lex_le_refl last) ]) }
 
-pub tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires {𝓁} :
+pub tx-impl-Tx-B-scan_range-closure-1-FnMut-call_mut-push_validated-requires {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
     ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
@@ -913,10 +917,9 @@ pub tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-p
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
-    tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires-goal {𝓁}
-tx-impl-Tx-B-scan_range-scan_range_visit-scanned-requires-clause-unnamed-1-push_validated-requires generics known =
-  λ state k v.
-    grind only (known, state, k, v, lex_lt_of_sign_neg,
+    tx-impl-Tx-B-scan_range-closure-1-FnMut-call_mut-push_validated-requires-goal {𝓁}
+tx-impl-Tx-B-scan_range-closure-1-FnMut-call_mut-push_validated-requires generics known =
+    grind only (known, lex_lt_of_sign_neg,
       eq_of_sign_zero, sign_neg_of_lex_lt, lex_sign_self,
       equal_clones)
 
@@ -1165,7 +1168,9 @@ tx-abort_transaction-loop-state-2-init generics known =
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
-   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil))
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, append_nil),
+   grind (known),
+   grind (known))
 
 
 pub tx-abort_transaction-invariant_of-state-in-None {𝓁} :
@@ -1294,7 +1299,9 @@ tx-abort_transaction-loop-state-init generics known =
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
-   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones))
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, suffix_pop, append_assoc, equal_clones),
+   grind (known),
+   grind (known))
 
 
 pub tx-abort_transaction-loop-state-preserved {𝓁} :
@@ -1323,7 +1330,9 @@ tx-abort_transaction-loop-state-preserved generics known =
    grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
    grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
    grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
-   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones))
+   grind (known, known.loop-state.invariant, suffix_pop, append_assoc, equal_clones),
+   grind (known),
+   grind (known))
 
 
 pub tx-impl-Tx-B-scan_range-abort_transaction-requires {𝓁} :
@@ -2264,7 +2273,8 @@ tx-mark_write_set_committed-loop-i-preserved generics known =
    grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
    grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
    grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
-   grind (known, known.loop-i.invariant))
+   grind (known, known.loop-i.invariant),
+   grind (known))
 
 pub tx-release_locks-loop-i-preserved {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -2302,7 +2312,8 @@ tx-release_locks-loop-i-preserved generics known =
    grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
    grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
    grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
-   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right))
+   grind (known, known.loop-i.invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro, elem_append_left, elem_append_right),
+   grind (known))
 
 pub tx-abort_transaction-prove {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -2370,7 +2381,8 @@ tx-mark_write_set_committed-loop-i-init generics known =
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
    grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
-   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro))
+   grind (known, known.ranges.state-invariant, elem_keys_set_inv, elem_keys_set_intro, elem_keys_remove_inv, elem_keys_remove_intro),
+   grind (known))
 
 pub tx-abort_transaction-put-applied-requires-clause-unnamed-1 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-put-applied-requires-clause-unnamed-1-goal {𝓁}
 tx-abort_transaction-put-applied-requires-clause-unnamed-1 generics known =
@@ -2400,7 +2412,7 @@ tx-impl-Tx-B-put-invariant_of-state-in-Ok generics known =
              k (grind (known, elem)) in
          grind (known, ne, old-elem,
            elem_keys_remove_intro
-             known.borrow-mark_write.new.pin_mirrors
+             known.borrow-mark_write-2.new.pin_mirrors
              known.args.key.now k
              (λ same. grind (ne, same, key_eq_refl k))
              old-elem) ],
@@ -2446,7 +2458,7 @@ tx-impl-Tx-B-delete_-invariant_of-state-in-Ok generics known =
              k (grind (known, elem)) in
          grind (known, ne, old-elem,
            elem_keys_remove_intro
-             known.borrow-mark_write.new.pin_mirrors
+             known.borrow-mark_write-2.new.pin_mirrors
              known.args.key.now k
              (λ same. grind (ne, same, key_eq_refl k))
              old-elem) ],
@@ -2498,7 +2510,7 @@ tx-impl-Tx-B-put-invariant_of-state-in-Err generics known =
              k (grind (known, elem)) in
          grind (known, ne, old-elem,
            elem_keys_remove_intro
-             known.borrow-mark_write.new.pin_mirrors
+             known.borrow-mark_write-2.new.pin_mirrors
              known.args.key.now k
              (λ same. grind (ne, same, key_eq_refl k))
              old-elem) ],
@@ -2544,7 +2556,7 @@ tx-impl-Tx-B-delete_-invariant_of-state-in-Err generics known =
              k (grind (known, elem)) in
          grind (known, ne, old-elem,
            elem_keys_remove_intro
-             known.borrow-mark_write.new.pin_mirrors
+             known.borrow-mark_write-2.new.pin_mirrors
              known.args.key.now k
              (λ same. grind (ne, same, key_eq_refl k))
              old-elem) ],
@@ -2584,7 +2596,9 @@ tx-abort_transaction-loop-applied-preserved generics known =
    grind (known, known.loop-applied.invariant),
    λ eq. grind (known, known.loop-applied.invariant, eq),
    λ eq. grind (known, known.loop-applied.invariant, eq),
-   λ eq. grind (known, known.loop-applied.invariant, eq))
+   λ eq. grind (known, known.loop-applied.invariant, eq),
+   grind (known),
+   grind (known))
 
 pub tx-abort_transaction-prove-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tx-abort_transaction-prove-2-goal {𝓁}
 tx-abort_transaction-prove-2 generics known =

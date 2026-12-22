@@ -1,26 +1,23 @@
-# 12. Internal deadlock freedom (Phases A + B1)
+# 12. Internal deadlock freedom (Phases A + B1-B3)
 
-Status: Phase A and Phase B1 landed. The abstract
-wait-for acyclicity theorem is proved
-(`specs/Deadlock.antt`, `proofs/Deadlock.antt`), the
-lock/wait inventory and rank order below are audited
-against the code, and the real hang risks the audit
-found are fixed (section 7). Phase B1 (section 8)
-contract-enforces the rank discipline for the
-leaf/lower locks — agree sources, auth_wal/auth_db,
-db_file/wal_file, meta, root latch, pool state +
-`load_cv`, log state/flush/test mutexes + log cv — via
-the rank token in `src/rank.rt`. **The running system
-is still not claimed deadlock-free**: frame, stripe,
-registry, shape, master, TxState, lifecycle and close
-acquisitions are not yet token-threaded (Phases B2/B3),
-and the B1 boundary tokens at those callers assert the
-caller's minimum held rank by audit, not yet by
-contract. Until B2/B3 land, internal deadlock freedom
-remains a design property audited against this
-document plus stress tests, now with a machine-checked
-acyclicity core, the known no-notifier waits removed,
-and the lower-lock rank order machine-enforced.
+Status: Phases A, B1, B2 and B3 landed (B2+B3 in one
+combined commit; the edits were mixed in one tree and
+gated together, so phase separation is not preserved
+in commit history). The abstract wait-for acyclicity
+theorem is proved (`specs/Deadlock.antt`,
+`proofs/Deadlock.antt`), the lock/wait inventory and
+rank order below are audited against the code, the
+real hang risks the audit found are fixed (section 7),
+and every internal lock class is contract-enforced by
+the rank token in `src/rank.rt`: leaf/lower locks
+(B1), stripe/registry/shape/master and frame latches
+(B2), and TxState/lifecycle/close (B3). There is no
+boundary mint; `entry` is the only mint, at
+public-entry/Drop/test-driver/pre-publication points
+holding no internal lock, enumerated by the sealing
+audit. The conditional claim of section 5 is the
+running-system claim, with its bridge assumptions
+named there; livelock/starvation are excluded.
 
 This extends, and does not replace, the key-lock claim:
 No-Wait key locking already proves no wait-for edge
@@ -223,6 +220,21 @@ edge at all (pin protocol, section 3). Phase B replaces
 the audit half of this bridge with token contracts; the
 frame sub-potential existence and the thread-to-step
 reading remain documented bridge, not contracted.
+Frame latches use `enter_frame` (requires level at or
+above frame rank, refusing the reversed
+stripe-or-lower -> frame edge; sets level to frame
+rank): frame-to-frame order is the sub-potential
+bridge, a guard carries its acquisition save, implicit
+Drop converts that save to a frame-rank token for the
+unpin and leaves the caller token at frame rank (a
+conservative stale level), and explicit release
+restores the saved level capped at TxState rank so a
+sibling guard still held cannot be followed by a
+TxState-or-above acquisition. The scan visitor
+receives the token at frame rank and its contract
+requires it to restore frame rank; the tx visitor's
+acquire/validate are No-Wait bundle operations under
+the leaf latch.
 
 ## 5. Claim statement (precise, conditional)
 
@@ -233,7 +245,7 @@ no-notifier waits and self-reference deadlock found by
 the audit are fixed (section 7). No claim is made that
 the running system follows the rank discipline.
 
-**Phase B target claim:** if (i) every real blocking
+**Phase B claim (landed, conditional):** if (i) every real blocking
 acquisition follows the rank order of section 3
 (token-enforced, sealing-audited), (ii) every frame
 structural edge admits a decreasing sub-potential
@@ -473,29 +485,55 @@ deadlock freedom: the B2/B3 classes above are still
 audited, not enforced, and boundary levels are audited
 assertions.
 
-### B2/B3 (remaining)
+### B2/B3 (landed, combined commit)
 
-- B2: frame latches (with sub-potential as a second
-  token component at coupling/descent sites; PageGuard
-  carries save/token so Drop unpin is threaded, guards
-  escaping into scan visitor closures included), stripe,
-  registry, shape, master. Registry snapshot under a
-  held latch and claim-time registry → master are the
-  known nested shapes.
-- B3: TxState, lifecycle, close; BufferFull park token
-  at TxState (or close on the shutdown force-abort
-  path) across `park_timeout`, bounded exit per entry,
-  no wait-for edge, success not guaranteed.
-- Then: remove every boundary mint, sealing audit over
-  all lock/wait/park/Drop sites with no exception list,
-  mutation check, and the conditional claim of section
-  5 in docs/VERIFICATION.md, README, PROOF_ABSTRACT
-  EN+JA.
+- B2: stripe (lock_manager bundle operations and
+  take_stripes), registry/shape/master (brand helpers,
+  nested registry -> shape -> master in
+  root_publication, closure rank requires/ensures),
+  frame latches (`enter_frame`/`read_frame`/
+  `write_frame`, guard-carried save, Drop unpin under
+  the derived frame token, explicit release capped at
+  TxState rank, internal non-escaping latches restored
+  exactly), tree token threading (locate/get/lookup/
+  put/erase/scan/split/post/install), and the scan
+  visitor closure receiving the token at frame rank
+  with a restore-to-frame postcondition.
+- B3: TxState (public Tx methods and Drop mint entry
+  and lock TxState through the token; helpers require
+  level at or above frame rank so scan-visitor
+  acquire/validate under the leaf latch are legal),
+  lifecycle and close (begin/shutdown/registry
+  snapshot/force-abort threaded; force-abort unlocks
+  TxState explicitly so the token returns to close
+  rank each iteration). BufferFull park: the token is
+  at TxState rank, or frame rank after a tree step,
+  across `park_timeout` (on the shutdown path the same
+  abort runs under TxState acquired below close);
+  bounded exit per entry by the deadline, no wait-for
+  edge, success not guaranteed, and held locks do not
+  block pin-releasers because key-lock requests are
+  No-Wait denied.
+- Every boundary mint is removed and the `boundary`
+  constructor deleted; the sealing audit
+  (`tests/sealing-audit.sh` section 3b) has no
+  exception list for production modules: no raw
+  `.lock()/.read()/.write()/.wait()` outside
+  `rank.rt` (disk file-options builder calls excepted
+  as non-locks), KeyedMutex `.with` inside enter/exit
+  pairs, entry mints only at stated
+  public-entry/Drop/test-driver/pre-publication
+  sites, `park_timeout` only in tx.rt production
+  code. Mutation check: reversing `enter`'s requires
+  is refused by the verified build (exit 1), reverted
+  byte-exact.
 
 ## 9. Trusted base
 
-Phases A and B1 add no axioms, no user `Owns`, no
-`#[unconfined]` to the library or CLI. The abstract
+Phases A and B1-B3 add no axioms, no user `Owns`, no
+`#[unconfined]` to the library or CLI (the only
+`#[unconfined]` in the tree remains the pre-existing
+one in the proved=False test helper). The abstract
 theorem trusts only the existing base (rattle compiler,
 std contracts, AnTT). The audit half trusts the
 inventory above against the code at the Phase A commit;

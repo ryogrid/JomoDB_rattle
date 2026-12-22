@@ -846,7 +846,8 @@ lock_manager-impl-LockManager-B-take_stripes-take-preserved generics known =
    grind (known, known.take.invariant),
    λ f elem. grind (known, known.take.invariant,
      elem, known.borrow-push,
-     elem_append_single_inv))
+     elem_append_single_inv),
+   grind (known, known.take.invariant))
 
 pub lock_manager-impl-LockManager-B-take_stripes-returns {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ →
@@ -2084,7 +2085,8 @@ pub lock_manager-impl-LockManager-B-2-validate_bundle-returns {𝓁} :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ →
     lock_manager-impl-LockManager-B-2-validate_bundle-returns-goal {𝓁}
 lock_manager-impl-LockManager-B-2-validate_bundle-returns generics known =
-  (grind (known,
+  (grind (known),
+   grind (known,
       no_dup_pin_mirror_keys_set known.args.mirrors.old
         known.args.key.now true None (grind (known)),
       no_dup_pin_mirror_keys_set known.args.mirrors.old

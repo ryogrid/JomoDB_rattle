@@ -41,7 +41,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::rank::{RankToken, RANK_TX_STATE};
+use crate::rank::{
+    lock_at, RankToken, RANK_TX_STATE,
+};
 use crate::brand::{
     key_eq_vec,
     AgreeSession, DbBrand, Fragment, MasterState, PinMirrorRt,
@@ -365,6 +367,7 @@ fn acquire_lock<B: DbBrand>(
     state: &mut TxState<B>,
     key: &str,
     mode: LockMode,
+    rank_token: &mut RankToken,
 ) -> bool
     ensures {
         result ≡ true
@@ -398,6 +401,8 @@ fn acquire_lock<B: DbBrand>(
           × specs.lookup_pin_mirror state.new.pin_mirrors
               key.now ≡ Some (e, o)
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     let granted = inner.locks.try_acquire_bundle(
         state.id,
@@ -406,6 +411,7 @@ fn acquire_lock<B: DbBrand>(
         &mut state.bundle,
         &mut state.pin_mirrors,
         &mut state.view_write,
+        rank_token,
     );
     if !granted {
         note_bundle_absent_fields(
@@ -449,6 +455,7 @@ fn validate_lock<B: DbBrand>(
     key: &str,
     value: &Option<Vec<u8>>,
     present: bool,
+    rank_token: &mut RankToken,
 ) -> Option<(bool, Option<Vec<u8>>)>
     requires {
         present ≡ specs.present_of value.now
@@ -481,6 +488,8 @@ fn validate_lock<B: DbBrand>(
         ⊎ state.new.bundle_state
           ≡ types.tx-BundleState.AbsentFinishing
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     if expected != state.id {
         return None;
@@ -493,6 +502,7 @@ fn validate_lock<B: DbBrand>(
         &mut state.bundle,
         &mut state.pin_mirrors,
         &mut state.view_write,
+        rank_token,
     );
     note_bundle_absent_fields(
             &state.bundle,
@@ -517,6 +527,7 @@ fn mark_write<B: DbBrand>(
     key: &str,
     new_value: &Option<Vec<u8>>,
     before: &Option<Vec<u8>>,
+    rank_token: &mut RankToken,
 )
     requires {
         state.old.phase ≡ types.tx-TxPhase.Active
@@ -538,6 +549,8 @@ fn mark_write<B: DbBrand>(
         × state.new.id ≡ state.old.id
         × state.new.lock_keys ≡ state.old.lock_keys
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     let marked = inner.locks.mark_write_bundle(
         state.id,
@@ -547,6 +560,7 @@ fn mark_write<B: DbBrand>(
         &mut state.bundle,
         &mut state.pin_mirrors,
         &mut state.view_write,
+        rank_token,
     );
     // The bundle operation appends (key, before) to
     // view_write on success; on its None path (not an
@@ -583,7 +597,7 @@ fn mark_write<B: DbBrand>(
 // mark idempotently (first entry uncommitted ->
 // committed, later entries the duplicate identity
 // exchange), joining bundle + stripe + master.
-fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
+fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>, rank_token: &mut RankToken)
     requires {
         (e : _) → specs.Elem e state.old.write_set
         → specs.Elem e.key state.old.lock_keys
@@ -598,6 +612,8 @@ fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<
         ⊎ state.new.bundle_state
           ≡ types.tx-BundleState.AbsentFinishing
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     let mut i = 0usize;
     while i < state.write_set.len() {
@@ -608,6 +624,7 @@ fn mark_write_set_committed<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<
             &mut state.bundle,
             &mut state.pin_mirrors,
             &mut state.view_write,
+            rank_token,
         );
         note_bundle_absent_fields(
             &state.bundle,
@@ -653,7 +670,7 @@ fn remove_lock_key(
 // each recorded lock key releases through the bundle
 // operation in acquisition order, so the bundle TxView
 // pinned list drains to [] before the end exchange.
-fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
+fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>, rank_token: &mut RankToken)
     requires {
         state.old.write_set ≡ []
         ⊎ state.old.phase ≡ types.tx-TxPhase.Committed
@@ -679,6 +696,8 @@ fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
         ⊎ state.new.bundle_state
           ≡ types.tx-BundleState.AbsentFinishing
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     let keys = state.lock_keys.clone();
     let mut i = 0usize;
@@ -689,6 +708,7 @@ fn release_locks<B: DbBrand>(inner: &DbInner<B>, state: &mut TxState<B>)
             &mut state.bundle,
             &mut state.pin_mirrors,
             &mut state.view_write,
+            rank_token,
         );
         state.lock_keys =
             remove_lock_key(&state.lock_keys, &keys[i][..]);
@@ -709,6 +729,7 @@ fn append_record<B: DbBrand>(
     inner: &DbInner<B>,
     state: &mut TxState<B>,
     record: &mut LogRecord,
+    rank_token: &mut RankToken,
 ) -> Result<(Lsn, usize)>
     ensures { (p : _) → result ≡ Ok p → p.0 + p.1 < 2 ^ 64 }
     ensures { (p : _) → result ≡ Ok p → p.1 ≥ 25 }
@@ -729,18 +750,17 @@ fn append_record<B: DbBrand>(
         (e : _) → result ≡ Err e
         → e.error ≢ types.error-Error.NotFound
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
     requires claim { specs.IsClaim File-ghosts.allows }
 {
     record.tx_id = state.id;
     record.prev_lsn = state.last_lsn;
     let encoded = encode_log_record(record);
     let size = encoded.len();
-    // TODO(B3): interim boundary at TxState rank; the
-    // caller holds the TxState mutex (state is the
-    // guarded value), and agree/log/file nest below it.
-    let mut rank_token =
-        RankToken::boundary(RANK_TX_STATE);
-    let lsn = inner.wal.append(&encoded[..], &mut rank_token)?;
+    // Frame/TxState rank token threaded
+    // from the caller (design/12 B2/B3).
+    let lsn = inner.wal.append(&encoded[..], rank_token)?;
     // The record end offset is the page stamp; it must not wrap.
     // A WAL this large cannot exist (the append itself wrote at
     // lsn), so this is a corrupt-state guard, not a limit.
@@ -810,6 +830,7 @@ fn mark_finishing<B: DbBrand>(state: &mut TxState<B>)
 fn end_bundle<B: DbBrand>(
     inner: &DbInner<B>,
     state: &mut TxState<B>,
+    rank_token: &mut RankToken,
 )
     requires { state.old.pin_mirrors ≡ [] }
     ensures {
@@ -826,6 +847,8 @@ fn end_bundle<B: DbBrand>(
         × state.new.restored ≡ state.old.restored
         × state.new.pin_mirrors ≡ state.old.pin_mirrors
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     match state.bundle_state {
         BundleState::AbsentEnded => {}
@@ -847,6 +870,7 @@ fn end_bundle<B: DbBrand>(
                 bundle,
                 state.id,
                 &state.view_write[..],
+                rank_token,
             );
             state.bundle_state = BundleState::AbsentEnded;
         }
@@ -858,7 +882,7 @@ fn end_bundle<B: DbBrand>(
 /// answers TxNotActive, and a poisoned Db (sticky WAL error)
 /// answers Error::Io so no applied-but-undecided state is ever
 /// observed in-process (design/03 section 6).
-pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState<B>) -> Result<()>
+pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState<B>, rank_token: &mut RankToken) -> Result<()>
     ensures {
         result ≡ Ok tt
         → state.now.phase ≡ types.tx-TxPhase.Active
@@ -867,6 +891,8 @@ pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState<B>) -
         (e : _) → result ≡ Err e
         → e.error ≢ types.error-Error.NotFound
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≡ rank_token.old.level }
 {
     if inner.is_closing() || inner.is_closed() {
         return Err(ErrorState::new(Error::DbClosed));
@@ -874,12 +900,10 @@ pub(crate) fn check_usable<B: DbBrand>(inner: &DbInner<B>, state: &TxState<B>) -
     if state.phase != TxPhase::Active {
         return Err(ErrorState::new(Error::TxNotActive));
     }
-    // TODO(B3): interim boundary at TxState rank
-    // (caller holds the TxState mutex).
-    let mut rank_token =
-        RankToken::boundary(RANK_TX_STATE);
+    // Frame/TxState rank token threaded
+    // from the caller (design/12 B2/B3).
     if let Some(sticky) = inner.wal
-        .sticky_error(&mut rank_token)
+        .sticky_error(rank_token)
     {
         return Err(sticky);
     }
@@ -1067,6 +1091,7 @@ pub(crate) fn scan_in_range_ok(
 pub(crate) fn abort_transaction<B: DbBrand>(
     inner: &DbInner<B>,
     state: &mut TxState<B>,
+    rank_token: &mut RankToken,
 ) -> Result<()>
     ensures { result ≡ Ok tt → state.new.phase ≡ types.tx-TxPhase.Aborted }
     ensures { result ≡ Ok tt → state.new.lock_keys ≡ [] }
@@ -1106,6 +1131,8 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         ⊎ state.old.phase ≡ types.tx-TxPhase.Active
         ⊎ state.old.phase ≡ types.tx-TxPhase.Aborting
     }
+    requires { rank_token.old.level ≥ 150 }
+    ensures rank { rank_token.new.level ≥ 150 × rank_token.new.level ≤ rank_token.old.level }
     requires claim { specs.IsClaim File-ghosts.allows }
     always io { specs.Kept specs.AllExpected io.log }
 {
@@ -1113,7 +1140,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         // Already finished; releasing again is a no-op for a
         // reachable state (its lock list is empty) and makes
         // the Ok ensures below hold unconditionally.
-        release_locks(inner, state);
+        release_locks(inner, state, rank_token);
         state.bundle = None;
         note_bundle_absent_fields(
             &state.bundle,
@@ -1129,7 +1156,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
         }
         state.pinned.clear();
         state.generation = state.generation.wrapping_add(1);
-        end_bundle(inner, state);
+        end_bundle(inner, state, rank_token);
         return Ok(());
     }
     if state.phase == TxPhase::Committed {
@@ -1148,7 +1175,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
     state.phase = TxPhase::Aborting;
     if state.abort_record_owed && !state.abort_record_done {
         let mut record = LogRecord::abort(state.id, state.last_lsn);
-        match append_record(inner, state, &mut record) {
+        match append_record(inner, state, &mut record, rank_token) {
             Ok((lsn, _size)) => {
                 state.abort_stamp =
                     lsn + (LOG_RECORD_MIN_SIZE as u64);
@@ -1200,13 +1227,13 @@ pub(crate) fn abort_transaction<B: DbBrand>(
                         &key[..], &value[..], abort_stamp,
                         &mut ctx, &mut state.bundle,
                         &mut state.pin_mirrors,
-                        &mut state.view_write)
+                        &mut state.view_write, rank_token)
                 }
                 None => match inner.tree.erase(
                     &key[..], abort_stamp, &mut ctx,
                     &mut state.bundle,
                     &mut state.pin_mirrors,
-                    &mut state.view_write) {
+                    &mut state.view_write, rank_token) {
                     Ok(()) => Ok(()),
                     Err(e) => {
                         if e.error == Error::NotFound {
@@ -1298,6 +1325,7 @@ pub(crate) fn abort_transaction<B: DbBrand>(
                         &mut state.bundle,
                         &mut state.pin_mirrors,
                         &mut state.view_write,
+                        rank_token,
                     ) {
                         Some(prov) => {
                             if prov != before {
@@ -1372,10 +1400,10 @@ pub(crate) fn abort_transaction<B: DbBrand>(
             }
         }
     }
-    release_locks(inner, state);
+    release_locks(inner, state, rank_token);
     state.pinned.clear();
     state.generation = state.generation.wrapping_add(1);
-    end_bundle(inner, state);
+    end_bundle(inner, state, rank_token);
     state.phase = TxPhase::Aborted;
     match first_error {
         Some(e) => Err(e),
@@ -1575,7 +1603,12 @@ impl<B: DbBrand> Tx<B> {
 
 
     pub fn id(&self) -> TxId {
-        self.state.lock().id
+        // Public entry: no internal lock held.
+        let mut rank_token = RankToken::entry();
+        let (guard, _save) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
+        guard.id
     }
 
     /// Insert or overwrite. Validation errors and the
@@ -1620,14 +1653,17 @@ impl<B: DbBrand> Tx<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         let state = &mut *guard;
         if self.generation_shadow != state.generation {
             self.pinned_shadow.clear();
             self.shadow_valid = false;
             self.generation_shadow = state.generation;
         }
-        match check_usable(&inner, state) {
+        match check_usable(&inner, state, &mut rank_token) {
             Ok(()) => {}
             Err(e) => {
                 self.pinned_shadow.clear();
@@ -1639,14 +1675,14 @@ impl<B: DbBrand> Tx<B> {
         if value.len() > ABSOLUTE_MAX_VALUE_SIZE {
             return Err(ErrorState::new(Error::ValueTooLarge));
         }
-        if !acquire_lock(&inner, state, key, LockMode::Exclusive) {
-            let _ = abort_transaction(&inner, state);
+        if !acquire_lock(&inner, state, key, LockMode::Exclusive, &mut rank_token) {
+            let _ = abort_transaction(&inner, state, &mut rank_token);
             return Err(ErrorState::new(Error::TxAborted));
         }
-        let lookup = match inner.tree.lookup(key) {
+        let lookup = match inner.tree.lookup(key, &mut rank_token) {
             Ok(l) => l,
             Err(e) => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(e);
             }
         };
@@ -1661,6 +1697,7 @@ impl<B: DbBrand> Tx<B> {
             key,
             &lookup.value,
             lookup.value.is_some(),
+            &mut rank_token,
         ) {
             Some((own, _prov)) => {
                 if !pinned_corresponds(
@@ -1669,7 +1706,7 @@ impl<B: DbBrand> Tx<B> {
                     &lookup.value,
                     self.shadow_valid,
                 ) {
-                    let _ = abort_transaction(&inner, state);
+                    let _ = abort_transaction(&inner, state, &mut rank_token);
                     self.pinned_shadow.clear();
                     self.shadow_valid = false;
                     return Err(ErrorState::new(
@@ -1701,7 +1738,7 @@ impl<B: DbBrand> Tx<B> {
                 self.shadow_valid = true;
             }
             None => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(ErrorState::new(Error::TxAborted));
             }
         }
@@ -1722,10 +1759,10 @@ impl<B: DbBrand> Tx<B> {
             lookup.value.clone(),
             Some(value.to_vec()),
         );
-        let (lsn, size) = match append_record(&inner, state, &mut record) {
+        let (lsn, size) = match append_record(&inner, state, &mut record, &mut rank_token) {
             Ok(pair) => pair,
             Err(e) => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(e);
             }
         };
@@ -1739,6 +1776,7 @@ impl<B: DbBrand> Tx<B> {
             key,
             &new_value,
             &lookup.value,
+            &mut rank_token,
         );
         // Writer tie context (design/10 sections 3.3,
         // 5.2): tree application ties the applied key
@@ -1756,7 +1794,7 @@ impl<B: DbBrand> Tx<B> {
         let applied = inner.tree.put(
             key, value, lsn + (size as u64), &mut ctx,
             &mut state.bundle, &mut state.pin_mirrors,
-            &mut state.view_write);
+            &mut state.view_write, &mut rank_token);
         drop(ctx);
         note_bundle_absent_fields(
             &state.bundle,
@@ -1780,6 +1818,7 @@ impl<B: DbBrand> Tx<B> {
                     key,
                     &observed,
                     true,
+                    &mut rank_token,
                 ) {
                     Some((own, _prov)) => {
                         self.observed_value = observed.clone();
@@ -1806,7 +1845,7 @@ impl<B: DbBrand> Tx<B> {
                         Ok(())
                     }
                     None => {
-                        let _ = abort_transaction(&inner, state);
+                        let _ = abort_transaction(&inner, state, &mut rank_token);
                         Err(ErrorState::new(Error::TxAborted))
                     }
                 }
@@ -1817,7 +1856,7 @@ impl<B: DbBrand> Tx<B> {
                 // this operation's before-image. No provenance
                 // transition at the failure site: the undo
                 // transitions cover it (design/09 section 6.2).
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 Err(e)
             }
         }
@@ -1872,14 +1911,17 @@ impl<B: DbBrand> Tx<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         let state = &mut *guard;
         if self.generation_shadow != state.generation {
             self.pinned_shadow.clear();
             self.shadow_valid = false;
             self.generation_shadow = state.generation;
         }
-        match check_usable(&inner, state) {
+        match check_usable(&inner, state, &mut rank_token) {
             Ok(()) => {}
             Err(e) => {
                 self.pinned_shadow.clear();
@@ -1888,8 +1930,8 @@ impl<B: DbBrand> Tx<B> {
             }
         }
         validate_key_arg(key, false)?;
-        if !acquire_lock(&inner, state, key, LockMode::Shared) {
-            let _ = abort_transaction(&inner, state);
+        if !acquire_lock(&inner, state, key, LockMode::Shared, &mut rank_token) {
+            let _ = abort_transaction(&inner, state, &mut rank_token);
             return Err(ErrorState::new(Error::TxAborted));
         }
         // Pinning validation after the tree read, under the
@@ -1898,7 +1940,7 @@ impl<B: DbBrand> Tx<B> {
         // own = false forces committed (design/09
         // sections 2.2, 6.3). Validation None is unreachable
         // and aborts like a conflict.
-        match inner.tree.get(key) {
+        match inner.tree.get(key, &mut rank_token) {
             Ok(v) => {
                 let observed = Some(v.clone());
                 match validate_lock(
@@ -1908,6 +1950,7 @@ impl<B: DbBrand> Tx<B> {
                     key,
                     &observed,
                     true,
+                    &mut rank_token,
                 ) {
                     Some((own, _prov)) => {
                         if !pinned_corresponds(
@@ -1917,7 +1960,7 @@ impl<B: DbBrand> Tx<B> {
                             self.shadow_valid,
                         ) {
                             let _ = abort_transaction(
-                                &inner, state,
+                                &inner, state, &mut rank_token,
                             );
                             self.pinned_shadow.clear();
                             self.shadow_valid = false;
@@ -1957,7 +2000,7 @@ impl<B: DbBrand> Tx<B> {
                         Ok(v)
                     }
                     None => {
-                        let _ = abort_transaction(&inner, state);
+                        let _ = abort_transaction(&inner, state, &mut rank_token);
                         Err(ErrorState::new(Error::TxAborted))
                     }
                 }
@@ -1972,6 +2015,7 @@ impl<B: DbBrand> Tx<B> {
                         key,
                         &observed,
                         false,
+                        &mut rank_token,
                     ) {
                         Some((own, _prov)) => {
                             if !pinned_corresponds(
@@ -1981,7 +2025,7 @@ impl<B: DbBrand> Tx<B> {
                                 self.shadow_valid,
                             ) {
                                 let _ = abort_transaction(
-                                    &inner, state,
+                                    &inner, state, &mut rank_token,
                                 );
                                 self.pinned_shadow.clear();
                                 self.shadow_valid = false;
@@ -2016,12 +2060,12 @@ impl<B: DbBrand> Tx<B> {
                             Err(e)
                         }
                         None => {
-                            let _ = abort_transaction(&inner, state);
+                            let _ = abort_transaction(&inner, state, &mut rank_token);
                             Err(ErrorState::new(Error::TxAborted))
                         }
                     }
                 } else {
-                    let _ = abort_transaction(&inner, state);
+                    let _ = abort_transaction(&inner, state, &mut rank_token);
                     Err(e)
                 }
             }
@@ -2066,14 +2110,17 @@ impl<B: DbBrand> Tx<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         let state = &mut *guard;
         if self.generation_shadow != state.generation {
             self.pinned_shadow.clear();
             self.shadow_valid = false;
             self.generation_shadow = state.generation;
         }
-        match check_usable(&inner, state) {
+        match check_usable(&inner, state, &mut rank_token) {
             Ok(()) => {}
             Err(e) => {
                 self.pinned_shadow.clear();
@@ -2082,14 +2129,14 @@ impl<B: DbBrand> Tx<B> {
             }
         }
         validate_key_arg(key, false)?;
-        if !acquire_lock(&inner, state, key, LockMode::Exclusive) {
-            let _ = abort_transaction(&inner, state);
+        if !acquire_lock(&inner, state, key, LockMode::Exclusive, &mut rank_token) {
+            let _ = abort_transaction(&inner, state, &mut rank_token);
             return Err(ErrorState::new(Error::TxAborted));
         }
-        let lookup = match inner.tree.lookup(key) {
+        let lookup = match inner.tree.lookup(key, &mut rank_token) {
             Ok(l) => l,
             Err(e) => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(e);
             }
         };
@@ -2102,6 +2149,7 @@ impl<B: DbBrand> Tx<B> {
             key,
             &lookup.value,
             lookup.value.is_some(),
+            &mut rank_token,
         ) {
             Some((own, _prov)) => {
                 if !pinned_corresponds(
@@ -2110,7 +2158,7 @@ impl<B: DbBrand> Tx<B> {
                     &lookup.value,
                     self.shadow_valid,
                 ) {
-                    let _ = abort_transaction(&inner, state);
+                    let _ = abort_transaction(&inner, state, &mut rank_token);
                     self.pinned_shadow.clear();
                     self.shadow_valid = false;
                     return Err(ErrorState::new(
@@ -2142,7 +2190,7 @@ impl<B: DbBrand> Tx<B> {
                 self.shadow_valid = true;
             }
             None => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(ErrorState::new(Error::TxAborted));
             }
         }
@@ -2156,10 +2204,10 @@ impl<B: DbBrand> Tx<B> {
             lookup.value.clone(),
             None,
         );
-        let (lsn, size) = match append_record(&inner, state, &mut record) {
+        let (lsn, size) = match append_record(&inner, state, &mut record, &mut rank_token) {
             Ok(pair) => pair,
             Err(e) => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(e);
             }
         };
@@ -2171,6 +2219,7 @@ impl<B: DbBrand> Tx<B> {
             key,
             &absent_value,
             &lookup.value,
+            &mut rank_token,
         );
         let mut ctx = LeafTieCtx {
             kind: 2,
@@ -2184,7 +2233,7 @@ impl<B: DbBrand> Tx<B> {
         let applied = inner.tree.erase(
             key, lsn + (size as u64), &mut ctx,
             &mut state.bundle, &mut state.pin_mirrors,
-            &mut state.view_write);
+            &mut state.view_write, &mut rank_token);
         drop(ctx);
         note_bundle_absent_fields(
             &state.bundle,
@@ -2205,6 +2254,7 @@ impl<B: DbBrand> Tx<B> {
                     key,
                     &observed,
                     false,
+                    &mut rank_token,
                 ) {
                     Some((own, _prov)) => {
                         self.observed_value = observed.clone();
@@ -2231,13 +2281,13 @@ impl<B: DbBrand> Tx<B> {
                         return Ok(())
                     }
                     None => {
-                        let _ = abort_transaction(&inner, state);
+                        let _ = abort_transaction(&inner, state, &mut rank_token);
                         return Err(ErrorState::new(Error::TxAborted))
                     }
                 }
             }
             Err(e) => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 return Err(e)
             }
         }
@@ -2278,14 +2328,17 @@ impl<B: DbBrand> Tx<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         let state = &mut *guard;
         if self.generation_shadow != state.generation {
             self.pinned_shadow.clear();
             self.shadow_valid = false;
             self.generation_shadow = state.generation;
         }
-        match check_usable(&inner, state) {
+        match check_usable(&inner, state, &mut rank_token) {
             Ok(()) => {}
             Err(e) => {
                 self.pinned_shadow.clear();
@@ -2307,8 +2360,11 @@ impl<B: DbBrand> Tx<B> {
             // ObservedOk over the collected entries) holds
             // for every ScanAcc value, so it needs no
             // closure clause to survive the generic scan.
-            let mut visit = |key: &str, value: &[u8]| -> Result<bool> {
-                if !acquire_lock(inner_ref, state, key, LockMode::Shared)
+            let mut visit = |key: &str, value: &[u8], rank_token: &mut RankToken| -> Result<bool>
+                requires { rank_token.old.level ≡ 150 }
+                ensures { rank_token.new.level ≡ 150 }
+            {
+                if !acquire_lock(inner_ref, state, key, LockMode::Shared, rank_token)
                 {
                     acc.denied = true;
                     return Ok(false);
@@ -2339,7 +2395,7 @@ impl<B: DbBrand> Tx<B> {
                     acc.denied = true;
                     return Ok(false);
                 }
-                match validate_lock(inner_ref, state, acc.me, key, &observed, true) {
+                match validate_lock(inner_ref, state, acc.me, key, &observed, true, rank_token) {
                     Some((own, _prov)) => {
                         state.pinned = update_pinned(
                             &state.pinned,
@@ -2359,12 +2415,12 @@ impl<B: DbBrand> Tx<B> {
                     }
                 }
             };
-            inner.tree.scan_range_visit(start, end, &mut visit)
+            inner.tree.scan_range_visit(start, end, &mut visit, &mut rank_token)
         };
         match scanned {
             Ok(_complete) => {
                 if acc.denied {
-                    let _ = abort_transaction(&inner, state);
+                    let _ = abort_transaction(&inner, state, &mut rank_token);
                     self.pinned_shadow.clear();
                 self.shadow_valid = false;
                     Err(ErrorState::new(Error::TxAborted))
@@ -2379,7 +2435,7 @@ impl<B: DbBrand> Tx<B> {
                     // to this transaction in the ensures,
                     // since the generic tree scan does not
                     // transport capture equalities.
-                    let _ = abort_transaction(&inner, state);
+                    let _ = abort_transaction(&inner, state, &mut rank_token);
                     Err(ErrorState::new(Error::TxAborted))
                 } else {
                     prove! {
@@ -2402,7 +2458,7 @@ impl<B: DbBrand> Tx<B> {
                 }
             }
             Err(e) => {
-                let _ = abort_transaction(&inner, state);
+                let _ = abort_transaction(&inner, state, &mut rank_token);
                 Err(e)
             }
         }
@@ -2454,14 +2510,17 @@ impl<B: DbBrand> Tx<B> {
         }
     {
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         let state = &mut *guard;
         if self.generation_shadow != state.generation {
             self.pinned_shadow.clear();
             self.shadow_valid = false;
             self.generation_shadow = state.generation;
         }
-        match check_usable(&inner, state) {
+        match check_usable(&inner, state, &mut rank_token) {
             Ok(()) => {}
             Err(e) => {
                 self.pinned_shadow.clear();
@@ -2479,7 +2538,7 @@ impl<B: DbBrand> Tx<B> {
         if state.write_set.len() > 0 {
             let mut record = LogRecord::commit(state.id, state.last_lsn);
             let (lsn, size) =
-                match append_record(&inner, state, &mut record) {
+                match append_record(&inner, state, &mut record, &mut rank_token) {
                     Ok(pair) => pair,
                     Err(e) => {
                         // Poisoned commit (design/09
@@ -2491,24 +2550,21 @@ impl<B: DbBrand> Tx<B> {
                         // check_usable excludes poisoned-Db
                         // observations from the claim scope.
                         // No runtime undo, as before.
-                        mark_write_set_committed(&inner, state);
+                        mark_write_set_committed(&inner, state, &mut rank_token);
                         mark_finishing(state);
                         state.phase = TxPhase::Aborted;
-                        release_locks(&inner, state);
+                        release_locks(&inner, state, &mut rank_token);
                         state.pinned.clear();
                         state.generation =
                             state.generation.wrapping_add(1);
-                        end_bundle(&inner, state);
+                        end_bundle(&inner, state, &mut rank_token);
                         self.pinned_shadow.clear();
                 self.shadow_valid = false;
                         return Err(e);
                     }
                 };
-            // TODO(B3): interim boundary at TxState
-            // rank (commit holds the TxState mutex);
-            // test/flush/log/file nest below it.
-            let mut rank_token =
-                RankToken::boundary(RANK_TX_STATE);
+            // Frame/TxState rank token threaded
+            // from the caller (design/12 B2/B3).
             match inner.wal.flush_exact(
                 lsn + (size as u64),
                 &mut self.agree,
@@ -2522,14 +2578,14 @@ impl<B: DbBrand> Tx<B> {
                     // Poisoned commit: as at the append
                     // failure above (design/09 section 6.2
                     // option (a), committed-or-poisoned).
-                    mark_write_set_committed(&inner, state);
+                    mark_write_set_committed(&inner, state, &mut rank_token);
                     mark_finishing(state);
                     state.phase = TxPhase::Aborted;
-                    release_locks(&inner, state);
+                    release_locks(&inner, state, &mut rank_token);
                     state.pinned.clear();
                     state.generation =
                         state.generation.wrapping_add(1);
-                    end_bundle(&inner, state);
+                    end_bundle(&inner, state, &mut rank_token);
                     self.pinned_shadow.clear();
                 self.shadow_valid = false;
                     return Err(e);
@@ -2539,13 +2595,13 @@ impl<B: DbBrand> Tx<B> {
         // WAL flush succeeded (or read-only): written keys
         // transition to Committed (present preserved) before
         // holders are released (design/09 section 6.2).
-        mark_write_set_committed(&inner, state);
+        mark_write_set_committed(&inner, state, &mut rank_token);
         mark_finishing(state);
         state.phase = TxPhase::Committed;
-        release_locks(&inner, state);
+        release_locks(&inner, state, &mut rank_token);
         state.pinned.clear();
         state.generation = state.generation.wrapping_add(1);
-        end_bundle(&inner, state);
+        end_bundle(&inner, state, &mut rank_token);
         self.pinned_shadow.clear();
                 self.shadow_valid = false;
         Ok(())
@@ -2569,7 +2625,10 @@ impl<B: DbBrand> Tx<B> {
         always io { specs.Kept specs.AllExpected io.log }
     {
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         let state = &mut *guard;
         self.pinned_shadow.clear();
                 self.shadow_valid = false;
@@ -2577,14 +2636,14 @@ impl<B: DbBrand> Tx<B> {
             && !inner.is_closing()
             && !inner.is_closed()
         {
-            return abort_transaction(&inner, state);
+            return abort_transaction(&inner, state, &mut rank_token);
         }
         if self.generation_shadow != state.generation {
             self.pinned_shadow.clear();
             self.shadow_valid = false;
             self.generation_shadow = state.generation;
         }
-        match check_usable(&inner, state) {
+        match check_usable(&inner, state, &mut rank_token) {
             Ok(()) => {}
             Err(e) => {
                 self.pinned_shadow.clear();
@@ -2592,7 +2651,7 @@ impl<B: DbBrand> Tx<B> {
                 return Err(e);
             }
         }
-        abort_transaction(&inner, state)
+        abort_transaction(&inner, state, &mut rank_token)
     }
 }
 
@@ -2625,17 +2684,20 @@ impl<B: DbBrand> Drop for Tx<B> {
         // mutex: whichever runs second observes the phase the
         // first left.
         let inner = self.inner.clone();
-        let mut guard = self.state.lock();
+        let mut rank_token = RankToken::entry();
+        let (mut guard, _save_state) = lock_at(
+            &mut rank_token, RANK_TX_STATE,
+            &self.state);
         if guard.phase == TxPhase::Active
             || guard.phase == TxPhase::Aborting
         {
             if guard.write_set.len() == 0 && !guard.abort_record_owed {
-                release_locks(&inner, &mut *guard);
+                release_locks(&inner, &mut *guard, &mut rank_token);
                 guard.pinned.clear();
                 guard.generation =
                     guard.generation.wrapping_add(1);
                 mark_finishing(&mut *guard);
-                end_bundle(&inner, &mut *guard);
+                end_bundle(&inner, &mut *guard, &mut rank_token);
                 guard.phase = TxPhase::Aborted;
             } else if guard.phase == TxPhase::Active {
                 guard.abort_stamp = guard.last_record_end;

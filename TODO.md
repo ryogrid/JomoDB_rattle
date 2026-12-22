@@ -1018,15 +1018,32 @@ in the abstract-trace style.
       crash, stress, C++ compat both directions);
       scratch mutation reversing enter requires
       refused, reverted byte-exact.
-- [ ] Phase B2: frame latches (sub-potential token
-      component at coupling/descent; PageGuard carries
-      save/token, Drop unpin threaded, scan visitor
-      closure guards), stripe, registry, shape, master.
-- [ ] Phase B3: TxState, lifecycle, close; remove all
-      boundary mints; sealing audit with no exception
-      list; mutation check (reversed acquisition
-      refused); then the conditional claim of design/12
-      section 5 for the running system. BufferFull park
-      explicitly: token at TxState/close level across
-      park_timeout, bounded exit per entry, no wait-for
-      edge, success not guaranteed.
+- [x] Phase B2: frame latches (enter_frame at-or-above
+      frame rank, structural sub-potential bridge;
+      PageGuard carries its acquisition save, Drop
+      unpin under the derived frame token, explicit
+      release capped at TxState rank, scan visitor
+      closure receives the token at frame rank with a
+      restore postcondition), stripe, registry, shape,
+      master token-threaded.
+- [x] Phase B3: TxState, lifecycle, close threaded;
+      all boundary mints removed and the boundary
+      constructor deleted; sealing audit with no
+      exception list for production modules; mutation
+      check (reversed enter requires refused, exit 1,
+      reverted byte-exact); conditional claim of
+      design/12 section 5 for the running system, with
+      bridge assumptions named and livelock/starvation
+      excluded. BufferFull park explicitly: token at
+      TxState rank (frame rank after a tree step;
+      TxState below close on the shutdown path) across
+      park_timeout, bounded exit per entry, no
+      wait-for edge, success not guaranteed.
+      B2+B3 landed in one combined commit (edits were
+      mixed in one tree and gated together; phase
+      separation is not preserved in commit history).
+      Gates: verified build //crates/jomodb:all + cli
+      + test-helper exit 0, no axioms, no new
+      Owns/unconfined, build.sh exit 0, run-all green
+      (304 unit, sealing audit, repl, crash, stress,
+      C++ compat both directions).

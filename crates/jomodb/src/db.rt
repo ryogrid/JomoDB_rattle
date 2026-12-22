@@ -46,7 +46,10 @@ use crate::disk::{
 use crate::error::{Error, ErrorState, Result};
 use crate::lock_manager::LockManager;
 use crate::log_manager::LogManager;
-use crate::rank::{RankToken, RANK_CLOSE, RANK_LIFECYCLE};
+use crate::rank::{
+    lock_at, unlock_at, RankToken, RANK_CLOSE,
+    RANK_LIFECYCLE, RANK_TX_STATE,
+};
 use crate::log_record::{encode_log_record, LogRecord};
 use crate::page::{
     decode_meta_page, Lsn, MetaPage, TreePage, PAGE_SIZE,
@@ -152,14 +155,32 @@ impl<B: DbBrand> DbInner<B> {
         self.closed_flag.load(Ordering::SeqCst)
     }
 
-    fn set_closing(&self) {
+    fn set_closing(&self, rank_token: &mut RankToken)
+        requires { rank_token.old.level > 170 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         self.closing_flag.store(true, Ordering::SeqCst);
-        self.lifecycle.lock().closing = true;
+        let (mut life, save) = lock_at(
+            rank_token, RANK_LIFECYCLE,
+            &self.lifecycle);
+        life.closing = true;
+        unlock_at(rank_token, life, save);
     }
 
-    fn set_closed(&self) {
+    fn set_closed(&self, rank_token: &mut RankToken)
+        requires { rank_token.old.level > 170 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         self.closed_flag.store(true, Ordering::SeqCst);
-        self.lifecycle.lock().closed = true;
+        let (mut life, save) = lock_at(
+            rank_token, RANK_LIFECYCLE,
+            &self.lifecycle);
+        life.closed = true;
+        unlock_at(rank_token, life, save);
         self.tree.set_closed();
     }
 
@@ -167,11 +188,23 @@ impl<B: DbBrand> DbInner<B> {
     // lifecycle mutex (begin, before the master exchange,
     // so TxState locks are never nested inside the master
     // mutex).
-    fn prune_registry(life: &mut Lifecycle<B>) {
+    fn prune_registry(
+        life: &mut Lifecycle<B>,
+        rank_token: &mut RankToken,
+    )
+        requires { rank_token.old.level ≡ 170 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
         let mut kept: Vec<Arc<Mutex<TxState<B>>>> = Vec::new();
         let mut i = 0usize;
         while i < life.registry.len() {
-            let phase = life.registry[i].lock().phase;
+            let (state, save) = lock_at(
+                rank_token, RANK_TX_STATE,
+                &life.registry[i]);
+            let phase = state.phase;
+            unlock_at(rank_token, state, save);
             if phase == TxPhase::Active || phase == TxPhase::Aborting {
                 kept.push(life.registry[i].clone());
             }
@@ -180,13 +213,26 @@ impl<B: DbBrand> DbInner<B> {
         life.registry = kept;
     }
 
-    fn registry_snapshot(&self) -> Vec<Arc<Mutex<TxState<B>>>> {
-        let mut life = self.lifecycle.lock();
+    fn registry_snapshot(
+        &self, rank_token: &mut RankToken,
+    ) -> Vec<Arc<Mutex<TxState<B>>>>
+        requires { rank_token.old.level > 170 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let (mut life, save_life) = lock_at(
+            rank_token, RANK_LIFECYCLE,
+            &self.lifecycle);
         let mut out: Vec<Arc<Mutex<TxState<B>>>> = Vec::new();
         let mut kept: Vec<Arc<Mutex<TxState<B>>>> = Vec::new();
         let mut i = 0usize;
         while i < life.registry.len() {
-            let phase = life.registry[i].lock().phase;
+            let (state, save) = lock_at(
+                rank_token, RANK_TX_STATE,
+                &life.registry[i]);
+            let phase = state.phase;
+            unlock_at(rank_token, state, save);
             if phase == TxPhase::Active || phase == TxPhase::Aborting {
                 out.push(life.registry[i].clone());
                 kept.push(life.registry[i].clone());
@@ -194,15 +240,27 @@ impl<B: DbBrand> DbInner<B> {
             i += 1;
         }
         life.registry = kept;
+        unlock_at(rank_token, life, save_life);
         out
     }
 
-    fn active_tx_count(&self) -> usize {
-        let snapshot = self.registry_snapshot();
+    fn active_tx_count(
+        &self, rank_token: &mut RankToken,
+    ) -> usize
+        requires { rank_token.old.level > 170 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
+    {
+        let snapshot = self.registry_snapshot(rank_token);
         let mut count = 0usize;
         let mut i = 0usize;
         while i < snapshot.len() {
-            let phase = snapshot[i].lock().phase;
+            let (state, save) = lock_at(
+                rank_token, RANK_TX_STATE,
+                &snapshot[i]);
+            let phase = state.phase;
+            unlock_at(rank_token, state, save);
             if phase == TxPhase::Active || phase == TxPhase::Aborting {
                 count += 1;
             }
@@ -218,19 +276,33 @@ impl<B: DbBrand> DbInner<B> {
     // transaction, so its undo provenance transitions
     // (design/09 section 6.2) cover shutdown; flush and
     // checkpoint set no cells and transition nothing.
-    fn force_abort_all(&self) -> Option<ErrorState>
+    fn force_abort_all(
+        &self, rank_token: &mut RankToken,
+    ) -> Option<ErrorState>
+        requires { rank_token.old.level ≡ 180 }
+        ensures rank {
+            rank_token.new.level ≡ rank_token.old.level
+        }
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
-        let snapshot = self.registry_snapshot();
+        let snapshot = self.registry_snapshot(rank_token);
         let mut first_error: Option<ErrorState> = None;
         let mut i = 0usize;
         while i < snapshot.len() {
-            let mut guard = snapshot[i].lock();
+            let (mut guard, save_state) = lock_at(
+                rank_token, RANK_TX_STATE,
+                &snapshot[i]);
             if guard.phase == TxPhase::Active
                 || guard.phase == TxPhase::Aborting
             {
-                match abort_transaction(self, &mut *guard) {
+                // BufferFull park inside abort runs at
+                // TxState rank (token level 160, or
+                // frame 150 after a tree step): bounded
+                // exit per entry, no wait-for edge,
+                // success not guaranteed (design/12).
+                match abort_transaction(
+                    self, &mut *guard, rank_token) {
                     Ok(()) => {}
                     Err(e) => {
                         if first_error.is_none() {
@@ -239,6 +311,7 @@ impl<B: DbBrand> DbInner<B> {
                     }
                 }
             }
+            unlock_at(rank_token, guard, save_state);
             i += 1;
         }
         first_error
@@ -258,18 +331,24 @@ impl<B: DbBrand> DbInner<B> {
         requires claim { specs.IsClaim File-ghosts.allows }
         always io { specs.Kept specs.AllExpected io.log }
     {
-        let _close_guard = self.close_mutex.lock();
-        // TODO(B3): interim boundary at close rank; the
-        // close guard is held for the whole shutdown, and
-        // every B1 acquisition below threads this token.
-        let mut rank_token =
-            RankToken::boundary(RANK_CLOSE);
+        // Public entry (Db::shutdown): no internal
+        // lock held; close mutex is the first
+        // acquisition, held for the whole shutdown.
+        let mut rank_token = RankToken::entry();
+        let (_close_guard, _save_close) = lock_at(
+            &mut rank_token, RANK_CLOSE,
+            &self.close_mutex);
         {
-            let life = self.lifecycle.lock();
-            if life.shutdown_done {
+            let (life, save_life) = lock_at(
+                &mut rank_token, RANK_LIFECYCLE,
+                &self.lifecycle);
+            let shutdown_done = life.shutdown_done;
+            let close_attempted = life.close_attempted;
+            unlock_at(&mut rank_token, life, save_life);
+            if shutdown_done {
                 return Ok(());
             }
-            if life.close_attempted {
+            if close_attempted {
                 // Files already closed by a completed shutdown
                 // (shutdown_done above normally catches this);
                 // the verified protocol (and its Checkpoint)
@@ -277,9 +356,9 @@ impl<B: DbBrand> DbInner<B> {
                 return Err(ErrorState::new(Error::DbClosed));
             }
         }
-        self.set_closing();
-        let mut first_error = self.force_abort_all();
-        if first_error.is_some() || self.active_tx_count() != 0 {
+        self.set_closing(&mut rank_token);
+        let mut first_error = self.force_abort_all(&mut rank_token);
+        if first_error.is_some() || self.active_tx_count(&mut rank_token) != 0 {
             // H1 gate: a failed force-abort (including pending
             // undo, TxPhase::Aborting) stops shutdown here —
             // no write-back certification, no Checkpoint, files
@@ -293,7 +372,7 @@ impl<B: DbBrand> DbInner<B> {
                 None => Err(ErrorState::corrupt()),
             };
         }
-        self.set_closed();
+        self.set_closed(&mut rank_token);
         let flushed = self.pool.flush_all_dirty(&mut rank_token);
         if let Err(e) = flushed {
             if first_error.is_none() {
@@ -369,9 +448,12 @@ impl<B: DbBrand> DbInner<B> {
             Some(e) => Err(e),
             None => {
                 self.disk.close_files(&mut rank_token);
-                let mut life = self.lifecycle.lock();
+                let (mut life, save_life) = lock_at(
+                    &mut rank_token, RANK_LIFECYCLE,
+                    &self.lifecycle);
                 life.close_attempted = true;
                 life.shutdown_done = true;
+                unlock_at(&mut rank_token, life, save_life);
                 Ok(())
             }
         }
@@ -623,6 +705,7 @@ fn build_inner<B: DbBrand>(
                 reservoir.bound,
                 reservoir.known_pages.clone(),
                 true,
+                &mut rank_token,
             );
         let (auth_wal, auth_db, covered, synced, written) =
             disk.take_auth(
@@ -696,6 +779,7 @@ fn build_inner<B: DbBrand>(
                         reservoir.bound,
                         reservoir.known_pages.clone(),
                         true,
+                        &mut rank_token,
                     );
                 let (auth_wal, auth_db, covered, synced, written) =
                     disk.take_auth(
@@ -851,6 +935,9 @@ fn reclaim_inner<B: DbBrand>(
           < 18446744073709551615
     }
 {
+    // Failed-open reclaim, pre-publication, no internal
+    // lock held: entry token.
+    let mut rank_token = RankToken::entry();
     let (master, m_next, m_active, m_auth_keys,
         m_known_pages, m_bound) =
         MasterState::take(
@@ -860,14 +947,13 @@ fn reclaim_inner<B: DbBrand>(
             reservoir.bound,
             reservoir.known_pages.clone(),
             false,
+            &mut rank_token,
         );
-    // Failed-open reclaim, pre-publication, no internal
-    // lock held: entry token.
-    let mut rank_token = RankToken::entry();
     let (shape, shape_root, shape_level, shape_epoch) =
         ShapeState::take(
             &inner.tree.shape,
             &mut inner.shape_token,
+            &mut rank_token,
         );
     let (auth_wal, auth_db, covered, synced, written) =
         inner.disk.take_auth(
@@ -893,6 +979,7 @@ fn reclaim_inner<B: DbBrand>(
         RegistryState::take(
             &inner.pool.registry,
             &mut inner.registry_token,
+            &mut rank_token,
         );
     if !nat_vec_eq(&m_known_pages[..], &reg_known[..])
         || m_bound != reg_bound
@@ -919,7 +1006,7 @@ fn reclaim_inner<B: DbBrand>(
         m_next, m_active, m_auth_keys, m_known_pages,
         m_bound,
     );
-    let stripes = inner.locks.take_stripes();
+    let stripes = inner.locks.take_stripes(&mut rank_token);
     reservoir.join_pieces(Pieces {
         master: master,
         shape: shape,
@@ -1245,7 +1332,7 @@ fn open_existing_once<B: DbBrand>(
     // Recovery phases 2-3 — redo committed after-images, undo
     // losers. A checksum failure during replay is a torn DB
     // page: Error::Corrupt, and a rebuild trigger.
-    match run_recovery(&inner.tree, &inner.disk, &analysis) {
+    match run_recovery(&inner.tree, &inner.disk, &analysis, &mut rank_token) {
         // The outcome (undo applications + facts) is
         // dropped here, at publication: transient open
         // state, not retained for the life of the Db
@@ -1383,8 +1470,8 @@ fn rebuild_from_log<B: DbBrand>(
     // empty registry of this wiring. Carried known
     // pages take the exact fallback; replay proceeds
     // exactly either way.
-    inner.pool.create_root(1, 0, false);
-    let replayed = replay_committed(&inner.tree, &inner.disk, analysis);
+    inner.pool.create_root(1, 0, false, &mut rank_token);
+    let replayed = replay_committed(&inner.tree, &inner.disk, analysis, &mut rank_token);
     if let Err(e) = replayed {
         // Reclaim fragments, then drop inner (closes the
         // rebuild file unflushed); the original stands
@@ -1578,7 +1665,7 @@ impl<B: DbBrand> Db<B> {
         // 5.7): fresh root leaf page 1, tied FullRange,
         // empty cells, on the empty registry. Exact
         // fallback preserves behavior.
-        inner.pool.create_root(1, 0, false);
+        inner.pool.create_root(1, 0, false, &mut rank_token);
         Ok(Db {
             inner: Arc::new(inner),
             _brand: PhantomData,
@@ -1607,21 +1694,24 @@ impl<B: DbBrand> Db<B> {
               × tx.agree.synced ≡ 0
         }
     {
-        let mut life = self.inner.lifecycle.lock();
+        // Public entry: no internal lock held;
+        // lifecycle is the first acquisition and is
+        // held across sticky check, prune (TxState
+        // locks below lifecycle), and master begin.
+        let mut rank_token = RankToken::entry();
+        let (mut life, _save_life) = lock_at(
+            &mut rank_token, RANK_LIFECYCLE,
+            &self.inner.lifecycle);
         if life.closing || life.closed {
             return Err(ErrorState::new(Error::DbClosed));
         }
-        // TODO(B3): interim boundary at lifecycle rank
-        // (lifecycle guard held); log_state nests below.
-        let mut rank_token =
-            RankToken::boundary(RANK_LIFECYCLE);
         if let Some(sticky) = self.inner.wal
             .sticky_error(&mut rank_token)
         {
             return Err(sticky);
         }
-        DbInner::prune_registry(&mut life);
-        match MasterState::begin(&self.inner.master) {
+        DbInner::prune_registry(&mut life, &mut rank_token);
+        match MasterState::begin(&self.inner.master, &mut rank_token) {
             MasterBegin::Begun(id, bundle, agree_frag) => {
                 let state = Arc::new(Mutex::new(
                     TxState::new(id, bundle),
@@ -1650,7 +1740,12 @@ impl<B: DbBrand> Db<B> {
     pub(crate) fn master_mirrors_for_test(
         &self,
     ) -> (Option<u64>, Vec<u64>) {
-        MasterState::mirrors(&self.inner.master)
+        {
+            // Test driver entry: no internal lock held.
+            let mut rank_token = RankToken::entry();
+            MasterState::mirrors(
+                &self.inner.master, &mut rank_token)
+        }
     }
 
     /// Graceful shutdown; see DbInner::shutdown. The only public

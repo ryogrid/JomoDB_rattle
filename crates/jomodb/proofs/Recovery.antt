@@ -742,7 +742,7 @@ recovery-analyze_wal-returns-clause-analysis generics known =
                 known.loop-tx.analysis-losers inv.2 losers-char),
        grind (known, inv, eq, valid_prefix_terminal))
 
-pub recovery-apply_image-returns {𝓁} :
+pub recovery-apply_image-returns-clause-unnamed-2 {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
     → ⦃the-sync-keyed_mutex-KeyedMutex-read :
       sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ →
@@ -750,8 +750,8 @@ pub recovery-apply_image-returns {𝓁} :
       sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
     ⦃the-collections-hash_map-map-HashMap-read :
       collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄
-    → needs.recovery-apply_image-returns-goal {𝓁}
-recovery-apply_image-returns generics known =
+    → needs.recovery-apply_image-returns-clause-unnamed-2-goal {𝓁}
+recovery-apply_image-returns-clause-unnamed-2 generics known =
     elim known.match-image.branch
       [ inl way ↦ grind (known, way)
       | inr way ↦ grind (known, way) ]
@@ -960,7 +960,9 @@ recovery-run_recovery-loop-key-preserved generics known =
      grind (known, inv, append_assoc),
      undo_applied_ok_skip known.loop-key.undo_applied
          inv.0 known.in-Some.field-0.committed_keys
-         key before inv.2 is-committed)
+         key before inv.2 is-committed,
+     grind (known, inv),
+     grind (known, inv))
 
 pub recovery-run_recovery-returns-clause-undo {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
@@ -1001,4 +1003,6 @@ recovery-run_recovery-loop-key-preserved-2 generics known =
          undo_applied_ok_apply known.loop-key.undo_applied
              inv.0 known.in-Some.field-0.committed_keys
              key before inv.2 in
-     grind (known, ok2, equal_clones))
+     grind (known, ok2, equal_clones),
+     grind (known, inv),
+     grind (known, inv))

@@ -17,18 +17,20 @@ document and those disagree, they win.
 
 **Status note.** This file describes `master` after Tier B
 phase 7, the key-lock deadlock-freedom proof, and Phases
-A/B1 of the internal deadlock-freedom program
-(2026-12-23): the brand redesign phases 0-7 have landed —
+A/B1-B3 of the internal deadlock-freedom program
+(2026-12-23; B2+B3 in one combined commit): the brand redesign phases 0-7 have landed —
 public brand API, sealed internal surface,
 session/master/stripe/registry fragments, tied page
 assertions, the recovery fold, and final wording/evidence —
 every key-lock request is proved to resolve grant-or-deny
 with no waiting outcome (section 4.4), the abstract
 internal wait-for model is proved acyclic, and the
-leaf/lower internal locks enforce the rank order by
-contract through linear rank tokens (design/12). Internal
-Mutex/Condvar deadlock freedom of the running system is
-not yet claimed (section 7). Two terms used early: a *pinning access* is an
+every internal lock class enforces the rank order by
+contract through linear rank tokens (design/12).
+Internal deadlock freedom of the running system is
+claimed in the conditional form of design/12
+section 5, with named bridge assumptions and
+livelock/starvation excluded (section 7). Two terms used early: a *pinning access* is an
 operation that locks a key and observes or sets its value
 (section 4.4), and *Tier A / Tier B* distinguish the
 earlier shadow/existential forms from the literal
@@ -353,12 +355,12 @@ before-images and read-your-writes), and each key a
    `grantable`'s true/false ensures; denial is the trace
    model's state-unchanging kind-1 step). So no wait-for
    edge between transactions over key locks can form and
-   a key-lock deadlock cycle is impossible. This is only
-   about key locks: the internal mutex/latch/condvar
-   waits do block and their deadlock freedom is not
-   proved, and neither is liveness -- a denied requester
-   aborts (call-site inspection) and abort-and-retry can
-   livelock or starve.
+   a key-lock deadlock cycle is impossible. Internal
+   mutex/latch/condvar waits are covered separately by
+   the conditional claim of design/12 section 5
+   (section 7). Liveness is not claimed -- a denied
+   requester aborts (call-site inspection) and
+   abort-and-retry can livelock or starve.
 
 Together these are the load-bearing parts of REPEATABLE
 READ for point keys, in per-step and handle-shadow form.
@@ -608,24 +610,25 @@ design documents:
   loop and verified instances are bounded by brand types
   written in source. `DbAlgebra` is non-generic; the
   brand tie is the `open` requires plus owner invariants.
-- **Internal deadlock freedom and fairness** are not
-  yet claimed for the running system. Key-lock deadlock
-  freedom is proved in the decision-level No-Wait form
-  of section 4.4 (grant-or-deny exactly once, no
-  key-lock wait-for edges). For internal waits, the
-  abstract wait-for model is proved acyclic and Phase B1
-  contract-enforces the rank order at the leaf/lower
-  locks (agree, auth, file, meta, root, pool state, log
-  state/flush/test, both condvars) via rank tokens;
-  frame, stripe, registry, shape, master, TxState,
-  lifecycle and close threading (Phases B2/B3) and the
-  removal of interim boundary tokens remain, so latch
-  ordering there is still an audited design property
-  tested under stress. No-Wait means conflicting
-  transactions abort and may livelock or starve under
-  contention. Abort undo park-retries a `BufferFull`
-  step under a bounded deadline while holding locks;
-  that wait is not proved away either.
+- **Internal deadlock freedom** is claimed only
+  conditionally (design/12 section 5): if every real
+  blocking acquisition follows the rank order
+  (token-enforced for every internal lock class,
+  sealing-audited, no boundary mints), every frame
+  structural edge admits a decreasing sub-potential,
+  condvar predicates progress, and the scheduler
+  eventually runs runnable threads, then no set of
+  threads is deadlocked on internal locks, condvars,
+  or the BufferFull park. The bridge assumptions are
+  named in design/12: B-link structural validity
+  (runtime-guarded to Corrupt), the pin protocol,
+  retained-fragment uniqueness with bounded restore
+  retry, I/O completion. **Fairness is excluded**:
+  arbitrary waits, abort-retry livelock/starvation,
+  BufferFull retry success (the park is bounded-exit
+  with no wait-for edge), and RwLock writer
+  starvation are not claimed, and a second process on
+  the same files remains excluded.
 - **Termination and panic-freedom** hold only where
   `#[total]` is claimed.
 - **The test helper** (`jomodb-test-helper`) is

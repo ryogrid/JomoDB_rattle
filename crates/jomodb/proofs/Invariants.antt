@@ -6,6 +6,10 @@ from Rattle.jomodb.crate.given use
     disk-sync_parent_dir-given, disk-rename_rebuild-given,
     disk-remove_rebuild_if_exists-given, db-rebuild_from_log-given,
     tx-abort_transaction-given, db-impl-DbInner-B-active_tx_count-given,
+    db-impl-DbInner-B-prune_registry-given,
+    db-impl-DbInner-B-registry_snapshot-given,
+    db-impl-DbInner-B-force_abort_all-given,
+    tree-impl-Tree-B-scan_range_visit-given,
     recovery-analyze_wal-given, recovery-redo_pass-given,
     recovery-run_recovery-given,
     crc32c-build_table-given, crc32c-impl-Crc32c-update-given, page-impl-TreePage-compact-given, page-impl-TreePage-validate-given,
@@ -772,7 +776,7 @@ tree-partition_internal = record {
 }
 abbrev pub tree-impl-Tree-B-locate {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-locate-given {𝓁, _} generics
 tree-impl-Tree-B-locate generics = record {
-  loop-level = λ now. now.page_id ≥ 1;
+  loop-level = λ now. now.page_id ≥ 1 × now.rank_token.old.level ≥ 150 × now.rank_token.old.level ≤ now.args.rank_token.old.level;
 }
 
 abbrev pub tree-impl-Tree-B-split_leaf {𝓁} :
@@ -786,13 +790,13 @@ tree-impl-Tree-B-split_leaf generics = record {
 abbrev pub tree-impl-Tree-B-split_leaf_chain {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-split_leaf_chain-given {𝓁, _} generics
 tree-impl-Tree-B-split_leaf_chain generics = record {
-  loop-g = λ now. now.g ≤ now.groups;
-  loop-g-2 = λ now. now.g ≤ now.groups;
+  loop-g = λ now. now.g ≤ now.groups × now.rank_token.old.level ≡ 150;
+  loop-g-2 = λ now. now.g ≤ now.groups × now.rank_token.old.level ≡ 150;
   loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
   loop-i-2 = λ now. now.i ≤ now.start_1 × now.leaf.mode ≡ Write;
   chain_leaf_templates = λ now. now.g ≤ now.groups
     × now.leaf.mode ≡ Write;
-  loop-g-3 = λ now. now.g ≤ now.groups;
+  loop-g-3 = λ now. now.g ≤ now.groups × now.rank_token.old.level ≡ 150;
 }
 
 abbrev pub tree-impl-Tree-B-post_separator {𝓁} :
@@ -812,13 +816,13 @@ tree-impl-Tree-B-split_internal generics = record {
 abbrev pub tree-impl-Tree-B-split_internal_chain {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-split_internal_chain-given {𝓁, _} generics
 tree-impl-Tree-B-split_internal_chain generics = record {
-  loop-g = λ now. now.g ≤ now.groups;
-  loop-g-2 = λ now. now.g ≤ now.groups;
+  loop-g = λ now. now.g ≤ now.groups × now.rank_token.old.level ≡ 150;
+  loop-g-2 = λ now. now.g ≤ now.groups × now.rank_token.old.level ≡ 150;
   loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
   loop-i-2 = λ now. now.i ≤ now.end × now.node.mode ≡ Write;
   chain_internal_templates = λ now. now.g ≤ now.groups
     × now.node.mode ≡ Write;
-  loop-g-3 = λ now. now.g ≤ now.groups;
+  loop-g-3 = λ now. now.g ≤ now.groups × now.rank_token.old.level ≡ 150;
 }
 -- ===== end tree section =====
 
@@ -842,7 +846,9 @@ tx-abort_transaction generics = record {
     × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
-    × now.state.old.phase ≡ tx-TxPhase.Aborted;
+    × now.state.old.phase ≡ tx-TxPhase.Aborted
+    × now.rank_token.old.level ≥ 150
+    × now.rank_token.old.level ≤ now.args.rank_token.old.level;
   loop-applied = λ now. now.backoff_us ≤ 2000
     × NoDup now.state.old.lock_keys
     × no_dup_keys (pin_mirror_keys now.state.old.pin_mirrors) ≡ true
@@ -863,7 +869,9 @@ tx-abort_transaction generics = record {
     × (now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing
        → now.state.old.bundle ≡ None)
     × (now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded
-       → now.state.old.bundle ≡ None);
+       → now.state.old.bundle ≡ None)
+    × now.rank_token.old.level ≥ 150
+    × now.rank_token.old.level ≤ now.args.rank_token.old.level;
   loop-state-2 = λ now.
     NoDup now.state.old.lock_keys
     × no_dup_keys (pin_mirror_keys now.state.old.pin_mirrors) ≡ true
@@ -881,13 +889,15 @@ tx-abort_transaction generics = record {
     × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
-    × now.state.old.phase ≡ tx-TxPhase.Aborting × now.state.old.generation ≡ now.args.state.old.generation;
+    × now.state.old.phase ≡ tx-TxPhase.Aborting × now.state.old.generation ≡ now.args.state.old.generation
+    × now.rank_token.old.level ≥ 150
+    × now.rank_token.old.level ≤ now.args.rank_token.old.level;
 
 }
 
 abbrev pub db-impl-DbInner-B-active_tx_count {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-active_tx_count-given {𝓁, _} generics
 db-impl-DbInner-B-active_tx_count generics = record {
-  loop-i = λ now. now.count ≤ now.i × now.i ≤ length now.snapshot;
+  loop-i = λ now. now.count ≤ now.i × now.i ≤ length now.snapshot × now.rank_token.old.level ≡ now.args.rank_token.old.level;
 }
 
 abbrev pub recovery-analyze_wal {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ →
@@ -925,12 +935,32 @@ recovery-run_recovery generics = record {
     × visited ++ now.key-iterator
       ≡ now.facts.loser_first_before
     × UndoAppliedOk now.undo_applied visited
-        now.facts.committed_keys;
+        now.facts.committed_keys
+    × now.rank_token.old.level ≥ 150
+    × now.rank_token.old.level ≤ now.args.rank_token.old.level;
 }
 
 abbrev pub recovery-redo_pass {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-collections-hash_set-HashSet-read : collections-hash_set-HashSet-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → recovery-redo_pass-given {𝓁, _} generics
 recovery-redo_pass generics = record {
-  loop-offset = λ now. now.offset ≤ now.analysis.now.valid_log_end;
+  loop-offset = λ now. now.offset ≤ now.analysis.now.valid_log_end × now.rank_token.old.level ≥ 150 × now.rank_token.old.level ≤ now.args.rank_token.old.level;
+}
+
+abbrev pub db-impl-DbInner-B-prune_registry {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-prune_registry-given {𝓁, _} generics
+db-impl-DbInner-B-prune_registry generics = record {
+  loop-i = λ now. now.i ≤ length now.life.old.registry × now.rank_token.old.level ≡ 170;
+}
+abbrev pub db-impl-DbInner-B-registry_snapshot {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-registry_snapshot-given {𝓁, _} generics
+db-impl-DbInner-B-registry_snapshot generics = record {
+  loop-i = λ now. now.i ≤ length now.life.value.registry × now.rank_token.old.level ≡ 170;
+}
+abbrev pub db-impl-DbInner-B-force_abort_all {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → db-impl-DbInner-B-force_abort_all-given {𝓁, _} generics
+db-impl-DbInner-B-force_abort_all generics = record {
+  loop-i = λ now. now.i ≤ length now.snapshot × now.rank_token.old.level ≡ 180;
+}
+abbrev pub tree-impl-Tree-B-scan_range_visit {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ (generics : _) → tree-impl-Tree-B-scan_range_visit-given {𝓁, _} generics
+tree-impl-Tree-B-scan_range_visit generics = record {
+  loop-guard = λ now. now.rank_token.old.level ≡ 150;
+  loop-i = λ now. now.rank_token.old.level ≡ 150;
 }
 -- ===== end tx/db/recovery section =====
 
@@ -1187,7 +1217,7 @@ tx-mark_write_set_committed generics = record {
     × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
-    × now.i ≤ length now.state.old.write_set × now.state.old.write_set ≡ now.args.state.old.write_set × now.state.old.lock_keys ≡ now.args.state.old.lock_keys × now.state.old.phase ≡ now.args.state.old.phase × now.state.old.id ≡ now.args.state.old.id × now.state.old.view_write ≡ now.args.state.old.view_write × (now.state.old.bundle_state ≡ now.args.state.old.bundle_state ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × ((e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys);
+    × now.i ≤ length now.state.old.write_set × now.state.old.write_set ≡ now.args.state.old.write_set × now.state.old.lock_keys ≡ now.args.state.old.lock_keys × now.state.old.phase ≡ now.args.state.old.phase × now.state.old.id ≡ now.args.state.old.id × now.state.old.view_write ≡ now.args.state.old.view_write × (now.state.old.bundle_state ≡ now.args.state.old.bundle_state ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × ((e : _) → Elem e now.state.old.write_set → Elem e.key now.state.old.lock_keys) × now.rank_token.old.level ≡ now.args.rank_token.old.level;
 
 }
 
@@ -1211,7 +1241,7 @@ tx-release_locks generics = record {
     × (now.state.old.phase ≡ tx-TxPhase.Active → now.state.old.bundle_state ≡ tx-BundleState.PresentActive ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.Exchanging ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × (now.state.old.phase ≡ tx-TxPhase.Aborting → now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded)
     × ((now.state.old.phase ≡ tx-TxPhase.Committed → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × (now.state.old.phase ≡ tx-TxPhase.Aborted → now.state.old.bundle_state ≡ tx-BundleState.AbsentEnded ⊎ now.state.old.bundle_state ≡ tx-BundleState.PresentFinishing ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing))
-    × now.i ≤ length now.keys × now.keys ≡ now.args.state.old.lock_keys × ((k : _) → Elem k now.state.old.lock_keys → Elem k (drop now.i now.keys)) × now.state.old.phase ≡ now.args.state.old.phase × now.state.old.write_set ≡ now.args.state.old.write_set × now.state.old.id ≡ now.args.state.old.id × now.state.old.generation ≡ now.args.state.old.generation × now.state.old.pinned ≡ now.args.state.old.pinned × now.state.old.restored ≡ now.args.state.old.restored × now.state.old.view_write ≡ now.args.state.old.view_write × (now.state.old.bundle_state ≡ now.args.state.old.bundle_state ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing);
+    × now.i ≤ length now.keys × now.keys ≡ now.args.state.old.lock_keys × ((k : _) → Elem k now.state.old.lock_keys → Elem k (drop now.i now.keys)) × now.state.old.phase ≡ now.args.state.old.phase × now.state.old.write_set ≡ now.args.state.old.write_set × now.state.old.id ≡ now.args.state.old.id × now.state.old.generation ≡ now.args.state.old.generation × now.state.old.pinned ≡ now.args.state.old.pinned × now.state.old.restored ≡ now.args.state.old.restored × now.state.old.view_write ≡ now.args.state.old.view_write × (now.state.old.bundle_state ≡ now.args.state.old.bundle_state ⊎ now.state.old.bundle_state ≡ tx-BundleState.AbsentFinishing) × now.rank_token.old.level ≡ now.args.rank_token.old.level;
 }
 
 abbrev pub tx-remove_lock_key {𝓁} :
@@ -2295,7 +2325,8 @@ lock_manager-impl-LockManager-B-take_stripes generics = record {
   take = λ now. length now.out ≡ now.i × now.i ≤ 64
     × ((f : _) → Elem f now.out
        → f.name ≡ generics.B-DbBrand.element_name
-         × f.part ≡ encode_part []);
+         × f.part ≡ encode_part [])
+    × now.rank_token.old.level ≡ now.args.rank_token.old.level;
 }
 
 abbrev pub brand-clone_auth_mirrors {𝓁} :

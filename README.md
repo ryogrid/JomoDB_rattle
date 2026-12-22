@@ -171,12 +171,14 @@ the No-Wait lock grant rule and holder transitions exactly
 over holder lists, key-lock deadlock freedom in
 decision-level form (every request resolves grant-or-deny
 exactly once, so no key-lock wait-for edge forms;
-internal mutex/latch/condvar deadlock freedom is not
-yet claimed — the abstract wait-for model is proved
-acyclic and the leaf/lower-lock rank discipline is
-contract-enforced by rank tokens, design/12 Phases
-A/B1, with frame/TxState/close threading still to
-land), transaction lock bookkeeping, no dirty
+internal mutex/latch/condvar deadlock freedom is
+claimed in the conditional form of design/12
+section 5 — abstract wait-for acyclicity plus
+rank-token contract enforcement for every internal
+lock class, Phases A/B1-B3, with frame sub-potential,
+condvar predicate progress, and scheduler progress as
+named bridge/liveness assumptions and
+livelock/starvation excluded), transaction lock bookkeeping, no dirty
 reads in exact-provenance form — every pinning
 access (`get`, `put`/`delete_` before-image and
 read-your-writes, each key `scan_range` returns) observes a

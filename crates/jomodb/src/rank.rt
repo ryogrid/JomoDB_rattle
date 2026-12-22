@@ -1,6 +1,7 @@
 // Rank-token enforcement of the internal lock order
 // (design/12-internal-deadlock-freedom.md sections 3, 8;
-// Phase B1: leaf/lower locks). The token is a linear
+// Phases B1-B3: every internal lock class). The token
+// is a linear
 // (non-Copy, non-Clone) value whose contract-visible
 // `level` is the minimum rank class of every lock the
 // thread currently holds through the token discipline,
@@ -15,19 +16,17 @@
 // legal (unlike the toolchain's leveled locks, design/12
 // section 1).
 //
-// Minting is restricted: `entry` is for public-entry /
-// Drop / test-driver points that hold no internal lock
-// (each such site states why), and `boundary` is the
-// interim B1 mint at a not-yet-tokenized caller
-// (frame / TxState / lifecycle / close paths, Phases
-// B2/B3), with the level set to that caller's minimum
-// held rank class. Every boundary site is marked
-// TODO(B2/B3) and enumerated in design/12 section 8 and
-// TODO.md; the sealing audit greps both mints. There is
-// no Default and no other constructor: the level field
-// is private and only enter/exit (through the lock
-// helpers below, or directly around a KeyedMutex::with
-// closure) change it.
+// Minting is restricted: `entry` is the only mint,
+// for public-entry / Drop / test-driver /
+// pre-publication points that hold no internal lock
+// (each such site states why; the sealing audit greps
+// it and forbids it in internal modules). There is no
+// boundary mint and no Default: the level field is
+// private and only enter/exit (through the lock
+// helpers below, directly around a KeyedMutex::with
+// closure, or the frame helpers) change it. The one
+// derived token is PageGuard Drop's into_frame_token,
+// consuming the save issued at latch acquisition.
 //
 // Stack discipline: RankSave is linear and exit requires
 // the saved level to exceed the current level, so saves
@@ -37,11 +36,17 @@
 // the inner save: its level no longer exceeds the token
 // level, so the verified build refuses the second exit.
 //
-// B1 does not claim the running system deadlock-free:
-// frame/TxState/lifecycle/close/stripe/registry/shape/
-// master acquisitions are not yet token-threaded
-// (B2/B3), and boundary levels are audited assertions
-// about the caller, not yet contract-proved.
+// Frame latches are the one non-strict class:
+// enter_frame requires level at or above frame rank
+// (refusing stripe-or-lower held, the reversed edge)
+// and sets the level to frame rank; frame-to-frame
+// ordering is the structural sub-potential bridge
+// (design/12 sections 3, 5), and a guard's implicit
+// Drop leaves the caller token at frame rank, a
+// conservative stale level discarded with the
+// operation token. The conditional deadlock-freedom
+// claim and its bridge assumptions are design/12
+// section 5; livelock/starvation are excluded.
 
 use std::sync::{
     Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard,
@@ -76,7 +81,7 @@ pub(crate) const RANK_AUTH_DB: u64 = 10;
 pub(crate) const RANK_ENTRY: u64 = 1000;
 
 /// The rank token. Linear: not Copy/Clone, no Default,
-/// private level, minted only by entry/boundary below.
+/// private level, minted only by entry below.
 #[derive(Drop)]
 pub(crate) struct RankToken {
     level: u64,
@@ -102,18 +107,6 @@ impl RankToken {
         RankToken { level: RANK_ENTRY }
     }
 
-    /// Interim B1 mint at a not-yet-tokenized caller:
-    /// `level` is the minimum rank class the caller is
-    /// audited to hold at this point (conservatively
-    /// lower is sound; higher would be an unproved claim
-    /// and is not used). Every site is marked TODO(B2/B3)
-    /// and enumerated in design/12 section 8; B2/B3
-    /// replace each with a threaded token.
-    pub(crate) fn boundary(level: u64) -> RankToken
-        ensures { result.level ≡ level }
-    {
-        RankToken { level: level }
-    }
 
     /// Enter the held region of a lock at `rank`:
     /// requires the rank strictly below every held lock
@@ -148,6 +141,90 @@ impl RankToken {
         ensures { self.new.level ≡ save.level }
     {
         self.level = save.level;
+    }
+
+    /// Enter a frame latch (rank 150, one class with
+    /// structural sub-potential, design/12 section 3).
+    /// Coupling/descent acquires a second frame while
+    /// the first is held, so this is not strict enter:
+    /// it requires the token at or above frame rank
+    /// (no stripe-or-lower lock held, which is the
+    /// reversed edge the token must refuse), sets the
+    /// level to frame rank, and issues the save the
+    /// PageGuard carries. Frame-to-frame ordering is
+    /// the structural sub-potential bridge (descent
+    /// level decreases; move-right/scan high keys
+    /// strictly increase; violations are Corrupt, not
+    /// hang), not a rank edge. The caller token stays
+    /// at frame rank while any guard from it is held:
+    /// implicit guard Drop leaves it there, a
+    /// conservative stale level that still refuses
+    /// stripe-or-above reacquisition in the wrong
+    /// order and is discarded with the operation token.
+    pub(crate) fn enter_frame(&mut self) -> RankSave
+        requires { self.old.level ≥ 150 }
+        ensures {
+            self.new.level ≡ 150
+            × result.level ≡ self.old.level
+        }
+    {
+        let save = RankSave { level: self.level };
+        self.level = RANK_FRAME;
+        save
+    }
+
+    /// Leave an internal frame latch that does not
+    /// escape (write-back read latch, claim/load write
+    /// latch): restore exactly the saved level. The
+    /// latch guard is already dropped by the caller.
+    pub(crate) fn exit_frame_exact(
+        &mut self, save: RankSave)
+        requires { self.old.level ≡ 150 }
+        ensures { self.new.level ≡ save.level }
+    {
+        self.level = save.level;
+    }
+
+    /// Explicit PageGuard release path: restore the
+    /// saved level capped at TxState rank. The cap is
+    /// load-bearing for out-of-order release: while a
+    /// sibling/child guard from the same token is
+    /// still held, the token must not rise to entry /
+    /// lifecycle / close, from which a TxState-or-
+    /// above acquisition would be a reversed edge
+    /// against the held frame. At the cap, frame
+    /// reacquisition and stripe-or-lower acquisition
+    /// remain legal and correctly ordered.
+    pub(crate) fn exit_frame(&mut self, save: RankSave)
+        requires { self.old.level ≡ 150 }
+        ensures {
+            (save.level ≤ 160
+             → self.new.level ≡ save.level)
+            × (save.level > 160
+               → self.new.level ≡ 160)
+        }
+    {
+        if save.level > RANK_TX_STATE {
+            self.level = RANK_TX_STATE;
+        } else {
+            self.level = save.level;
+        }
+    }
+}
+
+impl RankSave {
+    /// PageGuard Drop path: the guard carries the
+    /// save issued at latch acquisition; Drop has no
+    /// access to the caller token, so the save is
+    /// converted to a frame-rank token for the unpin
+    /// (pool_state nests below frame). This is not a
+    /// mint: the save exists only because enter_frame
+    /// was discharged at acquisition, and it is
+    /// consumed here exactly once.
+    pub(crate) fn into_frame_token(self) -> RankToken
+        ensures { result.level ≡ 150 }
+    {
+        RankToken { level: RANK_FRAME }
     }
 }
 
@@ -280,4 +357,71 @@ pub(crate) fn wait_at<'a, T>(
 {
     let guard = cv.wait(guard);
     (guard, save)
+}
+
+/// Acquire a frame RwLock read guard: enter_frame
+/// (level at or above frame, no stripe-or-lower lock
+/// held) fused with the latch read. Token level is
+/// frame rank while held; the save is carried by the
+/// PageGuard or consumed by unlock_frame_read for
+/// internal latches that do not escape.
+pub(crate) fn read_frame<'a, T>(
+    token: &mut RankToken,
+    lock: &'a RwLock<T>,
+) -> (RwLockReadGuard<'a, T>, RankSave)
+    requires { token.old.level ≥ 150 }
+    ensures {
+        token.new.level ≡ 150
+        × result.1.level ≡ token.old.level
+    }
+{
+    let save = token.enter_frame();
+    let guard = lock.read();
+    (guard, save)
+}
+
+/// Acquire a frame RwLock write guard; see read_frame.
+pub(crate) fn write_frame<'a, T>(
+    token: &mut RankToken,
+    lock: &'a RwLock<T>,
+) -> (RwLockWriteGuard<'a, T>, RankSave)
+    requires { token.old.level ≥ 150 }
+    ensures {
+        token.new.level ≡ 150
+        × result.1.level ≡ token.old.level
+    }
+{
+    let save = token.enter_frame();
+    let guard = lock.write();
+    (guard, save)
+}
+
+/// Release an internal frame read latch, restoring
+/// exactly the saved level (the latch does not
+/// escape, so no cap is needed; see exit_frame for
+/// the escaping PageGuard release).
+pub(crate) fn unlock_frame_read<'a, T>(
+    token: &mut RankToken,
+    guard: RwLockReadGuard<'a, T>,
+    save: RankSave,
+)
+    requires { token.old.level ≡ 150 }
+    ensures { token.new.level ≡ save.level }
+{
+    drop(guard);
+    token.exit_frame_exact(save);
+}
+
+/// Release an internal frame write latch; see
+/// unlock_frame_read.
+pub(crate) fn unlock_frame_write<'a, T>(
+    token: &mut RankToken,
+    guard: RwLockWriteGuard<'a, T>,
+    save: RankSave,
+)
+    requires { token.old.level ≡ 150 }
+    ensures { token.new.level ≡ save.level }
+{
+    drop(guard);
+    token.exit_frame_exact(save);
 }
