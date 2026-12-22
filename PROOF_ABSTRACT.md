@@ -15,13 +15,16 @@ detailed inventory in
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md). Where this
 document and those disagree, they win.
 
-**Status note.** This file describes `master` at Tier B
-phase 7 (final wording and evidence, 2026-12-23): the
-brand redesign phases 0-6 have landed in code — public
-brand API, sealed internal surface, session/master/stripe/
-registry fragments, tied page assertions, and the recovery
-fold — and this pass states the final claims and
-boundaries. Two terms used early: a *pinning access* is an
+**Status note.** This file describes `master` after Tier B
+phase 7 and the key-lock deadlock-freedom proof
+(2026-12-23): the brand redesign phases 0-7 have landed —
+public brand API, sealed internal surface,
+session/master/stripe/registry fragments, tied page
+assertions, the recovery fold, and final wording/evidence —
+and every key-lock request is proved to resolve grant-or-deny
+with no waiting outcome (section 4.4). Internal
+Mutex/Condvar deadlock freedom is not yet claimed
+(section 7). Two terms used early: a *pinning access* is an
 operation that locks a key and observes or sets its value
 (section 4.4), and *Tier A / Tier B* distinguish the
 earlier shadow/existential forms from the literal

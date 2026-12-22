@@ -46,7 +46,7 @@ build_bin() {
 
 build_bin jomodb_cli crates/jomodb-cli/src/main.rt target/jomodb-cli
 
-# Test helper: in-crate binary root (design/10 section
+# Test helper: alternate crate root (design/10 section
 # 7.3), crate name jomodb, no separate library link.
 "$RATTLE" build --unproved -O3 \
     --library-crates core,os,access,global,heap,alloc,std \

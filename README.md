@@ -122,7 +122,9 @@ the verification targets, with `specs/` and `proofs/` (AnTT)
 beside each crate; both build with every goal discharged and
 no axioms. `crates/jomodb-test-helper` is deliberately
 `proved = False`: it is a test driver, not part of the verified
-surface.
+surface. It is declared in its own Bazel package, so
+`bazelisk build //crates/jomodb:all` builds only proved
+targets.
 
 What the IO claim proves, and what it does not: every system
 call the library or the CLI makes is one of the listed shapes

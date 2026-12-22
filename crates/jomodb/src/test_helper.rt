@@ -1,8 +1,10 @@
-// jomodb-test-helper — in-crate unit/integration harness
+// jomodb-test-helper — unit/integration harness
 // (design/05-build-and-test.md section 3.1, decision D9;
-// design/10 section 7.3 sealing spike: this binary root
-// lives inside the jomodb crate so internal modules stay
-// pub(crate) with no public test-support surface).
+// design/10 section 7.3 sealing spike: this alternate
+// crate root lives inside the jomodb crate sources so
+// internal modules stay pub(crate) with no public
+// test-support surface; its Bazel target is declared in
+// the separate //crates/jomodb-test-helper package).
 // Usage: jomodb-test-helper unit [crc|page|disk|pool|tree|log|lock|tx|db|recovery|all]
 //        jomodb-test-helper write-loop|verify|seed|expect-open-fail|stress ...
 // Exit code 0 iff every check passes. Deliberately

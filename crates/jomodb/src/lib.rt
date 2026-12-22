@@ -1,6 +1,8 @@
 // JomoDB — a simple embedded on-disk key-value store, ported from
-// ryogrid/JomoDB (C++23) to plain rattle with contracts; proofs
-// deferred (design/00-overview.md, decision D8).
+// ryogrid/JomoDB (C++23) to plain rattle with contracts. The
+// contracts are proved: the Bazel verified build discharges
+// every goal with no axioms (docs/VERIFICATION.md,
+// PROOF_ABSTRACT.md).
 //
 // Phase 0-5 surface: error taxonomy, CRC-32C, page format, disk
 // manager, buffer pool, B-link tree, WAL, lock manager, Db/Tx API
@@ -12,8 +14,10 @@
 // module is pub(crate) — and Db/Tx carry a brand type
 // parameter: one caller element per Db instance, passed to
 // Db::open with ghost part exactly
-// specs.Algebra.initial_part. Internal unit tests live
-// in-crate (src/test_helper.rt, proved = False); there is no
+// specs.Algebra.initial_part. Internal unit tests use the
+// alternate crate root src/test_helper.rt (proved = False,
+// declared in the separate //crates/jomodb-test-helper
+// package so this package builds all-proved); there is no
 // public test-support surface and no public inject method.
 
 #![targets("x86_64-linux")]

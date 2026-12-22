@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Test driver (design/10 section 7.3 sealing spike): the
+# same src/ modules of //crates/jomodb compiled as a binary
+# root inside the jomodb crate, so internal items stay
+# pub(crate). Deliberately unproved (design/05). Declared
+# in its own package so //crates/jomodb:all builds only
+# proved targets.
+rattle_binary(
+    name = "jomodb_test_helper",
+    proved = False,
+    o3 = True,
+    root = "//crates/jomodb:src/test_helper.rt",
+    srcs = ["//crates/jomodb:jomodb_files"],
+    proofs = [],
+    deps = ["@rattle//library/std"],
+)
