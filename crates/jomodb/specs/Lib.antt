@@ -572,6 +572,39 @@ ConflictingHolder {M = M} x holders tx mode =
     (h : ℕ) × (m : M) × Elem (h, m) holders × h ≢ tx
     × (mode ≡ x ⊎ m ≡ x)
 
+-- No-Wait resolution vocabulary (key-lock deadlock
+-- freedom, design/08 section 2.3). Every holder entry
+-- carries one of the two real modes, and a request is in
+-- one of the two real modes; over the abstract mode type
+-- M those are hypotheses (in the code they hold because
+-- LockMode has exactly the Shared/Exclusive variants --
+-- inspection of the enum, not an ensures). GrantOrDeny is
+-- the decision grantable's ensures describe from the two
+-- sides: true exactly under NoConflict, false only with a
+-- ConflictingHolder. proofs/NoWait.antt proves the two
+-- sides exhaust every request (grant_or_deny) and exclude
+-- each other (grant_or_deny_exclusive, s ≢ x), so a key
+-- lock request has no third, waiting outcome: it resolves
+-- grant-or-deny at once. That is the whole deadlock claim
+-- -- no wait-for edge between transactions over key locks
+-- can form. It says nothing about the internal
+-- Mutex/RwLock/condvar waits (stripe, latch, pool, WAL),
+-- whose unlevelled contracts cannot state deadlock
+-- freedom, and nothing about liveness: No-Wait denial
+-- aborts the requester (call-site inspection in tx.rt,
+-- not an ensures), and abort-and-retry can livelock or
+-- starve.
+abbrev pub HolderModes : {M : Type 0} → M → M
+    → List (ℕ × M) → Type 0
+HolderModes {M = M} s x holders =
+    (h : ℕ) (m : M) → Elem (h, m) holders → m ≡ s ⊎ m ≡ x
+
+abbrev pub GrantOrDeny : {M : Type 0} → M → M
+    → List (ℕ × M) → ℕ → M → Type 0
+GrantOrDeny {M = M} s x holders tx mode =
+    NoConflict s holders tx mode
+    ⊎ ConflictingHolder x holders tx mode
+
 -- Transition change functions on counts (version increments
 -- on every transition; present preserved where stated).
 abbrev pub to_uncommitted : ℕ → Bool → ℕ → ℕ

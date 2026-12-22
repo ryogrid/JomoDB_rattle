@@ -1,0 +1,190 @@
+from RattleGenerated.Prelude use ThisTarget
+mod NoWait ⦃this_target : ThisTarget⦄ where
+
+-- Key-lock deadlock freedom, No-Wait form (design/08
+-- section 2.3). The claim, exactly: every key lock
+-- request resolves immediately, grant or deny, with no
+-- waiting outcome -- so no wait-for edge between
+-- transactions over key locks can form, and a cycle of
+-- transactions each waiting for a key lock held by the
+-- next is impossible. grant_or_deny proves the decision
+-- is exhaustive over the holder list (induction on
+-- holders; HolderModes and the request-mode cases are
+-- the two-real-modes hypotheses, which in the code hold
+-- because LockMode has exactly Shared/Exclusive), and
+-- grant_or_deny_exclusive proves the two outcomes
+-- exclude each other (s ≢ x). grantable's ensures tie
+-- the decision to the code: true iff NoConflict, false
+-- only with the ConflictingHolder witness; the deny side
+-- is the kind-1 self-loop of the abstract trace model
+-- (deny_resolves: state unchanged), and the grant side
+-- is its kind-0 step under merged_holders' ensures
+-- (grant_resolves). The model has no waiting state:
+-- KeyStep kinds are grant/deny/mark/release only.
+--
+-- What this does not claim. Whole-system deadlock
+-- freedom: the internal Mutex/RwLock/condvar waits
+-- (stripe mutex, frame latches, buffer-pool load
+-- condvar, WAL condvar, flush mutex) do block, and
+-- their unlevelled contracts cannot state deadlock
+-- freedom; latch/mutex ordering remains a design
+-- property audited against the lock graph plus stress
+-- tests. Liveness, fairness, starvation: No-Wait denial
+-- aborts the requester (the four acquire_lock call
+-- sites in tx.rt return TxAborted -- call-site
+-- inspection, not an ensures), and an application that
+-- retries an aborted transaction can livelock under
+-- contention. Abort itself can wait: undo of a
+-- BufferFull step park-retries with a bounded deadline
+-- per step while still holding the transaction's locks.
+-- None of that is a key-lock wait-for edge, and none of
+-- it is proved here.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.jomodb.crate.proofs.RepeatableRead use
+    no_conflict_contra
+from Rattle.jomodb.specs use
+    ConflictingHolder, Elem, GrantOrDeny, HolderModes,
+    HoldersOk,
+    KeyStep, NoConflict, Prov, deny_step, grant_step
+
+-- The dichotomy: a request in a real mode against a
+-- holder list of real modes is grantable (NoConflict,
+-- grantable answers true) or denied with a named
+-- conflicting holder (grantable answers false). There
+-- is no third outcome to wait in. Induction on holders:
+-- a conflicting head holder is the denial witness; a
+-- compatible head (the requester's own entry, or Shared
+-- against Shared) defers to the tail, whose denial
+-- witness lifts and whose grant extends over the head.
+pub grant_or_deny : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M)
+    → HolderModes s x holders
+    → (mode ≡ s ⊎ mode ≡ x)
+    → GrantOrDeny s x holders tx mode
+grant_or_deny s x [] tx mode modes mode-cases =
+    inl (λ h m found ne. grind (found))
+grant_or_deny s x ((h, m) ∷ rest) tx mode modes mode-cases =
+    let modes-rest : HolderModes s x rest =
+        λ h2 m2 found. modes h2 m2 (inr found) in
+    let head-mode : m ≡ s ⊎ m ≡ x =
+        modes h m (inl refl) in
+    let rec : GrantOrDeny s x rest tx mode =
+        grant_or_deny s x rest tx mode modes-rest mode-cases in
+    let same : (h ≡ tx) ⊎ (h ≢ tx) = omega in
+    elim same
+      [ inl h-eq ↦
+          elim rec
+            [ inl grant-rest ↦
+                inl (λ h2 m2 found ne.
+                    elim found
+                      [ inl eq ↦ grind (eq, h-eq, ne)
+                      | inr in-rest ↦
+                          grant-rest h2 m2 in-rest ne ])
+            | inr deny-rest ↦
+                inr (deny-rest.0, deny-rest.1,
+                    inr deny-rest.2, deny-rest.3,
+                    deny-rest.4) ]
+      | inr h-ne ↦
+          elim mode-cases
+            [ inl mode-s ↦
+                elim head-mode
+                  [ inl m-s ↦
+                      elim rec
+                        [ inl grant-rest ↦
+                            inl (λ h2 m2 found ne.
+                                elim found
+                                  [ inl eq ↦
+                                      grind (eq, mode-s, m-s)
+                                  | inr in-rest ↦
+                                      grant-rest h2 m2
+                                          in-rest ne ])
+                        | inr deny-rest ↦
+                            inr (deny-rest.0, deny-rest.1,
+                                inr deny-rest.2,
+                                deny-rest.3,
+                                deny-rest.4) ]
+                  | inr m-x ↦
+                      inr (h, m, inl refl, h-ne, inr m-x) ]
+            | inr mode-x ↦
+                inr (h, m, inl refl, h-ne, inl mode-x) ] ]
+
+-- Exclusivity: the two outcomes cannot both hold
+-- (s ≢ x), so the resolution is exactly one of grant
+-- and deny, never both and -- by grant_or_deny -- never
+-- neither. no_conflict_contra is the denial side of
+-- grantable in proofs/RepeatableRead.antt.
+pub grant_or_deny_exclusive : {M : Type 0} → (s x : M)
+    → s ≢ x → (holders : List (ℕ × M)) (tx : ℕ) (mode : M)
+    → NoConflict s holders tx mode
+    → ConflictingHolder x holders tx mode → ⊥
+grant_or_deny_exclusive s x sx holders tx mode no-conflict
+    witness =
+    no_conflict_contra s x sx holders tx witness.0 mode
+        witness.1 no-conflict witness.2 witness.3
+        witness.4
+
+-- Exactly one outcome, packaged: the headline statement
+-- a wait-for cycle would have to contradict. A
+-- transaction requesting a key lock is never left
+-- waiting on its holder; it is granted, or denied with
+-- the conflicting holder named.
+pub grant_xor_deny : {M : Type 0} → (s x : M) → s ≢ x
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M)
+    → HolderModes s x holders
+    → (mode ≡ s ⊎ mode ≡ x)
+    → GrantOrDeny s x holders tx mode
+      × (NoConflict s holders tx mode
+         → ConflictingHolder x holders tx mode → ⊥)
+grant_xor_deny s x sx holders tx mode modes mode-cases =
+    (grant_or_deny s x holders tx mode modes mode-cases
+    , grant_or_deny_exclusive s x sx holders tx mode)
+
+-- Resolving-step form, deny side: denial is the kind-1
+-- self-loop of the abstract trace model -- the request
+-- resolves and the key state is unchanged, the
+-- requester neither granted nor queued. (That the
+-- caller then aborts the requester is tx.rt call-site
+-- inspection, not part of this step.)
+pub deny_resolves : {M : Type 0} → (s x : M)
+    → (holders : List (ℕ × M)) (tx : ℕ) (mode : M)
+    (p : Prov)
+    → ConflictingHolder x holders tx mode
+    → KeyStep s x tx 1 (holders, p) (holders, p)
+deny_resolves s x holders tx mode p witness =
+    deny_step tx mode holders p witness
+
+-- Resolving-step form, grant side: under merged_holders'
+-- ensures (the hypotheses below, verbatim), a granted
+-- request is the kind-0 step to the merged holder list.
+-- Existence of the merged list is the code's
+-- (merged_holders under grantable's true answer); this
+-- lemma only names the step it lands in. Together with
+-- deny_resolves: every request that reaches the trace
+-- model resolves in one step, grant or deny; the model
+-- has no waiting kind to resolve into.
+pub grant_resolves : {M : Type 0} → (s x : M)
+    → (holders new : List (ℕ × M)) (tx : ℕ) (mode : M)
+    (p : Prov)
+    → NoConflict s holders tx mode
+    → HoldersOk x new
+    → ((h : ℕ) (m : M) → h ≢ tx
+       → (Elem (h, m) new → Elem (h, m) holders)
+         × (Elem (h, m) holders → Elem (h, m) new))
+    → (mode ≡ x ⊎ Elem (tx, x) holders → Elem (tx, x) new)
+    → (mode ≡ s → ¬ Elem (tx, x) holders
+       → Elem (tx, s) new)
+    → ((m : M) → Elem (tx, m) new
+       → (m ≡ x × (mode ≡ x ⊎ Elem (tx, x) holders))
+         ⊎ (m ≡ s × mode ≡ s × ¬ Elem (tx, x) holders))
+    → (mode ≡ s ⊎ mode ≡ x)
+    → KeyStep s x tx 0 (holders, p) (new, p)
+grant_resolves s x holders new tx mode p no-conflict
+    new-ok others tx-x tx-s tx-only mode-cases =
+    grant_step tx mode holders new p no-conflict new-ok
+        others tx-x tx-s tx-only mode-cases

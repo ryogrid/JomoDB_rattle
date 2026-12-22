@@ -338,6 +338,21 @@ before-images and read-your-writes), and each key a
    ascending, in range, duplicate-free, and matching the
    shadow.
 
+3. **Key-lock deadlock freedom (No-Wait).** Every key
+   lock request resolves grant-or-deny exactly once:
+   grantable, or denied with a named conflicting holder,
+   never left waiting (`grant_xor_deny` in
+   `crates/jomodb/proofs/NoWait.antt`, tied to
+   `grantable`'s true/false ensures; denial is the trace
+   model's state-unchanging kind-1 step). So no wait-for
+   edge between transactions over key locks can form and
+   a key-lock deadlock cycle is impossible. This is only
+   about key locks: the internal mutex/latch/condvar
+   waits do block and their deadlock freedom is not
+   proved, and neither is liveness -- a denied requester
+   aborts (call-site inspection) and abort-and-retry can
+   livelock or starve.
+
 Together these are the load-bearing parts of REPEATABLE
 READ for point keys, in per-step and handle-shadow form.
 They are not a literal interleaving-level theorem over
@@ -586,10 +601,17 @@ design documents:
   loop and verified instances are bounded by brand types
   written in source. `DbAlgebra` is non-generic; the
   brand tie is the `open` requires plus owner invariants.
-- **Deadlock freedom and fairness** are not stated, let
-  alone proved. No-Wait means conflicting transactions
-  abort and may starve under contention; latch ordering is
-  a design property, tested under stress.
+- **Internal deadlock freedom and fairness** are not
+  stated, let alone proved. Key-lock deadlock freedom is
+  proved in the decision-level No-Wait form of section
+  4.4 (grant-or-deny exactly once, no key-lock wait-for
+  edges); the internal mutex/latch/condvar waits still
+  block, latch ordering is a design property tested under
+  stress, and No-Wait means conflicting transactions
+  abort and may livelock or starve under contention.
+  Abort undo park-retries a `BufferFull` step under a
+  bounded deadline while holding locks; that wait is not
+  proved away either.
 - **Termination and panic-freedom** hold only where
   `#[total]` is claimed.
 - **The test helper** (`jomodb-test-helper`) is

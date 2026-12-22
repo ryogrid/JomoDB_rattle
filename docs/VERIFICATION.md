@@ -183,6 +183,33 @@ the algorithms rely on:
   key no other is grantable Exclusive on it, a grantable
   Shared request implies no other Exclusive holder, and a
   grantable Exclusive request implies no other holder.
+- **Key-lock deadlock freedom (No-Wait), decision
+  level.** Every key lock request resolves grant-or-deny
+  exactly once, with no waiting outcome
+  (`proofs/NoWait.antt`: `grant_or_deny` by induction on
+  the holder list, `grant_or_deny_exclusive`,
+  `grant_xor_deny`; vocabulary `specs.HolderModes` /
+  `specs.GrantOrDeny`). The hypotheses are that holder
+  entries and the request carry one of the two real
+  modes -- in the code, `LockMode` has exactly
+  Shared/Exclusive (enum inspection, not an ensures) --
+  and `grantable`'s ensures tie the two sides to its
+  true/false answers. Denial is the abstract trace
+  model's kind-1 self-loop (state unchanged,
+  `deny_resolves`); grant is its kind-0 step under
+  `merged_holders`' ensures (`grant_resolves`). The
+  model has no waiting kind, so no wait-for edge
+  between transactions over key locks can form: a cycle
+  of transactions each waiting for a key lock held by
+  the next is impossible. That is the whole claim. It
+  does not cover the internal Mutex/RwLock/condvar waits
+  (stripe, frame latches, pool load, WAL, flush), which
+  do block; nor liveness -- denial aborts the requester
+  (the four `acquire_lock` call sites in `tx.rt` return
+  `TxAborted`; call-site inspection, not an ensures),
+  abort-and-retry can livelock or starve, and abort undo
+  park-retries a `BufferFull` step under a bounded
+  deadline while holding the transaction's locks.
 - **Transaction lock bookkeeping.** A granted
   `acquire_lock` records the key in the transaction's
   `lock_keys` and never drops a recorded key; a denied
@@ -487,14 +514,19 @@ parity with the C++ REPL is otherwise tested, not proved.
   rule, holder transitions, exclusion, pinned stability,
   no-dirty-reads, handle-shadow temporal ensures and
   conditional exchange-form lock-table transition are
-  proved; a literal interleaving-level theorem over other
+  proved, as is key-lock deadlock freedom in the
+  decision-level No-Wait form above (every request
+  resolves grant-or-deny; no key-lock wait-for edges).
+  A literal interleaving-level theorem over other
   threads' steps, scan snapshot equality /
-  serializability / snapshot isolation, deadlock freedom
-  and liveness/fairness are not. Phantoms are semantics.
-  A second process on the same files is excluded (files
-  are not locked). Unlevelled
+  serializability / snapshot isolation, whole-system /
+  internal deadlock freedom, and liveness/fairness
+  (including livelock/starvation under abort-and-retry
+  and the `BufferFull` abort-undo wait) are not proved.
+  Phantoms are semantics. A second process on the same
+  files is excluded (files are not locked). Unlevelled
   `Mutex`/`RwLock` contracts do not even state deadlock
-  freedom.
+  freedom for the internal waits.
 - **The 1978-byte value guarantee** does not hold
   unconditionally in mixed workloads (a large value followed
   by a maximum-length key can make a 1978-byte value

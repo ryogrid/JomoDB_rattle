@@ -166,7 +166,11 @@ the `"123456789"` test vector, `compare_bytes` a total
 order, log analysis giving the longest valid prefix with
 committed/loser classification and the true maximum tx id),
 the No-Wait lock grant rule and holder transitions exactly
-over holder lists, transaction lock bookkeeping, no dirty
+over holder lists, key-lock deadlock freedom in
+decision-level form (every request resolves grant-or-deny
+exactly once, so no key-lock wait-for edge forms;
+internal mutex/latch/condvar deadlock and liveness are
+not proved), transaction lock bookkeeping, no dirty
 reads in exact-provenance form — every pinning
 access (`get`, `put`/`delete_` before-image and
 read-your-writes, each key `scan_range` returns) observes a

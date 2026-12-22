@@ -1621,9 +1621,11 @@ the exchange edges Tier B adds:
   and master, never under the root latch and never before
   registry.
 
-Deadlock freedom remains a design property audited
-against this graph plus stress tests, not a contract
-theorem (section 6.3). The edges that deserve explicit
+Internal (mutex/latch/condvar) deadlock freedom remains
+a design property audited against this graph plus stress
+tests, not a contract theorem (section 6.3); key-lock
+deadlock freedom is proved separately in decision-level
+No-Wait form (design/08 section 2.3). The edges that deserve explicit
 phase-gate attention are eviction write-back under a split
 write latch (victim latch acquisition order is not
 left-to-right in general; the existing protocol's safety
@@ -3258,11 +3260,17 @@ each condition in observable terms):
   CRC/rebuild (tested, not proved).
 - Scan snapshot equality / serializability / snapshot
   isolation. Phantoms are semantics, not a proof gap.
-- Deadlock freedom and liveness: latch/mutex ordering
-  (section 3.4) remains a design property audited against
-  the graph and stress tests. No-Wait makes key-lock
-  deadlock impossible by construction; neither is a
-  contract theorem here.
+- Internal deadlock freedom and liveness: latch/mutex
+  ordering (section 3.4) remains a design property
+  audited against the graph and stress tests, and the
+  unlevelled Mutex/RwLock/condvar contracts cannot state
+  it. Key-lock deadlock is the exception, now a contract
+  theorem in decision-level form: every request resolves
+  grant-or-deny exactly once (`proofs/NoWait.antt`,
+  design/08 section 2.3), so no key-lock wait-for edge
+  forms. Liveness/fairness -- livelock or starvation
+  under abort-and-retry, the BufferFull abort-undo
+  park-retry wait -- remains unproved.
 - Second process on the same files; literal session
   identity and table transition at tiers that do not
   include the mechanism that states them (section 6.1).
@@ -4053,8 +4061,9 @@ existing ensures to make room.
   edges named. Exchange mutexes are held only for ghost
   work, never across I/O or condvar waits, except where
   the existing protocol already holds `TxState` across
-  commit flush and scan. Deadlock freedom remains a design
-  property, not a theorem (section 6.3).
+  commit flush and scan. Internal deadlock freedom remains
+  a design property, not a theorem (section 6.3); key-lock
+  deadlock freedom is proved in design/08 section 2.3.
 
 ## 12. Fallback if `Owns` is unavoidable
 

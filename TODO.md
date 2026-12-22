@@ -895,3 +895,29 @@ semantics stay compatible; verified build green at each commit.
       9f20e4d plus wording/evidence files only (clean
       verified build exit 0, axiom/unconfined greps,
       run-all incl. C++ compat, negative control refused)
+
+## Key-lock deadlock freedom (No-Wait)
+
+- [x] Decision-level proof (`specs/Lib.antt`
+      `HolderModes`/`GrantOrDeny`, `proofs/NoWait.antt`):
+      every key lock request in a real mode against a
+      holder list of real modes resolves grant-or-deny
+      exactly once (`grant_or_deny` by induction on
+      holders, `grant_or_deny_exclusive` via
+      `no_conflict_contra`, packaged as `grant_xor_deny`),
+      tied to `grantable`'s ensures (true iff
+      `NoConflict`, false only with a named
+      `ConflictingHolder`); deny is the trace model's
+      kind-1 self-loop (`deny_resolves`), grant its
+      kind-0 step under `merged_holders`' ensures
+      (`grant_resolves`). No waiting state, hence no
+      wait-for edge between transactions over key locks.
+      Boundary kept explicit: internal
+      Mutex/RwLock/condvar deadlock, liveness/livelock/
+      starvation, and the BufferFull abort-undo park-retry
+      wait are not proved; abort-on-deny is tx.rt
+      call-site inspection, not an ensures. Mutation
+      (deny branch claiming grant) refused, restored.
+      Docs: `docs/VERIFICATION.md`, design/03 section 1,
+      design/08 sections 2.3/3, design/10 boundary,
+      README, PROOF_ABSTRACT EN+JA; evidence re-captured.

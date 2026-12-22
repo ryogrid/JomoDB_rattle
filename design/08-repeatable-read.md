@@ -384,10 +384,61 @@ induction itself, which was previously the informal
 now a checked proof; the trust has moved to the
 model-to-program correspondence, and tied-cell agreement is the conditional Tier B statement of `10` section 6.2.
 
+### 2.3 Key-lock deadlock freedom (No-Wait, decision level)
+
+A key lock request never waits. `specs/Lib.antt` names the
+two outcomes (`GrantOrDeny`: `NoConflict`, or a named
+`ConflictingHolder`) under the two-real-modes hypotheses
+(`HolderModes` for the holder list, the request mode
+Shared or Exclusive -- in the code these hold because
+`LockMode` has exactly those variants, enum inspection,
+not an ensures), and `proofs/NoWait.antt` proves:
+
+> **Grant-or-deny, exactly once.** For every holder list
+> and every request, `GrantOrDeny` holds
+> (`grant_or_deny`, induction on holders) and the two
+> sides exclude each other (`grant_or_deny_exclusive`,
+> via `no_conflict_contra`); packaged as `grant_xor_deny`.
+> By `grantable`'s ensures the first side is its true
+> answer and the second its false answer with the
+> conflicting holder named. In the trace model of
+> section 2.2, denial is the kind-1 self-loop, state
+> unchanged (`deny_resolves`), and grant is the kind-0
+> step under `merged_holders`' ensures
+> (`grant_resolves`); the model has no waiting kind.
+
+Hence no wait-for edge between transactions over key
+locks can form, and a deadlock cycle of transactions
+each waiting for a key lock held by the next is
+impossible. That is the entire deadlock claim, and its
+boundary is explicit:
+
+- **Internal waits are not covered.** The stripe mutex,
+  frame latches, buffer-pool load condvar, WAL condvar
+  and flush mutex do block. Their contracts are
+  unlevelled and cannot state deadlock freedom;
+  latch/mutex ordering remains a design property audited
+  against the lock graph plus stress tests
+  (design/10 sections 3.4, 6.3). Whole-system deadlock
+  freedom is not proved.
+- **Liveness is not covered.** Denial aborts the
+  requester -- the four `acquire_lock` call sites in
+  `tx.rt` return `TxAborted`, which is call-site
+  inspection, not an ensures -- and an application that
+  retries aborted transactions can livelock or starve
+  under contention. Abort undo itself park-retries a
+  `BufferFull` step under a bounded per-step deadline
+  while still holding the transaction's locks; that wait
+  is real, is not a key-lock wait-for edge, and is not
+  proved to terminate the abort.
+
 ## 3. Boundary: final Tier B statement
 
 Proved, in the forms stated in `10` section 6.2 and
 `docs/VERIFICATION.md`: grant rule and holder transitions;
+key-lock deadlock freedom in the decision-level No-Wait
+form of section 2.3 (grant-or-deny exactly once, no
+key-lock wait-for edges);
 exclusion and pinned-key stability; exact-provenance
 no-dirty-reads with deposit retention for learned keys;
 handle-shadow temporal ensures; conditional exchange-form
@@ -410,8 +461,12 @@ to that operation. Public-API ensures still hold.
 Not proved / not claimed: a literal interleaving-level
 theorem over other threads' steps (trace correspondence
 informal); scan snapshot equality, serializability or
-snapshot isolation (phantoms are semantics); deadlock
-freedom/liveness; second process on the same files;
+snapshot isolation (phantoms are semantics);
+whole-system/internal (mutex/latch/condvar) deadlock
+freedom and liveness/fairness, including
+livelock/starvation under abort-and-retry and the
+BufferFull abort-undo wait (section 2.3 boundary);
+second process on the same files;
 first-learn equality to the recovered base map for an
 untouched, untied key; untied cells/separators and
 range-unknown disjointness; locate image-range/level as

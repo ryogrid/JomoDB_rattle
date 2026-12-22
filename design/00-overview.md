@@ -53,8 +53,10 @@ section 8.3) wherever the dialect would have panicked.
 - **Transactions.** All access happens inside a transaction.
   **SS2PL with No-Wait conflict resolution**: per-key shared/exclusive
   locks, held to transaction end (strict, two-phase). A lock conflict
-  aborts the *requester* immediately (no waiting, hence no deadlock
-  detection). Range scans S-lock every key they return; keys that do
+  aborts the *requester* immediately (no waiting for a key lock,
+  hence no key-lock deadlock and no deadlock detection;
+  decision-level proof in design/08 section 2.3, internal
+  mutex/latch deadlock not proved). Range scans S-lock every key they return; keys that do
   not exist are not locked, so **phantoms are possible** (a known,
   accepted gap, as in the original) and no snapshot is promised.
   The resulting isolation is ANSI REPEATABLE READ.

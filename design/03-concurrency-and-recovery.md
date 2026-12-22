@@ -30,7 +30,15 @@ Normative detail remains in the original design 03/04/05/06.
   S→X upgrade granted iff it is the sole holder), the requester is
   aborted immediately: its write set is undone, its locks released,
   and the operation returns `Error::TxAborted`. There is no waiting
-  and therefore no deadlock and no deadlock detector.
+  for a key lock and therefore no key-lock deadlock and no
+  deadlock detector: the grant-or-deny decision is exhaustive
+  and exclusive over the holder list (`proofs/NoWait.antt`,
+  design/08 section 2.3), so no wait-for edge between
+  transactions over key locks can form. That claim is only
+  about key locks -- the internal stripe/latch/pool/WAL
+  mutex and condvar waits do block and their deadlock
+  freedom is a lock-ordering design property, not proved;
+  nor is liveness (abort-and-retry can livelock or starve).
 - **Lock table.** Striped hash table (stripe count and hash as in
   the original): each stripe is a `Mutex<HashMap<Key, LockEntry>>`
   where `LockEntry` records holder tx IDs and mode. Striping keeps
@@ -55,7 +63,10 @@ page latch** (`01-architecture.md` section 3 rule 2). `put`/
 `delete_`/`get` acquire the key lock before tree descent (so
 before-images are read under the key lock); `scan_range` is the
 exception, S-locking returned keys under the leaf read latch.
-No-Wait acquisition never blocks, so neither order can deadlock.
+No-Wait acquisition never waits for the key lock, so neither
+order creates a key-lock wait-for edge; the latch/mutex waits
+themselves are ordered by the rules above, audited, not proved
+deadlock-free.
 
 ## 2. Buffer pool
 
