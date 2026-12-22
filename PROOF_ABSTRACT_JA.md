@@ -524,8 +524,29 @@ pin したトランザクションを決して解放しない有限トレース�
   続行します。その操作については交換の主張はせず、runtime 結果は
   契約に stated された正確な条件付き結果です（例えば denial や
   validate-None では pin ミラーは不変で、bundle state は不変または
-  `AbsentFinishing` です）。`known_pages` は空のままで page 表明は
-  ありません。registry join はフェーズ5であり主張しません。設計は
+  `AbsentFinishing` です）。フェーズ5はこの作業ツリーに部分的に実装済みです。
+  registry 断片は buffer pool、tree、lock manager で共有される
+  registry mutex に置かれ、page ミラー、known-pages／bound、
+  tied／range／position の逆引き index ミラーが、registry の
+  完全性、leaf の tied 非交性、range の非交性、index 不変条件を
+  満たします。reservoir はこれらのミラーと AuthKey deposit を
+  open 試行を跨いで保持し、prepare 調整では tied 状態と
+  deposit／auth_keys をリセットして（最終試行では auth_keys は空）
+  shape epoch を増やします（epoch 上限 u64::MAX - 1 では交換前に
+  wiring が失敗します）。learn と全 mark は
+  bundle+stripe+registry+master の順で join し、
+  master／registry の known-pages／bound の一致と、そのキーを
+  tied している全 leaf が期待される lookup 値（learn では学習値、
+  mark ではその mark に stated された before／prev／new 値）を
+  持つことを確認します。registry が無い、一致が失敗する、または
+  tied lookup が食い違う場合は、同じ正確な条件付きフォールバック
+  （bundle を破棄し、その操作については交換を主張しない）になります。
+  load 遷移はまだ実行系では行われていません。allocation、routed
+  fetch、load、claim、writer／recovery／undo tie、split activation、
+  separator posting、root installation のいずれでも page 表明は
+  まだ作られないため、実行系では registry ミラーは空のままで、
+  `known_pages` も空のままです。tied residency、木全体の抽象写像、
+  第6.2節の locate／get／put／erase／scan ensures は主張しません。設計は
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)。
   なお、[`design/08-repeatable-read.md`](design/08-repeatable-read.md)
   と [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md)

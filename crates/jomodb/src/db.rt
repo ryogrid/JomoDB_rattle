@@ -24,8 +24,10 @@ ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
     split_agree_fragment, AgreeSession, AgreeSourceState,
-    clone_auth_keys, DbAlgebra, DbBrand, MasterBegin,
-    MasterState, Pieces,
+    clone_auth_keys, clone_page_mirrors, clone_pos_index,
+    clone_range_index, clone_stripes, clone_tied_index,
+    nat_vec_eq,
+    DbAlgebra, DbBrand, MasterBegin, MasterState, Pieces,
     RegistryState, Reservoir, ReservoirState, ShapeState,
 };
 
@@ -412,7 +414,6 @@ fn build_inner<B: DbBrand>(
                ≡ types.brand-ReservoirState.Initial
            ⊎ reservoir.old.state
                ≡ types.brand-ReservoirState.Ready)
-        × reservoir.old.epoch ≤ 1
         × (reservoir.old.state
                ≡ types.brand-ReservoirState.Ready
            → log_start ≡ reservoir.old.base)
@@ -421,9 +422,6 @@ fn build_inner<B: DbBrand>(
         (inner : _) → result ≡ Ok inner
         → reservoir.new.state
             ≡ types.brand-ReservoirState.Wired
-          × reservoir.new.epoch ≤ 2
-          × (reservoir.old.epoch ≡ 0
-             → reservoir.new.epoch ≤ 1)
           × (reservoir.old.state
                ≡ types.brand-ReservoirState.Initial
              → reservoir.new.epoch ≡ 0)
@@ -433,6 +431,10 @@ fn build_inner<B: DbBrand>(
           × reservoir.new.root ≡ meta.root_page_id
           × reservoir.new.level ≡ root_level
           × reservoir.new.bound ≥ bound_floor
+          × reservoir.new.epoch
+            < 18446744073709551615
+          × reservoir.new.epoch
+            ≤ reservoir.old.epoch + 1
           × reservoir.new.bound ≥ meta.root_page_id + 1
           × inner.master_next ≡ reservoir.new.next_tx
           × inner.master_bound ≡ reservoir.new.bound
@@ -464,7 +466,9 @@ fn build_inner<B: DbBrand>(
             ≡ inner.pool.registry.first.half.name
           × inner.master.first.seed_next
             ≡ reservoir.new.next_tx
-          × inner.master.first.bound ≡ reservoir.new.bound
+          × inner.master.first.seed_bound ≡ reservoir.new.bound
+          × inner.master.first.seed_known_pages
+            ≡ reservoir.new.known_pages
           × inner.master.first.seed_active ≡ []
           × inner.master.first.seed_auth_keys ≡ []
           × inner.tree.shape.first.root ≡ reservoir.new.root
@@ -478,18 +482,26 @@ fn build_inner<B: DbBrand>(
         (e : _) → result ≡ Err e
         → reservoir.new.state
             ≡ types.brand-ReservoirState.Ready
-          × reservoir.new.epoch ≤ 2
-          × (reservoir.old.epoch ≡ 0
-             → reservoir.new.epoch ≤ 1)
           × (reservoir.old.state
                  ≡ types.brand-ReservoirState.Initial
              → reservoir.new.epoch ≡ 0)
-          × reservoir.new.base ≡ log_start
-          × reservoir.new.root ≡ meta.root_page_id
-          × reservoir.new.level ≡ root_level
-          × specs.master_next reservoir.new.next_tx
-            ≥ tx_seed
-          × reservoir.new.bound ≥ bound_floor
+          × reservoir.new.epoch
+            < 18446744073709551615
+          × reservoir.new.epoch
+            ≤ reservoir.old.epoch + 1
+          × ((reservoir.new.base ≡ log_start
+              × reservoir.new.root ≡ meta.root_page_id
+              × reservoir.new.level ≡ root_level
+              × specs.master_next reservoir.new.next_tx
+                ≥ tx_seed
+              × reservoir.new.bound ≥ bound_floor)
+             ⊎ (reservoir.old.state
+                  ≡ types.brand-ReservoirState.Ready
+                × reservoir.old.epoch
+                    ≥ 18446744073709551614
+                × reservoir.new.base ≡ reservoir.old.base
+                × reservoir.new.epoch
+                    ≡ reservoir.old.epoch))
     }
 {
     // Stage-B wiring (design/10 sections 5.2, 5.3): prepare
@@ -499,12 +511,27 @@ fn build_inner<B: DbBrand>(
     // after the split reclaims the fragments by join into
     // the reservoir before returning, so a failed attempt
     // never strands assertions in dropped owners.
+    // Epoch cap: prepare increments the shape epoch, so a
+    // Ready reservoir at u64::MAX - 1 cannot be wired
+    // again. Fail before any exchange, leaving the
+    // reservoir Ready and unchanged; this is unreachable
+    // short of 2^64 - 2 adjustments/root publications.
+    if reservoir.state == ReservoirState::Ready
+        && reservoir.epoch >= 18446744073709551614
+    {
+        disk.close_files();
+        return Err(ErrorState::corrupt());
+    }
     let was_initial =
         reservoir.state == ReservoirState::Initial;
     let old_written = reservoir.written.clone();
     let old_active = reservoir.active.clone();
     let old_auth_keys =
         clone_auth_keys(&reservoir.auth_keys[..]);
+    let old_known_pages = reservoir.known_pages.clone();
+    let old_mirrors =
+        clone_page_mirrors(&reservoir.mirrors[..]);
+    let old_stripes = clone_stripes(&reservoir.stripes[..]);
     reservoir.prepare(
         tx_seed,
         log_start,
@@ -514,6 +541,7 @@ fn build_inner<B: DbBrand>(
         reservoir.next_tx,
         old_active,
         old_auth_keys,
+        old_known_pages,
         reservoir.epoch,
         reservoir.bound,
         reservoir.root,
@@ -521,6 +549,8 @@ fn build_inner<B: DbBrand>(
         reservoir.covered,
         reservoir.synced,
         old_written,
+        old_mirrors,
+        old_stripes,
         was_initial,
     );
     let written = reservoir.written.clone();
@@ -528,6 +558,7 @@ fn build_inner<B: DbBrand>(
         reservoir.next_tx,
         reservoir.active.clone(),
         clone_auth_keys(&reservoir.auth_keys[..]),
+        reservoir.known_pages.clone(),
         reservoir.base,
         reservoir.covered,
         reservoir.synced,
@@ -536,12 +567,17 @@ fn build_inner<B: DbBrand>(
         reservoir.level,
         reservoir.epoch,
         reservoir.bound,
+        clone_page_mirrors(&reservoir.mirrors[..]),
+        clone_tied_index(&reservoir.tied_index[..]),
+        clone_range_index(&reservoir.range_index[..]),
+        clone_pos_index(&reservoir.pos_index[..]),
     );
     let (master, master_token) = MasterState::new(
         pieces.master,
         reservoir.next_tx,
         reservoir.active.clone(),
         clone_auth_keys(&reservoir.auth_keys[..]),
+        reservoir.known_pages.clone(),
         reservoir.bound,
     );
     let (auth_wal_token, auth_db_token) = disk.install_auth(
@@ -564,18 +600,22 @@ fn build_inner<B: DbBrand>(
         let mut auth_wal_token = auth_wal_token;
         let mut auth_db_token = auth_db_token;
         let mut master_token = master_token;
-        let (master_frag, m_next, m_active, m_auth_keys) =
+        let (master_frag, m_next, m_active, m_auth_keys,
+                m_known_pages, m_bound) =
             MasterState::take(
                 &master,
                 &mut master_token,
                 reservoir.next_tx,
                 reservoir.bound,
+                reservoir.known_pages.clone(),
+                true,
             );
         let (auth_wal, auth_db, covered, synced, written) =
             disk.take_auth(&mut auth_wal_token, &mut auth_db_token);
         reservoir.update_auth_mirrors(covered, synced, written);
         reservoir.update_master_mirrors(
             m_next, m_active, m_auth_keys,
+            m_known_pages.clone(), m_bound,
         );
         reservoir.join_pieces(Pieces {
             master: master_frag,
@@ -586,6 +626,12 @@ fn build_inner<B: DbBrand>(
             agree_pool: pieces.agree_pool,
             registry: pieces.registry,
             stripes: pieces.stripes,
+            known_pages: m_known_pages.clone(),
+            bound: m_bound,
+            mirrors: pieces.mirrors,
+            tied_index: pieces.tied_index,
+            range_index: pieces.range_index,
+            pos_index: pieces.pos_index,
         });
         disk.close_files();
         return Err(e);
@@ -605,23 +651,34 @@ fn build_inner<B: DbBrand>(
             options.frame_count,
             wal.clone(),
             pieces.registry,
+            pieces.mirrors,
+            pieces.known_pages,
+            pieces.bound,
+            pieces.tied_index,
+            pieces.range_index,
+            pieces.pos_index,
             pieces.agree_pool,
             master.clone(),
         ) {
             Ok(parts) => parts,
-            Err((e, registry, agree_pool)) => {
+            Err((e, registry, reg_mirrors, reg_known,
+                reg_bound, reg_tied, reg_range, reg_pos,
+                agree_pool)) => {
                 // Wiring failure: reclaim every fragment by
                 // join into the reservoir, then close.
                 let mut master_token = master_token;
                 let mut auth_wal_token = auth_wal_token;
                 let mut auth_db_token = auth_db_token;
                 let mut agree_log_token = agree_log_token;
-                let (master_frag, m_next, m_active, m_auth_keys) =
+                let (master_frag, m_next, m_active, m_auth_keys,
+                m_known_pages, m_bound) =
                     MasterState::take(
                         &master,
                         &mut master_token,
                         reservoir.next_tx,
                         reservoir.bound,
+                        reservoir.known_pages.clone(),
+                        true,
                     );
                 let (auth_wal, auth_db, covered, synced, written) =
                     disk.take_auth(
@@ -633,6 +690,7 @@ fn build_inner<B: DbBrand>(
                 );
                 reservoir.update_master_mirrors(
                     m_next, m_active, m_auth_keys,
+                    m_known_pages.clone(), m_bound,
                 );
                 let agree_log = AgreeSourceState::take(
                     &wal.agree_source,
@@ -647,6 +705,12 @@ fn build_inner<B: DbBrand>(
                     agree_pool: agree_pool,
                     registry: registry,
                     stripes: pieces.stripes,
+                    known_pages: m_known_pages,
+                    bound: m_bound,
+                    mirrors: reg_mirrors,
+                    tied_index: reg_tied,
+                    range_index: reg_range,
+                    pos_index: reg_pos,
                 });
                 disk.close_files();
                 return Err(e);
@@ -662,9 +726,14 @@ fn build_inner<B: DbBrand>(
         reservoir.level,
         reservoir.epoch,
         master.clone(),
+        pool.registry.clone(),
     );
     let tree = Arc::new(tree);
-    let locks = LockManager::new(pieces.stripes, master.clone());
+    let locks = LockManager::new(
+        pieces.stripes,
+        master.clone(),
+        pool.registry.clone(),
+    );
     Ok(DbInner {
         disk: disk,
         meta: meta_alloc,
@@ -713,9 +782,6 @@ fn reclaim_inner<B: DbBrand>(
             ≡ types.brand-ReservoirState.Wired
         × inner.old.master_next ≡ reservoir.old.next_tx
         × inner.old.master_bound ≡ reservoir.old.bound
-        × inner.old.tree.shape_root ≡ reservoir.old.root
-        × inner.old.tree.shape_level ≡ reservoir.old.level
-        × inner.old.tree.shape_epoch ≡ reservoir.old.epoch
         × inner.old.disk.auth_wal.first.base ≡ reservoir.old.base
         × inner.old.locks.stripes_present ≡ true
         × count inner.old.master_token ≡ 0
@@ -741,17 +807,16 @@ fn reclaim_inner<B: DbBrand>(
           ≡ inner.old.pool.registry.first.half.name
         × inner.old.master.first.seed_next
           ≡ reservoir.old.next_tx
-        × inner.old.master.first.bound ≡ reservoir.old.bound
+        × inner.old.master.first.seed_bound ≡ reservoir.old.bound
+        × inner.old.master.first.seed_known_pages
+          ≡ reservoir.old.known_pages
         × inner.old.master.first.seed_active ≡ []
         × inner.old.master.first.seed_auth_keys ≡ []
-        × inner.old.tree.shape.first.root ≡ reservoir.old.root
-        × inner.old.tree.shape.first.level
-          ≡ reservoir.old.level
-        × inner.old.tree.shape.first.epoch
-          ≡ reservoir.old.epoch
         × inner.old.disk.auth_wal.first.base
           ≡ reservoir.old.base
         × inner.old.disk.auth_installed ≡ true
+        × inner.old.tree.shape.first.epoch
+          ≥ reservoir.old.epoch
     }
     ensures reclaimed {
         reservoir.new.state
@@ -759,28 +824,29 @@ fn reclaim_inner<B: DbBrand>(
         × specs.master_next reservoir.new.next_tx
           ≥ specs.master_next reservoir.old.next_tx
         × reservoir.new.base ≡ reservoir.old.base
-        × reservoir.new.root ≡ reservoir.old.root
-        × reservoir.new.level ≡ reservoir.old.level
-        × reservoir.new.epoch ≡ reservoir.old.epoch
-        × reservoir.new.bound ≡ reservoir.old.bound
+        × reservoir.new.bound ≥ reservoir.old.bound
+        × reservoir.new.root < reservoir.new.bound
         × reservoir.new.base ≤ reservoir.new.synced
         × reservoir.new.synced ≤ reservoir.new.covered
+        × reservoir.new.epoch
+          < 18446744073709551615
     }
 {
-    let (master, m_next, m_active, m_auth_keys) =
+    let (master, m_next, m_active, m_auth_keys,
+        m_known_pages, m_bound) =
         MasterState::take(
             &inner.master,
             &mut inner.master_token,
             reservoir.next_tx,
             reservoir.bound,
+            reservoir.known_pages.clone(),
+            false,
         );
-    let shape = ShapeState::take(
-        &inner.tree.shape,
-        &mut inner.shape_token,
-        reservoir.root,
-        reservoir.level,
-        reservoir.epoch,
-    );
+    let (shape, shape_root, shape_level, shape_epoch) =
+        ShapeState::take(
+            &inner.tree.shape,
+            &mut inner.shape_token,
+        );
     let (auth_wal, auth_db, covered, synced, written) =
         inner.disk.take_auth(
             &mut inner.auth_wal_token,
@@ -789,10 +855,6 @@ fn reclaim_inner<B: DbBrand>(
     // Auth mirrors only grow across attempts and are never
     // reset (design/10 section 5.7): record what this
     // attempt left in the auth fragments before the join.
-    reservoir.update_auth_mirrors(covered, synced, written);
-    reservoir.update_master_mirrors(
-        m_next, m_active, m_auth_keys,
-    );
     let agree_log = AgreeSourceState::take(
         &inner.wal.agree_source,
         &mut inner.agree_log_token,
@@ -801,9 +863,36 @@ fn reclaim_inner<B: DbBrand>(
         &inner.pool.agree_source,
         &mut inner.agree_pool_token,
     );
-    let registry = RegistryState::take(
-        &inner.pool.registry,
-        &mut inner.registry_token,
+    let (registry, reg_mirrors, reg_known, reg_bound,
+        reg_tied, reg_range, reg_pos) =
+        RegistryState::take(
+            &inner.pool.registry,
+            &mut inner.registry_token,
+        );
+    if !nat_vec_eq(&m_known_pages[..], &reg_known[..])
+        || m_bound != reg_bound
+        || shape_root >= reg_bound
+    {
+        // Master/registry known/bound agreement is
+        // maintained by every page exchange joining both
+        // owners; disagreement is an invariant violation.
+        panic!("master/registry known disagreement");
+    }
+    reservoir.update_auth_mirrors(covered, synced, written);
+    reservoir.update_page_mirrors(
+        shape_root,
+        shape_level,
+        shape_epoch,
+        reg_known.clone(),
+        reg_bound,
+        clone_page_mirrors(&reg_mirrors[..]),
+        clone_tied_index(&reg_tied[..]),
+        clone_range_index(&reg_range[..]),
+        clone_pos_index(&reg_pos[..]),
+    );
+    reservoir.update_master_mirrors(
+        m_next, m_active, m_auth_keys, m_known_pages,
+        m_bound,
     );
     let stripes = inner.locks.take_stripes();
     reservoir.join_pieces(Pieces {
@@ -815,6 +904,12 @@ fn reclaim_inner<B: DbBrand>(
         agree_pool: agree_pool,
         registry: registry,
         stripes: stripes,
+        known_pages: reg_known,
+        bound: reg_bound,
+        mirrors: reg_mirrors,
+        tied_index: reg_tied,
+        range_index: reg_range,
+        pos_index: reg_pos,
     });
 }
 
@@ -835,9 +930,6 @@ fn fail_after_recovery<B: DbBrand>(
             ≡ types.brand-ReservoirState.Wired
         × inner.master_next ≡ reservoir.old.next_tx
         × inner.master_bound ≡ reservoir.old.bound
-        × inner.tree.shape_root ≡ reservoir.old.root
-        × inner.tree.shape_level ≡ reservoir.old.level
-        × inner.tree.shape_epoch ≡ reservoir.old.epoch
         × inner.disk.auth_wal.first.base ≡ reservoir.old.base
         × inner.locks.stripes_present ≡ true
         × count inner.master_token ≡ 0
@@ -863,17 +955,16 @@ fn fail_after_recovery<B: DbBrand>(
           ≡ inner.pool.registry.first.half.name
         × inner.master.first.seed_next
           ≡ reservoir.old.next_tx
-        × inner.master.first.bound ≡ reservoir.old.bound
+        × inner.master.first.seed_bound ≡ reservoir.old.bound
+        × inner.master.first.seed_known_pages
+          ≡ reservoir.old.known_pages
         × inner.master.first.seed_active ≡ []
         × inner.master.first.seed_auth_keys ≡ []
-        × inner.tree.shape.first.root ≡ reservoir.old.root
-        × inner.tree.shape.first.level
-          ≡ reservoir.old.level
-        × inner.tree.shape.first.epoch
-          ≡ reservoir.old.epoch
         × inner.disk.auth_wal.first.base
           ≡ reservoir.old.base
         × inner.disk.auth_installed ≡ true
+        × inner.tree.shape.first.epoch
+          ≥ reservoir.old.epoch
         × reservoir.old.base ≡ valid_log_end
     }
     ensures {
@@ -881,7 +972,8 @@ fn fail_after_recovery<B: DbBrand>(
         × reservoir.new.state
             ≡ types.brand-ReservoirState.Ready
         × reservoir.new.base ≡ valid_log_end
-        × reservoir.new.epoch ≡ reservoir.old.epoch
+        × reservoir.new.epoch
+          < 18446744073709551615
         × specs.master_next reservoir.new.next_tx
           ≥ specs.master_next reservoir.old.next_tx
     }
@@ -940,7 +1032,8 @@ fn open_existing_once<B: DbBrand>(
              ≡ types.brand-ReservoirState.Ready)
         × (reservoir.old.state
                ≡ types.brand-ReservoirState.Ready
-           → reservoir.old.epoch ≤ 1)
+           → reservoir.old.epoch
+               < 18446744073709551615)
         × ((a : _) → diag.old.analysis ≡ Some a
            → reservoir.old.state
                ≡ types.brand-ReservoirState.Ready
@@ -950,7 +1043,6 @@ fn open_existing_once<B: DbBrand>(
         (inner : _) → result ≡ Ok inner
         → reservoir.new.state
             ≡ types.brand-ReservoirState.Wired
-          × reservoir.new.epoch ≤ 2
     }
     ensures failed_reservoir {
         (e : _) → result ≡ Err e
@@ -958,15 +1050,13 @@ fn open_existing_once<B: DbBrand>(
                ≡ types.brand-ReservoirState.Initial
            ⊎ reservoir.new.state
                ≡ types.brand-ReservoirState.Ready)
-          × reservoir.new.epoch ≤ 2
           × (reservoir.old.state
                  ≡ types.brand-ReservoirState.Ready
              → reservoir.new.state
                  ≡ types.brand-ReservoirState.Ready
                × reservoir.new.base ≡ reservoir.old.base)
-          × (reservoir.old.state
-                 ≡ types.brand-ReservoirState.Initial
-             → reservoir.new.epoch ≡ 0)
+          × reservoir.new.epoch
+            < 18446744073709551615
     }
     ensures failed_base {
         (e : _) → result ≡ Err e
@@ -1186,22 +1276,24 @@ fn rebuild_from_log<B: DbBrand>(
                ≡ types.brand-ReservoirState.Ready
            → reservoir.old.base ≡ analysis.now.valid_log_end
              × reservoir.old.epoch
-               < 18446744073709551614)
-        × reservoir.old.epoch ≤ 1
+               < 18446744073709551615)
+        × (reservoir.old.state
+               ≡ types.brand-ReservoirState.Ready
+           → reservoir.old.epoch
+               < 18446744073709551615)
     }
     ensures {
         (reservoir.new.state
              ≡ types.brand-ReservoirState.Initial
          ⊎ reservoir.new.state
              ≡ types.brand-ReservoirState.Ready)
-        × reservoir.new.epoch ≤ 2
-        × (reservoir.old.epoch ≡ 0
-           → reservoir.new.epoch ≤ 1)
         × (reservoir.old.state
                ≡ types.brand-ReservoirState.Ready
            → reservoir.new.state
                ≡ types.brand-ReservoirState.Ready
              × reservoir.new.base ≡ reservoir.old.base)
+        × reservoir.new.epoch
+          < 18446744073709551615
     }
 {
     // Initialize the fresh file exactly as the create path

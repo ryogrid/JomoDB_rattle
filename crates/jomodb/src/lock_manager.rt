@@ -69,6 +69,7 @@ use std::sync::{Arc, KeyedMutex, Mutex};
 
 use crate::brand::{
     AuthMirrorRt, DbBrand, Fragment, MasterState, PinMirrorRt,
+    RegistryState,
     clone_auth_mirrors, clone_bytes, clone_opt_bytes,
     clone_pin_mirrors, clone_ws, clone_ws_prefix,
     exchange_grant_none, exchange_grant_shared,
@@ -411,6 +412,8 @@ pub(crate) struct LockManager<B: DbBrand> {
     stripes: Vec<Mutex<StripeState<B>>>,
     pub(crate) stripes_present: bool,
     pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
+    pub(crate) registry:
+        Arc<KeyedMutex<RegistryState<B>>>,
     _brand: PhantomData<fn() -> B>,
     ghost stripes_len: { length stripes ≡ 64 },
 }
@@ -419,6 +422,7 @@ impl<B: DbBrand> LockManager<B> {
     pub(crate) fn new(
         mut stripe_fragments: Vec<Fragment>,
         master: Arc<KeyedMutex<MasterState<B>>>,
+        registry: Arc<KeyedMutex<RegistryState<B>>>,
     ) -> LockManager<B>
         requires {
             length stripe_fragments ≡ 64
@@ -457,6 +461,7 @@ impl<B: DbBrand> LockManager<B> {
             stripes: stripes,
             stripes_present: true,
             master: master,
+            registry: registry,
             _brand: PhantomData,
         }
     }
@@ -2513,6 +2518,7 @@ impl<B: DbBrand> LockManager<B> {
                         );
                         let learned = MasterState::learn(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,
@@ -3061,6 +3067,7 @@ impl<B: DbBrand> LockManager<B> {
                     let marked = if auth.1 == 1 {
                         MasterState::mark_first(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,
@@ -3074,6 +3081,7 @@ impl<B: DbBrand> LockManager<B> {
                     } else {
                         MasterState::mark_dup(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,
@@ -3436,6 +3444,7 @@ impl<B: DbBrand> LockManager<B> {
                     let marked = if auth.1 == 2 {
                         MasterState::mark_commit(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,
@@ -3449,6 +3458,7 @@ impl<B: DbBrand> LockManager<B> {
                     } else {
                         MasterState::mark_dup_commit(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,
@@ -3832,6 +3842,7 @@ impl<B: DbBrand> LockManager<B> {
                     let marked = if auth.1 == 2 {
                         MasterState::mark_undo(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,
@@ -3846,6 +3857,7 @@ impl<B: DbBrand> LockManager<B> {
                     } else {
                         MasterState::mark_undo_committed(
                             &self.master,
+                            &self.registry,
                             &mut head,
                             &mut stripe_head,
                             tx,

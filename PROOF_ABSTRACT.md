@@ -562,9 +562,34 @@ made for that operation, and the runtime result is the
 exact conditional result stated in the contract (for
 example denial or validate-None leaves pin mirrors
 unchanged and bundle state unchanged or
-`AbsentFinishing`). `known_pages` remains empty and there
-are no page assertions; the registry join is phase 5 and
-is not claimed.
+`AbsentFinishing`). Phase 5 is partially landed in this working tree: the
+registry fragment is parked in a registry mutex shared by
+the buffer pool, tree, and lock manager, with page-mirror,
+known-pages/bound, and tied/range/position reverse-index
+mirrors satisfying the registry completeness,
+leaf tied-disjointness, range-disjointness, and index
+invariants; the reservoir carries those mirrors and the
+AuthKey deposits across open attempts and its prepare
+adjustment resets tied state and deposits/auth_keys
+(final attempt auth_keys empty) with the shape epoch
+incremented (wiring fails before any exchange at the
+epoch cap u64::MAX - 1); and learn and every mark now
+join bundle+stripe+registry+master in that lock order,
+checking master/registry known-pages/bound agreement and
+that every leaf tying the key holds the expected lookup
+value (learn: the learned value; marks: the before/prev/
+new value stated for that mark), with the same exact
+conditional fallback (drop the bundle, no exchange claim
+for that operation) when the registry is absent, the
+agreement fails, or the tied lookup disagrees. The load
+transition is not yet performed by the running system:
+no page assertion is created on allocation, routed
+fetch, load, claim, writer/recovery/undo tie, split
+activation, separator posting, or root installation yet,
+so in the running system the registry mirrors remain
+empty, `known_pages` remains empty, and tied residency,
+the whole-tree abstract map, and the section 6.2
+locate/get/put/erase/scan ensures are not claimed.
   further Tier B claim is made for the running system.
   Design:
   [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md).

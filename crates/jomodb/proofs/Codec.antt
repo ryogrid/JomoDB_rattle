@@ -2764,19 +2764,19 @@ db-open_existing_once-returns generics known =
            known.ranges-returned-reservoir,
            known.before);
        failed_reservoir = λ e result-eq.
-         (grind only (result-eq, known.args.reservoir,
-            known.before, known.build_inner,
-            known.match-state, known.borrow-build_inner),
-          grind only (result-eq, known.args.reservoir,
-            known.before, known.build_inner,
-            known.match-state, known.borrow-build_inner),
-          grind only (result-eq, known.args.reservoir,
-            known.before, known.build_inner,
-            known.match-state, known.borrow-build_inner),
+         (grind only (result-eq,
+            known.build_inner.ensures.failed,
+            known.build_inner.ensures.wired,
+            known.match-state, known.before),
+          grind only (result-eq,
+            known.build_inner.ensures.failed,
+            known.build_inner.ensures.wired,
+            known.match-state, known.before),
           grind only (result-eq, known.args.reservoir,
             known.build_inner.ensures.failed,
             known.build_inner.ensures.wired,
-            known.match-run_recovery, known.before));
+            known.match-run_recovery)
+            steps 12000000);
        failed_base = λ e result-eq a analysis-eq initial
            ready.
          grind (known.build_inner.ensures.failed,

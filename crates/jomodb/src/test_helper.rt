@@ -144,7 +144,24 @@ fn make_master<B: DbBrand>(
         Some(100),
         vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
         Vec::new(),
-        2,
+        Vec::new(),
+        1000000,
+    )
+    .0
+}
+
+fn make_registry<B: DbBrand>(
+) -> StdArc<std::sync::KeyedMutex<
+    crate::brand::RegistryState<B>,
+>> {
+    crate::brand::RegistryState::<B>::new(
+        Element::new(),
+        Vec::new(),
+        Vec::new(),
+        1000000,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
     )
     .0
 }
@@ -162,11 +179,18 @@ fn make_pool<B: DbBrand>(
         frame_count,
         wal,
         Element::new(),
+        Vec::new(),
+        Vec::new(),
+        1000000,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
         Element::new(),
         make_master::<B>(),
     ) {
         Ok((pool, _registry_token, _agree_token)) => Ok(pool),
-        Err((e, _registry, _agree)) => Err(e),
+        Err((e, _registry, _mirrors, _known, _bound,
+            _tied, _range, _pos, _agree)) => Err(e),
     }
 }
 
@@ -209,6 +233,8 @@ fn make_tree<B: DbBrand>(
     meta: StdArc<crate::disk::MetaAllocator>,
     root: u64,
 ) -> crate::tree::Tree<B> {
+    let master = pool.master.clone();
+    let registry = pool.registry.clone();
     crate::tree::Tree::new(
         pool,
         disk,
@@ -217,7 +243,8 @@ fn make_tree<B: DbBrand>(
         Element::new(),
         0,
         0,
-        make_master::<B>(),
+        master,
+        registry,
     )
     .0
 }
@@ -231,6 +258,7 @@ fn make_locks<B: DbBrand>(
     crate::lock_manager::LockManager::new(
         fragments,
         make_master::<B>(),
+        make_registry::<B>(),
     )
 }
 

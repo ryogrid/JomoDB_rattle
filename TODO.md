@@ -718,6 +718,26 @@ semantics stay compatible; verified build green at each commit.
       deferred phase 5 and not claimed. Gate: verified
       build, audit, run-all with C++ compat, sealing audit,
       four scratch mutations refused and reverted.
+      Phase 5 partially landed (working tree,
+      uncommitted): registry fragment/mirrors/indexes in
+      a shared registry mutex (pool/tree/locks),
+      completeness + leaf tied-disjoint + range-disjoint
+      + index invariants, reservoir carries mirrors/
+      deposits and prepare resets tied/deposits/auth_keys
+      (final attempt auth_keys empty; epoch cap
+      u64::MAX - 1 fails wiring before exchange),
+      learn/every mark join bundle+stripe+registry+master
+      with master/registry agreement and tied-lookup
+      checks and exact conditional fallback. Not yet:
+      create/rebuild-root, orphan, lazy, load, claim-reset,
+      writer/recovery/undo tie, split activation,
+      separator tie, root publication, guard snapshots,
+      section 6.2 ensures/abstract-map theorems, phase-5
+      stress/mutation gate; running registry mirrors and
+      known_pages remain empty and tied residency is not
+      claimed. Load/learn boundary: learn exchange is
+      claimed only under the tied-lookup check above;
+      load transition is not performed yet.
       Phases 5-7 with gates in design/10 section 9
       remain; reservoir tied/deposit reset retest is
       the phase 5 gate. Open owner decisions before

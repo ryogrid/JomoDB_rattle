@@ -39,7 +39,8 @@ use std::sync::{Arc, KeyedMutex, RwLock};
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    DbBrand, Fragment, MasterState, ShapeState,
+    DbBrand, Fragment, MasterState, RegistryState,
+    ShapeState,
 };
 
 use crate::buffer_pool::{BufferPool, LatchMode, PageGuard};
@@ -589,6 +590,8 @@ pub(crate) struct Tree<B: DbBrand> {
     pub(crate) shape_level: u64,
     pub(crate) shape_epoch: u64,
     pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
+    pub(crate) registry:
+        Arc<KeyedMutex<RegistryState<B>>>,
     // Auth fragments installed before wiring; meta
     _brand: PhantomData<fn() -> B>,
 }
@@ -605,6 +608,7 @@ impl<B: DbBrand> Tree<B> {
         shape_level: u64,
         shape_epoch: u64,
         master: Arc<KeyedMutex<MasterState<B>>>,
+        registry: Arc<KeyedMutex<RegistryState<B>>>,
     ) -> (Tree<B>, Half)
         requires {
             root_page_id ≥ 1
@@ -612,6 +616,7 @@ impl<B: DbBrand> Tree<B> {
             × shape.part ≡ specs.encode_part
                 [ specs.tree_shape root_page_id
                     shape_level shape_epoch ]
+            × shape_epoch < 18446744073709551615
         }
         ensures {
             count result.1 ≡ 0
@@ -642,6 +647,7 @@ impl<B: DbBrand> Tree<B> {
             shape_level: shape_level,
             shape_epoch: shape_epoch,
             master: master,
+            registry: registry,
             _brand: PhantomData,
         };
         (tree, token)

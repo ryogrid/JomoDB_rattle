@@ -1827,3 +1827,535 @@ all_mirrors_empty (mirrors ∷ rest) =
 abbrev pub reverse_list : {A : Type 0} → List A → List A
 reverse_list [] = []
 reverse_list (x ∷ xs) = reverse_list xs ++ [ x ]
+
+-- Phase 5 (design/10 sections 3.3, 3.4, 5.3, 5.4, 6.2, 9):
+-- runtime page-assertion mirrors. A PageMirror is the plain
+-- tuple the registry owner stores per known page:
+-- (kind, pg, level, low, high, right, leftmost, cells, seps,
+--  lsn, dirty, header_tied, range_known, tied_kind, tkeys)
+-- with kind 0 = leaf, 1 = internal, 2 = orphan (any other
+-- kind reads as orphan) and tied_kind 0 = Keys(tied_keys),
+-- 1 = FullRange. Canonical mirrors zero the fields their
+-- variant does not carry (leaf: level/leftmost/seps; internal:
+-- cells; orphan: everything but pg). The registry fragment
+-- part is registry_part mirrors, in known_pages order
+-- (creation prepends, matching add_nat).
+abbrev pub PageMirror : Type 0
+PageMirror = (ℕ × ℕ × ℕ × Option AlgKey × Option AlgKey
+        × Option ℕ × Option ℕ)
+    × (List (AlgKey × List ℕ) × List (AlgKey × ℕ)
+        × ℕ × Bool × Bool × Bool × ℕ × List AlgKey)
+
+abbrev pub tied_of_mirror : ℕ → List AlgKey → Tied
+tied_of_mirror kind keys =
+    cond (eqb kind 1) tied_full (tied_keys keys)
+
+abbrev pub page_assert_of : PageMirror → Assert
+page_assert_of ((kind, pg, level, low, high, right,
+        leftmost),
+        (cells, seps, lsn, dirty, header_tied, range_known,
+        tied_kind, tkeys)) =
+    cond (eqb kind 0)
+        (leaf_content pg low high right cells lsn dirty
+            header_tied range_known
+            (tied_of_mirror tied_kind tkeys))
+        (cond (eqb kind 1)
+            (internal_content pg level low high right leftmost
+                seps lsn dirty header_tied range_known
+                (tied_of_mirror tied_kind tkeys))
+            (orphan_page pg))
+
+abbrev pub registry_part : List PageMirror → Part
+registry_part [] = []
+registry_part (m ∷ rest) =
+    page_assert_of m ∷ registry_part rest
+
+abbrev pub mirror_pg : PageMirror → ℕ
+mirror_pg m = m.0.1
+
+abbrev pub page_ids_of : List PageMirror → List ℕ
+page_ids_of [] = []
+page_ids_of (m ∷ rest) = mirror_pg m ∷ page_ids_of rest
+
+abbrev pub mirror_canonical : PageMirror → Bool
+mirror_canonical ((kind, _, level, low, high, right,
+        leftmost),
+        (cells, seps, lsn, dirty, header_tied, range_known,
+        tied_kind, tkeys)) =
+    cond (eqb kind 0)
+        (eqb level 0 && opt_nat_eq leftmost None
+            && eqb (length seps) 0
+            && (eqb tied_kind 0 || eqb tied_kind 1)
+            && cond (eqb tied_kind 1)
+                (eqb (length tkeys) 0) true)
+        (cond (eqb kind 1)
+            (eqb (length cells) 0
+                && (eqb tied_kind 0 || eqb tied_kind 1)
+                && cond (eqb tied_kind 1)
+                    (eqb (length tkeys) 0) true)
+            (eqb kind 2 && eqb level 0
+                && opt_key_eq low None && opt_key_eq high None
+                && opt_nat_eq right None
+                && opt_nat_eq leftmost None
+                && eqb (length cells) 0
+                && eqb (length seps) 0 && eqb lsn 0
+                && not dirty && not header_tied
+                && not range_known && eqb tied_kind 0
+                && eqb (length tkeys) 0))
+
+abbrev pub orphan_mirror : ℕ → PageMirror
+orphan_mirror pg =
+    ((2, pg, 0, None, None, None, None),
+     ([], [], 0, false, false, false, 0, []))
+
+abbrev pub assert_to_mirror : Assert → PageMirror
+assert_to_mirror (leaf_content pg low high right cells lsn
+        dirty header_tied range_known (tied_keys keys)) =
+    ((0, pg, 0, low, high, right, None),
+     (cells, [], lsn, dirty, header_tied, range_known, 0,
+      keys))
+assert_to_mirror (leaf_content pg low high right cells lsn
+        dirty header_tied range_known tied_full) =
+    ((0, pg, 0, low, high, right, None),
+     (cells, [], lsn, dirty, header_tied, range_known, 1,
+      []))
+assert_to_mirror (internal_content pg level low high right
+        leftmost seps lsn dirty header_tied range_known
+        (tied_keys keys)) =
+    ((1, pg, level, low, high, right, leftmost),
+     ([], seps, lsn, dirty, header_tied, range_known, 0,
+      keys))
+assert_to_mirror (internal_content pg level low high right
+        leftmost seps lsn dirty header_tied range_known
+        tied_full) =
+    ((1, pg, level, low, high, right, leftmost),
+     ([], seps, lsn, dirty, header_tied, range_known, 1,
+      []))
+assert_to_mirror (orphan_page pg) = orphan_mirror pg
+assert_to_mirror _ = orphan_mirror 0
+
+-- Registry owner invariant components (section 5.4):
+-- completeness is known = page_ids_of mirrors (stated in the
+-- owner invariant); here: canonical mirrors, self_ok
+-- assertions, leaf tied sets pairwise disjoint (a FullRange
+-- range counting as its tied set), range_known leaf ranges
+-- and same-level internal ranges pairwise disjoint, and every
+-- known page below the bound. Maintained by construction:
+-- tie/activation/root-publication normalization, load
+-- tied-empty, orphan exclusion (sections 3.3, 5.3, 5.4).
+abbrev pub tied_is_full : Tied → Bool
+tied_is_full tied_full = true
+tied_is_full (tied_keys _) = false
+
+abbrev pub leaf_tied_disjoint : Assert → Assert → Bool
+leaf_tied_disjoint
+    (leaf_content _ low high _ _ _ _ _ _ tied)
+    (leaf_content _ low2 high2 _ _ _ _ _ _ tied2) =
+    cond (tied_is_full tied)
+        (cond (tied_is_full tied2)
+            (range_disjoint_either low high low2 high2)
+            (allb (λ k. not (in_range low high k))
+                (tied_key_list tied2)))
+        (cond (tied_is_full tied2)
+            (allb (λ k. not (in_range low2 high2 k))
+                (tied_key_list tied))
+            (allb (λ k. not (mem_key k (tied_key_list tied2)))
+                (tied_key_list tied)))
+leaf_tied_disjoint _ _ = true
+
+abbrev pub range_pair_ok : Assert → Assert → Bool
+range_pair_ok
+    (leaf_content _ low high _ _ _ _ _ range_known _)
+    (leaf_content _ low2 high2 _ _ _ _ _ range_known2 _) =
+    cond (range_known && range_known2)
+        (range_disjoint_either low high low2 high2) true
+range_pair_ok
+    (internal_content _ level low high _ _ _ _ _ _ range_known _)
+    (internal_content _ level2 low2 high2 _ _ _ _ _ _
+        range_known2 _) =
+    cond (eqb level level2 && range_known && range_known2)
+        (range_disjoint_either low high low2 high2) true
+range_pair_ok _ _ = true
+
+abbrev pub registry_pairwise : Part → Bool
+registry_pairwise [] = true
+registry_pairwise (a ∷ rest) =
+    allb (λ b. page_id_eq a (page_id_or_zero b)
+        || (leaf_tied_disjoint a b && range_pair_ok a b))
+        rest
+    && registry_pairwise rest
+
+abbrev pub registry_ok : List ℕ → ℕ → List PageMirror → Bool
+registry_ok known bound mirrors =
+    allb mirror_canonical mirrors
+    && allb (λ m. self_ok (page_assert_of m)) mirrors
+    && registry_pairwise (registry_part mirrors)
+    && no_dup_nat known
+    && allb (λ pg. ltb pg bound) known
+
+-- Learn/mark registry lookup precondition (K2): every leaf
+-- assertion tying k holds lookup v.
+abbrev pub registry_lookup_ok : Part → AlgKey → AlgVal → Bool
+registry_lookup_ok registry k v =
+    allb (λ a. not (leaf_ties a k)
+        || val_eq (leaf_lookup a k) v) registry
+
+abbrev pub registry_ties_value : Part → AlgKey → AlgVal → Bool
+registry_ties_value registry k v =
+    anyb (λ a. leaf_ties a k && val_eq (leaf_lookup a k) v)
+        registry
+
+-- Reverse indexes (section 5.4), runtime mirrors only.
+-- Tied index: (key, pg) for every Keys-tied leaf key, sorted
+-- by (key, pg). Range index: (kind, level, low, high, pg,
+-- tied_kind) for every range_known leaf/internal assertion
+-- (FullRange included), sorted by (kind, level, low, pg)
+-- with None low first. Position index: (pg, rev_pos) sorted
+-- by pg, rev_pos counting from the end of the mirror list
+-- (creation prepends, so existing rev_pos values are stable).
+abbrev pub TiedIndexEntry : Type 0
+TiedIndexEntry = AlgKey × ℕ
+
+abbrev pub RangeIndexEntry : Type 0
+RangeIndexEntry =
+    ℕ × ℕ × Option AlgKey × Option AlgKey × ℕ × ℕ
+
+abbrev pub tied_pairs_of_mirror
+    : PageMirror → List TiedIndexEntry
+tied_pairs_of_mirror ((kind, pg, _, _, _, _, _),
+        (_, _, _, _, _, _, tied_kind, tkeys)) =
+    cond (eqb kind 0 && eqb tied_kind 0)
+        (map_list (λ k. (k, pg)) tkeys) []
+
+abbrev pub tied_pairs_of
+    : List PageMirror → List TiedIndexEntry
+tied_pairs_of [] = []
+tied_pairs_of (m ∷ rest) =
+    tied_pairs_of_mirror m ++ tied_pairs_of rest
+
+abbrev pub range_entry_of_mirror
+    : PageMirror → List RangeIndexEntry
+range_entry_of_mirror ((kind, pg, level, low, high, _, _),
+        (_, _, _, _, _, range_known, tied_kind, _)) =
+    cond ((eqb kind 0 || eqb kind 1) && range_known)
+        [ (kind, level, low, high, pg, tied_kind) ] []
+
+abbrev pub range_entries_of
+    : List PageMirror → List RangeIndexEntry
+range_entries_of [] = []
+range_entries_of (m ∷ rest) =
+    range_entry_of_mirror m ++ range_entries_of rest
+
+abbrev pub mem_tied_pair : TiedIndexEntry
+    → List TiedIndexEntry → Bool
+mem_tied_pair _ [] = false
+mem_tied_pair p (q ∷ rest) =
+    (key_eq p.0 q.0 && eqb p.1 q.1) || mem_tied_pair p rest
+
+abbrev pub mem_range_entry : RangeIndexEntry
+    → List RangeIndexEntry → Bool
+mem_range_entry _ [] = false
+mem_range_entry e (f ∷ rest) =
+    (eqb e.0 f.0 && eqb e.1 f.1 && opt_key_eq e.2 f.2
+        && opt_key_eq e.3 f.3 && eqb e.4 f.4
+        && eqb e.5 f.5)
+    || mem_range_entry e rest
+
+abbrev pub tied_index_sorted : List TiedIndexEntry → Bool
+tied_index_sorted [] = true
+tied_index_sorted [ _ ] = true
+tied_index_sorted (p ∷ q ∷ rest) =
+    (key_lt p.0 q.0 || (key_eq p.0 q.0 && leb p.1 q.1))
+    && tied_index_sorted (q ∷ rest)
+
+abbrev pub low_le_opt : Option AlgKey → Option AlgKey → Bool
+low_le_opt None _ = true
+low_le_opt (Some _) None = false
+low_le_opt (Some a) (Some b) = key_le a b
+
+abbrev pub range_entry_le : RangeIndexEntry
+    → RangeIndexEntry → Bool
+range_entry_le e f =
+    ltb e.0 f.0
+    || (eqb e.0 f.0
+        && (ltb e.1 f.1
+            || (eqb e.1 f.1
+                && (low_le_opt e.2 f.2
+                    && (not (low_le_opt f.2 e.2)
+                        || leb e.4 f.4)))))
+
+abbrev pub range_index_sorted : List RangeIndexEntry → Bool
+range_index_sorted [] = true
+range_index_sorted [ _ ] = true
+range_index_sorted (e ∷ f ∷ rest) =
+    range_entry_le e f && range_index_sorted (f ∷ rest)
+
+abbrev pub pos_index_sorted : List (ℕ × ℕ) → Bool
+pos_index_sorted [] = true
+pos_index_sorted [ _ ] = true
+pos_index_sorted (p ∷ q ∷ rest) =
+    leb p.0 q.0 && pos_index_sorted (q ∷ rest)
+
+abbrev pub mem_pos_pair : (ℕ × ℕ) → List (ℕ × ℕ) → Bool
+mem_pos_pair _ [] = false
+mem_pos_pair p (q ∷ rest) =
+    (eqb p.0 q.0 && eqb p.1 q.1) || mem_pos_pair p rest
+
+abbrev pub pos_pairs_of : List PageMirror → ℕ
+    → List (ℕ × ℕ)
+pos_pairs_of [] _ = []
+pos_pairs_of (m ∷ rest) rev =
+    (mirror_pg m, rev) ∷ pos_pairs_of rest (rev - 1)
+
+abbrev pub index_ok : List PageMirror
+    → List TiedIndexEntry → List RangeIndexEntry
+    → List (ℕ × ℕ) → Bool
+index_ok mirrors tied_index range_index pos_index =
+    tied_index_sorted tied_index
+    && range_index_sorted range_index
+    && pos_index_sorted pos_index
+    && allb (λ p. mem_tied_pair p tied_index)
+        (tied_pairs_of mirrors)
+    && allb (λ p. mem_tied_pair p (tied_pairs_of mirrors))
+        tied_index
+    && allb (λ e. mem_range_entry e range_index)
+        (range_entries_of mirrors)
+    && allb (λ e. mem_range_entry e (range_entries_of mirrors))
+        range_index
+    && allb (λ p. mem_pos_pair p pos_index)
+        (pos_pairs_of mirrors (length mirrors - 1))
+    && allb (λ p. mem_pos_pair p
+            (pos_pairs_of mirrors (length mirrors - 1)))
+        pos_index
+
+-- Mirror-list transitions, defined through the assertion
+-- transitions so registry_part of the result is the assertion
+-- transition of registry_part by construction (lemmas in
+-- proofs/Algebra.antt).
+abbrev pub mirror_map_assert : (Assert → Assert)
+    → List PageMirror → List PageMirror
+mirror_map_assert _ [] = []
+mirror_map_assert f (m ∷ rest) =
+    assert_to_mirror (f (page_assert_of m))
+    ∷ mirror_map_assert f rest
+
+abbrev pub mirror_tie_registry : AlgKey → ℕ → PageMirror
+    → List PageMirror → List PageMirror
+mirror_tie_registry k pg target mirrors =
+    mirror_map_assert
+        (λ a. cond (page_id_eq a pg)
+            (page_assert_of target) (tie_normalize_leaf k a))
+        mirrors
+
+abbrev pub mirror_activate_leaf : List PageMirror
+    → List PageMirror → List PageMirror
+mirror_activate_leaf groups mirrors =
+    mirror_map_assert
+        (activate_or_normalize_leaf (registry_part groups))
+        mirrors
+
+abbrev pub mirror_activate_internal : ℕ → List PageMirror
+    → List PageMirror → List PageMirror
+mirror_activate_internal level groups mirrors =
+    mirror_map_assert
+        (activate_or_normalize_internal level
+            (registry_part groups)) mirrors
+
+abbrev pub mirror_root_registry : ℕ → PageMirror
+    → List PageMirror → List PageMirror
+mirror_root_registry level root mirrors =
+    mirror_map_assert
+        (λ a. cond (page_id_eq a (mirror_pg root))
+            (page_assert_of root)
+            (range_normalize_internal level a)) mirrors
+
+abbrev pub mirror_replace : ℕ → PageMirror
+    → List PageMirror → List PageMirror
+mirror_replace pg replacement mirrors =
+    mirror_map_assert (replace_page pg
+        (page_assert_of replacement)) mirrors
+
+abbrev pub mirror_reset_all : List PageMirror
+    → List PageMirror
+mirror_reset_all mirrors =
+    mirror_map_assert reset_assertion mirrors
+
+abbrev pub mirror_sep_tie : ℕ → AlgKey → ℕ
+    → List PageMirror → List PageMirror
+mirror_sep_tie pg key child mirrors =
+    mirror_map_assert
+        (λ a. cond (page_id_eq a pg)
+            (sep_tie_target a key child) a) mirrors
+
+abbrev pub mirror_claim_reset : ℕ → List PageMirror
+    → List PageMirror
+mirror_claim_reset pg mirrors =
+    mirror_map_assert
+        (λ a. cond (page_id_eq a pg) (reset_assertion a) a)
+        mirrors
+
+-- Stripe deposits flattened for the reservoir part, and the
+-- full reservoir part (section 5.7): master, shape, auth
+-- sessions, agree sources, registry assertions, AuthKey
+-- deposits. Split order at wiring is the list order here,
+-- with the deposits split per stripe afterwards.
+abbrev pub deposits_of : List (List AuthMirror) → Part
+deposits_of [] = []
+deposits_of (mirrors ∷ rest) =
+    auth_asserts_of mirrors ++ deposits_of rest
+
+abbrev pub deposit_keys_of : List (List AuthMirror)
+    → List AlgKey
+deposit_keys_of [] = []
+deposit_keys_of (mirrors ∷ rest) =
+    auth_mirror_keys mirrors ++ deposit_keys_of rest
+
+abbrev pub deposits_ok : List AlgKey
+    → List (List AuthMirror) → Bool
+deposits_ok auth_keys stripes =
+    allb (λ k. mem_key k (deposit_keys_of stripes)) auth_keys
+    && allb (λ mirrors. allb auth_mirror_self_ok mirrors)
+        stripes
+
+abbrev pub reservoir_part_full : ℕ → List ℕ → List AlgKey
+    → List ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ → ℕ → ℕ
+    → List PageMirror → List (List AuthMirror) → Part
+reservoir_part_full next active auth_keys known bound base
+        covered synced written root level epoch mirrors
+        stripes =
+    [ auth_master next active auth_keys known bound,
+      tree_shape root level epoch,
+      auth_session base covered synced,
+      auth_db_session written,
+      agree_session 0 0,
+      agree_session 0 0 ]
+    ++ registry_part mirrors
+    ++ deposits_of stripes
+
+-- Abstract map (sections 3.3, 6.2): the committed map value
+-- at a key, defined from the composed assertions. Known
+-- committed provenance wins; uncommitted provenance gives
+-- the before-image (the writer's own view is the new image,
+-- stated over pin obs in the operation ensures); otherwise
+-- the tied leaf cell if some leaf ties the key; otherwise
+-- None here, standing for the existential base-map value of
+-- section 5.7 (the learn boundary: no claim attaches to the
+-- None case for an unknown, untied key).
+abbrev pub auth_lookup : Part → AlgKey → Option AProv
+auth_lookup [] _ = None
+auth_lookup (auth_key k prov _ _ ∷ rest) key =
+    cond (key_eq k key) (Some prov) (auth_lookup rest key)
+auth_lookup (_ ∷ rest) key = auth_lookup rest key
+
+abbrev pub tied_lookup : Part → AlgKey → Option AlgVal
+tied_lookup [] _ = None
+tied_lookup (a ∷ rest) key =
+    cond (leaf_ties a key) (Some (leaf_lookup a key))
+        (tied_lookup rest key)
+
+abbrev pub map_of_prov : Option AProv → Part → AlgKey
+    → Option AlgVal
+map_of_prov (Some (committed v)) _ _ = Some v
+map_of_prov (Some (uncommitted _ _ before)) _ _ = Some before
+map_of_prov _ part key = tied_lookup part key
+
+abbrev pub map_lookup : Part → AlgKey → Option AlgVal
+map_lookup part key =
+    map_of_prov (auth_lookup part key) part key
+
+-- Affected-pair check for a registry candidate: every
+-- changed page (by id) is pairwise disjoint from every
+-- page in the candidate. Unchanged pairs keep the old
+-- registry_pairwise fact, so this plus the old invariant
+-- gives registry_pairwise of the candidate
+-- (registry_ok_map in proofs/Algebra.antt). The runtime
+-- checks exactly this Bool over the changed mirrors.
+abbrev pub pair_cond : Assert → Assert → Bool
+pair_cond a b =
+    page_id_eq a (page_id_or_zero b)
+    || (leaf_tied_disjoint a b && range_pair_ok a b)
+
+abbrev pub pairwise_affected : List ℕ → Part → Bool
+pairwise_affected changed part =
+    allb (λ a. cond (mem_nat (page_id_or_zero a) changed)
+        (allb (pair_cond a) part) true) part
+
+abbrev pub self_affected : List ℕ → List PageMirror → Bool
+self_affected changed mirrors =
+    allb (λ m. cond (mem_nat (mirror_pg m) changed)
+        (self_ok (page_assert_of m)) true) mirrors
+
+-- Reverse-index maintenance (section 5.4): sorted insert
+-- and remove-all for the three indexes, generic over the
+-- entry order and equality. The runtime updates only the
+-- changed mirrors' entries: remove the old entries, insert
+-- the new ones.
+abbrev pub tied_pair_le : TiedIndexEntry → TiedIndexEntry
+    → Bool
+tied_pair_le p q =
+    key_lt p.0 q.0 || (key_eq p.0 q.0 && leb p.1 q.1)
+
+abbrev pub tied_pair_eq : TiedIndexEntry → TiedIndexEntry
+    → Bool
+tied_pair_eq p q = key_eq p.0 q.0 && eqb p.1 q.1
+
+abbrev pub range_entry_eq : RangeIndexEntry
+    → RangeIndexEntry → Bool
+range_entry_eq e f =
+    eqb e.0 f.0 && eqb e.1 f.1 && opt_key_eq e.2 f.2
+    && opt_key_eq e.3 f.3 && eqb e.4 f.4 && eqb e.5 f.5
+
+abbrev pub pos_pair_le : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+pos_pair_le p q = leb p.0 q.0
+
+abbrev pub pos_pair_eq : (ℕ × ℕ) → (ℕ × ℕ) → Bool
+pos_pair_eq p q = eqb p.0 q.0 && eqb p.1 q.1
+
+abbrev pub insert_le : {A : Type 0} → (A → A → Bool)
+    → A → List A → List A
+insert_le _ p [] = [ p ]
+insert_le le p (q ∷ rest) =
+    cond (le p q) (p ∷ q ∷ rest)
+        (q ∷ insert_le le p rest)
+
+abbrev pub remove_eq : {A : Type 0} → (A → A → Bool)
+    → A → List A → List A
+remove_eq eq p xs = filter_list (λ x. not (eq x p)) xs
+
+abbrev pub insert_all_le : {A : Type 0} → (A → A → Bool)
+    → List A → List A → List A
+insert_all_le _ [] xs = xs
+insert_all_le le (p ∷ rest) xs =
+    insert_all_le le rest (insert_le le p xs)
+
+abbrev pub remove_all_eq : {A : Type 0} → (A → A → Bool)
+    → List A → List A → List A
+remove_all_eq _ [] xs = xs
+remove_all_eq eq (p ∷ rest) xs =
+    remove_all_eq eq rest (remove_eq eq p xs)
+
+abbrev pub mem_eq : {A : Type 0} → (A → A → Bool)
+    → A → List A → Bool
+mem_eq _ _ [] = false
+mem_eq eq p (q ∷ rest) = eq p q || mem_eq eq p rest
+
+abbrev pub sorted_le : {A : Type 0} → (A → A → Bool)
+    → List A → Bool
+sorted_le _ [] = true
+sorted_le _ [ _ ] = true
+sorted_le le (p ∷ q ∷ rest) =
+    le p q && sorted_le le (q ∷ rest)
+
+abbrev pub filter_mirrors_changed : List ℕ
+    → List PageMirror → List PageMirror
+filter_mirrors_changed changed mirrors =
+    filter_list (λ m. mem_nat (mirror_pg m) changed) mirrors
+
+abbrev pub pos_pairs_of_ids : List ℕ → ℕ → List (ℕ × ℕ)
+pos_pairs_of_ids [] _ = []
+pos_pairs_of_ids (pg ∷ rest) rev =
+    (pg, rev) ∷ pos_pairs_of_ids rest (rev - 1)
+
+abbrev pub val_bytes_or_empty : Option (List ℕ) → List ℕ
+val_bytes_or_empty (Some v) = v
+val_bytes_or_empty None = []

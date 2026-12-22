@@ -25,7 +25,7 @@
 
 ghost {
     from Rattle.jomodb.specs.Algebra use
-        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape
+        agree_session, auth_db_session, auth_master, auth_session, composition, encode_part, initial_part, reservoir_part, tree_shape, registry_part, registry_ok, index_ok, page_ids_of
 };
 
 use std::cell::HasKey;
@@ -39,7 +39,8 @@ ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
     AgreeDbWritten, AgreeSession, AgreeSourceState, DbBrand,
-    Fragment, MasterState, RegistryState,
+    Fragment, MasterState, PageMirrorRt, RangeIndexEntryRt,
+    RegistryState, TiedIndexEntryRt,
 };
 
 use crate::disk::DiskManager;
@@ -190,12 +191,13 @@ pub(crate) struct BufferPool<B: DbBrand> {
     frames: Vec<Frame>,
     state: Mutex<PoolState>,
     load_cv: Condvar,
-    // Parked page-registry fragment (empty through phases
-    // 1-4, known_pages empty: interim invariant) and
-    // agree source fragment (AgreeSession(0, 0)); the
-    // master mutex is Arc-shared for later exchange lock
-    // ordering (design/10 section 3.4).
-    pub(crate) registry: KeyedMutex<RegistryState<B>>,
+    // Page-registry fragment with mirrors/indexes
+    // (design/10 sections 3.3, 5.4), Arc-shared with the
+    // tree and lock manager; agree source fragment
+    // AgreeSession(0, 0); master Arc-shared. Exchange
+    // lock order: stripe -> registry -> master.
+    pub(crate) registry:
+        Arc<KeyedMutex<RegistryState<B>>>,
     pub(crate) agree_source: KeyedMutex<AgreeSourceState<B>>,
     pub(crate) master: Arc<KeyedMutex<MasterState<B>>>,
     _brand: PhantomData<fn() -> B>,
@@ -213,15 +215,30 @@ impl<B: DbBrand> BufferPool<B> {
         frame_count: usize,
         wal: Arc<LogManager<B>>,
         registry: Fragment,
+        mirrors: Vec<PageMirrorRt>,
+        known_pages: Vec<u64>,
+        bound: u64,
+        tied_index: Vec<TiedIndexEntryRt>,
+        range_index: Vec<RangeIndexEntryRt>,
+        pos_index: Vec<(u64, u64)>,
         agree: Fragment,
         master: Arc<KeyedMutex<MasterState<B>>>,
     ) -> std::result::Result<
         (BufferPool<B>, Half, Half),
-        (ErrorState, Fragment, Fragment),
+        (ErrorState, Fragment, Vec<PageMirrorRt>,
+         Vec<u64>, u64, Vec<TiedIndexEntryRt>,
+         Vec<RangeIndexEntryRt>, Vec<(u64, u64)>,
+         Fragment),
     >
         requires {
             registry.name ≡ B-DbBrand.element_name
-            × registry.part ≡ specs.encode_part []
+            × registry.part ≡ specs.encode_part
+                (specs.registry_part mirrors)
+            × known_pages ≡ specs.page_ids_of mirrors
+            × specs.registry_ok known_pages bound mirrors
+                ≡ true
+            × specs.index_ok mirrors tied_index
+                range_index pos_index ≡ true
             × agree.name ≡ B-DbBrand.element_name
             × agree.part ≡ specs.encode_part
                 [ specs.agree_session 0 0 ]
@@ -230,10 +247,17 @@ impl<B: DbBrand> BufferPool<B> {
         ensures {
             (v : _) → result ≡ Err v
             → v.1.name ≡ B-DbBrand.element_name
-              × v.1.part ≡ specs.encode_part []
-              × v.2.name ≡ B-DbBrand.element_name
-              × v.2.part ≡ specs.encode_part
+              × v.1.part ≡ specs.encode_part
+                  (specs.registry_part v.2)
+              × v.3 ≡ specs.page_ids_of v.2
+              × specs.registry_ok v.3 v.4 v.2 ≡ true
+              × specs.index_ok v.2 v.5 v.6 v.7 ≡ true
+              × v.8.name ≡ B-DbBrand.element_name
+              × v.8.part ≡ specs.encode_part
                   [ specs.agree_session 0 0 ]
+              × v.2 ≡ mirrors × v.3 ≡ known_pages
+              × v.4 ≡ bound × v.5 ≡ tied_index
+              × v.6 ≡ range_index × v.7 ≡ pos_index
         }
         ensures {
             (v : _) → result ≡ Ok v
@@ -247,6 +271,12 @@ impl<B: DbBrand> BufferPool<B> {
             return Err((
                 ErrorState::new(Error::InvalidArgument),
                 registry,
+                mirrors,
+                known_pages,
+                bound,
+                tied_index,
+                range_index,
+                pos_index,
                 agree,
             ));
         }
@@ -261,7 +291,15 @@ impl<B: DbBrand> BufferPool<B> {
             i += 1;
         }
         let (registry, registry_token) =
-            RegistryState::new(registry);
+            RegistryState::new(
+                registry,
+                mirrors,
+                known_pages,
+                bound,
+                tied_index,
+                range_index,
+                pos_index,
+            );
         let (agree_source, agree_token) =
             AgreeSourceState::new(agree);
         Ok((
