@@ -86,7 +86,23 @@ ghost {
         tied_pair_eq, range_entry_le, range_entry_eq,
         pos_pair_le, pos_pair_eq, insert_le, remove_eq,
         insert_all_le, remove_all_eq, filter_list,
-        add_key, add_nat, agree_db_written, agree_session, allb, auth_assert_of, auth_asserts_of, auth_db_session, auth_key, auth_master, auth_pin_ok, auth_session, class_exclusive, class_ok, prov_ok, auth_view_ok, bundle_part, class_none, class_of_kind, class_of_mode, class_shared, committed, composition, encode_part, initial_part, lookup_auth_mirror, lookup_last, lookup_pin_mirror, remove_auth_mirror, remove_pin_mirror, set_auth_mirror, set_pin_mirror, reverse_list, map_list, master_next, mem_key, mem_nat, mode_of_bool, next_after_seed, no_dup_keys, no_dup_nat, obs_known, obs_of_opt, obs_pending, pin, pin_mirror_keys, pinned_of_mirrors, pins_of_mirrors, prov_not_uncommitted, prov_of_mirror, remove_pinned, remove_nat, reservoir_part, reservoir_part_mirrors, set_pinned, tree_shape, tx_view, uncommitted, unknown
+        add_key, add_nat, agree_db_written, agree_session, allb,
+        activate_groups, activate_group_mirror,
+        leaf_partition_ok, internal_partition_ok,
+        activate_changed_leaf, activate_changed_internal,
+        root_changed, groups_self_ok, groups_pairwise_ok,
+        groups_kind_ok, groups_level_ok, group_ties_key,
+        group_range_contains, overlaps_any, group_ranges,
+        activate_normalize_leaf, activate_normalize_internal,
+        range_normalize_internal, pair_ok, high_le_opt,
+        range_subset, cells_in_range, seps_in_range,
+        cell_list_eq, sep_list_eq, lookup_sep,
+        internal_ties_sep, internal_lookup_sep, tied_contains,
+        anyb, leaf_group_partition_ok,
+        is_page_assertion, is_leaf_assertion,
+        is_internal_assertion, internal_level_eq,
+        Assert, AlgKey,
+        internal_group_partition_ok, auth_assert_of, auth_asserts_of, auth_db_session, auth_key, auth_master, auth_pin_ok, auth_session, class_exclusive, class_ok, prov_ok, auth_view_ok, bundle_part, class_none, class_of_kind, class_of_mode, class_shared, committed, composition, encode_part, initial_part, lookup_auth_mirror, lookup_last, lookup_pin_mirror, remove_auth_mirror, remove_pin_mirror, set_auth_mirror, set_pin_mirror, reverse_list, map_list, master_next, mem_key, mem_nat, mode_of_bool, next_after_seed, no_dup_keys, no_dup_nat, obs_known, obs_of_opt, obs_pending, pin, pin_mirror_keys, pinned_of_mirrors, pins_of_mirrors, prov_not_uncommitted, prov_of_mirror, remove_pinned, remove_nat, reservoir_part, reservoir_part_mirrors, set_pinned, tree_shape, tx_view, uncommitted, unknown
 };
 
 use std::algebra::{Algebra, Element, Half};
@@ -11106,4 +11122,4541 @@ pub(crate) fn candidate_tie_facts(
     }
 {
     true
+}
+
+/// Phase 5 chunk 4 (design/10 sections 3.3, 5.3, 5.4):
+/// split activation and root publication runtime mirrors.
+/// Group mirrors are built from the current parent mirror
+/// inside the registry mutex (templates carry only the
+/// exact images the split built), the candidate is the
+/// specs mirror map, and every check below is the exact
+/// specs predicate, so a failed check is the exact
+/// conditional fallback: no exchange, mirrors unchanged.
+
+/// specs.keys_in_range over a plain key list.
+pub(crate) fn keys_in_range_vec(
+    keys: &[Vec<u8>],
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+) -> Vec<Vec<u8>>
+    ensures {
+        result ≡ specs.keys_in_range low.now high.now
+            keys.now
+    }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i: usize = 0;
+    'keys_in_range_vec: loop {
+        if i >= keys.len() {
+            break;
+        }
+        if in_range_opt(low, high, &keys[i][..]) {
+            out.push(keys[i].clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+/// specs.group_ties_key (registry_part groups) key: some
+/// group leaf ties key.
+pub(crate) fn group_ties_key_rt(
+    groups: &[PageMirrorRt],
+    key: &[u8],
+) -> bool
+    ensures {
+        result ≡ specs.group_ties_key
+            (specs.registry_part groups.now) key.now
+    }
+{
+    let mut i: usize = 0;
+    'group_ties: loop {
+        if i >= groups.len() {
+            return false;
+        }
+        if leaf_ties_mirror_rt(&groups[i], key) {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+/// filter (not group_tied) over a key list.
+pub(crate) fn filter_not_group_ties(
+    keys: &[Vec<u8>],
+    groups: &[PageMirrorRt],
+) -> Vec<Vec<u8>>
+    ensures {
+        result ≡ specs.filter_list
+            (λ k. not (specs.group_ties_key
+                (specs.registry_part groups.now) k))
+            keys.now
+    }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i: usize = 0;
+    'filter_group_ties: loop {
+        if i >= keys.len() {
+            break;
+        }
+        if !group_ties_key_rt(groups, &keys[i][..]) {
+            out.push(keys[i].clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+/// anyb (in_range low high) over a key list.
+pub(crate) fn any_key_in_range_rt(
+    keys: &[Vec<u8>],
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.anyb
+            (specs.in_range low.now high.now) keys.now
+    }
+{
+    let mut i: usize = 0;
+    'any_key_in_range: loop {
+        if i >= keys.len() {
+            return false;
+        }
+        if in_range_opt(low, high, &keys[i][..]) {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+/// anyb (group_ties_key (registry_part groups)) keys.
+pub(crate) fn any_group_ties_rt(
+    keys: &[Vec<u8>],
+    groups: &[PageMirrorRt],
+) -> bool
+    ensures {
+        result ≡ specs.anyb
+            (specs.group_ties_key
+                (specs.registry_part groups.now))
+            keys.now
+    }
+{
+    let mut i: usize = 0;
+    'any_group_ties: loop {
+        if i >= keys.len() {
+            return false;
+        }
+        if group_ties_key_rt(groups, &keys[i][..]) {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+/// specs.group_range_contains (registry_part groups).
+pub(crate) fn group_range_contains_rt(
+    groups: &[PageMirrorRt],
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.group_range_contains
+            (specs.registry_part groups.now) low.now
+            high.now
+    }
+{
+    let mut i: usize = 0;
+    'group_range_contains: loop {
+        if i >= groups.len() {
+            return false;
+        }
+        let g = &groups[i];
+        if g.0.0 == 0 {
+            if g.1.6 == 1 {
+                if range_overlap_rt(
+                    low, high, &g.0.3, &g.0.4) {
+                    return true;
+                }
+            } else if any_key_in_range_rt(
+                &g.1.7[..], low, high) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// specs.range_overlap on runtime bounds.
+pub(crate) fn range_overlap_rt(
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+    low2: &Option<Vec<u8>>,
+    high2: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.range_overlap low.now high.now
+            low2.now high2.now
+    }
+{
+    let first = match high {
+        None => true,
+        Some(high_key) => match low2 {
+            None => true,
+            Some(low2_key) => {
+                key_lt_vec(&low2_key[..], &high_key[..])
+            }
+        },
+    };
+    let second = match high2 {
+        None => true,
+        Some(high2_key) => match low {
+            None => true,
+            Some(low_key) => {
+                key_lt_vec(&low_key[..], &high2_key[..])
+            }
+        },
+    };
+    first && second
+}
+
+/// specs.overlaps_any (group_ranges (registry_part
+/// groups)) low high, for leaf or internal groups.
+pub(crate) fn overlaps_any_rt(
+    groups: &[PageMirrorRt],
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+) -> bool
+    requires {
+        (specs.groups_kind_ok 0 groups.now
+            || specs.groups_kind_ok 1 groups.now)
+            ≡ true
+    }
+    ensures {
+        result ≡ specs.overlaps_any
+            (specs.group_ranges
+                (specs.registry_part groups.now))
+            low.now high.now
+    }
+{
+    let mut i: usize = 0;
+    'overlaps_any: loop {
+        if i >= groups.len() {
+            return false;
+        }
+        if range_overlap_rt(
+            low, high, &groups[i].0.3, &groups[i].0.4) {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+/// Page ids of the group mirrors.
+pub(crate) fn group_ids_rt(
+    groups: &[PageMirrorRt],
+) -> Vec<u64>
+    ensures {
+        result ≡ specs.map_list specs.mirror_pg
+            groups.now
+    }
+{
+    let mut out: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'group_ids: loop {
+        if i >= groups.len() {
+            break;
+        }
+        out.push(groups[i].0.1);
+        i += 1;
+    }
+    out
+}
+
+/// One activated group mirror (specs.activate_group_mirror):
+/// template image fields, header tied, tied state the K1
+/// partition of the parent tied state plus the trigger
+/// when it lands in the group range. The parent group
+/// keeps the parent low/range_known only when the parent
+/// range was known; siblings carry their exact template
+/// low and range_known.
+pub(crate) fn activate_group_mirror_rt(
+    parent: &PageMirrorRt,
+    template: &PageMirrorRt,
+    trigger: &[u8],
+    is_parent: bool,
+) -> PageMirrorRt
+    requires {
+        specs.mirror_canonical parent.now ≡ true
+        × specs.mirror_canonical template.now ≡ true
+    }
+    ensures {
+        result ≡ specs.activate_group_mirror parent.now
+            template.now trigger.now is_parent
+    }
+{
+    let mut out = clone_page_mirror(template);
+    let low = if is_parent {
+        if parent.1.5 {
+            clone_opt_key(&parent.0.3)
+        } else {
+            None
+        }
+    } else {
+        clone_opt_key(&template.0.3)
+    };
+    out.0.3 = clone_opt_key(&low);
+    out.1.4 = true;
+    out.1.5 = if is_parent { parent.1.5 } else { true };
+    if parent.1.6 == 1 {
+        out.1.6 = 1;
+        out.1.7 = Vec::new();
+    } else {
+        out.1.6 = 0;
+        let mut tkeys = keys_in_range_vec(
+            &parent.1.7[..], &low, &template.0.4);
+        if in_range_opt(&low, &template.0.4, trigger) {
+            tkeys = add_key_vec(&tkeys[..], trigger);
+        }
+        out.1.7 = tkeys;
+    }
+    out
+}
+
+/// All activated group mirrors (specs.activate_groups);
+/// templates[0] is the parent group.
+pub(crate) fn activate_groups_rt(
+    parent: &PageMirrorRt,
+    templates: &[PageMirrorRt],
+    trigger: &[u8],
+) -> Vec<PageMirrorRt>
+    requires {
+        specs.mirror_canonical parent.now ≡ true
+        × specs.allb specs.mirror_canonical
+            templates.now ≡ true
+    }
+    ensures {
+        result ≡ specs.activate_groups parent.now
+            templates.now trigger.now
+    }
+{
+    let mut out: Vec<PageMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'activate_groups: loop {
+        if i >= templates.len() {
+            break;
+        }
+        out.push(activate_group_mirror_rt(
+            parent, &templates[i], trigger, i == 0));
+        i += 1;
+    }
+    out
+}
+
+/// Activation normalization of a non-group leaf mirror
+/// (specs.activate_normalize_leaf): group-tied keys leave
+/// its tied set, a FullRange leaf whose range overlaps a
+/// group range or contains a group-tied key downgrades
+/// to Keys((deposit ∩ old_range) \ group_tied), and an
+/// overlapping known range clears range_known and
+/// header_tied.
+pub(crate) fn activate_normalize_leaf_mirror(
+    mirror: &PageMirrorRt,
+    groups: &[PageMirrorRt],
+) -> PageMirrorRt
+    requires {
+        specs.mirror_canonical mirror.now ≡ true
+        × specs.groups_kind_ok 0 groups.now ≡ true
+    }
+    ensures {
+        result ≡ specs.assert_to_mirror
+            (specs.activate_normalize_leaf
+                (specs.registry_part groups.now)
+                (specs.page_assert_of mirror.now))
+    }
+{
+    let mut out = clone_page_mirror(mirror);
+    if out.0.0 != 0 {
+        return out;
+    }
+    let overlaps_any =
+        overlaps_any_rt(groups, &out.0.3, &out.0.4);
+    let overlaps = out.1.5 && overlaps_any;
+    if out.1.6 == 1 {
+        let deposit = cell_keys_in_range(
+            &out.1.0[..], &out.0.3, &out.0.4);
+        let any_group_tied =
+            any_group_ties_rt(&deposit[..], groups);
+        if overlaps_any || any_group_tied
+            || group_range_contains_rt(
+                groups, &out.0.3, &out.0.4) {
+            out.1.7 = filter_not_group_ties(
+                &deposit[..], groups);
+            out.1.6 = 0;
+        }
+    } else {
+        out.1.7 = filter_not_group_ties(&out.1.7[..], groups);
+    }
+    if overlaps {
+        out.1.4 = false;
+        out.1.5 = false;
+    }
+    out
+}
+
+/// Candidate mirrors for a leaf split activation:
+/// specs.mirror_activate_leaf.
+pub(crate) fn activate_candidate_leaf_rt(
+    groups: &[PageMirrorRt],
+    mirrors: &[PageMirrorRt],
+) -> Vec<PageMirrorRt>
+    requires {
+        specs.allb specs.mirror_canonical mirrors.now
+            ≡ true
+        × specs.allb specs.mirror_canonical groups.now
+            ≡ true
+        × specs.groups_kind_ok 0 groups.now ≡ true
+    }
+    ensures {
+        result ≡ specs.mirror_activate_leaf groups.now
+            mirrors.now
+    }
+{
+    let mut out: Vec<PageMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'activate_candidate_leaf: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        match mirror_lookup_rt(groups, mirrors[i].0.1) {
+            Some(group) => out.push(group),
+            None => out.push(activate_normalize_leaf_mirror(
+                &mirrors[i], groups)),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Activation normalization of a non-group internal
+/// mirror (specs.activate_normalize_internal): only a
+/// same-level range_known assertion overlapping a group
+/// range changes, clearing range_known/header_tied and
+/// downgrading FullRange to
+/// Keys(deposit separators ∩ old_range).
+pub(crate) fn activate_normalize_internal_mirror(
+    level: u64,
+    mirror: &PageMirrorRt,
+    groups: &[PageMirrorRt],
+) -> PageMirrorRt
+    requires {
+        specs.mirror_canonical mirror.now ≡ true
+        × specs.groups_kind_ok 1 groups.now ≡ true
+    }
+    ensures {
+        result ≡ specs.assert_to_mirror
+            (specs.activate_normalize_internal level
+                (specs.registry_part groups.now)
+                (specs.page_assert_of mirror.now))
+    }
+{
+    let mut out = clone_page_mirror(mirror);
+    if out.0.0 != 1 || out.0.2 != level || !out.1.5 {
+        return out;
+    }
+    if !overlaps_any_rt(groups, &out.0.3, &out.0.4) {
+        return out;
+    }
+    if out.1.6 == 1 {
+        out.1.7 = sep_keys_in_range(
+            &out.1.1[..], &out.0.3, &out.0.4);
+        out.1.6 = 0;
+    }
+    out.1.4 = false;
+    out.1.5 = false;
+    out
+}
+
+/// Candidate mirrors for an internal split activation:
+/// specs.mirror_activate_internal.
+pub(crate) fn activate_candidate_internal_rt(
+    level: u64,
+    groups: &[PageMirrorRt],
+    mirrors: &[PageMirrorRt],
+) -> Vec<PageMirrorRt>
+    requires {
+        specs.allb specs.mirror_canonical mirrors.now
+            ≡ true
+        × specs.allb specs.mirror_canonical groups.now
+            ≡ true
+        × specs.groups_kind_ok 1 groups.now ≡ true
+    }
+    ensures {
+        result ≡ specs.mirror_activate_internal level
+            groups.now mirrors.now
+    }
+{
+    let mut out: Vec<PageMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'activate_candidate_internal: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        match mirror_lookup_rt(groups, mirrors[i].0.1) {
+            Some(group) => out.push(group),
+            None => out.push(
+                activate_normalize_internal_mirror(
+                    level, &mirrors[i], groups)),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Candidate mirrors for root publication:
+/// specs.mirror_root_registry. The root mirror replaces
+/// the orphan; every other internal assertion at the new
+/// root level with range_known is range-normalized.
+pub(crate) fn root_candidate_rt(
+    level: u64,
+    root: &PageMirrorRt,
+    mirrors: &[PageMirrorRt],
+) -> Vec<PageMirrorRt>
+    requires {
+        specs.allb specs.mirror_canonical mirrors.now
+            ≡ true
+        × specs.mirror_canonical root.now ≡ true
+    }
+    ensures {
+        result ≡ specs.mirror_root_registry level
+            root.now mirrors.now
+    }
+{
+    let mut out: Vec<PageMirrorRt> = Vec::new();
+    let mut i: usize = 0;
+    'root_candidate: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        if mirrors[i].0.1 == root.0.1 {
+            out.push(clone_page_mirror(root));
+        } else {
+            out.push(range_normalize_mirror(
+                level, &mirrors[i]));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The prepared root mirror: internal at level, whole
+/// range, header tied, range known, tied FullRange.
+pub(crate) fn root_mirror_rt(
+    pg: u64,
+    level: u64,
+    leftmost: u64,
+    seps: &[(Vec<u8>, u64)],
+    lsn: u64,
+    dirty: bool,
+) -> PageMirrorRt
+    ensures {
+        result ≡ specs.assert_to_mirror
+            (specs.internal_content pg level None None
+                None (Some leftmost) seps.now lsn dirty
+                true true specs.tied_full)
+        × specs.mirror_canonical result ≡ true
+        × result.0.1 ≡ pg
+    }
+{
+    (
+        (1, pg, level, None, None, None, Some(leftmost)),
+        (Vec::new(), clone_seps(seps), lsn, dirty, true,
+         true, 1, Vec::new()),
+    )
+}
+
+/// Changed-page superset for a leaf activation
+/// (specs.activate_changed_leaf): group pages plus every
+/// leaf normalization can touch.
+pub(crate) fn activate_changed_leaf_rt(
+    groups: &[PageMirrorRt],
+    mirrors: &[PageMirrorRt],
+) -> Vec<u64>
+    requires {
+        specs.groups_kind_ok 0 groups.now ≡ true
+    }
+    ensures {
+        result ≡ specs.activate_changed_leaf groups.now
+            mirrors.now
+    }
+{
+    let ids = group_ids_rt(groups);
+    let mut out: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'activate_changed_leaf: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        let m = &mirrors[i];
+        let mut changed = mem_nat_vec(&ids[..], m.0.1);
+        if !changed && m.0.0 == 0 {
+            if overlaps_any_rt(groups, &m.0.3, &m.0.4)
+                || any_group_ties_rt(&m.1.7[..], groups) {
+                changed = true;
+            }
+            if m.1.6 == 1 {
+                let deposit = cell_keys_in_range(
+                    &m.1.0[..], &m.0.3, &m.0.4);
+                if any_group_ties_rt(&deposit[..], groups)
+                    || group_range_contains_rt(
+                        groups, &m.0.3, &m.0.4) {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            out.push(m.0.1);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Changed-page superset for an internal activation
+/// (specs.activate_changed_internal).
+pub(crate) fn activate_changed_internal_rt(
+    level: u64,
+    groups: &[PageMirrorRt],
+    mirrors: &[PageMirrorRt],
+) -> Vec<u64>
+    requires {
+        specs.groups_kind_ok 1 groups.now ≡ true
+    }
+    ensures {
+        result ≡ specs.activate_changed_internal level
+            groups.now mirrors.now
+    }
+{
+    let ids = group_ids_rt(groups);
+    let mut out: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'activate_changed_internal: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        let m = &mirrors[i];
+        let changed = mem_nat_vec(&ids[..], m.0.1)
+            || (m.0.0 == 1 && m.0.2 == level && m.1.5
+                && overlaps_any_rt(groups, &m.0.3, &m.0.4));
+        if changed {
+            out.push(m.0.1);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Changed-page superset for root publication
+/// (specs.root_changed).
+pub(crate) fn root_changed_rt(
+    level: u64,
+    root: &PageMirrorRt,
+    mirrors: &[PageMirrorRt],
+) -> Vec<u64>
+    ensures {
+        result ≡ specs.root_changed level root.now
+            mirrors.now
+    }
+{
+    let mut out: Vec<u64> = Vec::new();
+    let mut i: usize = 0;
+    'root_changed: loop {
+        if i >= mirrors.len() {
+            break;
+        }
+        let m = &mirrors[i];
+        if m.0.1 == root.0.1
+            || (m.0.0 == 1 && m.0.2 == level && m.1.5) {
+            out.push(m.0.1);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// specs.range_subset on runtime bounds.
+pub(crate) fn range_subset_rt(
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+    low2: &Option<Vec<u8>>,
+    high2: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.range_subset low.now high.now
+            low2.now high2.now
+    }
+{
+    let low_ok = match low2 {
+        None => true,
+        Some(bound) => match low {
+            None => false,
+            Some(inner) => {
+                key_le_vec(&bound[..], &inner[..])
+            }
+        },
+    };
+    let high_ok = match high2 {
+        None => true,
+        Some(bound) => match high {
+            None => false,
+            Some(inner) => {
+                key_le_vec(&inner[..], &bound[..])
+            }
+        },
+    };
+    low_ok && high_ok
+}
+
+/// specs.cells_in_range: deposit cells in [low, high).
+pub(crate) fn cells_in_range_rt(
+    cells: &[(Vec<u8>, Vec<u8>)],
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+) -> Vec<(Vec<u8>, Vec<u8>)>
+    ensures {
+        result ≡ specs.cells_in_range low.now high.now
+            cells.now
+    }
+{
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut i: usize = 0;
+    'cells_in_range: loop {
+        if i >= cells.len() {
+            break;
+        }
+        if in_range_opt(low, high, &cells[i].0[..]) {
+            out.push((
+                cells[i].0.clone(), cells[i].1.clone()));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// specs.seps_in_range: deposit separators in range.
+pub(crate) fn seps_in_range_rt(
+    seps: &[(Vec<u8>, u64)],
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+) -> Vec<(Vec<u8>, u64)>
+    ensures {
+        result ≡ specs.seps_in_range low.now high.now
+            seps.now
+    }
+{
+    let mut out: Vec<(Vec<u8>, u64)> = Vec::new();
+    let mut i: usize = 0;
+    'seps_in_range: loop {
+        if i >= seps.len() {
+            break;
+        }
+        if in_range_opt(low, high, &seps[i].0[..]) {
+            out.push((seps[i].0.clone(), seps[i].1));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// specs.cell_list_eq on runtime deposits.
+pub(crate) fn cell_list_eq_rt(
+    a: &[(Vec<u8>, Vec<u8>)],
+    b: &[(Vec<u8>, Vec<u8>)],
+) -> bool
+    ensures {
+        result ≡ specs.cell_list_eq a.now b.now
+    }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    'cell_list_eq: loop {
+        if i >= a.len() {
+            return true;
+        }
+        if !key_eq_vec(&a[i].0[..], &b[i].0[..])
+            || !key_eq_vec(&a[i].1[..], &b[i].1[..]) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.sep_list_eq on runtime deposits.
+pub(crate) fn sep_list_eq_rt(
+    a: &[(Vec<u8>, u64)],
+    b: &[(Vec<u8>, u64)],
+) -> bool
+    ensures {
+        result ≡ specs.sep_list_eq a.now b.now
+    }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    'sep_list_eq: loop {
+        if i >= a.len() {
+            return true;
+        }
+        if !key_eq_vec(&a[i].0[..], &b[i].0[..])
+            || a[i].1 != b[i].1 {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.lookup_cells on a runtime deposit.
+pub(crate) fn lookup_cells_rt(
+    cells: &[(Vec<u8>, Vec<u8>)],
+    key: &[u8],
+) -> Option<Vec<u8>>
+    ensures {
+        result ≡ specs.lookup_cells cells.now key.now
+    }
+{
+    let mut i: usize = 0;
+    'lookup_cells: loop {
+        if i >= cells.len() {
+            return None;
+        }
+        if key_eq_vec(&cells[i].0[..], key) {
+            return Some(cells[i].1.clone());
+        }
+        i += 1;
+    }
+}
+
+/// specs.lookup_sep on a runtime deposit.
+pub(crate) fn lookup_sep_rt(
+    seps: &[(Vec<u8>, u64)],
+    key: &[u8],
+) -> Option<u64>
+    ensures {
+        result ≡ specs.lookup_sep seps.now key.now
+    }
+{
+    let mut i: usize = 0;
+    'lookup_sep: loop {
+        if i >= seps.len() {
+            return None;
+        }
+        if key_eq_vec(&seps[i].0[..], key) {
+            return Some(seps[i].1);
+        }
+        i += 1;
+    }
+}
+
+/// specs.val_eq on runtime optional values.
+pub(crate) fn val_eq_rt(
+    a: &Option<Vec<u8>>,
+    b: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.val_eq a.now b.now
+    }
+{
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => key_eq_vec(&x[..], &y[..]),
+        },
+    }
+}
+
+/// specs.internal_ties_sep (page_assert_of mirror) key.
+pub(crate) fn internal_ties_sep_mirror_rt(
+    mirror: &PageMirrorRt,
+    key: &[u8],
+) -> bool
+    ensures {
+        result ≡ specs.internal_ties_sep
+            (specs.page_assert_of mirror.now) key.now
+    }
+{
+    if mirror.0.0 != 1 {
+        return false;
+    }
+    if mirror.1.6 == 1 {
+        in_range_opt(&mirror.0.3, &mirror.0.4, key)
+    } else {
+        mem_key_vec(&mirror.1.7[..], key)
+    }
+}
+
+/// specs.leaf_group_partition_ok for one group.
+pub(crate) fn leaf_group_partition_ok_rt(
+    parent: &PageMirrorRt,
+    group: &PageMirrorRt,
+    trigger: &[u8],
+    applied: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.leaf_group_partition_ok
+            parent.now group.now trigger.now applied.now
+    }
+{
+    if group.1.6 == 1 {
+        let restricted = cells_in_range_rt(
+            &parent.1.0[..], &group.0.3, &group.0.4);
+        let expected = if in_range_opt(
+            &group.0.3, &group.0.4, trigger) {
+            set_cell_vec(&restricted[..], trigger, applied)
+        } else {
+            restricted
+        };
+        parent.1.6 == 1
+            && range_subset_rt(
+                &group.0.3, &group.0.4, &parent.0.3,
+                &parent.0.4)
+            && cell_list_eq_rt(&group.1.0[..], &expected[..])
+    } else {
+        leaf_group_keys_ok_rt(parent, group, trigger,
+            applied)
+    }
+}
+
+/// Keys form of one leaf group partition check.
+pub(crate) fn leaf_group_keys_ok_rt(
+    parent: &PageMirrorRt,
+    group: &PageMirrorRt,
+    trigger: &[u8],
+    applied: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ k. (specs.key_eq k trigger.now
+                    && specs.val_eq
+                        (specs.lookup_cells
+                            group.now.1.0 k)
+                        applied.now)
+                || (specs.leaf_ties
+                        (specs.page_assert_of
+                            parent.now) k
+                    && specs.val_eq
+                        (specs.lookup_cells
+                            group.now.1.0 k)
+                        (specs.lookup_cells
+                            parent.now.1.0 k)))
+            group.now.1.7
+    }
+{
+    let mut i: usize = 0;
+    'leaf_group_keys: loop {
+        if i >= group.1.7.len() {
+            return true;
+        }
+        let k = &group.1.7[i];
+        let trigger_case = key_eq_vec(&k[..], trigger)
+            && val_eq_rt(
+                &lookup_cells_rt(&group.1.0[..], &k[..]),
+                applied);
+        let parent_case =
+            leaf_ties_mirror_rt(parent, &k[..])
+                && val_eq_rt(
+                    &lookup_cells_rt(
+                        &group.1.0[..], &k[..]),
+                    &lookup_cells_rt(
+                        &parent.1.0[..], &k[..]));
+        if !trigger_case && !parent_case {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.leaf_partition_ok: the K1 partition check. A
+/// FullRange parent yields FullRange groups whose deposit
+/// is the parent deposit restricted to the group range
+/// with the trigger entry applied; a Keys parent yields
+/// Keys groups tying only the trigger (with the applied
+/// lookup) or keys the parent already tied with the same
+/// lookup. Nothing previously untied is tied.
+pub(crate) fn leaf_partition_ok_rt(
+    parent: &PageMirrorRt,
+    groups: &[PageMirrorRt],
+    trigger: &[u8],
+    applied: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.leaf_partition_ok parent.now
+            groups.now trigger.now applied.now
+    }
+{
+    let mut i: usize = 0;
+    'leaf_partition: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if !leaf_group_partition_ok_rt(
+            parent, &groups[i], trigger, applied) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.internal_group_partition_ok for one group.
+pub(crate) fn internal_group_partition_ok_rt(
+    parent: &PageMirrorRt,
+    group: &PageMirrorRt,
+    trigger: &[u8],
+    child: u64,
+) -> bool
+    ensures {
+        result ≡ specs.internal_group_partition_ok
+            parent.now group.now trigger.now child
+    }
+{
+    if group.1.6 == 1 {
+        let restricted = seps_in_range_rt(
+            &parent.1.1[..], &group.0.3, &group.0.4);
+        let expected = if in_range_opt(
+            &group.0.3, &group.0.4, trigger) {
+            set_sep_vec(&restricted[..], trigger, child)
+        } else {
+            restricted
+        };
+        parent.1.6 == 1
+            && range_subset_rt(
+                &group.0.3, &group.0.4, &parent.0.3,
+                &parent.0.4)
+            && sep_list_eq_rt(&group.1.1[..], &expected[..])
+    } else {
+        internal_group_keys_ok_rt(parent, group, trigger,
+            child)
+    }
+}
+
+/// Keys form of one internal group partition check.
+pub(crate) fn internal_group_keys_ok_rt(
+    parent: &PageMirrorRt,
+    group: &PageMirrorRt,
+    trigger: &[u8],
+    child: u64,
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ k. (specs.key_eq k trigger.now
+                    && specs.opt_nat_eq
+                        (specs.lookup_sep
+                            group.now.1.1 k)
+                        (Some child))
+                || (specs.internal_ties_sep
+                        (specs.page_assert_of
+                            parent.now) k
+                    && specs.opt_nat_eq
+                        (specs.lookup_sep
+                            group.now.1.1 k)
+                        (specs.lookup_sep
+                            parent.now.1.1 k)))
+            group.now.1.7
+    }
+{
+    let mut i: usize = 0;
+    'internal_group_keys: loop {
+        if i >= group.1.7.len() {
+            return true;
+        }
+        let k = &group.1.7[i];
+        let trigger_case = key_eq_vec(&k[..], trigger)
+            && opt_nat_eq_vec(
+                &lookup_sep_rt(&group.1.1[..], &k[..]),
+                &Some(child));
+        let parent_case =
+            internal_ties_sep_mirror_rt(parent, &k[..])
+                && opt_nat_eq_vec(
+                    &lookup_sep_rt(&group.1.1[..], &k[..]),
+                    &lookup_sep_rt(&parent.1.1[..], &k[..]));
+        if !trigger_case && !parent_case {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.internal_partition_ok: the separator form; the
+/// triggering separator is tied only by a group it lands
+/// in, with the posted child.
+pub(crate) fn internal_partition_ok_rt(
+    parent: &PageMirrorRt,
+    groups: &[PageMirrorRt],
+    trigger: &[u8],
+    child: u64,
+) -> bool
+    ensures {
+        result ≡ specs.internal_partition_ok parent.now
+            groups.now trigger.now child
+    }
+{
+    let mut i: usize = 0;
+    'internal_partition: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if !internal_group_partition_ok_rt(
+            parent, &groups[i], trigger, child) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.tied_contains of a mirror tied state.
+pub(crate) fn tied_contains_mirror_rt(
+    mirror: &PageMirrorRt,
+    key: &[u8],
+) -> bool
+    ensures {
+        result ≡ specs.tied_contains
+            (specs.tied_of_mirror mirror.now.1.6
+                mirror.now.1.7)
+            mirror.now.0.3 mirror.now.0.4 key.now
+    }
+{
+    if mirror.1.6 == 1 {
+        in_range_opt(&mirror.0.3, &mirror.0.4, key)
+    } else {
+        mem_key_vec(&mirror.1.7[..], key)
+    }
+}
+
+/// specs.pair_ok of two mirrors assertions (leaf-leaf
+/// and internal-internal forms; other pairings hold).
+pub(crate) fn pair_ok_mirror_rt(
+    a: &PageMirrorRt,
+    b: &PageMirrorRt,
+) -> bool
+    ensures {
+        result ≡ specs.pair_ok
+            (specs.page_assert_of a.now)
+            (specs.page_assert_of b.now)
+    }
+{
+    if a.0.0 == 0 && b.0.0 == 0 {
+        if a.0.1 == b.0.1 || !a.1.5 || !b.1.5 {
+            return true;
+        }
+        if !range_disjoint_either_rt(
+            &a.0.3, &a.0.4, &b.0.3, &b.0.4) {
+            return false;
+        }
+        let mut keys = cell_keys_vec(&a.1.0[..]);
+        let mut keys2 = cell_keys_vec(&b.1.0[..]);
+        keys.append(&mut keys2);
+        return pair_ok_keys_rt(a, b, &keys[..]);
+    }
+    if a.0.0 == 1 && b.0.0 == 1 {
+        return a.0.1 == b.0.1 || a.0.2 != b.0.2
+            || !a.1.5 || !b.1.5
+            || range_disjoint_either_rt(
+                &a.0.3, &a.0.4, &b.0.3, &b.0.4);
+    }
+    true
+}
+
+/// specs.groups_self_ok.
+pub(crate) fn groups_self_ok_rt(
+    groups: &[PageMirrorRt],
+) -> bool
+    ensures {
+        result ≡ specs.groups_self_ok groups.now
+    }
+{
+    let mut i: usize = 0;
+    'groups_self: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if !self_ok_mirror_rt(&groups[i]) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// allb (pair_ok (page_assert_of a)) over the registry
+/// part of groups.
+pub(crate) fn pair_ok_all_rt(
+    groups: &[PageMirrorRt],
+    a: &PageMirrorRt,
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (specs.pair_ok
+                (specs.page_assert_of a.now))
+            (specs.registry_part groups.now)
+    }
+{
+    let mut i: usize = 0;
+    'pair_ok_all: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if !pair_ok_mirror_rt(a, &groups[i]) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.groups_pairwise_ok: every ordered pair.
+pub(crate) fn groups_pairwise_ok_rt(
+    groups: &[PageMirrorRt],
+) -> bool
+    ensures {
+        result ≡ specs.groups_pairwise_ok groups.now
+    }
+{
+    let mut i: usize = 0;
+    'groups_pairwise: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if !pair_ok_all_rt(groups, &groups[i]) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.groups_kind_ok.
+pub(crate) fn groups_kind_ok_rt(
+    kind: u8,
+    groups: &[PageMirrorRt],
+) -> bool
+    ensures {
+        result ≡ specs.groups_kind_ok kind groups.now
+    }
+{
+    let mut i: usize = 0;
+    'groups_kind: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if groups[i].0.0 != kind {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// specs.groups_level_ok.
+pub(crate) fn groups_level_ok_rt(
+    level: u64,
+    groups: &[PageMirrorRt],
+) -> bool
+    ensures {
+        result ≡ specs.groups_level_ok level groups.now
+    }
+{
+    let mut i: usize = 0;
+    'groups_level: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if groups[i].0.2 != level {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Every group leaf tying key holds the applied lookup
+/// (the duplicate-undo remark activation check).
+pub(crate) fn groups_trigger_lookup_rt(
+    groups: &[PageMirrorRt],
+    key: &[u8],
+    applied: &Option<Vec<u8>>,
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ g. not (specs.leaf_ties g key.now)
+                || specs.val_eq
+                    (specs.leaf_lookup g key.now)
+                    applied.now)
+            (specs.registry_part groups.now)
+    }
+{
+    let mut i: usize = 0;
+    'groups_trigger_lookup: loop {
+        if i >= groups.len() {
+            return true;
+        }
+        if leaf_ties_mirror_rt(&groups[i], key)
+            && !val_eq_rt(
+                &lookup_cells_rt(&groups[i].1.0[..], key),
+                applied) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Leaf-leaf pair_ok agreement over a key list.
+pub(crate) fn pair_ok_keys_rt(
+    a: &PageMirrorRt,
+    b: &PageMirrorRt,
+    keys: &[Vec<u8>],
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ k. not (specs.tied_contains
+                        (specs.tied_of_mirror
+                            a.now.1.6 a.now.1.7)
+                        a.now.0.3 a.now.0.4 k
+                    && specs.tied_contains
+                        (specs.tied_of_mirror
+                            b.now.1.6 b.now.1.7)
+                        b.now.0.3 b.now.0.4 k)
+                || specs.val_eq
+                    (specs.lookup_cells a.now.1.0 k)
+                    (specs.lookup_cells b.now.1.0 k))
+            keys.now
+    }
+{
+    let mut i: usize = 0;
+    'pair_ok_keys: loop {
+        if i >= keys.len() {
+            return true;
+        }
+        let k = &keys[i];
+        if tied_contains_mirror_rt(a, &k[..])
+            && tied_contains_mirror_rt(b, &k[..])
+            && !val_eq_rt(
+                &lookup_cells_rt(&a.1.0[..], &k[..]),
+                &lookup_cells_rt(&b.1.0[..], &k[..])) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Root-publication range normalization of one mirror
+/// (specs.range_normalize_internal).
+pub(crate) fn range_normalize_mirror(
+    level: u64,
+    mirror: &PageMirrorRt,
+) -> PageMirrorRt
+    requires {
+        specs.mirror_canonical mirror.now ≡ true
+    }
+    ensures {
+        result ≡ specs.assert_to_mirror
+            (specs.range_normalize_internal level
+                (specs.page_assert_of mirror.now))
+    }
+{
+    let mut out = clone_page_mirror(mirror);
+    if out.0.0 == 1 && out.0.2 == level && out.1.5 {
+        if out.1.6 == 1 {
+            out.1.7 = sep_keys_in_range(
+                &out.1.1[..], &out.0.3, &out.0.4);
+            out.1.6 = 0;
+        }
+        out.1.4 = false;
+        out.1.5 = false;
+    }
+    out
+}
+
+/// Candidate facts for a leaf split activation, proved
+/// from candidate_map_changed_ok, the unchanged/apply
+/// lemmas, the partition condition and the group check
+/// eliminators in proofs/Algebra.antt.
+pub(crate) fn candidate_activate_leaf_facts(
+    mirrors: &[PageMirrorRt],
+    known: &[u64],
+    bound: u64,
+    parent: &PageMirrorRt,
+    groups: &[PageMirrorRt],
+    trigger: &[u8],
+    applied: &Option<Vec<u8>>,
+    changed: &[u64],
+    tied: &[TiedIndexEntryRt],
+    range: &[RangeIndexEntryRt],
+    pos: &[(u64, u64)],
+) -> bool
+    requires {
+        specs.registry_ok known.now bound mirrors.now
+            ≡ true
+        × known.now ≡ specs.page_ids_of mirrors.now
+        × specs.lookup_mirror mirrors.now parent.now.0.1
+            ≡ Some parent.now
+        × parent.now.0.0 ≡ 0
+        × specs.mirror_canonical parent.now ≡ true
+        × specs.groups_kind_ok 0 groups.now ≡ true
+        × specs.groups_self_ok groups.now ≡ true
+        × specs.groups_pairwise_ok groups.now ≡ true
+        × specs.leaf_partition_ok parent.now
+            groups.now trigger.now applied.now ≡ true
+        × specs.group_ties_key
+            (specs.registry_part groups.now) trigger.now
+            ≡ true
+        × specs.allb
+            (λ g. not (specs.leaf_ties g trigger.now)
+                || specs.val_eq
+                    (specs.leaf_lookup g trigger.now)
+                    applied.now)
+            (specs.registry_part groups.now) ≡ true
+        × changed.now ≡ specs.activate_changed_leaf
+            groups.now mirrors.now
+        × specs.affected_ok changed.now
+            (specs.mirror_activate_leaf groups.now
+                mirrors.now) ≡ true
+        × specs.index_ok mirrors.now tied.now range.now
+            pos.now ≡ true
+        × specs.allb specs.mirror_canonical
+            mirrors.now ≡ true
+        × specs.allb specs.mirror_canonical
+            groups.now ≡ true
+    }
+    ensures {
+        result ≡ true
+        × specs.registry_ok known.now bound
+            (specs.mirror_activate_leaf groups.now
+                mirrors.now) ≡ true
+        × specs.index_ok
+            (specs.mirror_activate_leaf groups.now
+                mirrors.now)
+            (specs.insert_all_le specs.tied_pair_le
+                (specs.tied_pairs_of
+                    (specs.filter_mirrors_changed
+                        changed.now
+                        (specs.mirror_activate_leaf
+                            groups.now mirrors.now)))
+                (specs.remove_all_eq specs.tied_pair_eq
+                    (specs.tied_pairs_of
+                        (specs.filter_mirrors_changed
+                            changed.now mirrors.now))
+                    tied.now))
+            (specs.insert_all_le specs.range_entry_le
+                (specs.range_entries_of
+                    (specs.filter_mirrors_changed
+                        changed.now
+                        (specs.mirror_activate_leaf
+                            groups.now mirrors.now)))
+                (specs.remove_all_eq specs.range_entry_eq
+                    (specs.range_entries_of
+                        (specs.filter_mirrors_changed
+                            changed.now mirrors.now))
+                    range.now))
+            (specs.insert_all_le specs.pos_pair_le []
+                (specs.remove_all_eq specs.pos_pair_eq []
+                    pos.now))
+            ≡ true
+        × known.now ≡ specs.page_ids_of
+            (specs.mirror_activate_leaf groups.now
+                mirrors.now)
+        × specs.registry_lookup_ok
+            (specs.registry_part
+                (specs.mirror_activate_leaf groups.now
+                    mirrors.now))
+            trigger.now applied.now ≡ true
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups.now) ≡ true
+        × specs.allb specs.is_leaf_assertion
+            (specs.registry_part groups.now) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups.now)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups.now)
+            → specs.Elem g2
+                (specs.registry_part groups.now)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups.now)
+            → (key : specs.AlgKey) → specs.leaf_ties g key ≡ true
+            → ((specs.key_eq key trigger.now ≡ true)
+                × (specs.leaf_lookup g key
+                    ≡ applied.now))
+              ⊎ ((specs.leaf_ties
+                    (specs.page_assert_of parent.now)
+                    key ≡ true)
+                × (specs.leaf_lookup g key
+                    ≡ specs.leaf_lookup
+                        (specs.page_assert_of
+                            parent.now) key)))
+    }
+{
+    true
+}
+
+/// Candidate facts for an internal split activation.
+pub(crate) fn candidate_activate_internal_facts(
+    mirrors: &[PageMirrorRt],
+    known: &[u64],
+    bound: u64,
+    level: u64,
+    parent: &PageMirrorRt,
+    groups: &[PageMirrorRt],
+    sep_key: &[u8],
+    child: u64,
+    changed: &[u64],
+    tied: &[TiedIndexEntryRt],
+    range: &[RangeIndexEntryRt],
+    pos: &[(u64, u64)],
+) -> bool
+    requires {
+        specs.registry_ok known.now bound mirrors.now
+            ≡ true
+        × known.now ≡ specs.page_ids_of mirrors.now
+        × specs.lookup_mirror mirrors.now parent.now.0.1
+            ≡ Some parent.now
+        × parent.now.0.0 ≡ 1
+        × parent.now.0.2 ≡ level
+        × specs.mirror_canonical parent.now ≡ true
+        × specs.groups_kind_ok 1 groups.now ≡ true
+        × specs.groups_level_ok level groups.now
+            ≡ true
+        × specs.groups_self_ok groups.now ≡ true
+        × specs.groups_pairwise_ok groups.now ≡ true
+        × specs.internal_partition_ok parent.now
+            groups.now sep_key.now child ≡ true
+        × changed.now
+            ≡ specs.activate_changed_internal level
+                groups.now mirrors.now
+        × specs.affected_ok changed.now
+            (specs.mirror_activate_internal level
+                groups.now mirrors.now) ≡ true
+        × specs.index_ok mirrors.now tied.now range.now
+            pos.now ≡ true
+        × specs.allb specs.mirror_canonical
+            mirrors.now ≡ true
+        × specs.allb specs.mirror_canonical
+            groups.now ≡ true
+    }
+    ensures {
+        result ≡ true
+        × specs.registry_ok known.now bound
+            (specs.mirror_activate_internal level
+                groups.now mirrors.now) ≡ true
+        × specs.index_ok
+            (specs.mirror_activate_internal level
+                groups.now mirrors.now)
+            (specs.insert_all_le specs.tied_pair_le
+                (specs.tied_pairs_of
+                    (specs.filter_mirrors_changed
+                        changed.now
+                        (specs.mirror_activate_internal
+                            level groups.now mirrors.now)))
+                (specs.remove_all_eq specs.tied_pair_eq
+                    (specs.tied_pairs_of
+                        (specs.filter_mirrors_changed
+                            changed.now mirrors.now))
+                    tied.now))
+            (specs.insert_all_le specs.range_entry_le
+                (specs.range_entries_of
+                    (specs.filter_mirrors_changed
+                        changed.now
+                        (specs.mirror_activate_internal
+                            level groups.now mirrors.now)))
+                (specs.remove_all_eq specs.range_entry_eq
+                    (specs.range_entries_of
+                        (specs.filter_mirrors_changed
+                            changed.now mirrors.now))
+                    range.now))
+            (specs.insert_all_le specs.pos_pair_le []
+                (specs.remove_all_eq specs.pos_pair_eq []
+                    pos.now))
+            ≡ true
+        × known.now ≡ specs.page_ids_of
+            (specs.mirror_activate_internal level
+                groups.now mirrors.now)
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups.now) ≡ true
+        × specs.allb specs.is_internal_assertion
+            (specs.registry_part groups.now) ≡ true
+        × specs.allb (specs.internal_level_eq level)
+            (specs.registry_part groups.now) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups.now)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups.now)
+            → specs.Elem g2
+                (specs.registry_part groups.now)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups.now)
+            → (key : specs.AlgKey)
+            → specs.internal_ties_sep g key ≡ true
+            → ((specs.key_eq key sep_key.now ≡ true)
+                × (specs.internal_lookup_sep g key
+                    ≡ Some child))
+              ⊎ ((specs.internal_ties_sep
+                    (specs.page_assert_of parent.now)
+                    key ≡ true)
+                × (specs.internal_lookup_sep g key
+                    ≡ specs.internal_lookup_sep
+                        (specs.page_assert_of
+                            parent.now) key)))
+    }
+{
+    true
+}
+
+/// Candidate facts for root publication.
+pub(crate) fn candidate_root_facts(
+    mirrors: &[PageMirrorRt],
+    known: &[u64],
+    bound: u64,
+    level: u64,
+    root: &PageMirrorRt,
+    leftmost: u64,
+    changed: &[u64],
+    tied: &[TiedIndexEntryRt],
+    range: &[RangeIndexEntryRt],
+    pos: &[(u64, u64)],
+) -> bool
+    requires {
+        specs.registry_ok known.now bound mirrors.now
+            ≡ true
+        × known.now ≡ specs.page_ids_of mirrors.now
+        × specs.lookup_mirror mirrors.now root.now.0.1
+            ≡ Some (specs.orphan_mirror root.now.0.1)
+        × root.now ≡ specs.assert_to_mirror
+            (specs.internal_content root.now.0.1 level
+                None None None (Some leftmost)
+                root.now.1.1 root.now.1.2 root.now.1.3
+                true true specs.tied_full)
+        × specs.keys_ascending
+            (specs.sep_keys root.now.1.1) ≡ true
+        × changed.now ≡ specs.root_changed level
+            root.now mirrors.now
+        × specs.affected_ok changed.now
+            (specs.mirror_root_registry level root.now
+                mirrors.now) ≡ true
+        × specs.index_ok mirrors.now tied.now range.now
+            pos.now ≡ true
+        × specs.allb specs.mirror_canonical
+            mirrors.now ≡ true
+        × specs.mirror_canonical root.now ≡ true
+    }
+    ensures {
+        result ≡ true
+        × specs.registry_ok known.now bound
+            (specs.mirror_root_registry level root.now
+                mirrors.now) ≡ true
+        × specs.index_ok
+            (specs.mirror_root_registry level root.now
+                mirrors.now)
+            (specs.insert_all_le specs.tied_pair_le
+                (specs.tied_pairs_of
+                    (specs.filter_mirrors_changed
+                        changed.now
+                        (specs.mirror_root_registry level
+                            root.now mirrors.now)))
+                (specs.remove_all_eq specs.tied_pair_eq
+                    (specs.tied_pairs_of
+                        (specs.filter_mirrors_changed
+                            changed.now mirrors.now))
+                    tied.now))
+            (specs.insert_all_le specs.range_entry_le
+                (specs.range_entries_of
+                    (specs.filter_mirrors_changed
+                        changed.now
+                        (specs.mirror_root_registry level
+                            root.now mirrors.now)))
+                (specs.remove_all_eq specs.range_entry_eq
+                    (specs.range_entries_of
+                        (specs.filter_mirrors_changed
+                            changed.now mirrors.now))
+                    range.now))
+            (specs.insert_all_le specs.pos_pair_le []
+                (specs.remove_all_eq specs.pos_pair_eq []
+                    pos.now))
+            ≡ true
+        × known.now ≡ specs.page_ids_of
+            (specs.mirror_root_registry level root.now
+                mirrors.now)
+    }
+{
+    true
+}
+
+/// Writer split activation exchange (design/10
+/// sections 3.3, 5.3): the split leaf groups activate
+/// in the parent-rewrite latch hold joining bundle +
+/// stripe + registry + master; tied state is the K1
+/// partition of the parent tied state plus the applied
+/// key, non-group leaves normalized. Bundle, stripe and
+/// master parts are unchanged.
+pub(crate) fn exchange_activate_leaf_writer<B: DbBrand>(
+    master: &mut Fragment,
+    registry: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment,
+    tx: u64, key: Vec<u8>,
+    before: Option<Vec<u8>>, new: Option<Vec<u8>>,
+    tail: Vec<PinMirrorRt>,
+    ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known: Vec<u64>,
+    bound: u64,
+    mirrors: Vec<PageMirrorRt>,
+    candidate: Vec<PageMirrorRt>,
+    parent: PageMirrorRt,
+    groups: Vec<PageMirrorRt>,
+)
+    requires {
+        registry.old.name ≡ B-DbBrand.element_name
+        × registry.old.part ≡ specs.encode_part
+            (specs.registry_part mirrors)
+        × master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name
+        × bundle_head.old.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                (specs.pinned_of_mirrors
+                    ([(key, true, Some new)] ++ tail))
+                ws,
+              specs.pin tx key specs.mode_exclusive
+                (specs.obs_known new) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name
+        × stripe_head.old.part ≡ specs.encode_part
+            [ specs.auth_assert_of
+                (key, 2, tx, new, before, 2, 1) ]
+        × specs.lookup_last ws key ≡ Some before
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known ≡ true
+        × specs.allb (λ pg. ltb pg bound) known ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some new)] ++ tail)) ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys
+                ([(key, true, Some new)] ++ tail))
+            ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) ws) ≡ true
+        × known ≡ specs.page_ids_of mirrors
+        × specs.registry_ok known bound mirrors ≡ true
+        × specs.lookup_mirror mirrors parent.0.1
+            ≡ Some parent
+        × parent.0.0 ≡ 0
+        × specs.mirror_canonical parent ≡ true
+        × candidate ≡ specs.mirror_activate_leaf
+            groups mirrors
+        × specs.registry_ok known bound candidate
+            ≡ true
+        × known ≡ specs.page_ids_of candidate
+        × specs.registry_lookup_ok
+            (specs.registry_part candidate) key
+            new ≡ true
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups) ≡ true
+        × specs.allb specs.is_leaf_assertion
+            (specs.registry_part groups) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups)
+            → specs.Elem g2 (specs.registry_part groups)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → (key2 : specs.AlgKey) → specs.leaf_ties g key2 ≡ true
+            → ((specs.key_eq key2 key ≡ true)
+                × (specs.leaf_lookup g key2 ≡ new))
+              ⊎ ((specs.leaf_ties
+                    (specs.page_assert_of parent) key2
+                    ≡ true)
+                × (specs.leaf_lookup g key2
+                    ≡ specs.leaf_lookup
+                        (specs.page_assert_of parent)
+                        key2)))
+    }
+    ensures {
+        registry.new.name ≡ B-DbBrand.element_name
+        × registry.new.part ≡ specs.encode_part
+            (specs.registry_part candidate)
+        × master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name
+        × bundle_head.new.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                (specs.pinned_of_mirrors
+                    ([(key, true, Some new)] ++ tail))
+                ws,
+              specs.pin tx key specs.mode_exclusive
+                (specs.obs_known new) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name
+        × stripe_head.new.part ≡ specs.encode_part
+            [ specs.auth_assert_of
+                (key, 2, tx, new, before, 2, 1) ]
+    }
+{
+    let registry_old =
+        std::mem::replace(registry, Element::new());
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = registry_old.join(bundle_old)
+        .join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (reg_bundle, stripe_new) = rest.split();
+    let (registry_new, bundle_new) = reg_bundle.split();
+    *registry = registry_new;
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Ordinary abort-undo split activation exchange: the
+/// before-image is tied by the group partition joining
+/// bundle + stripe + registry + master while provenance
+/// is Uncommitted(tx, new, before) and the pin is
+/// Known(new); the following mark moves provenance to
+/// Committed(before).
+pub(crate) fn exchange_activate_leaf_undo<B: DbBrand>(
+    master: &mut Fragment,
+    registry: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment,
+    tx: u64, key: Vec<u8>,
+    before: Option<Vec<u8>>, new: Option<Vec<u8>>,
+    tail: Vec<PinMirrorRt>,
+    ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known: Vec<u64>,
+    bound: u64,
+    mirrors: Vec<PageMirrorRt>,
+    candidate: Vec<PageMirrorRt>,
+    parent: PageMirrorRt,
+    groups: Vec<PageMirrorRt>,
+)
+    requires {
+        registry.old.name ≡ B-DbBrand.element_name
+        × registry.old.part ≡ specs.encode_part
+            (specs.registry_part mirrors)
+        × master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name
+        × bundle_head.old.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                (specs.pinned_of_mirrors
+                    ([(key, true, Some new)] ++ tail))
+                (ws_prefix ++ [(key, before)]),
+              specs.pin tx key specs.mode_exclusive
+                (specs.obs_known new) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name
+        × stripe_head.old.part ≡ specs.encode_part
+            [ specs.auth_assert_of
+                (key, 2, tx, new, before, 2, 1) ]
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known ≡ true
+        × specs.allb (λ pg. ltb pg bound) known ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some new)] ++ tail)) ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys
+                ([(key, true, Some new)] ++ tail))
+            ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) (ws_prefix ++ [(key, before)])) ≡ true
+        × known ≡ specs.page_ids_of mirrors
+        × specs.registry_ok known bound mirrors ≡ true
+        × specs.lookup_mirror mirrors parent.0.1
+            ≡ Some parent
+        × parent.0.0 ≡ 0
+        × specs.mirror_canonical parent ≡ true
+        × candidate ≡ specs.mirror_activate_leaf
+            groups mirrors
+        × specs.registry_ok known bound candidate
+            ≡ true
+        × known ≡ specs.page_ids_of candidate
+        × specs.registry_lookup_ok
+            (specs.registry_part candidate) key
+            before ≡ true
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups) ≡ true
+        × specs.allb specs.is_leaf_assertion
+            (specs.registry_part groups) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups)
+            → specs.Elem g2 (specs.registry_part groups)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → (key2 : specs.AlgKey) → specs.leaf_ties g key2 ≡ true
+            → ((specs.key_eq key2 key ≡ true)
+                × (specs.leaf_lookup g key2 ≡ before))
+              ⊎ ((specs.leaf_ties
+                    (specs.page_assert_of parent) key2
+                    ≡ true)
+                × (specs.leaf_lookup g key2
+                    ≡ specs.leaf_lookup
+                        (specs.page_assert_of parent)
+                        key2)))
+    }
+    ensures {
+        registry.new.name ≡ B-DbBrand.element_name
+        × registry.new.part ≡ specs.encode_part
+            (specs.registry_part candidate)
+        × master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name
+        × bundle_head.new.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                (specs.pinned_of_mirrors
+                    ([(key, true, Some new)] ++ tail))
+                (ws_prefix ++ [(key, before)]),
+              specs.pin tx key specs.mode_exclusive
+                (specs.obs_known new) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name
+        × stripe_head.new.part ≡ specs.encode_part
+            [ specs.auth_assert_of
+                (key, 2, tx, new, before, 2, 1) ]
+    }
+{
+    let registry_old =
+        std::mem::replace(registry, Element::new());
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = registry_old.join(bundle_old)
+        .join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (reg_bundle, stripe_new) = rest.split();
+    let (registry_new, bundle_new) = reg_bundle.split();
+    *registry = registry_new;
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Duplicate-undo combined split activation + re-mark
+/// exchange: activation ties the before-image and the
+/// same joined exchange re-marks provenance
+/// Committed(prev) to Committed(before), the pin to
+/// Known(before), and pops the write-set entry. The
+/// group-ties and trigger-lookup facts are required:
+/// an arbitrary non-group leaf tying the key with the
+/// prev lookup is normalized, and every group tying it
+/// holds the before lookup.
+pub(crate) fn exchange_activate_leaf_remark<B: DbBrand>(
+    master: &mut Fragment,
+    registry: &mut Fragment,
+    bundle_head: &mut Fragment,
+    stripe_head: &mut Fragment,
+    tx: u64, key: Vec<u8>,
+    tail: Vec<PinMirrorRt>,
+    ws_prefix: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    before: Option<Vec<u8>>, prev: Option<Vec<u8>>,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known: Vec<u64>,
+    bound: u64,
+    mirrors: Vec<PageMirrorRt>,
+    candidate: Vec<PageMirrorRt>,
+    parent: PageMirrorRt,
+    groups: Vec<PageMirrorRt>,
+)
+    requires {
+        registry.old.name ≡ B-DbBrand.element_name
+        × registry.old.part ≡ specs.encode_part
+            (specs.registry_part mirrors)
+        × master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × bundle_head.old.name ≡ B-DbBrand.element_name
+        × bundle_head.old.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                (specs.pinned_of_mirrors
+                    ([(key, true, Some prev)] ++ tail))
+                (ws_prefix ++ [(key, before)]),
+              specs.pin tx key specs.mode_exclusive
+                (specs.obs_known prev) ]
+        × stripe_head.old.name ≡ B-DbBrand.element_name
+        × stripe_head.old.part ≡ specs.encode_part
+            [ specs.auth_assert_of
+                (key, 1, 0, prev, None, 2, 1) ]
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known ≡ true
+        × specs.allb (λ pg. ltb pg bound) known ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key, true, Some prev)] ++ tail)) ≡ true
+        × specs.mem_nat tx active ≡ true
+        × specs.mem_key key auth_keys ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.pin_mirror_keys
+                ([(key, true, Some prev)] ++ tail))
+            ≡ true
+        × specs.allb (λ k. specs.mem_key k auth_keys)
+            (specs.map_list (λ e. e.0) (ws_prefix ++ [(key, before)])) ≡ true
+        × known ≡ specs.page_ids_of mirrors
+        × specs.registry_ok known bound mirrors ≡ true
+        × specs.lookup_mirror mirrors parent.0.1
+            ≡ Some parent
+        × parent.0.0 ≡ 0
+        × specs.mirror_canonical parent ≡ true
+        × candidate ≡ specs.mirror_activate_leaf
+            groups mirrors
+        × specs.registry_ok known bound candidate
+            ≡ true
+        × known ≡ specs.page_ids_of candidate
+        × specs.registry_lookup_ok
+            (specs.registry_part candidate) key
+            before ≡ true
+        × specs.group_ties_key
+            (specs.registry_part groups) key ≡ true
+        × specs.allb
+            (λ g. not (specs.leaf_ties g key)
+                || specs.val_eq
+                    (specs.leaf_lookup g key) before)
+            (specs.registry_part groups) ≡ true
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups) ≡ true
+        × specs.allb specs.is_leaf_assertion
+            (specs.registry_part groups) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups)
+            → specs.Elem g2 (specs.registry_part groups)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → (key2 : specs.AlgKey) → specs.leaf_ties g key2 ≡ true
+            → ((specs.key_eq key2 key ≡ true)
+                × (specs.leaf_lookup g key2 ≡ before))
+              ⊎ ((specs.leaf_ties
+                    (specs.page_assert_of parent) key2
+                    ≡ true)
+                × (specs.leaf_lookup g key2
+                    ≡ specs.leaf_lookup
+                        (specs.page_assert_of parent)
+                        key2)))
+    }
+    ensures {
+        registry.new.name ≡ B-DbBrand.element_name
+        × registry.new.part ≡ specs.encode_part
+            (specs.registry_part candidate)
+        × master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × bundle_head.new.name ≡ B-DbBrand.element_name
+        × bundle_head.new.part ≡ specs.encode_part
+            [ specs.tx_view tx
+                (specs.pinned_of_mirrors
+                    ([(key, true, Some before)] ++ tail))
+                ws_prefix,
+              specs.pin tx key specs.mode_exclusive
+                (specs.obs_known before) ]
+        × stripe_head.new.name ≡ B-DbBrand.element_name
+        × stripe_head.new.part ≡ specs.encode_part
+            [ specs.auth_assert_of
+                (key, 1, 0, before, None, 2, 1) ]
+    }
+{
+    let registry_old =
+        std::mem::replace(registry, Element::new());
+    let bundle_old =
+        std::mem::replace(bundle_head, Element::new());
+    let stripe_old =
+        std::mem::replace(stripe_head, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = registry_old.join(bundle_old)
+        .join(stripe_old)
+        .join(master_old);
+    let (rest, master_new) = whole.split();
+    let (reg_bundle, stripe_new) = rest.split();
+    let (registry_new, bundle_new) = reg_bundle.split();
+    *registry = registry_new;
+    *master = master_new;
+    *bundle_head = bundle_new;
+    *stripe_head = stripe_new;
+}
+
+/// Recovery split activation exchange: registry +
+/// master under auth_keys empty; no bundle, stripe or
+/// AuthKey deposit is created.
+pub(crate) fn exchange_activate_leaf_recovery<B: DbBrand>(
+    registry: &mut Fragment,
+    master: &mut Fragment,
+    next_tx: Option<u64>, active: Vec<u64>,
+    known: Vec<u64>, bound: u64,
+    key: Vec<u8>, applied: Option<Vec<u8>>,
+    mirrors: Vec<PageMirrorRt>,
+    candidate: Vec<PageMirrorRt>,
+    parent: PageMirrorRt,
+    groups: Vec<PageMirrorRt>,
+)
+    requires {
+        registry.old.name ≡ B-DbBrand.element_name
+        × registry.old.part ≡ specs.encode_part
+            (specs.registry_part mirrors)
+        × master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                [] known bound ]
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_nat known ≡ true
+        × specs.allb (λ pg. ltb pg bound) known ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × known ≡ specs.page_ids_of mirrors
+        × specs.registry_ok known bound mirrors ≡ true
+        × specs.lookup_mirror mirrors parent.0.1
+            ≡ Some parent
+        × parent.0.0 ≡ 0
+        × specs.mirror_canonical parent ≡ true
+        × candidate ≡ specs.mirror_activate_leaf
+            groups mirrors
+        × specs.registry_ok known bound candidate
+            ≡ true
+        × known ≡ specs.page_ids_of candidate
+        × specs.registry_lookup_ok
+            (specs.registry_part candidate) key
+            applied ≡ true
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups) ≡ true
+        × specs.allb specs.is_leaf_assertion
+            (specs.registry_part groups) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups)
+            → specs.Elem g2 (specs.registry_part groups)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → (key2 : specs.AlgKey) → specs.leaf_ties g key2 ≡ true
+            → ((specs.key_eq key2 key ≡ true)
+                × (specs.leaf_lookup g key2 ≡ applied))
+              ⊎ ((specs.leaf_ties
+                    (specs.page_assert_of parent) key2
+                    ≡ true)
+                × (specs.leaf_lookup g key2
+                    ≡ specs.leaf_lookup
+                        (specs.page_assert_of parent)
+                        key2)))
+    }
+    ensures {
+        registry.new.name ≡ B-DbBrand.element_name
+        × registry.new.part ≡ specs.encode_part
+            (specs.registry_part candidate)
+        × master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                [] known bound ]
+    }
+{
+    let registry_old =
+        std::mem::replace(registry, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = registry_old.join(master_old);
+    let (registry_new, master_new) = whole.split();
+    *registry = registry_new;
+    *master = master_new;
+}
+
+/// Internal split activation exchange: registry +
+/// master; the triggering separator is tied only by a
+/// group it lands in (a cut separator is tied when
+/// posted above or by root publication), previously
+/// tied separators partition by range, and same-level
+/// range_known non-group assertions overlapping a group
+/// range are range-normalized.
+pub(crate) fn exchange_activate_internal<B: DbBrand>(
+    registry: &mut Fragment,
+    master: &mut Fragment,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known: Vec<u64>,
+    bound: u64, level: u64,
+    sep_key: Vec<u8>, child: u64,
+    mirrors: Vec<PageMirrorRt>,
+    candidate: Vec<PageMirrorRt>,
+    parent: PageMirrorRt,
+    groups: Vec<PageMirrorRt>,
+)
+    requires {
+        registry.old.name ≡ B-DbBrand.element_name
+        × registry.old.part ≡ specs.encode_part
+            (specs.registry_part mirrors)
+        × master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known ≡ true
+        × specs.allb (λ pg. ltb pg bound) known ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × known ≡ specs.page_ids_of mirrors
+        × specs.registry_ok known bound mirrors ≡ true
+        × specs.lookup_mirror mirrors parent.0.1
+            ≡ Some parent
+        × parent.0.0 ≡ 1
+        × parent.0.2 ≡ level
+        × specs.mirror_canonical parent ≡ true
+        × candidate ≡ specs.mirror_activate_internal
+            level groups mirrors
+        × specs.registry_ok known bound candidate
+            ≡ true
+        × known ≡ specs.page_ids_of candidate
+        × specs.allb specs.is_page_assertion
+            (specs.registry_part groups) ≡ true
+        × specs.allb specs.is_internal_assertion
+            (specs.registry_part groups) ≡ true
+        × specs.allb (specs.internal_level_eq level)
+            (specs.registry_part groups) ≡ true
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → specs.self_ok g ≡ true)
+        × ((g1 : specs.Assert) → (g2 : specs.Assert) → specs.Elem g1
+                (specs.registry_part groups)
+            → specs.Elem g2 (specs.registry_part groups)
+            → specs.pair_ok g1 g2 ≡ true)
+        × ((g : specs.Assert) → specs.Elem g
+                (specs.registry_part groups)
+            → (key2 : specs.AlgKey)
+            → specs.internal_ties_sep g key2 ≡ true
+            → ((specs.key_eq key2 sep_key ≡ true)
+                × (specs.internal_lookup_sep g key2
+                    ≡ Some child))
+              ⊎ ((specs.internal_ties_sep
+                    (specs.page_assert_of parent) key2
+                    ≡ true)
+                × (specs.internal_lookup_sep g key2
+                    ≡ specs.internal_lookup_sep
+                        (specs.page_assert_of parent)
+                        key2)))
+    }
+    ensures {
+        registry.new.name ≡ B-DbBrand.element_name
+        × registry.new.part ≡ specs.encode_part
+            (specs.registry_part candidate)
+        × master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+    }
+{
+    let registry_old =
+        std::mem::replace(registry, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = registry_old.join(master_old);
+    let (registry_new, master_new) = whole.split();
+    *registry = registry_new;
+    *master = master_new;
+}
+
+/// Root publication exchange (design/10 sections 3.3,
+/// 3.4, 5.3): registry + shape + master, joined in
+/// that order after the root-latch swap while the
+/// prepared root write latch is still held. The orphan
+/// activates to the whole-range FullRange internal
+/// assertion at level + 1, same-level range_known
+/// non-root internal assertions are range-normalized,
+/// and the shape publishes against its predecessor
+/// with epoch + 1. No idempotent or stale-tolerant
+/// publication exists.
+pub(crate) fn exchange_root_publication<B: DbBrand>(
+    registry: &mut Fragment,
+    shape: &mut Fragment,
+    master: &mut Fragment,
+    split_page: u64, level: u64, epoch: u64,
+    next_tx: Option<u64>, active: Vec<u64>,
+    auth_keys: Vec<Vec<u8>>, known: Vec<u64>,
+    bound: u64,
+    mirrors: Vec<PageMirrorRt>,
+    candidate: Vec<PageMirrorRt>,
+    root: PageMirrorRt,
+    leftmost: u64,
+)
+    requires {
+        registry.old.name ≡ B-DbBrand.element_name
+        × registry.old.part ≡ specs.encode_part
+            (specs.registry_part mirrors)
+        × shape.old.name ≡ B-DbBrand.element_name
+        × shape.old.part ≡ specs.encode_part
+            [ specs.tree_shape split_page level epoch ]
+        × master.old.name ≡ B-DbBrand.element_name
+        × master.old.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+        × specs.master_next next_tx ≥ 1
+        × specs.no_dup_nat active ≡ true
+        × specs.no_dup_keys auth_keys ≡ true
+        × specs.no_dup_nat known ≡ true
+        × specs.allb (λ pg. ltb pg bound) known ≡ true
+        × specs.allb (λ t. leb (t + 1)
+            (specs.master_next next_tx)) active ≡ true
+        × split_page < bound
+        × root.0.1 < bound
+        × known ≡ specs.page_ids_of mirrors
+        × specs.registry_ok known bound mirrors ≡ true
+        × specs.lookup_mirror mirrors root.0.1
+            ≡ Some (specs.orphan_mirror root.0.1)
+        × root ≡ specs.assert_to_mirror
+            (specs.internal_content root.0.1
+                (level + 1) None None None
+                (Some leftmost) root.1.1 root.1.2
+                root.1.3 true true specs.tied_full)
+        × specs.keys_ascending
+            (specs.sep_keys root.1.1) ≡ true
+        × candidate ≡ specs.mirror_root_registry
+            (level + 1) root mirrors
+        × specs.registry_ok known bound candidate
+            ≡ true
+        × known ≡ specs.page_ids_of candidate
+    }
+    ensures {
+        registry.new.name ≡ B-DbBrand.element_name
+        × registry.new.part ≡ specs.encode_part
+            (specs.registry_part candidate)
+        × shape.new.name ≡ B-DbBrand.element_name
+        × shape.new.part ≡ specs.encode_part
+            [ specs.tree_shape root.0.1 (level + 1)
+                (epoch + 1) ]
+        × master.new.name ≡ B-DbBrand.element_name
+        × master.new.part ≡ specs.encode_part
+            [ specs.auth_master
+                (specs.master_next next_tx) active
+                auth_keys known bound ]
+    }
+{
+    let registry_old =
+        std::mem::replace(registry, Element::new());
+    let shape_old =
+        std::mem::replace(shape, Element::new());
+    let master_old =
+        std::mem::replace(master, Element::new());
+    let whole = registry_old.join(shape_old)
+        .join(master_old);
+    let (reg_shape, master_new) = whole.split();
+    let (registry_new, shape_new) = reg_shape.split();
+    *registry = registry_new;
+    *shape = shape_new;
+    *master = master_new;
+}
+
+
+/// Every mirror canonical, for candidate facts.
+pub(crate) fn mirrors_canonical_rt(
+    mirrors: &[PageMirrorRt],
+) -> bool
+    ensures {
+        result ≡ specs.allb specs.mirror_canonical
+            mirrors.now
+    }
+{
+    let mut i: usize = 0;
+    'mirrors_canonical: loop {
+        if i >= mirrors.len() {
+            return true;
+        }
+        if !mirror_canonical_rt(&mirrors[i]) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Key membership in an auth-key list.
+pub(crate) fn auth_key_mem_rt(
+    keys: &[Vec<u8>],
+    key: &[u8],
+) -> bool
+    ensures {
+        result ≡ specs.mem_key key.now keys.now
+    }
+{
+    let mut i: usize = 0;
+    'auth_key_mem: loop {
+        if i >= keys.len() {
+            return false;
+        }
+        if key_eq_vec(&keys[i][..], key) {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+/// Every key in the auth-key list.
+pub(crate) fn auth_keys_all_mem_rt(
+    keys: &[Vec<u8>],
+    auth_keys: &[Vec<u8>],
+) -> bool
+    ensures {
+        result ≡ specs.allb
+            (λ k. specs.mem_key k auth_keys.now)
+            keys.now
+    }
+{
+    let mut i: usize = 0;
+    'auth_keys_all_mem: loop {
+        if i >= keys.len() {
+            return true;
+        }
+        if !auth_key_mem_rt(auth_keys, &keys[i][..]) {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+/// Pin mirror keys of the cons form.
+pub(crate) fn cons_pin_keys_rt(
+    key: &[u8],
+    tail: &[PinMirrorRt],
+) -> Vec<Vec<u8>>
+    ensures {
+        result ≡ key.now
+            ∷ specs.pin_mirror_keys tail.now
+    }
+{
+    let mut out = Vec::new();
+    out.push(clone_bytes(key));
+    let mut i: usize = 0;
+    'cons_pin_keys: loop {
+        if i >= tail.len() {
+            return out;
+        }
+        out.push(clone_bytes(&tail[i].0[..]));
+        i += 1;
+    }
+}
+
+/// Write-set keys.
+pub(crate) fn write_set_keys_rt(
+    ws: &[(Vec<u8>, Option<Vec<u8>>)],
+) -> Vec<Vec<u8>>
+    ensures {
+        result ≡ specs.map_list (λ e. e.0) ws.now
+    }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    'write_set_keys: loop {
+        if i >= ws.len() {
+            return out;
+        }
+        out.push(clone_bytes(&ws[i].0[..]));
+        i += 1;
+    }
+}
+
+/// Split group templates are well formed against the
+/// current registry: non-empty, first template is the
+/// parent page, every template has the split kind,
+/// sibling pages are distinct known orphans, and every
+/// template is canonical. Plain runtime gate; the
+/// candidate facts and affected check carry the ghost
+/// facts the exchange needs.
+pub(crate) fn split_templates_ok_rt(
+    templates: &[PageMirrorRt],
+    mirrors: &[PageMirrorRt],
+    parent_pg: u64,
+    kind: u8,
+) -> bool {
+    if templates.is_empty() {
+        return false;
+    }
+    if templates[0].0.1 != parent_pg {
+        return false;
+    }
+    let mut i: usize = 0;
+    'split_templates_ok: loop {
+        if i >= templates.len() {
+            return true;
+        }
+        if templates[i].0.0 != kind {
+            return false;
+        }
+        if !mirror_canonical_rt(&templates[i]) {
+            return false;
+        }
+        if i > 0 {
+            match mirror_lookup_rt(
+                mirrors, templates[i].0.1) {
+                Some(m) => {
+                    if m.0.0 != 2 {
+                        return false;
+                    }
+                }
+                None => return false,
+            }
+            let mut j: usize = 1;
+            'split_templates_ok_2: loop {
+                if j >= i {
+                    break 'split_templates_ok_2;
+                }
+                if templates[j].0.1
+                    == templates[i].0.1 {
+                    return false;
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// The registry assertion for pg is exactly the orphan
+/// assertion, for root publication candidate facts.
+pub(crate) fn orphan_lookup_rt(
+    mirrors: &[PageMirrorRt],
+    pg: u64,
+) -> bool
+    ensures {
+        result ≡ true
+        → specs.lookup_mirror mirrors.now pg
+            ≡ Some (specs.orphan_mirror pg)
+    }
+{
+    match mirror_lookup_rt(mirrors, pg) {
+        Some(m) => {
+            m.0.0 == 2 && m.0.1 == pg && m.0.2 == 0
+                && m.0.3.is_none() && m.0.4.is_none()
+                && m.0.5.is_none() && m.0.6.is_none()
+                && m.1.0.is_empty() && m.1.1.is_empty()
+                && m.1.2 == 0 && !m.1.3 && !m.1.4
+                && !m.1.5 && m.1.6 == 0
+                && m.1.7.is_empty()
+        }
+        None => false,
+    }
+}
+
+impl<B: DbBrand> RegistryState<B> {
+
+    /// Writer split activation (design/10 sections 3.3, 5.3): in the parent-rewrite latch hold, join bundle + stripe + registry + master and activate the split groups with the K1 tied partition plus the applied key; non-group leaves normalized. Exact conditional fallback leaves mirrors, indexes, fragments, bundle and stripe unchanged and the runtime split proceeds exactly with no activation claim (the caller drops the bundle).
+    pub(crate) fn activate_leaf_writer(
+        registry: &KeyedMutex<RegistryState<B>>,
+        master: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        before: &Option<Vec<u8>>,
+        new: &Option<Vec<u8>>,
+        tail: &[PinMirrorRt],
+        ws: &[(Vec<u8>, Option<Vec<u8>>)],
+        parent_pg: u64,
+        templates: &[PageMirrorRt],
+    ) -> bool
+        requires {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)]
+                ++ tail.now)) ≡ true
+        × specs.lookup_last ws.now key.now
+            ≡ Some before.now
+        }
+        ensures {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+        }
+    {
+        registry.with(move |reg|
+        requires {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)]
+                ++ tail.now)) ≡ true
+        × specs.lookup_last ws.now key.now
+            ≡ Some before.now
+        }
+            ensures key {
+                reg.new.half.name ≡ reg.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                  → reg.new.present ≡ true
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound)
+                × (result ≡ false
+                  → reg.new.present ≡ reg.old.present
+                  × reg.new.mirrors ≡ reg.old.mirrors
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound
+                  × reg.new.tied_index
+                      ≡ reg.old.tied_index
+                  × reg.new.range_index
+                      ≡ reg.old.range_index
+                  × reg.new.pos_index
+                      ≡ reg.old.pos_index)
+                × (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            }
+        {
+            if !reg.present {
+                return false;
+            }
+            if !split_templates_ok_rt(
+                templates, &reg.mirrors[..],
+                parent_pg, 0) {
+                return false;
+            }
+            let parent =
+                match mirror_lookup_rt(
+                    &reg.mirrors[..], parent_pg) {
+                    Some(m) => m,
+                    None => return false,
+                };
+            if parent.0.1 != parent_pg || parent.0.0 != 0
+                || !mirror_canonical_rt(&parent)
+                || !mirrors_canonical_rt(
+                    &reg.mirrors[..])
+                || !mirrors_canonical_rt(templates) {
+                return false;
+            }
+            let groups = activate_groups_rt(
+                &parent, templates, key);
+            if !groups_kind_ok_rt(0, &groups[..])
+                || !groups_self_ok_rt(&groups[..])
+                || !groups_pairwise_ok_rt(&groups[..])
+                || !mirrors_canonical_rt(&groups[..])
+                || !leaf_partition_ok_rt(
+                    &parent, &groups[..], key,
+                    new)
+                || !group_ties_key_rt(&groups[..], key)
+                || !groups_trigger_lookup_rt(
+                    &groups[..], key, new) {
+                return false;
+            }
+            let candidate = activate_candidate_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            let changed = activate_changed_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            if !affected_ok_list_rt(
+                &candidate[..], &changed[..]) {
+                return false;
+            }
+            let (tied2, range2, pos2) =
+                candidate_indexes_tie(
+                    &reg.mirrors[..], &candidate[..],
+                    &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let mirrors_old =
+                clone_page_mirrors(&reg.mirrors[..]);
+            let known_old =
+                clone_nat_vec(&reg.known_pages[..]);
+            let bound_old = reg.bound;
+            let candidate_install =
+                clone_page_mirrors(&candidate[..]);
+            let tied2_install =
+                clone_tied_index(&tied2[..]);
+            let range2_install =
+                clone_range_index(&range2[..]);
+            let pos2_install =
+                clone_pos_index(&pos2[..]);
+            let mut registry_fragment =
+                match reg.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+            let _facts = candidate_activate_leaf_facts(
+                &reg.mirrors[..],
+                &reg.known_pages[..], reg.bound,
+                &parent, &groups[..], key,
+                new, &changed[..],
+                &reg.tied_index[..],
+                &reg.range_index[..],
+                &reg.pos_index[..]);
+            let tied_old =
+                clone_tied_index(&reg.tied_index[..]);
+            let range_old =
+                clone_range_index(&reg.range_index[..]);
+            let pos_old =
+                clone_pos_index(&reg.pos_index[..]);
+            let (done, registry_fragment_new) =
+                master.with(move |state|
+            requires frag {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × specs.index_ok mirrors_old tied_old
+                    range_old pos_old ≡ true
+            }
+            requires cand {
+                candidate
+                    ≡ specs.mirror_activate_leaf
+                        groups mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × specs.index_ok candidate tied2 range2
+                    pos2 ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    parent.0.1 ≡ Some parent
+                × parent.0.0 ≡ 0
+                × specs.mirror_canonical parent ≡ true
+                × specs.registry_lookup_ok
+                    (specs.registry_part candidate)
+                    key.now new.now ≡ true
+            }
+            requires groups {
+                specs.allb specs.is_page_assertion
+                    (specs.registry_part groups) ≡ true
+                × specs.allb specs.is_leaf_assertion
+                    (specs.registry_part groups) ≡ true
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → specs.self_ok g ≡ true)
+                × ((g1 : specs.Assert)
+                    → (g2 : specs.Assert)
+                    → specs.Elem g1
+                        (specs.registry_part groups)
+                    → specs.Elem g2
+                        (specs.registry_part groups)
+                    → specs.pair_ok g1 g2 ≡ true)
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → (key2 : specs.AlgKey)
+                    → specs.leaf_ties g key2 ≡ true
+                    → ((specs.key_eq key2 key.now
+                            ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ new.now))
+                      ⊎ ((specs.leaf_ties
+                            (specs.page_assert_of parent)
+                            key2 ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ specs.leaf_lookup
+                                (specs.page_assert_of
+                                    parent) key2)))
+            }
+            requires bundle {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+                × tx ≥ 1
+                × specs.no_dup_keys
+                    (specs.pin_mirror_keys
+                        ([(key.now, true, Some new.now)]
+                            ++ tail.now)) ≡ true
+                × specs.lookup_last ws.now key.now
+                    ≡ Some before.now
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.seed_bound
+                  ≡ state.old.seed_bound
+                × state.new.seed_known_pages
+                  ≡ state.old.seed_known_pages
+                × state.new.half.name
+                  ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → state.new.present ≡ true
+                  × state.new.page_pristine ≡ false
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages ≡ known_old
+                  × state.new.bound ≡ bound_old
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate))
+                × (result.0 ≡ false
+                  → state.new.present
+                      ≡ state.old.present
+                  × state.new.page_pristine
+                      ≡ state.old.page_pristine
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages
+                      ≡ state.old.known_pages
+                  × state.new.bound ≡ state.old.bound
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old))
+                × (result.0 ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result.0 ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+                × (result.0 ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) ws.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result.0 ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            }
+            {
+                let _keep = (tied_old.len(),
+                    range_old.len(), pos_old.len(),
+                    tied2.len(), range2.len(),
+                    pos2.len(), candidate.len(),
+                    groups.len(), parent.0.1);
+                if !state.present
+                    || !nat_vec_eq(
+                        &state.known_pages[..],
+                        &known_old[..])
+                    || state.bound != bound_old
+                    || !mem_nat_vec(
+                        &state.active[..], tx)
+                    || !auth_key_mem_rt(
+                        &state.auth_keys[..], key)
+                    || !auth_keys_all_mem_rt(
+                        &cons_pin_keys_rt(key, tail)[..],
+                        &state.auth_keys[..])
+                    || !auth_keys_all_mem_rt(
+                        &write_set_keys_rt(ws)[..],
+                        &state.auth_keys[..]) {
+                    return (false, registry_fragment);
+                }
+                let mut master_fragment =
+                    match state.fragment.take() {
+                        Some(fragment) => fragment,
+                        None => Element::new(),
+                    };
+                exchange_activate_leaf_writer::<B>(
+                    &mut master_fragment,
+                    &mut registry_fragment,
+                    bundle_head, stripe_head, tx,
+                    clone_bytes(key),
+                    clone_opt_bytes(before),
+                    clone_opt_bytes(new),
+                    clone_pin_mirrors(tail),
+                    clone_ws(ws), state.next_tx,
+                    clone_nat_vec(&state.active[..]),
+                    clone_auth_keys(
+                        &state.auth_keys[..]),
+                    clone_nat_vec(&known_old[..]),
+                    bound_old,
+                    clone_page_mirrors(&mirrors_old[..]),
+                    clone_page_mirrors(&candidate[..]),
+                    clone_page_mirror(&parent),
+                    clone_page_mirrors(&groups[..]));
+                state.known_pages =
+                    clone_nat_vec(&known_old[..]);
+                state.bound = bound_old;
+                state.page_pristine = false;
+                state.fragment = Some(master_fragment);
+                (true, registry_fragment)
+            });
+            reg.fragment = Some(registry_fragment_new);
+            if done {
+                reg.mirrors = candidate_install;
+                reg.tied_index = tied2_install;
+                reg.range_index = range2_install;
+                reg.pos_index = pos2_install;
+            }
+            done
+        })
+    }
+
+    /// Ordinary abort-undo split activation: join bundle + stripe + registry + master and tie the before-image by the group partition while provenance is Uncommitted(tx, new, before) and the pin is Known(new). Exact conditional fallback as in activate_leaf_writer.
+    pub(crate) fn activate_leaf_undo(
+        registry: &KeyedMutex<RegistryState<B>>,
+        master: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        before: &Option<Vec<u8>>,
+        new: &Option<Vec<u8>>,
+        tail: &[PinMirrorRt],
+        ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
+        parent_pg: u64,
+        templates: &[PageMirrorRt],
+    ) -> bool
+        requires {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)]
+                ++ tail.now)) ≡ true
+        }
+        ensures {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+        }
+    {
+        registry.with(move |reg|
+        requires {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some new.now)]
+                ++ tail.now)) ≡ true
+        }
+            ensures key {
+                reg.new.half.name ≡ reg.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                  → reg.new.present ≡ true
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound)
+                × (result ≡ false
+                  → reg.new.present ≡ reg.old.present
+                  × reg.new.mirrors ≡ reg.old.mirrors
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound
+                  × reg.new.tied_index
+                      ≡ reg.old.tied_index
+                  × reg.new.range_index
+                      ≡ reg.old.range_index
+                  × reg.new.pos_index
+                      ≡ reg.old.pos_index)
+                × (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            }
+        {
+            if !reg.present {
+                return false;
+            }
+            if !split_templates_ok_rt(
+                templates, &reg.mirrors[..],
+                parent_pg, 0) {
+                return false;
+            }
+            let parent =
+                match mirror_lookup_rt(
+                    &reg.mirrors[..], parent_pg) {
+                    Some(m) => m,
+                    None => return false,
+                };
+            if parent.0.1 != parent_pg || parent.0.0 != 0
+                || !mirror_canonical_rt(&parent)
+                || !mirrors_canonical_rt(
+                    &reg.mirrors[..])
+                || !mirrors_canonical_rt(templates) {
+                return false;
+            }
+            let groups = activate_groups_rt(
+                &parent, templates, key);
+            if !groups_kind_ok_rt(0, &groups[..])
+                || !groups_self_ok_rt(&groups[..])
+                || !groups_pairwise_ok_rt(&groups[..])
+                || !mirrors_canonical_rt(&groups[..])
+                || !leaf_partition_ok_rt(
+                    &parent, &groups[..], key,
+                    before)
+                || !group_ties_key_rt(&groups[..], key)
+                || !groups_trigger_lookup_rt(
+                    &groups[..], key, before) {
+                return false;
+            }
+            let candidate = activate_candidate_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            let changed = activate_changed_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            if !affected_ok_list_rt(
+                &candidate[..], &changed[..]) {
+                return false;
+            }
+            let (tied2, range2, pos2) =
+                candidate_indexes_tie(
+                    &reg.mirrors[..], &candidate[..],
+                    &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let mirrors_old =
+                clone_page_mirrors(&reg.mirrors[..]);
+            let known_old =
+                clone_nat_vec(&reg.known_pages[..]);
+            let bound_old = reg.bound;
+            let candidate_install =
+                clone_page_mirrors(&candidate[..]);
+            let tied2_install =
+                clone_tied_index(&tied2[..]);
+            let range2_install =
+                clone_range_index(&range2[..]);
+            let pos2_install =
+                clone_pos_index(&pos2[..]);
+            let mut registry_fragment =
+                match reg.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+            let _facts = candidate_activate_leaf_facts(
+                &reg.mirrors[..],
+                &reg.known_pages[..], reg.bound,
+                &parent, &groups[..], key,
+                before, &changed[..],
+                &reg.tied_index[..],
+                &reg.range_index[..],
+                &reg.pos_index[..]);
+            let tied_old =
+                clone_tied_index(&reg.tied_index[..]);
+            let range_old =
+                clone_range_index(&reg.range_index[..]);
+            let pos_old =
+                clone_pos_index(&reg.pos_index[..]);
+            let (done, registry_fragment_new) =
+                master.with(move |state|
+            requires {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × specs.index_ok mirrors_old tied_old
+                    range_old pos_old ≡ true
+                × candidate
+                    ≡ specs.mirror_activate_leaf
+                        groups mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × specs.index_ok candidate tied2 range2
+                    pos2 ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    parent.0.1 ≡ Some parent
+                × parent.0.0 ≡ 0
+                × specs.mirror_canonical parent ≡ true
+                × specs.registry_lookup_ok
+                    (specs.registry_part candidate)
+                    key.now before.now ≡ true
+                × specs.allb specs.is_page_assertion
+                    (specs.registry_part groups) ≡ true
+                × specs.allb specs.is_leaf_assertion
+                    (specs.registry_part groups) ≡ true
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → specs.self_ok g ≡ true)
+                × ((g1 : specs.Assert)
+                    → (g2 : specs.Assert)
+                    → specs.Elem g1
+                        (specs.registry_part groups)
+                    → specs.Elem g2
+                        (specs.registry_part groups)
+                    → specs.pair_ok g1 g2 ≡ true)
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → (key2 : specs.AlgKey)
+                    → specs.leaf_ties g key2 ≡ true
+                    → ((specs.key_eq key2 key.now
+                            ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ before.now))
+                      ⊎ ((specs.leaf_ties
+                            (specs.page_assert_of parent)
+                            key2 ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ specs.leaf_lookup
+                                (specs.page_assert_of
+                                    parent) key2)))
+                × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ]
+                × tx ≥ 1
+                × specs.no_dup_keys
+                    (specs.pin_mirror_keys
+                        ([(key.now, true, Some new.now)]
+                            ++ tail.now)) ≡ true
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.seed_bound
+                  ≡ state.old.seed_bound
+                × state.new.seed_known_pages
+                  ≡ state.old.seed_known_pages
+                × state.new.half.name
+                  ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → state.new.present ≡ true
+                  × state.new.page_pristine ≡ false
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages ≡ known_old
+                  × state.new.bound ≡ bound_old
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate))
+                × (result.0 ≡ false
+                  → state.new.present
+                      ≡ state.old.present
+                  × state.new.page_pristine
+                      ≡ state.old.page_pristine
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages
+                      ≡ state.old.known_pages
+                  × state.new.bound ≡ state.old.bound
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old))
+                × (result.0 ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result.0 ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+                × (result.0 ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some new.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known new.now) ])
+                × (result.0 ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 2, tx, new.now, before.now, 2, 1) ])
+            }
+            {
+                let _keep = (tied_old.len(),
+                    range_old.len(), pos_old.len(),
+                    tied2.len(), range2.len(),
+                    pos2.len(), candidate.len(),
+                    groups.len(), parent.0.1);
+                if !state.present
+                    || !nat_vec_eq(
+                        &state.known_pages[..],
+                        &known_old[..])
+                    || state.bound != bound_old
+                    || !mem_nat_vec(
+                        &state.active[..], tx)
+                    || !auth_key_mem_rt(
+                        &state.auth_keys[..], key)
+                    || !auth_keys_all_mem_rt(
+                        &cons_pin_keys_rt(key, tail)[..],
+                        &state.auth_keys[..])
+                    || !auth_keys_all_mem_rt(
+                        &write_set_keys_rt(ws_prefix)[..],
+                        &state.auth_keys[..]) {
+                    return (false, registry_fragment);
+                }
+                let mut master_fragment =
+                    match state.fragment.take() {
+                        Some(fragment) => fragment,
+                        None => Element::new(),
+                    };
+                exchange_activate_leaf_undo::<B>(
+                    &mut master_fragment,
+                    &mut registry_fragment,
+                    bundle_head, stripe_head, tx,
+                    clone_bytes(key),
+                    clone_opt_bytes(before),
+                    clone_opt_bytes(new),
+                    clone_pin_mirrors(tail),
+                    clone_ws(ws_prefix), state.next_tx,
+                    clone_nat_vec(&state.active[..]),
+                    clone_auth_keys(
+                        &state.auth_keys[..]),
+                    clone_nat_vec(&known_old[..]),
+                    bound_old,
+                    clone_page_mirrors(&mirrors_old[..]),
+                    clone_page_mirrors(&candidate[..]),
+                    clone_page_mirror(&parent),
+                    clone_page_mirrors(&groups[..]));
+                state.known_pages =
+                    clone_nat_vec(&known_old[..]);
+                state.bound = bound_old;
+                state.page_pristine = false;
+                state.fragment = Some(master_fragment);
+                (true, registry_fragment)
+            });
+            reg.fragment = Some(registry_fragment_new);
+            if done {
+                reg.mirrors = candidate_install;
+                reg.tied_index = tied2_install;
+                reg.range_index = range2_install;
+                reg.pos_index = pos2_install;
+            }
+            done
+        })
+    }
+
+    /// Duplicate-undo combined split activation + re-mark: one joined bundle + stripe + registry + master exchange activates the groups tying the before-image and re-marks provenance Committed(prev) to Committed(before), pin to Known(before), popping the write-set entry. Exact conditional fallback as in activate_leaf_writer.
+    pub(crate) fn activate_leaf_remark(
+        registry: &KeyedMutex<RegistryState<B>>,
+        master: &KeyedMutex<MasterState<B>>,
+        bundle_head: &mut Fragment,
+        stripe_head: &mut Fragment,
+        tx: u64, key: &[u8],
+        tail: &[PinMirrorRt],
+        ws_prefix: &[(Vec<u8>, Option<Vec<u8>>)],
+        before: &Option<Vec<u8>>,
+        prev: &Option<Vec<u8>>,
+        parent_pg: u64,
+        templates: &[PageMirrorRt],
+    ) -> bool
+        requires {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some prev.now)]
+                ++ tail.now)) ≡ true
+        }
+        ensures {
+                (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ])
+                × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ])
+                × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
+        }
+    {
+        registry.with(move |reg|
+        requires {
+                bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
+        × tx ≥ 1
+        × specs.no_dup_keys (specs.pin_mirror_keys
+            ([(key.now, true, Some prev.now)]
+                ++ tail.now)) ≡ true
+        }
+            ensures key {
+                reg.new.half.name ≡ reg.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                  → reg.new.present ≡ true
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound)
+                × (result ≡ false
+                  → reg.new.present ≡ reg.old.present
+                  × reg.new.mirrors ≡ reg.old.mirrors
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound
+                  × reg.new.tied_index
+                      ≡ reg.old.tied_index
+                  × reg.new.range_index
+                      ≡ reg.old.range_index
+                  × reg.new.pos_index
+                      ≡ reg.old.pos_index)
+                × (result ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ])
+                × (result ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
+                × (result ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ])
+                × (result ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
+            }
+        {
+            if !reg.present {
+                return false;
+            }
+            if !split_templates_ok_rt(
+                templates, &reg.mirrors[..],
+                parent_pg, 0) {
+                return false;
+            }
+            let parent =
+                match mirror_lookup_rt(
+                    &reg.mirrors[..], parent_pg) {
+                    Some(m) => m,
+                    None => return false,
+                };
+            if parent.0.1 != parent_pg || parent.0.0 != 0
+                || !mirror_canonical_rt(&parent)
+                || !mirrors_canonical_rt(
+                    &reg.mirrors[..])
+                || !mirrors_canonical_rt(templates) {
+                return false;
+            }
+            let groups = activate_groups_rt(
+                &parent, templates, key);
+            if !groups_kind_ok_rt(0, &groups[..])
+                || !groups_self_ok_rt(&groups[..])
+                || !groups_pairwise_ok_rt(&groups[..])
+                || !mirrors_canonical_rt(&groups[..])
+                || !leaf_partition_ok_rt(
+                    &parent, &groups[..], key,
+                    before)
+                || !group_ties_key_rt(&groups[..], key)
+                || !groups_trigger_lookup_rt(
+                    &groups[..], key, before) {
+                return false;
+            }
+            let candidate = activate_candidate_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            let changed = activate_changed_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            if !affected_ok_list_rt(
+                &candidate[..], &changed[..]) {
+                return false;
+            }
+            let (tied2, range2, pos2) =
+                candidate_indexes_tie(
+                    &reg.mirrors[..], &candidate[..],
+                    &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let mirrors_old =
+                clone_page_mirrors(&reg.mirrors[..]);
+            let known_old =
+                clone_nat_vec(&reg.known_pages[..]);
+            let bound_old = reg.bound;
+            let candidate_install =
+                clone_page_mirrors(&candidate[..]);
+            let tied2_install =
+                clone_tied_index(&tied2[..]);
+            let range2_install =
+                clone_range_index(&range2[..]);
+            let pos2_install =
+                clone_pos_index(&pos2[..]);
+            let mut registry_fragment =
+                match reg.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+            let _facts = candidate_activate_leaf_facts(
+                &reg.mirrors[..],
+                &reg.known_pages[..], reg.bound,
+                &parent, &groups[..], key,
+                before, &changed[..],
+                &reg.tied_index[..],
+                &reg.range_index[..],
+                &reg.pos_index[..]);
+            let tied_old =
+                clone_tied_index(&reg.tied_index[..]);
+            let range_old =
+                clone_range_index(&reg.range_index[..]);
+            let pos_old =
+                clone_pos_index(&reg.pos_index[..]);
+            let (done, registry_fragment_new) =
+                master.with(move |state|
+            requires {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × specs.index_ok mirrors_old tied_old
+                    range_old pos_old ≡ true
+                × candidate
+                    ≡ specs.mirror_activate_leaf
+                        groups mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × specs.index_ok candidate tied2 range2
+                    pos2 ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    parent.0.1 ≡ Some parent
+                × parent.0.0 ≡ 0
+                × specs.mirror_canonical parent ≡ true
+                × specs.registry_lookup_ok
+                    (specs.registry_part candidate)
+                    key.now before.now ≡ true
+                × specs.allb specs.is_page_assertion
+                    (specs.registry_part groups) ≡ true
+                × specs.allb specs.is_leaf_assertion
+                    (specs.registry_part groups) ≡ true
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → specs.self_ok g ≡ true)
+                × ((g1 : specs.Assert)
+                    → (g2 : specs.Assert)
+                    → specs.Elem g1
+                        (specs.registry_part groups)
+                    → specs.Elem g2
+                        (specs.registry_part groups)
+                    → specs.pair_ok g1 g2 ≡ true)
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → (key2 : specs.AlgKey)
+                    → specs.leaf_ties g key2 ≡ true
+                    → ((specs.key_eq key2 key.now
+                            ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ before.now))
+                      ⊎ ((specs.leaf_ties
+                            (specs.page_assert_of parent)
+                            key2 ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ specs.leaf_lookup
+                                (specs.page_assert_of
+                                    parent) key2)))
+                × bundle_head.old.name ≡ B-DbBrand.element_name × bundle_head.old.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ]
+                × stripe_head.old.name ≡ B-DbBrand.element_name × stripe_head.old.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ]
+                × specs.group_ties_key
+                    (specs.registry_part groups)
+                    key.now ≡ true
+                × specs.allb
+                    (λ g. not
+                        (specs.leaf_ties g key.now)
+                      || specs.val_eq
+                        (specs.leaf_lookup g key.now)
+                        before.now)
+                    (specs.registry_part groups) ≡ true
+                × tx ≥ 1
+                × specs.no_dup_keys
+                    (specs.pin_mirror_keys
+                        ([(key.now, true, Some prev.now)]
+                            ++ tail.now)) ≡ true
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.seed_bound
+                  ≡ state.old.seed_bound
+                × state.new.seed_known_pages
+                  ≡ state.old.seed_known_pages
+                × state.new.half.name
+                  ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → state.new.present ≡ true
+                  × state.new.page_pristine ≡ false
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages ≡ known_old
+                  × state.new.bound ≡ bound_old
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate))
+                × (result.0 ≡ false
+                  → state.new.present
+                      ≡ state.old.present
+                  × state.new.page_pristine
+                      ≡ state.old.page_pristine
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages
+                      ≡ state.old.known_pages
+                  × state.new.bound ≡ state.old.bound
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old))
+                × (result.0 ≡ true → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some before.now)] ++ tail.now)) ws_prefix.now, specs.pin tx key.now specs.mode_exclusive (specs.obs_known before.now) ])
+                × (result.0 ≡ true → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, before.now, None, 2, 1) ])
+                × (result.0 ≡ false → bundle_head.new.name ≡ B-DbBrand.element_name × bundle_head.new.part ≡ specs.encode_part [ specs.tx_view tx (specs.pinned_of_mirrors ([(key.now, true, Some prev.now)] ++ tail.now)) (ws_prefix.now ++ [(key.now, before.now)]), specs.pin tx key.now specs.mode_exclusive (specs.obs_known prev.now) ])
+                × (result.0 ≡ false → stripe_head.new.name ≡ B-DbBrand.element_name × stripe_head.new.part ≡ specs.encode_part [ specs.auth_assert_of (key.now, 1, 0, prev.now, None, 2, 1) ])
+            }
+            {
+                let _keep = (tied_old.len(),
+                    range_old.len(), pos_old.len(),
+                    tied2.len(), range2.len(),
+                    pos2.len(), candidate.len(),
+                    groups.len(), parent.0.1);
+                if !state.present
+                    || !nat_vec_eq(
+                        &state.known_pages[..],
+                        &known_old[..])
+                    || state.bound != bound_old
+                    || !mem_nat_vec(
+                        &state.active[..], tx)
+                    || !auth_key_mem_rt(
+                        &state.auth_keys[..], key)
+                    || !auth_keys_all_mem_rt(
+                        &cons_pin_keys_rt(key, tail)[..],
+                        &state.auth_keys[..])
+                    || !auth_keys_all_mem_rt(
+                        &write_set_keys_rt(ws_prefix)[..],
+                        &state.auth_keys[..]) {
+                    return (false, registry_fragment);
+                }
+                let mut master_fragment =
+                    match state.fragment.take() {
+                        Some(fragment) => fragment,
+                        None => Element::new(),
+                    };
+                exchange_activate_leaf_remark::<B>(
+                    &mut master_fragment,
+                    &mut registry_fragment,
+                    bundle_head, stripe_head, tx,
+                    clone_bytes(key),
+                    clone_pin_mirrors(tail),
+                    clone_ws(ws_prefix),
+                    clone_opt_bytes(before),
+                    clone_opt_bytes(prev),
+                    state.next_tx,
+                    clone_nat_vec(&state.active[..]),
+                    clone_auth_keys(
+                        &state.auth_keys[..]),
+                    clone_nat_vec(&known_old[..]),
+                    bound_old,
+                    clone_page_mirrors(&mirrors_old[..]),
+                    clone_page_mirrors(&candidate[..]),
+                    clone_page_mirror(&parent),
+                    clone_page_mirrors(&groups[..]));
+                state.known_pages =
+                    clone_nat_vec(&known_old[..]);
+                state.bound = bound_old;
+                state.page_pristine = false;
+                state.fragment = Some(master_fragment);
+                (true, registry_fragment)
+            });
+            reg.fragment = Some(registry_fragment_new);
+            if done {
+                reg.mirrors = candidate_install;
+                reg.tied_index = tied2_install;
+                reg.range_index = range2_install;
+                reg.pos_index = pos2_install;
+            }
+            done
+        })
+    }
+
+    /// Recovery split activation: registry + master
+    /// under auth_keys empty; no bundle, stripe or
+    /// AuthKey deposit is created. Exact conditional
+    /// fallback as in activate_leaf_writer.
+    pub(crate) fn activate_leaf_recovery(
+        registry: &KeyedMutex<RegistryState<B>>,
+        master: &KeyedMutex<MasterState<B>>,
+        key: &[u8],
+        applied: &Option<Vec<u8>>,
+        parent_pg: u64,
+        templates: &[PageMirrorRt],
+    ) -> bool {
+        registry.with(move |reg|
+            ensures key {
+                reg.new.half.name ≡ reg.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                  → reg.new.present ≡ true
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound)
+                × (result ≡ false
+                  → reg.new.present ≡ reg.old.present
+                  × reg.new.mirrors ≡ reg.old.mirrors
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound
+                  × reg.new.tied_index
+                      ≡ reg.old.tied_index
+                  × reg.new.range_index
+                      ≡ reg.old.range_index
+                  × reg.new.pos_index
+                      ≡ reg.old.pos_index)
+            }
+        {
+            if !reg.present {
+                return false;
+            }
+            if !split_templates_ok_rt(
+                templates, &reg.mirrors[..],
+                parent_pg, 0) {
+                return false;
+            }
+            let parent =
+                match mirror_lookup_rt(
+                    &reg.mirrors[..], parent_pg) {
+                    Some(m) => m,
+                    None => return false,
+                };
+            if parent.0.1 != parent_pg || parent.0.0 != 0
+                || !mirror_canonical_rt(&parent)
+                || !mirrors_canonical_rt(
+                    &reg.mirrors[..])
+                || !mirrors_canonical_rt(templates) {
+                return false;
+            }
+            let groups = activate_groups_rt(
+                &parent, templates, key);
+            if !groups_kind_ok_rt(0, &groups[..])
+                || !groups_self_ok_rt(&groups[..])
+                || !groups_pairwise_ok_rt(&groups[..])
+                || !mirrors_canonical_rt(&groups[..])
+                || !leaf_partition_ok_rt(
+                    &parent, &groups[..], key,
+                    applied)
+                || !group_ties_key_rt(&groups[..], key)
+                || !groups_trigger_lookup_rt(
+                    &groups[..], key, applied) {
+                return false;
+            }
+            let candidate = activate_candidate_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            let changed = activate_changed_leaf_rt(
+                &groups[..], &reg.mirrors[..]);
+            if !affected_ok_list_rt(
+                &candidate[..], &changed[..]) {
+                return false;
+            }
+            let (tied2, range2, pos2) =
+                candidate_indexes_tie(
+                    &reg.mirrors[..], &candidate[..],
+                    &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let mirrors_old =
+                clone_page_mirrors(&reg.mirrors[..]);
+            let known_old =
+                clone_nat_vec(&reg.known_pages[..]);
+            let bound_old = reg.bound;
+            let candidate_install =
+                clone_page_mirrors(&candidate[..]);
+            let tied2_install =
+                clone_tied_index(&tied2[..]);
+            let range2_install =
+                clone_range_index(&range2[..]);
+            let pos2_install =
+                clone_pos_index(&pos2[..]);
+            let mut registry_fragment =
+                match reg.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+            let _facts = candidate_activate_leaf_facts(
+                &reg.mirrors[..],
+                &reg.known_pages[..], reg.bound,
+                &parent, &groups[..], key,
+                applied, &changed[..],
+                &reg.tied_index[..],
+                &reg.range_index[..],
+                &reg.pos_index[..]);
+            let tied_old =
+                clone_tied_index(&reg.tied_index[..]);
+            let range_old =
+                clone_range_index(&reg.range_index[..]);
+            let pos_old =
+                clone_pos_index(&reg.pos_index[..]);
+            let (done, registry_fragment_new) =
+                master.with(move |state|
+            requires {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × specs.index_ok mirrors_old tied_old
+                    range_old pos_old ≡ true
+                × candidate
+                    ≡ specs.mirror_activate_leaf
+                        groups mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × specs.index_ok candidate tied2 range2
+                    pos2 ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    parent.0.1 ≡ Some parent
+                × parent.0.0 ≡ 0
+                × specs.mirror_canonical parent ≡ true
+                × specs.registry_lookup_ok
+                    (specs.registry_part candidate)
+                    key.now applied.now ≡ true
+                × specs.allb specs.is_page_assertion
+                    (specs.registry_part groups) ≡ true
+                × specs.allb specs.is_leaf_assertion
+                    (specs.registry_part groups) ≡ true
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → specs.self_ok g ≡ true)
+                × ((g1 : specs.Assert)
+                    → (g2 : specs.Assert)
+                    → specs.Elem g1
+                        (specs.registry_part groups)
+                    → specs.Elem g2
+                        (specs.registry_part groups)
+                    → specs.pair_ok g1 g2 ≡ true)
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → (key2 : specs.AlgKey)
+                    → specs.leaf_ties g key2 ≡ true
+                    → ((specs.key_eq key2 key.now
+                            ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ applied.now))
+                      ⊎ ((specs.leaf_ties
+                            (specs.page_assert_of parent)
+                            key2 ≡ true)
+                        × (specs.leaf_lookup g key2
+                            ≡ specs.leaf_lookup
+                                (specs.page_assert_of
+                                    parent) key2)))
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.seed_bound
+                  ≡ state.old.seed_bound
+                × state.new.seed_known_pages
+                  ≡ state.old.seed_known_pages
+                × state.new.half.name
+                  ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → state.new.present ≡ true
+                  × state.new.page_pristine ≡ false
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages ≡ known_old
+                  × state.new.bound ≡ bound_old
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate))
+                × (result.0 ≡ false
+                  → state.new.present
+                      ≡ state.old.present
+                  × state.new.page_pristine
+                      ≡ state.old.page_pristine
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages
+                      ≡ state.old.known_pages
+                  × state.new.bound ≡ state.old.bound
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old))
+            }
+            {
+                let _keep = (tied_old.len(),
+                    range_old.len(), pos_old.len(),
+                    tied2.len(), range2.len(),
+                    pos2.len(), candidate.len(),
+                    groups.len(), parent.0.1);
+                if !state.present
+                    || !nat_vec_eq(
+                        &state.known_pages[..],
+                        &known_old[..])
+                    || state.bound != bound_old
+                    || !state.auth_keys.is_empty() {
+                    return (false, registry_fragment);
+                }
+                let mut master_fragment =
+                    match state.fragment.take() {
+                        Some(fragment) => fragment,
+                        None => Element::new(),
+                    };
+                exchange_activate_leaf_recovery::<B>(
+                    &mut registry_fragment,
+                    &mut master_fragment,
+                    state.next_tx,
+                    clone_nat_vec(&state.active[..]),
+                    clone_nat_vec(&known_old[..]),
+                    bound_old, clone_bytes(key),
+                    clone_opt_bytes(applied),
+                    clone_page_mirrors(&mirrors_old[..]),
+                    clone_page_mirrors(&candidate[..]),
+                    clone_page_mirror(&parent),
+                    clone_page_mirrors(&groups[..]));
+                state.known_pages =
+                    clone_nat_vec(&known_old[..]);
+                state.bound = bound_old;
+                state.page_pristine = false;
+                state.fragment = Some(master_fragment);
+                (true, registry_fragment)
+            });
+            reg.fragment = Some(registry_fragment_new);
+            if done {
+                reg.mirrors = candidate_install;
+                reg.tied_index = tied2_install;
+                reg.range_index = range2_install;
+                reg.pos_index = pos2_install;
+            }
+            done
+        })
+    }
+
+    /// Internal split activation: registry + master;
+    /// the triggering separator is tied only by a group
+    /// it lands in, previously tied separators partition
+    /// by range, and same-level range_known non-group
+    /// assertions overlapping a group range are
+    /// range-normalized. Exact conditional fallback
+    /// leaves everything unchanged.
+    pub(crate) fn activate_internal(
+        registry: &KeyedMutex<RegistryState<B>>,
+        master: &KeyedMutex<MasterState<B>>,
+        level: u64,
+        sep_key: &[u8],
+        child: u64,
+        parent_pg: u64,
+        templates: &[PageMirrorRt],
+    ) -> bool {
+        registry.with(move |reg|
+            ensures key {
+                reg.new.half.name ≡ reg.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                  → reg.new.present ≡ true
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound)
+                × (result ≡ false
+                  → reg.new.present ≡ reg.old.present
+                  × reg.new.mirrors ≡ reg.old.mirrors
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound
+                  × reg.new.tied_index
+                      ≡ reg.old.tied_index
+                  × reg.new.range_index
+                      ≡ reg.old.range_index
+                  × reg.new.pos_index
+                      ≡ reg.old.pos_index)
+            }
+        {
+            if !reg.present {
+                return false;
+            }
+            if !split_templates_ok_rt(
+                templates, &reg.mirrors[..],
+                parent_pg, 1) {
+                return false;
+            }
+            let parent =
+                match mirror_lookup_rt(
+                    &reg.mirrors[..], parent_pg) {
+                    Some(m) => m,
+                    None => return false,
+                };
+            if parent.0.1 != parent_pg || parent.0.0 != 1 || parent.0.2 != level
+                || !mirror_canonical_rt(&parent)
+                || !mirrors_canonical_rt(
+                    &reg.mirrors[..])
+                || !mirrors_canonical_rt(templates) {
+                return false;
+            }
+            let groups = activate_groups_rt(
+                &parent, templates, sep_key);
+            if !groups_kind_ok_rt(1, &groups[..])
+                || !groups_level_ok_rt(
+                    level, &groups[..])
+                || !groups_self_ok_rt(&groups[..])
+                || !groups_pairwise_ok_rt(&groups[..])
+                || !mirrors_canonical_rt(&groups[..])
+                || !internal_partition_ok_rt(
+                    &parent, &groups[..], sep_key,
+                    child) {
+                return false;
+            }
+            let candidate =
+                activate_candidate_internal_rt(
+                    level, &groups[..],
+                    &reg.mirrors[..]);
+            let changed = activate_changed_internal_rt(
+                level, &groups[..], &reg.mirrors[..]);
+            if !affected_ok_list_rt(
+                &candidate[..], &changed[..]) {
+                return false;
+            }
+            let (tied2, range2, pos2) =
+                candidate_indexes_tie(
+                    &reg.mirrors[..], &candidate[..],
+                    &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let mirrors_old =
+                clone_page_mirrors(&reg.mirrors[..]);
+            let known_old =
+                clone_nat_vec(&reg.known_pages[..]);
+            let bound_old = reg.bound;
+            let candidate_install =
+                clone_page_mirrors(&candidate[..]);
+            let tied2_install =
+                clone_tied_index(&tied2[..]);
+            let range2_install =
+                clone_range_index(&range2[..]);
+            let pos2_install =
+                clone_pos_index(&pos2[..]);
+            let mut registry_fragment =
+                match reg.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+            let _facts =
+                candidate_activate_internal_facts(
+                    &reg.mirrors[..],
+                    &reg.known_pages[..], reg.bound,
+                    level, &parent, &groups[..],
+                    sep_key, child, &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let tied_old =
+                clone_tied_index(&reg.tied_index[..]);
+            let range_old =
+                clone_range_index(&reg.range_index[..]);
+            let pos_old =
+                clone_pos_index(&reg.pos_index[..]);
+            let (done, registry_fragment_new) =
+                master.with(move |state|
+            requires {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × specs.index_ok mirrors_old tied_old
+                    range_old pos_old ≡ true
+                × candidate
+                    ≡ specs.mirror_activate_internal
+                        level groups mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × specs.index_ok candidate tied2 range2
+                    pos2 ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    parent.0.1 ≡ Some parent
+                × parent.0.0 ≡ 1
+                × parent.0.2 ≡ level
+                × specs.mirror_canonical parent ≡ true
+                × specs.allb specs.is_page_assertion
+                    (specs.registry_part groups) ≡ true
+                × specs.allb specs.is_internal_assertion
+                    (specs.registry_part groups) ≡ true
+                × specs.allb
+                    (specs.internal_level_eq level)
+                    (specs.registry_part groups) ≡ true
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → specs.self_ok g ≡ true)
+                × ((g1 : specs.Assert)
+                    → (g2 : specs.Assert)
+                    → specs.Elem g1
+                        (specs.registry_part groups)
+                    → specs.Elem g2
+                        (specs.registry_part groups)
+                    → specs.pair_ok g1 g2 ≡ true)
+                × ((g : specs.Assert) → specs.Elem g
+                        (specs.registry_part groups)
+                    → (key2 : specs.AlgKey)
+                    → specs.internal_ties_sep g key2
+                        ≡ true
+                    → ((specs.key_eq key2 sep_key.now
+                            ≡ true)
+                        × (specs.internal_lookup_sep
+                            g key2 ≡ Some child))
+                      ⊎ ((specs.internal_ties_sep
+                            (specs.page_assert_of parent)
+                            key2 ≡ true)
+                        × (specs.internal_lookup_sep
+                            g key2
+                            ≡ specs.internal_lookup_sep
+                                (specs.page_assert_of
+                                    parent) key2)))
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.seed_bound
+                  ≡ state.old.seed_bound
+                × state.new.seed_known_pages
+                  ≡ state.old.seed_known_pages
+                × state.new.half.name
+                  ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → state.new.present ≡ true
+                  × state.new.page_pristine ≡ false
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages ≡ known_old
+                  × state.new.bound ≡ bound_old
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate))
+                × (result.0 ≡ false
+                  → state.new.present
+                      ≡ state.old.present
+                  × state.new.page_pristine
+                      ≡ state.old.page_pristine
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages
+                      ≡ state.old.known_pages
+                  × state.new.bound ≡ state.old.bound
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old))
+            }
+            {
+                let _keep = (tied_old.len(),
+                    range_old.len(), pos_old.len(),
+                    tied2.len(), range2.len(),
+                    pos2.len(), candidate.len(),
+                    groups.len(), parent.0.1);
+                if !state.present
+                    || !nat_vec_eq(
+                        &state.known_pages[..],
+                        &known_old[..])
+                    || state.bound != bound_old {
+                    return (false, registry_fragment);
+                }
+                let mut master_fragment =
+                    match state.fragment.take() {
+                        Some(fragment) => fragment,
+                        None => Element::new(),
+                    };
+                exchange_activate_internal::<B>(
+                    &mut registry_fragment,
+                    &mut master_fragment,
+                    state.next_tx,
+                    clone_nat_vec(&state.active[..]),
+                    clone_auth_keys(
+                        &state.auth_keys[..]),
+                    clone_nat_vec(&known_old[..]),
+                    bound_old, level,
+                    clone_bytes(sep_key), child,
+                    clone_page_mirrors(&mirrors_old[..]),
+                    clone_page_mirrors(&candidate[..]),
+                    clone_page_mirror(&parent),
+                    clone_page_mirrors(&groups[..]));
+                state.known_pages =
+                    clone_nat_vec(&known_old[..]);
+                state.bound = bound_old;
+                state.page_pristine = false;
+                state.fragment = Some(master_fragment);
+                (true, registry_fragment)
+            });
+            reg.fragment = Some(registry_fragment_new);
+            if done {
+                reg.mirrors = candidate_install;
+                reg.tied_index = tied2_install;
+                reg.range_index = range2_install;
+                reg.pos_index = pos2_install;
+            }
+            done
+        })
+    }
+
+    /// Root publication (design/10 sections 3.3, 3.4,
+    /// 5.3): registry + shape + master in that order,
+    /// called with the prepared root write latch held
+    /// after the root-latch swap. The orphan activates
+    /// to the whole-range FullRange internal assertion
+    /// at level + 1, same-level range_known non-root
+    /// internal assertions are range-normalized, and
+    /// the shape publishes against its predecessor with
+    /// epoch + 1. Exact conditional fallback: absent
+    /// registry/shape/master, shape disagreement,
+    /// non-orphan root, master disagreement, or a
+    /// failed candidate check leaves mirrors, indexes,
+    /// fragments and shape mirrors unchanged; the
+    /// runtime root swap has already happened and
+    /// proceeds exactly with no publication claim.
+    pub(crate) fn root_publication(
+        registry: &KeyedMutex<RegistryState<B>>,
+        shape: &KeyedMutex<ShapeState<B>>,
+        master: &KeyedMutex<MasterState<B>>,
+        split_page: u64,
+        level: u64,
+        root_pg: u64,
+        leftmost: u64,
+        seps: &[(Vec<u8>, u64)],
+        lsn: u64,
+        dirty: bool,
+    ) -> bool {
+        registry.with(move |reg|
+            ensures key {
+                reg.new.half.name ≡ reg.old.half.name
+            }
+            ensures own {
+                (result ≡ true
+                  → reg.new.present ≡ true
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound)
+                × (result ≡ false
+                  → reg.new.present ≡ reg.old.present
+                  × reg.new.mirrors ≡ reg.old.mirrors
+                  × reg.new.known_pages
+                      ≡ reg.old.known_pages
+                  × reg.new.bound ≡ reg.old.bound
+                  × reg.new.tied_index
+                      ≡ reg.old.tied_index
+                  × reg.new.range_index
+                      ≡ reg.old.range_index
+                  × reg.new.pos_index
+                      ≡ reg.old.pos_index)
+            }
+        {
+            if !reg.present
+                || level == 18446744073709551615
+                || split_page >= reg.bound
+                || root_pg >= reg.bound
+                || !orphan_lookup_rt(
+                    &reg.mirrors[..], root_pg)
+                || !mirrors_canonical_rt(
+                    &reg.mirrors[..])
+                || !keys_ascending_rt(
+                    &sep_keys_vec(seps)[..]) {
+                return false;
+            }
+            let root = root_mirror_rt(
+                root_pg, level + 1, leftmost, seps,
+                lsn, dirty);
+            let candidate = root_candidate_rt(
+                level + 1, &root, &reg.mirrors[..]);
+            let changed = root_changed_rt(
+                level + 1, &root, &reg.mirrors[..]);
+            if !affected_ok_list_rt(
+                &candidate[..], &changed[..]) {
+                return false;
+            }
+            let (tied2, range2, pos2) =
+                candidate_indexes_tie(
+                    &reg.mirrors[..], &candidate[..],
+                    &changed[..],
+                    &reg.tied_index[..],
+                    &reg.range_index[..],
+                    &reg.pos_index[..]);
+            let mirrors_old =
+                clone_page_mirrors(&reg.mirrors[..]);
+            let known_old =
+                clone_nat_vec(&reg.known_pages[..]);
+            let bound_old = reg.bound;
+            let candidate_install =
+                clone_page_mirrors(&candidate[..]);
+            let tied2_install =
+                clone_tied_index(&tied2[..]);
+            let range2_install =
+                clone_range_index(&range2[..]);
+            let pos2_install =
+                clone_pos_index(&pos2[..]);
+            let mut registry_fragment =
+                match reg.fragment.take() {
+                    Some(fragment) => fragment,
+                    None => Element::new(),
+                };
+            let _facts = candidate_root_facts(
+                &reg.mirrors[..],
+                &reg.known_pages[..], reg.bound,
+                level + 1, &root, leftmost,
+                &changed[..],
+                &reg.tied_index[..],
+                &reg.range_index[..],
+                &reg.pos_index[..]);
+            let tied_old =
+                clone_tied_index(&reg.tied_index[..]);
+            let range_old =
+                clone_range_index(&reg.range_index[..]);
+            let pos_old =
+                clone_pos_index(&reg.pos_index[..]);
+            let (done, registry_fragment_new) =
+                shape.with(move |shape_state|
+            requires {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × specs.index_ok mirrors_old tied_old
+                    range_old pos_old ≡ true
+                × candidate
+                    ≡ specs.mirror_root_registry
+                        (level + 1) root mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × specs.index_ok candidate tied2 range2
+                    pos2 ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    root.0.1
+                    ≡ Some (specs.orphan_mirror root.0.1)
+                × root ≡ specs.assert_to_mirror
+                    (specs.internal_content root.0.1
+                        (level + 1) None None None
+                        (Some leftmost) root.1.1
+                        root.1.2 root.1.3 true true
+                        specs.tied_full)
+                × specs.keys_ascending
+                    (specs.sep_keys root.1.1) ≡ true
+                × split_page < bound_old
+                × root.0.1 < bound_old
+                × root.0.1 ≡ root_pg
+            }
+            ensures key {
+                shape_state.new.half.name
+                  ≡ shape_state.old.half.name
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → shape_state.new.present ≡ true
+                  × shape_state.new.root ≡ root.0.1
+                  × shape_state.new.level ≡ level + 1
+                  × shape_state.new.epoch
+                      ≡ shape_state.old.epoch + 1
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate))
+                × (result.0 ≡ false
+                  → shape_state.new.present
+                      ≡ shape_state.old.present
+                  × shape_state.new.root
+                      ≡ shape_state.old.root
+                  × shape_state.new.level
+                      ≡ shape_state.old.level
+                  × shape_state.new.epoch
+                      ≡ shape_state.old.epoch
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old))
+            }
+            {
+                let _keep = (tied_old.len(),
+                    range_old.len(), pos_old.len(),
+                    tied2.len(), range2.len(),
+                    pos2.len(), candidate.len());
+                if !shape_state.present
+                    || shape_state.root != split_page
+                    || shape_state.level != level
+                    || shape_state.epoch
+                        >= 18446744073709551614
+                    || level == 18446744073709551615 {
+                    return (false, registry_fragment);
+                }
+                let epoch_old = shape_state.epoch;
+                let mut shape_fragment =
+                    match shape_state.fragment.take() {
+                        Some(fragment) => fragment,
+                        None => Element::new(),
+                    };
+                let (done2, registry_fragment2,
+                    shape_fragment2) =
+                    master.with(move |state|
+            requires {
+                registry_fragment.name
+                    ≡ B-DbBrand.element_name
+                × registry_fragment.part
+                    ≡ specs.encode_part
+                        (specs.registry_part mirrors_old)
+                × shape_fragment.name
+                    ≡ B-DbBrand.element_name
+                × shape_fragment.part
+                    ≡ specs.encode_part
+                        [ specs.tree_shape split_page
+                            level epoch_old ]
+                × known_old
+                    ≡ specs.page_ids_of mirrors_old
+                × specs.registry_ok known_old bound_old
+                    mirrors_old ≡ true
+                × candidate
+                    ≡ specs.mirror_root_registry
+                        (level + 1) root mirrors_old
+                × specs.registry_ok known_old bound_old
+                    candidate ≡ true
+                × known_old
+                    ≡ specs.page_ids_of candidate
+                × specs.lookup_mirror mirrors_old
+                    root.0.1
+                    ≡ Some (specs.orphan_mirror root.0.1)
+                × root ≡ specs.assert_to_mirror
+                    (specs.internal_content root.0.1
+                        (level + 1) None None None
+                        (Some leftmost) root.1.1
+                        root.1.2 root.1.3 true true
+                        specs.tied_full)
+                × specs.keys_ascending
+                    (specs.sep_keys root.1.1) ≡ true
+                × split_page < bound_old
+                × root.0.1 < bound_old
+            }
+            ensures key {
+                specs.master_next state.new.seed_next
+                  ≡ specs.master_next state.old.seed_next
+                × state.new.seed_bound
+                  ≡ state.old.seed_bound
+                × state.new.seed_known_pages
+                  ≡ state.old.seed_known_pages
+                × state.new.half.name
+                  ≡ state.old.half.name
+                × state.new.seed_active
+                  ≡ state.old.seed_active
+                × state.new.seed_auth_keys
+                  ≡ state.old.seed_auth_keys
+            }
+            ensures own {
+                (result.0 ≡ true
+                  → state.new.present ≡ true
+                  × state.new.page_pristine ≡ false
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages ≡ known_old
+                  × state.new.bound ≡ bound_old
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part candidate)
+                  × result.2.name
+                      ≡ B-DbBrand.element_name
+                  × result.2.part ≡ specs.encode_part
+                      [ specs.tree_shape root.0.1
+                          (level + 1)
+                          (epoch_old + 1) ])
+                × (result.0 ≡ false
+                  → state.new.present
+                      ≡ state.old.present
+                  × state.new.page_pristine
+                      ≡ state.old.page_pristine
+                  × state.new.pristine
+                      ≡ state.old.pristine
+                  × state.new.auth_keys
+                      ≡ state.old.auth_keys
+                  × state.new.active ≡ state.old.active
+                  × state.new.next_tx
+                      ≡ state.old.next_tx
+                  × state.new.known_pages
+                      ≡ state.old.known_pages
+                  × state.new.bound ≡ state.old.bound
+                  × result.1.name
+                      ≡ B-DbBrand.element_name
+                  × result.1.part ≡ specs.encode_part
+                      (specs.registry_part mirrors_old)
+                  × result.2.name
+                      ≡ B-DbBrand.element_name
+                  × result.2.part ≡ specs.encode_part
+                      [ specs.tree_shape split_page
+                          level epoch_old ])
+            }
+                    {
+                        let _keep = (tied_old.len(),
+                            range_old.len(), pos_old.len(),
+                            tied2.len(), range2.len(),
+                            pos2.len(), candidate.len(),
+                            mirrors_old.len());
+                        if !state.present
+                            || !nat_vec_eq(
+                                &state.known_pages[..],
+                                &known_old[..])
+                            || state.bound
+                                != bound_old {
+                            return (false,
+                                registry_fragment,
+                                shape_fragment);
+                        }
+                        let mut master_fragment =
+                            match state.fragment.take() {
+                                Some(fragment) =>
+                                    fragment,
+                                None => Element::new(),
+                            };
+                        exchange_root_publication::<B>(
+                            &mut registry_fragment,
+                            &mut shape_fragment,
+                            &mut master_fragment,
+                            split_page, level,
+                            epoch_old, state.next_tx,
+                            clone_nat_vec(
+                                &state.active[..]),
+                            clone_auth_keys(
+                                &state.auth_keys[..]),
+                            clone_nat_vec(
+                                &known_old[..]),
+                            bound_old,
+                            clone_page_mirrors(
+                                &mirrors_old[..]),
+                            clone_page_mirrors(
+                                &candidate[..]),
+                            clone_page_mirror(&root),
+                            leftmost);
+                        state.known_pages =
+                            clone_nat_vec(
+                                &known_old[..]);
+                        state.bound = bound_old;
+                        state.page_pristine = false;
+                        state.fragment =
+                            Some(master_fragment);
+                        (true, registry_fragment,
+                            shape_fragment)
+                    });
+                shape_state.fragment =
+                    Some(shape_fragment2);
+                if done2 {
+                    shape_state.root = root_pg;
+                    shape_state.level = level + 1;
+                    shape_state.epoch = epoch_old + 1;
+                }
+                (done2, registry_fragment2)
+            });
+            reg.fragment = Some(registry_fragment_new);
+            if done {
+                reg.mirrors = candidate_install;
+                reg.tied_index = tied2_install;
+                reg.range_index = range2_install;
+                reg.pos_index = pos2_install;
+            }
+            done
+        })
+    }
 }

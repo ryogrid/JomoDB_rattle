@@ -609,24 +609,78 @@ header_tied を true とし low は変えず、そのキーを tie して
 保持したまま Keys((deposit ∩ old_range) からキーを除いた
 集合) へ降格し、不在 tie を落として範囲外 deposit セルは
 tie しません）。ページ全体の再 tie は主張しません。
-context は Tree put／erase／delete と split シグネチャへ
-通されていますが、この chunk では split 適用時に tie を
-行わないため、split activation が入るまでは後の commit／
-undo mark が正確な条件付きフォールバックになる場合が
-あります。成功した writer／undo tie は pin mirrors を
+成功した writer／undo tie は pin mirrors を
 set-pin 形へ並べ替える場合があり、mirrors リスト不変は
-主張しません。candidate 構築は依然として mirror リストを
-走査／clone するため、それより強い正規化コスト上限は
-主張しません。同じ正確な条件付きフォールバックが適用
-されます（registry／master が無い、known-pages／bound の
-不一致、対象が未知または leaf でない、candidate 失敗、
-bundle／stripe 一致失敗、header 読み取り失敗、split
-適用）。runtime は正確に続行し、writer／undo bundle
-フォールバックは bundle を破棄し（該当する場合は
-AbsentFinishing）、その操作には交換の主張は付きません。
-split activation（posting で internal node が split する
-場合の separator tie を含む）、root publication、tied
-residency、木全体の抽象写像、第6.2節の
+主張しません。フェーズ5の chunk 4 もこの作業ツリーに
+実装済みです（未コミット）。対象は、transactional／
+recovery／internal split の二分形式と chain 形式に対する
+split activation、および root publication です。
+activation は親ページ書き換えと同じ latch 保持の中で
+行われ、親表明は縮小後のグループへ移り、各 sibling は
+OrphanPage から leaf／internal content へ、単一の join
+交換で遷移します（transactional leaf は
+bundle+stripe+registry+master、同一キー重複 undo では
+activation と re-mark を結合、recovery leaf は auth_keys が
+空であることを条件に registry+master、internal は
+registry+master で呼び出し側 bundle は join しません）。
+tied 状態はコピーした image から構築するのではなく親から
+分割されます。以前に tie されていたキー／separator は
+その範囲を含むグループへ移り、新たに tie されるのは
+引き金となったキーだけです（leaf では適用後の存在／値を
+伴う put キー、internal では posting が split を引き起こした
+separator で、それがグループ内に入る場合のみ。cut
+separator は上方へ posting される時点、または root
+publication で tie されます）。FullRange グループは
+FullRange の親からのみ生じ、sibling の範囲は正確であり、
+親グループの下限は以前から既知だった場合にのみ保持され
+ます（未知の親下限を負の無限大として主張することは
+ありません）。同じ交換でグループ外の表明も正規化されます。
+グループの tied キーは他の leaf から除去され、グループ
+範囲と重なる、グループ tied キーを deposit に持つ、または
+範囲内にグループ tied キーを含む FullRange leaf は
+Keys((deposit ∩ old_range) からグループ tied キーを除いた
+集合) へ降格し、既知範囲が重なる同種の表明（internal は
+同レベルのみ）は range_known／header_tied を消去し、
+internal FullRange は Keys(deposit separator ∩ old_range) へ
+降格します。activation 後の separator posting は separator
+だけを tie します（deposit エントリは posting された子に
+なり、Keys(S) は S にキーを加えた集合へ移り、FullRange は
+そのままです。header はコピーせず、header_tied／
+range_known は不変です）。これは posting 自体が internal
+node を split させる場合も含みます。root publication では、
+用意した root フレームの write latch を、構築から正確な
+image 構築、flush-under-guard（保持中の guard から image を
+コピーし、再 latch はしません。dirty_requested は flush
+成功時にのみ消去されます）、sync、root latch 下での
+期待 root の swap、そして registry+shape+master を join する
+publication 交換まで連続して保持します（orphan は
+level+1 の全範囲 FullRange internal content として
+header_tied と range_known を伴って activation され、
+既知範囲を持つ root 以外の同レベル internal 表明はすべて
+範囲正規化され、TreeShape(new_root, level+1, epoch+1) が
+前任 shape に対して発行されます）。latch は publication の
+後、または flush／sync／swap の失敗によりそのページが
+永遠に orphan のままであると決まった後にのみ解放され、
+swap に負けた競合する用意済み root は何も発行しません。
+raw test-helper 適用（kind 0）は activation を行わず、
+主張も持ちません。candidate 構築は依然として mirror
+リストを走査／clone するため、それより強い正規化コスト
+上限は主張しません。正確な条件付きフォールバックは
+全体に適用されます（registry／master／shape が無い、
+known-pages／bound または shape の不一致、対象が未知、
+leaf／internal でない、または orphan でない、
+template／親／candidate／分割／グループが引き金キーを
+tie すること／引き金 lookup の検査失敗、bundle／stripe
+一致失敗、level または epoch のオーバーフロー、runtime
+swap 成功後の publication 不一致）。runtime は正確に続行し、
+writer／undo bundle フォールバックは bundle を破棄し
+（該当する場合は AbsentFinishing）、失敗した交換では
+mirrors、index、断片は不変で、その操作には交換の主張は
+付きません。同一キー重複 undo の remark activation 後に
+separator posting が失敗した場合は、呼び出し側の
+mirrors／write-set ビューを復元して bundle を破棄し、
+undo ステップが正確に再試行できるようにします。
+tied residency 全体、木全体の抽象写像、第6.2節の
 locate／get／put／erase／scan ensures は主張せず、実行系に
 対する完全な Tier B の主張もありません。
 load／learn の境界として、learn は上記の tied-lookup 検査の

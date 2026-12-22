@@ -3,44 +3,36 @@ mod Tree ⦃this_target : ThisTarget⦄ where
 
 from Rattle.jomodb.crate.needs use
     tree-impl-Tree-B-put-returns-in_err-merged-clause-unnamed-4-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in-None-9-goal,
     tree-impl-Tree-B-put-returns-then-not-insert_leaf_cell-clause-unnamed-4-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut-2-goal,
     tree-impl-Tree-B-put-returns-in_err-insert_leaf_cell-clause-unnamed-4-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in-None-8-goal,
     tree-impl-Tree-B-put-returns-in_err-erase_cell-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-then-not-insert_leaf_cell-goal,
+    tree-impl-Tree-B-put-returns-clause-unnamed-5-goal,
+    tree-impl-Tree-B-put-split_put_result-2-requires-goal,
+    tree-impl-Tree-B-put-split_put_result-requires-goal,
+    tree-impl-Tree-B-put-returns-then-found-clause-unnamed-5-goal,
     tree-impl-Tree-B-put-returns-in_err-live_content_bytes-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-then-not-insert_leaf_cell-2-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in_err-insert_leaf_cell-goal,
     tree-impl-Tree-B-put-returns-in_err-old-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell-2-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in-None-6-goal,
     tree-impl-Tree-B-put-returns-in_err-cell-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-in_err-page_mut-2-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in-None-5-goal,
     tree-impl-Tree-B-put-returns-in_err-pos-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-then-not-insert_leaf_cell-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut-goal,
     tree-impl-Tree-B-put-returns-then-len-limit-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in-None-4-goal,
     tree-impl-Tree-B-erase-returns-in_err-erase_cell-clause-unnamed-3-goal,
     tree-impl-LeafTieCtx-a-B-tie-returns-goal,
     tree-impl-Tree-B-put-returns-in_err-guard-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-in_err-sibling-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in_err-guard-goal,
     tree-impl-Tree-B-erase-returns-in_err-cell-clause-unnamed-3-goal,
     tree-impl-LeafTieCtx-a-B-tie-returns-in-None-goal,
     tree-impl-Tree-B-put-returns-in_err-check_open-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-then-sibling_id-eq0-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-then-id_g-eq0-goal,
     tree-impl-Tree-B-erase-returns-in_err-pos-clause-unnamed-3-goal,
     tree-impl-LeafTieCtx-a-B-tie-returns-then-kind-eq1-goal,
     tree-impl-Tree-B-put-returns-then-len-gt4025-clause-unnamed-4-goal,
     tree-impl-Tree-B-split_leaf-returns-in_err-sibling_id-goal,
-    tree-impl-Tree-B-split_leaf_chain-returns-in-None-3-goal,
     tree-impl-Tree-B-erase-returns-in_err-guard-clause-unnamed-3-goal,
     tree-impl-LeafTieCtx-a-B-tie-returns-in-Err-goal,
     tree-impl-Tree-B-put-returns-in_err-validate_key_arg-clause-unnamed-4-goal,
@@ -68,6 +60,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.jomodb.specs.Algebra use
     no_dup_keys, pin_mirror_keys, set_pin_mirror,
     lookup_pin_mirror, bundle_part, encode_part
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
 from Rattle.jomodb.crate.proofs.Algebra use
     no_dup_pin_mirror_keys_set,
     no_dup_remove_pin_mirror_keys,
@@ -151,10 +144,6 @@ pub tree-impl-Tree-B-split_leaf-returns-in_err-sibling_id {𝓁} : ⦃the-string
 tree-impl-Tree-B-split_leaf-returns-in_err-sibling_id generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in-None-3 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in-None-3-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in-None-3 generics known =
-  grind (known)
-
 pub tree-impl-Tree-B-erase-returns-in_err-guard-clause-unnamed-3 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-erase-returns-in_err-guard-clause-unnamed-3-goal {𝓁}
 tree-impl-Tree-B-erase-returns-in_err-guard-clause-unnamed-3 generics known =
   grind (known)
@@ -168,10 +157,6 @@ tree-impl-Tree-B-put-returns-in_err-check_open-clause-unnamed-4 generics known =
 
 pub tree-impl-Tree-B-split_leaf-returns-then-sibling_id-eq0 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf-returns-then-sibling_id-eq0-goal {𝓁}
 tree-impl-Tree-B-split_leaf-returns-then-sibling_id-eq0 generics known =
-  grind (known)
-
-pub tree-impl-Tree-B-split_leaf_chain-returns-then-id_g-eq0 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-then-id_g-eq0-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-then-id_g-eq0 generics known =
   grind (known)
 
 pub tree-impl-Tree-B-erase-returns-in_err-pos-clause-unnamed-3 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-erase-returns-in_err-pos-clause-unnamed-3-goal {𝓁}
@@ -194,10 +179,6 @@ pub tree-impl-Tree-B-split_leaf-returns-in_err-sibling {𝓁} : ⦃the-string-St
 tree-impl-Tree-B-split_leaf-returns-in_err-sibling generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in_err-guard {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in_err-guard-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in_err-guard generics known =
-  grind (known)
-
 pub tree-impl-Tree-B-erase-returns-in_err-cell-clause-unnamed-3 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-erase-returns-in_err-cell-clause-unnamed-3-goal {𝓁}
 tree-impl-Tree-B-erase-returns-in_err-cell-clause-unnamed-3 generics known =
   grind (known)
@@ -207,10 +188,6 @@ tree-impl-Tree-B-put-returns-then-len-limit-clause-unnamed-4 generics known =
 
 pub tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell-goal {𝓁}
 tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell generics known =
-  grind (known)
-
-pub tree-impl-Tree-B-split_leaf_chain-returns-in-None-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in-None-4-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in-None-4 generics known =
   grind (known)
 
 pub tree-impl-Tree-B-erase-returns-in_err-erase_cell-clause-unnamed-3 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-erase-returns-in_err-erase_cell-clause-unnamed-3-goal {𝓁}
@@ -224,9 +201,6 @@ pub tree-impl-Tree-B-split_leaf-returns-then-not-insert_leaf_cell {𝓁} : ⦃th
 tree-impl-Tree-B-split_leaf-returns-then-not-insert_leaf_cell generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-in_err-cell-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-in_err-cell-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-in_err-cell-clause-unnamed-4 generics known =
   grind (known)
@@ -235,9 +209,6 @@ pub tree-impl-Tree-B-split_leaf-returns-in_err-page_mut-2 {𝓁} : ⦃the-string
 tree-impl-Tree-B-split_leaf-returns-in_err-page_mut-2 generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in-None-5 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in-None-5-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in-None-5 generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-in_err-old-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-in_err-old-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-in_err-old-clause-unnamed-4 generics known =
   grind (known)
@@ -246,9 +217,6 @@ pub tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell-2 {𝓁} : ⦃th
 tree-impl-Tree-B-split_leaf-returns-in_err-insert_leaf_cell-2 generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in-None-6 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in-None-6-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in-None-6 generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-in_err-live_content_bytes-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-in_err-live_content_bytes-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-in_err-live_content_bytes-clause-unnamed-4 generics known =
   grind (known)
@@ -257,9 +225,6 @@ pub tree-impl-Tree-B-split_leaf-returns-then-not-insert_leaf_cell-2 {𝓁} : ⦃
 tree-impl-Tree-B-split_leaf-returns-then-not-insert_leaf_cell-2 generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in_err-insert_leaf_cell {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in_err-insert_leaf_cell-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in_err-insert_leaf_cell generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-in_err-erase_cell-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-in_err-erase_cell-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-in_err-erase_cell-clause-unnamed-4 generics known =
   grind (known)
@@ -268,27 +233,53 @@ pub tree-impl-Tree-B-split_leaf-returns {𝓁} : ⦃the-string-String-read : str
 tree-impl-Tree-B-split_leaf-returns generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-then-not-insert_leaf_cell {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-then-not-insert_leaf_cell-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-then-not-insert_leaf_cell generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-in_err-insert_leaf_cell-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-in_err-insert_leaf_cell-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-in_err-insert_leaf_cell-clause-unnamed-4 generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in-None-8 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in-None-8-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in-None-8 generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-then-not-insert_leaf_cell-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-then-not-insert_leaf_cell-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-then-not-insert_leaf_cell-clause-unnamed-4 generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut-2 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut-2-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in_err-page_mut-2 generics known =
-  grind (known)
 pub tree-impl-Tree-B-put-returns-in_err-merged-clause-unnamed-4 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-in_err-merged-clause-unnamed-4-goal {𝓁}
 tree-impl-Tree-B-put-returns-in_err-merged-clause-unnamed-4 generics known =
   grind (known)
 
-pub tree-impl-Tree-B-split_leaf_chain-returns-in-None-9 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-split_leaf_chain-returns-in-None-9-goal {𝓁}
-tree-impl-Tree-B-split_leaf_chain-returns-in-None-9 generics known =
-  grind (known)
+
+
+pub tree-impl-Tree-B-put-returns-then-found-clause-unnamed-5 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-then-found-clause-unnamed-5-goal {𝓁}
+tree-impl-Tree-B-put-returns-then-found-clause-unnamed-5 generics known =
+  grind (known.requires, known.args, known.split_leaf,
+    known.split_put_result, known.borrow-split_leaf-then-found,
+    known.borrow-split_leaf-then-found-2,
+    known.borrow-split_leaf-then-found-3,
+    known.ranges-returned-ctx, known.ranges-returned-mirrors,
+    known.ranges-returned-ws,
+    
+    known.clone_pin_mirrors-saved_mirrors.ensures,
+    known.clone_ws-saved_ws.ensures)
+
+pub tree-impl-Tree-B-put-returns-clause-unnamed-5 {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-returns-clause-unnamed-5-goal {𝓁}
+tree-impl-Tree-B-put-returns-clause-unnamed-5 generics known =
+  grind (known.requires, known.args, known.split_leaf-2,
+    known.split_put_result-2, known.borrow-split_leaf-3, known.borrow-split_leaf-4,
+    known.borrow-split_leaf-5,
+    known.ranges-returned-ctx, known.ranges-returned-mirrors,
+    known.ranges-returned-ws,
+    
+    known.clone_pin_mirrors-saved_mirrors-2.ensures,
+    known.clone_ws-saved_ws-2.ensures)
+
+pub tree-impl-Tree-B-put-split_put_result-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-split_put_result-requires-goal {𝓁}
+tree-impl-Tree-B-put-split_put_result-requires generics known =
+  grind (known.requires, known.args, known.split_leaf,
+    
+    known.clone_pin_mirrors-saved_mirrors.ensures,
+    known.clone_ws-saved_ws.ensures)
+
+pub tree-impl-Tree-B-put-split_put_result-2-requires {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → ⦃the-collections-hash_map-map-HashMap-read : collections-hash_map-map-HashMap-read-Hidden {𝓁}⦄ → tree-impl-Tree-B-put-split_put_result-2-requires-goal {𝓁}
+tree-impl-Tree-B-put-split_put_result-2-requires generics known =
+  grind (known.requires, known.args, known.split_leaf-2,
+    
+    known.clone_pin_mirrors-saved_mirrors-2.ensures,
+    known.clone_ws-saved_ws-2.ensures)

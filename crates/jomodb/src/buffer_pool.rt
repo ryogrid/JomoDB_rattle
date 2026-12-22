@@ -577,6 +577,94 @@ impl<B: DbBrand> BufferPool<B> {
         }
     }
 
+    /// Recovery split activation (design/10 sections
+    /// 3.3, 5.3): registry + master under auth_keys
+    /// empty, in the parent-rewrite latch hold. False
+    /// is the exact fallback.
+    pub(crate) fn activate_leaf_recovery(
+        &self, key: &[u8],
+        applied: &Option<Vec<u8>>,
+        parent_pg: PageId,
+        templates: &[PageMirrorRt],
+    ) -> bool {
+        RegistryState::activate_leaf_recovery(
+            &self.registry, &self.master, key, applied,
+            parent_pg, templates)
+    }
+
+    /// Internal split activation (design/10 sections
+    /// 3.3, 5.3): registry + master in the
+    /// parent-rewrite latch hold; the triggering
+    /// separator is tied only by a group it lands in.
+    /// False is the exact fallback.
+    pub(crate) fn activate_internal(
+        &self, level: u64, sep_key: &[u8],
+        child: PageId, parent_pg: PageId,
+        templates: &[PageMirrorRt],
+    ) -> bool {
+        RegistryState::activate_internal(
+            &self.registry, &self.master, level,
+            sep_key, child, parent_pg, templates)
+    }
+
+    /// Write-back under a held write guard (design/10
+    /// sections 3.3, 5.3 root publication): copy the
+    /// image from the guard itself, never re-latching
+    /// the frame (flush_page would self-deadlock under
+    /// the prepared root write latch), flush the WAL
+    /// exactly to the page LSN into a scratch agree
+    /// fragment, seal, write through the DB wrapper,
+    /// and clear the frame dirty flag under the state
+    /// mutex while the guard latch is still held. On
+    /// success the guard dirty_requested is cleared,
+    /// so dropping the guard does not re-mark the
+    /// flushed page dirty; on failure it is left as
+    /// requested. Lock edges from the held latch:
+    /// pool agree source, log flush/WAL wrapper, DB
+    /// wrapper, pool state.
+    pub(crate) fn flush_guard(
+        &self, guard: &mut PageGuard<'_, B>,
+    ) -> Result<()>
+        requires {
+            guard.old.mode
+              ≡ types.buffer_pool-LatchMode.Write
+        }
+        requires claim { specs.IsClaim File-ghosts.allows }
+        ensures { guard.new.mode ≡ guard.old.mode }
+        ensures {
+            (v : _) → result ≡ Ok v
+            → guard.new.dirty_requested ≡ false
+        }
+    {
+        let mut scratch = match self.split_agree() {
+            Some(scratch) => scratch,
+            None => {
+                return Err(ErrorState::new(
+                    Error::DbClosed));
+            }
+        };
+        let page_id = guard.page_id;
+        let frame = guard.frame;
+        let mut copy = guard.page().image;
+        let lsn = TreePage::from_image(copy).page_lsn();
+        self.wal.flush_exact(lsn, &mut scratch)?;
+        let mut sealed = TreePage::from_image(copy);
+        sealed.seal_checksum();
+        copy = sealed.image;
+        let _written =
+            self.disk.write_page(page_id, &copy)?;
+        {
+            let mut state = self.state.lock();
+            if let Some(meta) = state.meta.get_mut(frame) {
+                if meta.page_id == Some(page_id) {
+                    meta.dirty = false;
+                }
+            }
+        }
+        guard.dirty_requested = false;
+        Ok(())
+    }
+
     // Clock sweep. Precondition: state mutex held. Two revolutions
     // always suffice: the first clears every reference bit it
     // passes, so the second finds any unpinned frame. Loading /

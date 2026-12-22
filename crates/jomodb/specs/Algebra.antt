@@ -884,6 +884,10 @@ group_ties_in_range
     (leaf_content _ glow ghigh _ _ _ _ _ _ tied_full)
     low high =
     range_overlap low high glow ghigh
+group_ties_in_range
+    (leaf_content _ _ _ _ _ _ _ _ _ (tied_keys s))
+    low high =
+    anyb (in_range low high) s
 group_ties_in_range _ _ _ = false
 
 abbrev pub group_range_contains : Part → Option AlgKey
@@ -2406,3 +2410,325 @@ affected_ok changed mirrors =
     canonical_affected changed mirrors
     && self_affected changed mirrors
     && pairwise_affected changed (registry_part mirrors)
+
+-- Phase 5 chunk 4 (design/10 sections 3.3, 3.4, 5.3,
+-- 5.4, 9): split activation and root publication.
+-- Group mirrors are constructed from the parent mirror
+-- current in the registry and per-group templates the
+-- tree builds from the split images (page id, level,
+-- high, right, leftmost, deposit cells/separators, lsn,
+-- dirty; a sibling template also carries its exact low
+-- bound, the split key). The parent group keeps the
+-- parent assertion's range_known, with low the parent
+-- low when the range is known and None (ignored, not an
+-- asserted -infinity) when it is not; sibling groups are
+-- range_known with exact [split_key, high) ranges.
+-- Tied state is partitioned, not constructed (K1): a
+-- FullRange parent yields FullRange groups; a Keys(S)
+-- parent yields, per group, the previously tied keys in
+-- the group range plus only the triggering key (leaf
+-- put key / posted separator key) when it lands in the
+-- group. Untied cells/separators copied into a sibling
+-- claim nothing.
+
+abbrev pub is_leaf_assertion : Assert → Bool
+is_leaf_assertion (leaf_content _ _ _ _ _ _ _ _ _ _) =
+    true
+is_leaf_assertion _ = false
+
+abbrev pub is_internal_assertion : Assert → Bool
+is_internal_assertion
+    (internal_content _ _ _ _ _ _ _ _ _ _ _ _) = true
+is_internal_assertion _ = false
+
+abbrev pub internal_level_eq : ℕ → Assert → Bool
+internal_level_eq level
+    (internal_content _ level2 _ _ _ _ _ _ _ _ _ _) =
+    eqb level level2
+internal_level_eq _ _ = false
+
+
+abbrev pub group_tied : Tied → Option AlgKey
+    → Option AlgKey → AlgKey → Tied
+group_tied tied_full _ _ _ = tied_full
+group_tied (tied_keys s) low high trigger =
+    tied_keys
+        (cond (in_range low high trigger)
+            (add_key trigger
+                (keys_in_range low high s))
+            (keys_in_range low high s))
+
+abbrev pub group_low : PageMirror → PageMirror → Bool
+    → Option AlgKey
+group_low parent template is_parent =
+    cond is_parent
+        (cond parent.1.5 parent.0.3 None)
+        template.0.3
+
+abbrev pub group_range_known : PageMirror → Bool
+    → Bool
+group_range_known parent is_parent =
+    cond is_parent parent.1.5 true
+
+abbrev pub activate_group_mirror : PageMirror
+    → PageMirror → AlgKey → Bool → PageMirror
+activate_group_mirror parent template trigger
+        is_parent =
+    ((template.0.0, template.0.1, template.0.2,
+      group_low parent template is_parent,
+      template.0.4, template.0.5, template.0.6),
+     (template.1.0, template.1.1, template.1.2,
+      template.1.3, true,
+      group_range_known parent is_parent,
+      cond (eqb parent.1.6 1) 1 0,
+      tied_key_list
+          (group_tied
+              (tied_of_mirror parent.1.6 parent.1.7)
+              (group_low parent template is_parent)
+              template.0.4 trigger)))
+
+abbrev pub activate_groups_from : PageMirror
+    → List PageMirror → AlgKey → Bool
+    → List PageMirror
+activate_groups_from _ [] _ _ = []
+activate_groups_from parent (template ∷ rest) trigger
+        is_parent =
+    activate_group_mirror parent template trigger
+        is_parent
+    ∷ activate_groups_from parent rest trigger false
+
+abbrev pub activate_groups : PageMirror
+    → List PageMirror → AlgKey → List PageMirror
+activate_groups parent templates trigger =
+    activate_groups_from parent templates trigger true
+
+-- Partition check (K1), decidable form of the
+-- transition lemmas' quantified partition condition.
+-- Keys groups: every tied key is the triggering key
+-- holding the applied value/child, or was tied by the
+-- parent with the same lookup. FullRange groups: the
+-- group range is a subset of the parent range (the
+-- parent is then FullRange too) and the group deposit
+-- is exactly the parent deposit restricted to the
+-- group range with the triggering entry applied when
+-- it lands in the group, so lookup equality holds for
+-- every key in the range, absence included.
+
+abbrev pub high_le_opt : Option AlgKey
+    → Option AlgKey → Bool
+high_le_opt None None = true
+high_le_opt None (Some _) = false
+high_le_opt (Some _) None = true
+high_le_opt (Some a) (Some b) = key_le a b
+
+abbrev pub range_subset : Option AlgKey
+    → Option AlgKey → Option AlgKey → Option AlgKey
+    → Bool
+range_subset low high low2 high2 =
+    low_le_opt low2 low && high_le_opt high high2
+
+abbrev pub cell_list_eq : List (AlgKey × List ℕ)
+    → List (AlgKey × List ℕ) → Bool
+cell_list_eq [] [] = true
+cell_list_eq ((k, v) ∷ rest) ((k2, v2) ∷ rest2) =
+    key_eq k k2 && key_eq v v2
+    && cell_list_eq rest rest2
+cell_list_eq _ _ = false
+
+abbrev pub sep_list_eq : List (AlgKey × ℕ)
+    → List (AlgKey × ℕ) → Bool
+sep_list_eq [] [] = true
+sep_list_eq ((k, c) ∷ rest) ((k2, c2) ∷ rest2) =
+    key_eq k k2 && eqb c c2 && sep_list_eq rest rest2
+sep_list_eq _ _ = false
+
+abbrev pub cells_in_range : Option AlgKey
+    → Option AlgKey → List (AlgKey × List ℕ)
+    → List (AlgKey × List ℕ)
+cells_in_range low high cells =
+    filter_list (λ cell. in_range low high cell.0) cells
+
+abbrev pub seps_in_range : Option AlgKey
+    → Option AlgKey → List (AlgKey × ℕ)
+    → List (AlgKey × ℕ)
+seps_in_range low high seps =
+    filter_list (λ sep. in_range low high sep.0) seps
+
+abbrev pub leaf_group_partition_ok : PageMirror
+    → PageMirror → AlgKey → AlgVal → Bool
+leaf_group_partition_ok parent group trigger applied =
+    cond (eqb group.1.6 1)
+        (eqb parent.1.6 1
+            && range_subset group.0.3 group.0.4
+                parent.0.3 parent.0.4
+            && cell_list_eq group.1.0
+                (cond (in_range group.0.3 group.0.4
+                        trigger)
+                    (set_cell
+                        (cells_in_range group.0.3
+                            group.0.4 parent.1.0)
+                        trigger applied)
+                    (cells_in_range group.0.3
+                        group.0.4 parent.1.0)))
+        (allb
+            (λ k.
+                (key_eq k trigger
+                    && val_eq
+                        (lookup_cells group.1.0 k)
+                        applied)
+                || (leaf_ties (page_assert_of parent) k
+                    && val_eq
+                        (lookup_cells group.1.0 k)
+                        (leaf_lookup
+                            (page_assert_of parent)
+                            k)))
+            group.1.7)
+
+abbrev pub leaf_partition_ok : PageMirror
+    → List PageMirror → AlgKey → AlgVal → Bool
+leaf_partition_ok parent groups trigger applied =
+    allb
+        (λ group. leaf_group_partition_ok parent group
+            trigger applied)
+        groups
+
+abbrev pub internal_group_partition_ok : PageMirror
+    → PageMirror → AlgKey → ℕ → Bool
+internal_group_partition_ok parent group sep_key
+        child =
+    cond (eqb group.1.6 1)
+        (eqb parent.1.6 1
+            && range_subset group.0.3 group.0.4
+                parent.0.3 parent.0.4
+            && sep_list_eq group.1.1
+                (cond (in_range group.0.3 group.0.4
+                        sep_key)
+                    (set_sep
+                        (seps_in_range group.0.3
+                            group.0.4 parent.1.1)
+                        sep_key child)
+                    (seps_in_range group.0.3
+                        group.0.4 parent.1.1)))
+        (allb
+            (λ k.
+                (key_eq k sep_key
+                    && opt_nat_eq
+                        (lookup_sep group.1.1 k)
+                        (Some child))
+                || (internal_ties_sep
+                        (page_assert_of parent) k
+                    && opt_nat_eq
+                        (lookup_sep group.1.1 k)
+                        (lookup_sep parent.1.1 k)))
+            group.1.7)
+
+abbrev pub internal_partition_ok : PageMirror
+    → List PageMirror → AlgKey → ℕ → Bool
+internal_partition_ok parent groups sep_key child =
+    allb
+        (λ group. internal_group_partition_ok parent
+            group sep_key child)
+        groups
+
+-- Pages an activation / root-publication candidate can
+-- change (section 5.4): the group/root pages plus the
+-- non-group assertions the normalization can touch.
+-- Leaf activation: a non-group leaf whose range
+-- overlaps a group range (range/header clearing and
+-- FullRange downgrade), tying a group tied key (Keys
+-- list intersection), or FullRange with a group tied
+-- key among its in-range deposit keys (the downgrade
+-- condition). Internal activation: a non-group
+-- internal assertion at the groups' level with
+-- range_known overlapping a group range. Root
+-- publication: a non-root internal assertion at the
+-- new root level with range_known (the new root range
+-- is the whole range). Every other mirror is unchanged
+-- by the candidate map (lemmas in proofs/Algebra.antt).
+
+abbrev pub activate_changed_leaf_mirror
+    : List PageMirror → PageMirror → Bool
+activate_changed_leaf_mirror groups m =
+    mem_nat (mirror_pg m) (page_ids_of groups)
+    || (eqb m.0.0 0
+        && (overlaps_any
+                (group_ranges (registry_part groups))
+                m.0.3 m.0.4
+            || anyb
+                (λ k. group_ties_key
+                    (registry_part groups) k)
+                m.1.7
+            || (eqb m.1.6 1
+                && (anyb
+                    (λ k. group_ties_key
+                        (registry_part groups) k)
+                    (keys_in_range m.0.3 m.0.4
+                        (cell_keys m.1.0))
+                    || group_range_contains
+                        (registry_part groups)
+                        m.0.3 m.0.4))))
+
+abbrev pub activate_changed_leaf : List PageMirror
+    → List PageMirror → List ℕ
+activate_changed_leaf groups mirrors =
+    map_list mirror_pg
+        (filter_list
+            (activate_changed_leaf_mirror groups)
+            mirrors)
+
+abbrev pub activate_changed_internal_mirror
+    : ℕ → List PageMirror → PageMirror → Bool
+activate_changed_internal_mirror level groups m =
+    mem_nat (mirror_pg m) (page_ids_of groups)
+    || (eqb m.0.0 1 && eqb m.0.2 level && m.1.5
+        && overlaps_any
+            (group_ranges (registry_part groups))
+            m.0.3 m.0.4)
+
+abbrev pub activate_changed_internal : ℕ
+    → List PageMirror → List PageMirror → List ℕ
+activate_changed_internal level groups mirrors =
+    map_list mirror_pg
+        (filter_list
+            (activate_changed_internal_mirror level
+                groups)
+            mirrors)
+
+abbrev pub root_changed_mirror : ℕ → PageMirror
+    → PageMirror → Bool
+root_changed_mirror level root m =
+    eqb (mirror_pg m) (mirror_pg root)
+    || (eqb m.0.0 1 && eqb m.0.2 level && m.1.5)
+
+abbrev pub root_changed : ℕ → PageMirror
+    → List PageMirror → List ℕ
+root_changed level root mirrors =
+    map_list mirror_pg
+        (filter_list (root_changed_mirror level root)
+            mirrors)
+
+-- Group/root self and pairwise checks in decidable
+-- form, for the exchange requires.
+abbrev pub groups_self_ok : List PageMirror → Bool
+groups_self_ok groups =
+    allb (λ m. self_ok (page_assert_of m)) groups
+
+abbrev pub groups_pairwise_ok : List PageMirror
+    → Bool
+groups_pairwise_ok groups =
+    allb
+        (λ a. allb
+            (λ b. pair_ok (page_assert_of a)
+                (page_assert_of b))
+            groups)
+        groups
+
+abbrev pub groups_kind_ok : ℕ → List PageMirror
+    → Bool
+groups_kind_ok kind groups =
+    allb (λ m. eqb m.0.0 kind) groups
+
+abbrev pub groups_level_ok : ℕ → List PageMirror
+    → Bool
+groups_level_ok level groups =
+    allb (λ m. eqb m.0.2 level) groups

@@ -3047,6 +3047,137 @@ fn mode_stress(db_path: &str, threads: u64, ops: u64) -> i32 {
         }
     }
 
+
+    // Phase D: root-split stress. Disjoint writers insert
+    // large values from a small tree, forcing leaf, internal
+    // and root splits (prepared-root latch held through
+    // flush, swap and publication) while scanners descend
+    // through the changing root; competing root installers
+    // lose the expected-root swap and publish nothing.
+    {
+        let per_writer = 400u64;
+        let mut handles = Vec::new();
+        let mut t = 0u64;
+        while t < threads {
+            let dbc = db.clone();
+            let failures = failures.clone();
+            handles.push(thread::spawn(move || {
+                let mut i = 0u64;
+                while i < per_writer {
+                    let key = format!("r{t}-{i:05}");
+                    let mut value = format!("root-{t}-{i}-").into_bytes();
+                    while value.len() < 1200 {
+                        value.push(b'x');
+                    }
+                    let mut done = false;
+                    let mut tries = 0u64;
+                    while !done && tries < 1000 {
+                        tries += 1;
+                        let mut tx = match dbc.begin() {
+                            Ok(tx) => tx,
+                            Err(_) => break,
+                        };
+                        match tx.put(&key[..], &value[..]) {
+                            Ok(()) => match tx.commit() {
+                                Ok(()) => done = true,
+                                Err(e) => {
+                                    if e.error != Error::TxAborted
+                                        && e.error != Error::BufferFull
+                                    {
+                                        *failures.lock() += 1;
+                                        done = true;
+                                    }
+                                }
+                            },
+                            Err(e) => {
+                                if e.error != Error::TxAborted
+                                    && e.error != Error::BufferFull
+                                {
+                                    *failures.lock() += 1;
+                                    done = true;
+                                }
+                            }
+                        }
+                    }
+                    if !done {
+                        *failures.lock() += 1;
+                    }
+                    i += 1;
+                }
+            }));
+            t += 1;
+        }
+        let mut sc = 0u64;
+        while sc < 2 {
+            let dbc = db.clone();
+            let failures = failures.clone();
+            handles.push(thread::spawn(move || {
+                let mut round = 0u64;
+                while round < 30 {
+                    let mut tx = match dbc.begin() {
+                        Ok(tx) => tx,
+                        Err(_) => break,
+                    };
+                    match tx.scan_range("r", "s") {
+                        Ok(entries) => {
+                            let mut j = 1usize;
+                            while j < entries.len() {
+                                if entries[j - 1].key
+                                    >= entries[j].key
+                                {
+                                    *failures.lock() += 1;
+                                }
+                                j += 1;
+                            }
+                        }
+                        Err(e) => {
+                            if e.error != Error::TxAborted
+                                && e.error != Error::BufferFull
+                            {
+                                *failures.lock() += 1;
+                            }
+                        }
+                    }
+                    let _ = tx.rollback();
+                    round += 1;
+                }
+            }));
+            sc += 1;
+        }
+        for h in handles {
+            h.join();
+        }
+        // Verify every root-split key landed exactly once.
+        let mut tx = db.begin().unwrap();
+        match tx.scan_range("r", "s") {
+            Ok(entries) => {
+                if entries.len() as u64 != threads * per_writer {
+                    eprintln!(
+                        "stress: root-split count {} != {}",
+                        entries.len(),
+                        threads * per_writer
+                    );
+                    *failures.lock() += 1;
+                }
+                let mut j = 1usize;
+                while j < entries.len() {
+                    if entries[j - 1].key >= entries[j].key {
+                        *failures.lock() += 1;
+                    }
+                    if entries[j].value.len() != 1200 {
+                        *failures.lock() += 1;
+                    }
+                    j += 1;
+                }
+            }
+            Err(e) => {
+                eprintln!("stress: root-split scan {}", e.error.name());
+                *failures.lock() += 1;
+            }
+        }
+        let _ = tx.rollback();
+    }
+
     // Verify disjoint phase + counter.
     let mut ok = *failures.lock() == 0;
     {

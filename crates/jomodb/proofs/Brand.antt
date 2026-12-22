@@ -905,7 +905,91 @@ from Rattle.jomodb.specs.Algebra use
     mirror_claim_reset, lookup_mirror, tied_of_mirror,
     in_range, cell_keys, sep_keys, keys_ascending,
     mem_nat, page_ids_of, registry_ok, no_dup_nat,
-    no_dup_keys
+    no_dup_keys,
+    group_ties_key, group_range_contains,
+    group_ranges, overlaps_any, range_overlap,
+    activate_or_normalize_leaf,
+    activate_or_normalize_internal,
+    activate_normalize_leaf, activate_normalize_internal,
+    range_normalize_internal, downgrade_tied,
+    activate_changed_leaf_mirror,
+    activate_changed_internal_mirror, root_changed_mirror,
+    leaf_partition_ok, internal_partition_ok,
+    groups_self_ok, groups_kind_ok, groups_level_ok,
+    anyb, filter_list, lookup_group, is_page_assertion,
+    page_id_or_zero, group_or, is_none_option,
+    leaf_group_partition_ok, internal_group_partition_ok,
+    pair_ok, val_eq, leaf_ties, leaf_lookup,
+    lookup_cells, lookup_sep, opt_nat_eq,
+    internal_ties_sep, tied_contains, allb,
+    group_ties_in_range, range_disjoint, high_le_low,
+    keys_in_range, mirror_root_registry,
+    mirror_activate_internal
+from Rattle.jomodb.crate.needs use
+    brand-keys_in_range_vec-keys_in_range_vec-preserved-goal,
+    brand-group_ties_key_rt-returns-then-leaf_ties_mirror_rt-goal,
+    brand-group_ties_key_rt-group_ties-preserved-goal,
+    brand-filter_not_group_ties-filter_group_ties-preserved-goal,
+    brand-any_key_in_range_rt-returns-then-in_range_opt-goal,
+    brand-any_key_in_range_rt-any_key_in_range-preserved-goal,
+    brand-any_group_ties_rt-returns-then-group_ties_key_rt-goal,
+    brand-any_group_ties_rt-any_group_ties-preserved-goal,
+    brand-group_range_contains_rt-returns-then-range_overlap_rt-goal,
+    brand-group_range_contains_rt-returns-then-any_key_in_range_rt-goal,
+    brand-group_range_contains_rt-group_range_contains-preserved-goal,
+    brand-range_overlap_rt-returns-goal,
+    brand-overlaps_any_rt-returns-then-range_overlap_rt-goal,
+    brand-overlaps_any_rt-overlaps_any-preserved-goal,
+    brand-group_ids_rt-group_ids-preserved-goal,
+    brand-activate_groups_rt-activate_group_mirror_rt-requires-goal,
+    brand-activate_groups_rt-activate_groups-preserved-goal,
+    brand-activate_candidate_leaf_rt-activate_normalize_leaf_mirror-requires-goal,
+    brand-activate_candidate_leaf_rt-activate_candidate_leaf-preserved-goal,
+    brand-activate_normalize_internal_mirror-returns-goal,
+    brand-activate_candidate_internal_rt-activate_normalize_internal_mirror-requires-goal,
+    brand-activate_candidate_internal_rt-activate_candidate_internal-preserved-goal,
+    brand-root_candidate_rt-root_candidate-preserved-goal,
+    brand-activate_changed_leaf_rt-activate_changed_leaf-preserved-goal,
+    brand-activate_changed_internal_rt-activate_changed_internal-preserved-goal,
+    brand-root_changed_rt-root_changed-preserved-goal,
+    brand-cells_in_range_rt-cells_in_range-preserved-goal,
+    brand-seps_in_range_rt-seps_in_range-preserved-goal,
+    brand-cell_list_eq_rt-returns-then-len-len-goal,
+    brand-cell_list_eq_rt-returns-then-not-key_eq_vec-goal,
+    brand-cell_list_eq_rt-cell_list_eq-preserved-goal,
+    brand-sep_list_eq_rt-returns-then-len-len-goal,
+    brand-sep_list_eq_rt-returns-then-a-b-goal,
+    brand-sep_list_eq_rt-sep_list_eq-preserved-goal,
+    brand-lookup_cells_rt-returns-then-key_eq_vec-goal,
+    brand-lookup_cells_rt-lookup_cells-preserved-goal,
+    brand-lookup_sep_rt-returns-then-key_eq_vec-goal,
+    brand-lookup_sep_rt-lookup_sep-preserved-goal,
+    brand-leaf_group_keys_ok_rt-returns-then-not-parent_case-goal,
+    brand-leaf_group_keys_ok_rt-leaf_group_keys-preserved-goal,
+    brand-leaf_partition_ok_rt-returns-then-not-leaf_group_partition_ok_rt-goal,
+    brand-leaf_partition_ok_rt-leaf_partition-preserved-goal,
+    brand-internal_group_keys_ok_rt-returns-then-not-parent_case-goal,
+    brand-internal_group_keys_ok_rt-internal_group_keys-preserved-goal,
+    brand-internal_partition_ok_rt-returns-then-not-internal_group_partition_ok_rt-goal,
+    brand-internal_partition_ok_rt-internal_partition-preserved-goal,
+    brand-groups_self_ok_rt-returns-then-not-self_ok_mirror_rt-goal,
+    brand-groups_self_ok_rt-groups_self-preserved-goal,
+    brand-pair_ok_all_rt-returns-then-not-pair_ok_mirror_rt-goal,
+    brand-pair_ok_all_rt-pair_ok_all-preserved-goal,
+    brand-groups_pairwise_ok_rt-returns-then-i-len-goal,
+    brand-groups_pairwise_ok_rt-returns-then-not-pair_ok_all_rt-goal,
+    brand-groups_pairwise_ok_rt-groups_pairwise-preserved-goal,
+    brand-groups_kind_ok_rt-returns-then-groups-kind-goal,
+    brand-groups_kind_ok_rt-groups_kind-preserved-goal,
+    brand-groups_level_ok_rt-returns-then-groups-level-goal,
+    brand-groups_level_ok_rt-groups_level-preserved-goal,
+    brand-groups_trigger_lookup_rt-returns-then-not-val_eq_rt-goal,
+    brand-groups_trigger_lookup_rt-groups_trigger_lookup-preserved-goal,
+    brand-pair_ok_keys_rt-returns-then-not-val_eq_rt-goal,
+    brand-pair_ok_keys_rt-pair_ok_keys-preserved-goal
+from Rattle.jomodb.crate.needs use
+    brand-root_candidate_rt-range_normalize_mirror-requires-goal,
+    brand-range_normalize_mirror-returns-goal
 from Rattle.jomodb.crate.proofs.Algebra use
     key_eq_false_of_length_ne, key_eq_false_of_elem_ne, take_length_self, take_suc_append_elem, key_eq_refl,
     key_lt_take_eq, remove_key_take_suc2,
@@ -923,6 +1007,27 @@ from Rattle.jomodb.crate.proofs.Algebra use
     range_entries_filter_take_suc, candidate_tie_ok,
     registry_lookup_ok_tie_registry, append_nil,
     registry_part_take_suc, keys_ascending_drop_short,
+    anyb_take_suc, anyb_append_single,
+    filter_list_take_suc, keys_in_range_take_suc,
+    cells_in_range_take_suc, seps_in_range_take_suc,
+    mirror_activate_leaf_take_suc,
+    mirror_activate_internal_take_suc,
+    mirror_root_registry_take_suc,
+    changed_filter_take_suc, activate_groups_take_suc,
+    cell_list_eq_take_suc, sep_list_eq_take_suc,
+    lookup_cells_take_none, lookup_sep_take_none,
+    groups_pairwise_ok_registry,
+    group_ranges_registry_part_take_suc,
+    cell_list_eq_length_ne, sep_list_eq_length_ne,
+    cell_list_eq_false_of_elem_ne,
+    sep_list_eq_false_of_elem_ne,
+    filter_not_false_id, allb_false_of_get_elem_false,
+    anyb_true_of_get_elem_true, activate_leaf_elem_some,
+    activate_leaf_elem_none, activate_internal_elem_some,
+    activate_internal_elem_none, activate_internal_elem,
+    get_elem_registry_part, get_elem_group_ranges,
+    lookup_cells_some_of_take_none,
+    lookup_sep_some_of_take_none, key_le_not_lt,
     replace_mirror_elem, claim_reset_elem,
     transition_create_orphan, transition_create_lazy_leaf,
     transition_create_lazy_internal,
@@ -1101,6 +1206,137 @@ from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌,
+
+from Rattle.jomodb.crate.needs use
+    brand-candidate_activate_leaf_facts-returns-goal,
+    brand-candidate_activate_internal_facts-returns-goal,
+    brand-candidate_root_facts-returns-goal,
+    brand-exchange_activate_leaf_writer-join-requires-goal,
+    brand-exchange_activate_leaf_writer-join-2-requires-goal,
+    brand-exchange_activate_leaf_writer-join-whole-requires-goal,
+    brand-exchange_activate_leaf_writer-split-rest-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_writer-split-rest-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_writer-returns-goal,
+    brand-exchange_activate_leaf_undo-join-requires-goal,
+    brand-exchange_activate_leaf_undo-join-2-requires-goal,
+    brand-exchange_activate_leaf_undo-join-whole-requires-goal,
+    brand-exchange_activate_leaf_undo-split-rest-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_undo-split-rest-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_undo-returns-goal,
+    brand-exchange_activate_leaf_remark-join-requires-goal,
+    brand-exchange_activate_leaf_remark-join-2-requires-goal,
+    brand-exchange_activate_leaf_remark-join-whole-requires-goal,
+    brand-exchange_activate_leaf_remark-split-rest-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_remark-split-rest-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_remark-returns-goal,
+    brand-exchange_activate_leaf_recovery-join-whole-requires-goal,
+    brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-laws-goal,
+    brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-fits-goal,
+    brand-exchange_activate_leaf_recovery-returns-goal,
+    brand-exchange_activate_internal-join-whole-requires-goal,
+    brand-exchange_activate_internal-split-registry_new-requires-clause-laws-goal,
+    brand-exchange_activate_internal-split-registry_new-requires-clause-fits-goal,
+    brand-exchange_activate_internal-returns-goal,
+    brand-exchange_root_publication-join-requires-goal,
+    brand-exchange_root_publication-join-whole-requires-goal,
+    brand-exchange_root_publication-split-reg_shape-requires-clause-laws-goal,
+    brand-exchange_root_publication-split-reg_shape-requires-clause-fits-goal,
+    brand-exchange_root_publication-split-registry_new-requires-clause-laws-goal,
+    brand-exchange_root_publication-split-registry_new-requires-clause-fits-goal,
+    brand-exchange_root_publication-returns-goal
+from Rattle.jomodb.crate.proofs.Algebra use
+    candidate_map_changed_ok, activate_leaf_unchanged,
+    activate_internal_unchanged, root_unchanged,
+    activate_leaf_apply_facts,
+    activate_internal_apply_facts, root_apply_facts,
+    groups_kind_ok_leaf, groups_kind_ok_internal,
+    groups_level_ok_elim, groups_self_ok_elim,
+    groups_pairwise_ok_elim, leaf_partition_condition,
+    internal_partition_condition,
+    registry_lookup_ok_activate_leaf,
+    allb_is_page_of_leaf, allb_is_page_of_internal,
+    transition_activate_leaf,
+    transition_activate_leaf_undo,
+    transition_activate_leaf_remark,
+    transition_activate_leaf_recovery,
+    transition_activate_internal,
+    transition_root_publication,
+    registry_part_mirror_activate_leaf,
+    registry_part_mirror_activate_internal,
+    registry_part_mirror_root_registry,
+    valid_registry_shape_master, valid_registry_master,
+    valid_registry_append_tail, valid_registry_tail,
+    elem_registry_is_page, mem_page_id_of_elem,
+    valid_registry_view_pin, allb_leb_of_ltb,
+    registry_page_only_part,
+    registry_complete_page_ids, lookup_mirror_elem,
+    set_pinned_cons_not_mem, val_eq_true,
+    append_assoc_sym, elem_registry_of_mirror, valid_registry_view_pin_auth,
+    lookup_last_append, page_assert_of_leaf_parent,
+    page_assert_of_internal_parent, allb_mem_map_prefix,
+    allb_mem_map_append_single,
+    mem_key_false_of_allb_not, mem_key_of_key_eq_elem, elem_of_get_elem,
+    allb_false_of_get_elem_false, allb_take_suc,
+    mem_key_take_suc, pin_mirror_keys_take_suc,
+    map_list_take_suc
+from Rattle.jomodb.specs.Algebra use
+    activate_or_normalize_leaf,
+    activate_or_normalize_internal, page_id_eq,
+    page_assert_of, range_normalize_internal,
+    mirror_pg, mirror_canonical, registry_part,
+    internal_level_eq, leaf_ties, leaf_lookup,
+    val_eq, orphan_mirror, tied_of_mirror,
+    auth_assert_of, class_of_kind, Assert, Elem,
+    AlgKey, self_ok, key_eq, index_ok,
+    mirror_activate_leaf, registry_lookup_ok,
+    is_page_assertion, is_leaf_assertion,
+    lookup_mirror, mirror_activate_internal,
+    is_internal_assertion, internal_level_eq,
+    internal_ties_sep, internal_lookup_sep
+
+from Rattle.jomodb.crate.needs use
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once-exchange_activate_leaf_writer-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once-exchange_activate_leaf_undo-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once-exchange_activate_leaf_remark-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once-exchange_activate_leaf_recovery-requires-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal,
+    brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once-exchange_activate_internal-requires-goal,
+    brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-candidate_activate_internal_facts-_facts-requires-goal,
+    brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-invariant_of-shape_state-goal,
+    brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-returns-goal,
+    brand-impl-RegistryState-B-3-root_publication-closure-1-FnOnce-call_once-exchange_root_publication-requires-goal,
+    brand-impl-RegistryState-B-3-root_publication-closure-3-FnOnce-call_once-with-done-requires-clause-allowed-goal,
+    brand-impl-RegistryState-B-3-root_publication-closure-3-FnOnce-call_once-candidate_root_facts-_facts-requires-goal,
+    brand-mirrors_canonical_rt-returns-then-not-mirror_canonical_rt-goal,
+    brand-auth_key_mem_rt-returns-then-key_eq_vec-goal,
+    brand-auth_keys_all_mem_rt-returns-then-not-auth_key_mem_rt-goal,
+
+from Rattle.jomodb.crate.needs use
+    brand-mirrors_canonical_rt-mirrors_canonical-preserved-goal,
+    brand-auth_key_mem_rt-auth_key_mem-preserved-goal,
+    brand-auth_keys_all_mem_rt-auth_keys_all_mem-preserved-goal,
+    brand-cons_pin_keys_rt-cons_pin_keys-preserved-goal,
+    brand-write_set_keys_rt-write_set_keys-preserved-goal
 
 pub key_eq_lib : (a b : List ℕ)
     → key_eq a b ≡ lib_key_eq a b
@@ -6539,7 +6775,7 @@ brand-impl-RegistryState-B-2-load_or_create-closure-1-FnOnce-call_once-exchange_
 
 pub brand-impl-RegistryState-B-2-snapshot-closure-1-FnOnce-call_once-returns {𝓁} : brand-impl-RegistryState-B-2-snapshot-closure-1-FnOnce-call_once-returns-goal {𝓁}
 brand-impl-RegistryState-B-2-snapshot-closure-1-FnOnce-call_once-returns generics known =
-  grind (known, lookup_mirror_pg, equal_clones)
+  grind only (known, lookup_mirror_pg, equal_clones)
 
 pub brand-impl-RegistryState-B-2-claim_reset-closure-2-FnOnce-call_once-with-done-requires-clause-allowed {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-2-claim_reset-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal {𝓁}
 brand-impl-RegistryState-B-2-claim_reset-closure-2-FnOnce-call_once-with-done-requires-clause-allowed generics known =
@@ -7511,4 +7747,660 @@ brand-impl-MasterState-B-3-undo_tie_remark-closure-2-FnOnce-call_once-returns ge
 
 pub brand-impl-RegistryState-B-2-recovery_tie-closure-2-FnOnce-call_once-returns {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ → ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-2-recovery_tie-closure-2-FnOnce-call_once-returns-goal {𝓁}
 brand-impl-RegistryState-B-2-recovery_tie-closure-2-FnOnce-call_once-returns generics known =
+  grind (known)
+
+-- Tier B phase 5 chunk 4 brand helper goals: each loop
+-- invariant is the specs map/predicate over the processed
+-- prefix, preserved by the matching take-suc lemma.
+pub brand-keys_in_range_vec-keys_in_range_vec-preserved {𝓁} : brand-keys_in_range_vec-keys_in_range_vec-preserved-goal {𝓁}
+brand-keys_in_range_vec-keys_in_range_vec-preserved known =
+  grind (known, equal_clones, known.keys_in_range_vec.invariant, keys_in_range_take_suc known.args.low.now known.args.high.now known.args.keys.now known.keys_in_range_vec.i known.element-keys.value known.element-keys.is, append_nil)
+
+pub brand-group_ties_key_rt-returns-then-leaf_ties_mirror_rt {𝓁} : brand-group_ties_key_rt-returns-then-leaf_ties_mirror_rt-goal {𝓁}
+unfolding group_ties_key
+brand-group_ties_key_rt-returns-then-leaf_ties_mirror_rt known =
+  grind (known, equal_clones, anyb_true_of_get_elem_true (λ g. leaf_ties g known.args.key.now) (registry_part known.args.groups.now) known.group_ties.i (page_assert_of known.element-groups.value) (get_elem_registry_part known.args.groups.now known.group_ties.i known.element-groups.value known.element-groups.is) (grind only (known)))
+
+pub brand-group_ties_key_rt-group_ties-preserved {𝓁} : brand-group_ties_key_rt-group_ties-preserved-goal {𝓁}
+unfolding group_ties_key
+brand-group_ties_key_rt-group_ties-preserved known =
+  grind (known, equal_clones, known.group_ties.invariant, registry_part_take_suc known.args.groups.now known.group_ties.i known.element-groups.value known.element-groups.is, anyb_append_single (λ g. leaf_ties g known.args.key.now) (registry_part (take known.group_ties.i known.args.groups.now)) (page_assert_of known.element-groups.value))
+
+pub brand-filter_not_group_ties-filter_group_ties-preserved {𝓁} : brand-filter_not_group_ties-filter_group_ties-preserved-goal {𝓁}
+brand-filter_not_group_ties-filter_group_ties-preserved known =
+  grind (known, equal_clones, known.filter_group_ties.invariant, filter_list_take_suc (λ k. not (group_ties_key (registry_part known.args.groups.now) k)) known.args.keys.now known.filter_group_ties.i known.element-keys.value known.element-keys.is, append_nil)
+
+pub brand-any_key_in_range_rt-returns-then-in_range_opt {𝓁} : brand-any_key_in_range_rt-returns-then-in_range_opt-goal {𝓁}
+brand-any_key_in_range_rt-returns-then-in_range_opt known =
+  grind (known, equal_clones, anyb_true_of_get_elem_true (in_range known.args.low.now known.args.high.now) known.args.keys.now known.any_key_in_range.i known.element-keys.value known.element-keys.is (grind only (known)))
+
+pub brand-any_key_in_range_rt-any_key_in_range-preserved {𝓁} : brand-any_key_in_range_rt-any_key_in_range-preserved-goal {𝓁}
+brand-any_key_in_range_rt-any_key_in_range-preserved known =
+  grind (known, equal_clones, known.any_key_in_range.invariant, anyb_take_suc (in_range known.args.low.now known.args.high.now) known.args.keys.now known.any_key_in_range.i known.element-keys.value known.element-keys.is)
+
+pub brand-any_group_ties_rt-returns-then-group_ties_key_rt {𝓁} : brand-any_group_ties_rt-returns-then-group_ties_key_rt-goal {𝓁}
+brand-any_group_ties_rt-returns-then-group_ties_key_rt known =
+  grind (known, equal_clones, anyb_true_of_get_elem_true (group_ties_key (registry_part known.args.groups.now)) known.args.keys.now known.any_group_ties.i known.element-keys.value known.element-keys.is (grind only (known)))
+
+pub brand-any_group_ties_rt-any_group_ties-preserved {𝓁} : brand-any_group_ties_rt-any_group_ties-preserved-goal {𝓁}
+brand-any_group_ties_rt-any_group_ties-preserved known =
+  grind (known, equal_clones, known.any_group_ties.invariant, anyb_take_suc (group_ties_key (registry_part known.args.groups.now)) known.args.keys.now known.any_group_ties.i known.element-keys.value known.element-keys.is)
+
+pub brand-group_range_contains_rt-returns-then-range_overlap_rt {𝓁} : brand-group_range_contains_rt-returns-then-range_overlap_rt-goal {𝓁}
+unfolding group_range_contains
+brand-group_range_contains_rt-returns-then-range_overlap_rt known =
+  grind (known, equal_clones, anyb_true_of_get_elem_true (λ g. group_ties_in_range g known.args.low.now known.args.high.now) (registry_part known.args.groups.now) known.group_range_contains.i (page_assert_of known.element-groups.value) (get_elem_registry_part known.args.groups.now known.group_range_contains.i known.element-groups.value known.element-groups.is) (grind only (known)))
+
+pub brand-group_range_contains_rt-returns-then-any_key_in_range_rt {𝓁} : brand-group_range_contains_rt-returns-then-any_key_in_range_rt-goal {𝓁}
+unfolding group_range_contains
+brand-group_range_contains_rt-returns-then-any_key_in_range_rt known =
+  grind (known, equal_clones, anyb_true_of_get_elem_true (λ g. group_ties_in_range g known.args.low.now known.args.high.now) (registry_part known.args.groups.now) known.group_range_contains.i (page_assert_of known.element-groups.value) (get_elem_registry_part known.args.groups.now known.group_range_contains.i known.element-groups.value known.element-groups.is) (grind only (known)))
+
+pub brand-group_range_contains_rt-group_range_contains-preserved {𝓁} : brand-group_range_contains_rt-group_range_contains-preserved-goal {𝓁}
+unfolding group_range_contains
+brand-group_range_contains_rt-group_range_contains-preserved known =
+  grind (known, equal_clones, known.group_range_contains.invariant, registry_part_take_suc known.args.groups.now known.group_range_contains.i known.element-groups.value known.element-groups.is, anyb_append_single (λ g. group_ties_in_range g known.args.low.now known.args.high.now) (registry_part (take known.group_range_contains.i known.args.groups.now)) (page_assert_of known.element-groups.value))
+
+pub brand-range_overlap_rt-returns {𝓁} : brand-range_overlap_rt-returns-goal {𝓁}
+unfolding range_overlap range_disjoint high_le_low
+brand-range_overlap_rt-returns known =
+  grind (known, key_le_not_lt)
+
+pub brand-overlaps_any_rt-returns-then-range_overlap_rt {𝓁} : brand-overlaps_any_rt-returns-then-range_overlap_rt-goal {𝓁}
+unfolding overlaps_any
+brand-overlaps_any_rt-returns-then-range_overlap_rt known =
+  grind (known, equal_clones, anyb_true_of_get_elem_true (λ range. range_overlap known.args.low.now known.args.high.now range.0 range.1) (group_ranges (registry_part known.args.groups.now)) known.overlaps_any.i (known.element-groups.value.0.3, known.element-groups.value.0.4) (get_elem_group_ranges known.args.groups.now known.overlaps_any.i known.element-groups.value known.element-groups.is (grind only (known))) (grind only (known)))
+
+pub brand-overlaps_any_rt-overlaps_any-preserved {𝓁} : brand-overlaps_any_rt-overlaps_any-preserved-goal {𝓁}
+unfolding overlaps_any
+brand-overlaps_any_rt-overlaps_any-preserved known =
+  grind (known, equal_clones, known.overlaps_any.invariant, group_ranges_registry_part_take_suc known.args.groups.now known.overlaps_any.i known.element-groups.value known.element-groups.is (grind (known, allb_elim, elem_of_get_elem known.args.groups.now known.overlaps_any.i known.element-groups.value known.element-groups.is)), anyb_append_single (λ range. range_overlap known.args.low.now known.args.high.now range.0 range.1) (group_ranges (registry_part (take known.overlaps_any.i known.args.groups.now))) (known.element-groups.value.0.3, known.element-groups.value.0.4), allb_elim)
+
+pub brand-group_ids_rt-group_ids-preserved {𝓁} : brand-group_ids_rt-group_ids-preserved-goal {𝓁}
+brand-group_ids_rt-group_ids-preserved known =
+  grind (known, equal_clones, known.group_ids.invariant, take_suc_append_elem known.args.groups.now known.group_ids.i known.element-groups.value known.element-groups.is, map_list_append_single)
+
+pub brand-activate_groups_rt-activate_group_mirror_rt-requires {𝓁} : brand-activate_groups_rt-activate_group_mirror_rt-requires-goal {𝓁}
+brand-activate_groups_rt-activate_group_mirror_rt-requires known =
+  grind (known, equal_clones, allb_elim mirror_canonical known.args.templates.now known.element-templates.value (grind only (known)) (elem_of_get_elem known.args.templates.now known.activate_groups.i known.element-templates.value known.element-templates.is))
+
+pub brand-activate_groups_rt-activate_groups-preserved {𝓁} : brand-activate_groups_rt-activate_groups-preserved-goal {𝓁}
+brand-activate_groups_rt-activate_groups-preserved known =
+  grind (known, equal_clones, known.activate_groups.invariant, activate_groups_take_suc known.args.parent.now known.args.templates.now known.args.trigger.now known.activate_groups.i known.element-templates.value known.element-templates.is)
+
+pub brand-activate_candidate_leaf_rt-activate_normalize_leaf_mirror-requires {𝓁} : brand-activate_candidate_leaf_rt-activate_normalize_leaf_mirror-requires-goal {𝓁}
+brand-activate_candidate_leaf_rt-activate_normalize_leaf_mirror-requires known =
+  grind (known, equal_clones, allb_elim mirror_canonical known.args.mirrors.now known.element-mirrors.value (grind only (known)) (elem_of_get_elem known.args.mirrors.now known.activate_candidate_leaf.i known.element-mirrors.value known.element-mirrors.is))
+
+pub brand-activate_candidate_leaf_rt-activate_candidate_leaf-preserved {𝓁} : brand-activate_candidate_leaf_rt-activate_candidate_leaf-preserved-goal {𝓁}
+unfolding activate_or_normalize_leaf lookup_group page_id_or_zero group_or is_none_option is_page_assertion page_assert_of assert_to_mirror activate_normalize_leaf
+brand-activate_candidate_leaf_rt-activate_candidate_leaf-preserved known =
+  grind (known, equal_clones, known.activate_candidate_leaf.invariant, mirror_activate_leaf_take_suc known.args.groups.now known.args.mirrors.now known.activate_candidate_leaf.i known.element-mirrors.value known.element-mirrors.is, activate_leaf_elem_some, activate_leaf_elem_none, allb_elim, lookup_mirror_elem)
+
+pub brand-activate_normalize_internal_mirror-returns {𝓁} : brand-activate_normalize_internal_mirror-returns-goal {𝓁}
+unfolding activate_normalize_internal page_assert_of assert_to_mirror downgrade_tied overlaps_any group_ranges
+brand-activate_normalize_internal_mirror-returns known =
+  grind (known, equal_clones, filter_not_false_id, assert_to_mirror_page_assert_of known.args.mirror.now (grind only (known)))
+
+pub brand-activate_candidate_internal_rt-activate_normalize_internal_mirror-requires {𝓁} : brand-activate_candidate_internal_rt-activate_normalize_internal_mirror-requires-goal {𝓁}
+brand-activate_candidate_internal_rt-activate_normalize_internal_mirror-requires known =
+  grind (known, equal_clones, allb_elim mirror_canonical known.args.mirrors.now known.element-mirrors.value (grind only (known)) (elem_of_get_elem known.args.mirrors.now known.activate_candidate_internal.i known.element-mirrors.value known.element-mirrors.is))
+
+pub brand-activate_candidate_internal_rt-activate_candidate_internal-preserved {𝓁} : brand-activate_candidate_internal_rt-activate_candidate_internal-preserved-goal {𝓁}
+unfolding activate_or_normalize_internal lookup_group page_id_or_zero group_or is_none_option is_page_assertion page_assert_of assert_to_mirror activate_normalize_internal
+brand-activate_candidate_internal_rt-activate_candidate_internal-preserved known =
+  grind (known, known.activate_candidate_internal.invariant, mirror_activate_internal_take_suc known.args.level known.args.groups.now known.args.mirrors.now known.activate_candidate_internal.i known.element-mirrors.value known.element-mirrors.is, activate_internal_elem known.args.level known.args.groups.now known.element-mirrors.value (grind only (known)), append_nil (mirror_activate_internal known.args.level known.args.groups.now (take known.activate_candidate_internal.i known.args.mirrors.now)))
+
+pub brand-root_candidate_rt-root_candidate-preserved {𝓁} : brand-root_candidate_rt-root_candidate-preserved-goal {𝓁}
+unfolding range_normalize_internal page_assert_of assert_to_mirror downgrade_tied page_id_eq
+brand-root_candidate_rt-root_candidate-preserved known =
+  grind (known, known.root_candidate.invariant, mirror_root_registry_take_suc known.args.level known.args.root.now known.args.mirrors.now known.root_candidate.i known.element-mirrors.value known.element-mirrors.is, filter_not_false_id (keys_in_range known.element-mirrors.value.0.3 known.element-mirrors.value.0.4 (sep_keys known.element-mirrors.value.1.1)), append_nil (mirror_root_registry known.args.level known.args.root.now (take known.root_candidate.i known.args.mirrors.now)), assert_to_mirror_page_assert_of known.args.root.now (grind only (known)))
+
+pub brand-activate_changed_leaf_rt-activate_changed_leaf-preserved {𝓁} : brand-activate_changed_leaf_rt-activate_changed_leaf-preserved-goal {𝓁}
+unfolding activate_changed_leaf_mirror page_ids_of mem_nat
+brand-activate_changed_leaf_rt-activate_changed_leaf-preserved known =
+  grind (known, known.activate_changed_leaf.invariant, changed_filter_take_suc (activate_changed_leaf_mirror known.args.groups.now) known.args.mirrors.now known.activate_changed_leaf.i known.element-mirrors.value known.element-mirrors.is, append_nil)
+
+pub brand-activate_changed_internal_rt-activate_changed_internal-preserved {𝓁} : brand-activate_changed_internal_rt-activate_changed_internal-preserved-goal {𝓁}
+unfolding activate_changed_internal_mirror page_ids_of mem_nat
+brand-activate_changed_internal_rt-activate_changed_internal-preserved known =
+  grind (known, known.activate_changed_internal.invariant, changed_filter_take_suc (activate_changed_internal_mirror known.args.level known.args.groups.now) known.args.mirrors.now known.activate_changed_internal.i known.element-mirrors.value known.element-mirrors.is, append_nil)
+
+pub brand-root_changed_rt-root_changed-preserved {𝓁} : brand-root_changed_rt-root_changed-preserved-goal {𝓁}
+unfolding root_changed_mirror
+brand-root_changed_rt-root_changed-preserved known =
+  grind (known, known.root_changed.invariant, changed_filter_take_suc (root_changed_mirror known.args.level known.args.root.now) known.args.mirrors.now known.root_changed.i known.element-mirrors.value known.element-mirrors.is, append_nil)
+
+pub brand-cells_in_range_rt-cells_in_range-preserved {𝓁} : brand-cells_in_range_rt-cells_in_range-preserved-goal {𝓁}
+brand-cells_in_range_rt-cells_in_range-preserved known =
+  grind (known, equal_clones, known.cells_in_range.invariant, cells_in_range_take_suc known.args.low.now known.args.high.now known.args.cells.now known.cells_in_range.i known.element-cells.value known.element-cells.is, append_nil)
+
+pub brand-seps_in_range_rt-seps_in_range-preserved {𝓁} : brand-seps_in_range_rt-seps_in_range-preserved-goal {𝓁}
+brand-seps_in_range_rt-seps_in_range-preserved known =
+  grind (known, equal_clones, known.seps_in_range.invariant, seps_in_range_take_suc known.args.low.now known.args.high.now known.args.seps.now known.seps_in_range.i known.element-seps.value known.element-seps.is, append_nil)
+
+pub brand-cell_list_eq_rt-returns-then-len-len {𝓁} : brand-cell_list_eq_rt-returns-then-len-len-goal {𝓁}
+brand-cell_list_eq_rt-returns-then-len-len known =
+  grind (known, equal_clones, cell_list_eq_length_ne known.args.a.now known.args.b.now (grind only (known)))
+
+pub brand-cell_list_eq_rt-returns-then-not-key_eq_vec {𝓁} : brand-cell_list_eq_rt-returns-then-not-key_eq_vec-goal {𝓁}
+brand-cell_list_eq_rt-returns-then-not-key_eq_vec known =
+  grind (known, equal_clones, cell_list_eq_false_of_elem_ne known.args.a.now known.args.b.now known.cell_list_eq.i known.element-a.value known.element-b.value known.element-a.is known.element-b.is (grind only (known)))
+
+pub brand-cell_list_eq_rt-cell_list_eq-preserved {𝓁} : brand-cell_list_eq_rt-cell_list_eq-preserved-goal {𝓁}
+brand-cell_list_eq_rt-cell_list_eq-preserved known =
+  grind (known, equal_clones, known.cell_list_eq.invariant, cell_list_eq_take_suc known.args.a.now known.args.b.now known.cell_list_eq.i known.element-a.value known.element-b.value known.element-a.is known.element-b.is)
+
+pub brand-sep_list_eq_rt-returns-then-len-len {𝓁} : brand-sep_list_eq_rt-returns-then-len-len-goal {𝓁}
+brand-sep_list_eq_rt-returns-then-len-len known =
+  grind (known, equal_clones, sep_list_eq_length_ne known.args.a.now known.args.b.now (grind only (known)))
+
+pub brand-sep_list_eq_rt-returns-then-a-b {𝓁} : brand-sep_list_eq_rt-returns-then-a-b-goal {𝓁}
+brand-sep_list_eq_rt-returns-then-a-b known =
+  grind (known, equal_clones, sep_list_eq_false_of_elem_ne known.args.a.now known.args.b.now known.sep_list_eq.i known.element-a.value known.element-b.value known.element-a.is known.element-b.is (grind only (known)))
+
+pub brand-sep_list_eq_rt-sep_list_eq-preserved {𝓁} : brand-sep_list_eq_rt-sep_list_eq-preserved-goal {𝓁}
+brand-sep_list_eq_rt-sep_list_eq-preserved known =
+  grind (known, equal_clones, known.sep_list_eq.invariant, sep_list_eq_take_suc known.args.a.now known.args.b.now known.sep_list_eq.i known.element-a.value known.element-b.value known.element-a.is known.element-b.is)
+
+pub brand-lookup_cells_rt-returns-then-key_eq_vec {𝓁} : brand-lookup_cells_rt-returns-then-key_eq_vec-goal {𝓁}
+brand-lookup_cells_rt-returns-then-key_eq_vec known =
+  grind (known, equal_clones, known.lookup_cells.invariant, lookup_cells_some_of_take_none known.args.cells.now known.args.key.now known.lookup_cells.i known.element-cells.value known.element-cells.is (grind only (known, known.lookup_cells.invariant)) (grind only (known)))
+
+pub brand-lookup_cells_rt-lookup_cells-preserved {𝓁} : brand-lookup_cells_rt-lookup_cells-preserved-goal {𝓁}
+brand-lookup_cells_rt-lookup_cells-preserved known =
+  grind (known, equal_clones, known.lookup_cells.invariant, lookup_cells_take_none known.args.cells.now known.args.key.now known.lookup_cells.i known.element-cells.value known.element-cells.is (grind only (known, known.lookup_cells.invariant)))
+
+pub brand-lookup_sep_rt-returns-then-key_eq_vec {𝓁} : brand-lookup_sep_rt-returns-then-key_eq_vec-goal {𝓁}
+brand-lookup_sep_rt-returns-then-key_eq_vec known =
+  grind (known, equal_clones, known.lookup_sep.invariant, lookup_sep_some_of_take_none known.args.seps.now known.args.key.now known.lookup_sep.i known.element-seps.value known.element-seps.is (grind only (known, known.lookup_sep.invariant)) (grind only (known)))
+
+pub brand-lookup_sep_rt-lookup_sep-preserved {𝓁} : brand-lookup_sep_rt-lookup_sep-preserved-goal {𝓁}
+brand-lookup_sep_rt-lookup_sep-preserved known =
+  grind (known, equal_clones, known.lookup_sep.invariant, lookup_sep_take_none known.args.seps.now known.args.key.now known.lookup_sep.i known.element-seps.value known.element-seps.is (grind only (known, known.lookup_sep.invariant)))
+
+pub brand-leaf_group_keys_ok_rt-returns-then-not-parent_case {𝓁} : brand-leaf_group_keys_ok_rt-returns-then-not-parent_case-goal {𝓁}
+brand-leaf_group_keys_ok_rt-returns-then-not-parent_case known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ k. (lib_key_eq k known.args.trigger.now && val_eq (lookup_cells known.args.group.now.1.0 k) known.args.applied.now) || (leaf_ties (page_assert_of known.args.parent.now) k && val_eq (lookup_cells known.args.group.now.1.0 k) (lookup_cells known.args.parent.now.1.0 k))) known.args.group.now.1.7 known.leaf_group_keys.i known.element-value.value (grind only (known)) (grind only (known)))
+
+pub brand-leaf_group_keys_ok_rt-leaf_group_keys-preserved {𝓁} : brand-leaf_group_keys_ok_rt-leaf_group_keys-preserved-goal {𝓁}
+brand-leaf_group_keys_ok_rt-leaf_group_keys-preserved known =
+  grind (known, equal_clones, known.leaf_group_keys.invariant, allb_take_suc (λ k. (lib_key_eq k known.args.trigger.now && val_eq (lookup_cells known.args.group.now.1.0 k) known.args.applied.now) || (leaf_ties (page_assert_of known.args.parent.now) k && val_eq (lookup_cells known.args.group.now.1.0 k) (lookup_cells known.args.parent.now.1.0 k))) known.args.group.now.1.7 known.leaf_group_keys.i known.element-value.value (grind only (known)))
+
+pub brand-leaf_partition_ok_rt-returns-then-not-leaf_group_partition_ok_rt {𝓁} : brand-leaf_partition_ok_rt-returns-then-not-leaf_group_partition_ok_rt-goal {𝓁}
+unfolding leaf_partition_ok
+brand-leaf_partition_ok_rt-returns-then-not-leaf_group_partition_ok_rt known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ group. leaf_group_partition_ok known.args.parent.now group known.args.trigger.now known.args.applied.now) known.args.groups.now known.leaf_partition.i known.element-groups.value known.element-groups.is (grind only (known)))
+
+pub brand-leaf_partition_ok_rt-leaf_partition-preserved {𝓁} : brand-leaf_partition_ok_rt-leaf_partition-preserved-goal {𝓁}
+unfolding leaf_partition_ok
+brand-leaf_partition_ok_rt-leaf_partition-preserved known =
+  grind (known, equal_clones, known.leaf_partition.invariant, allb_take_suc (λ group. leaf_group_partition_ok known.args.parent.now group known.args.trigger.now known.args.applied.now) known.args.groups.now known.leaf_partition.i known.element-groups.value known.element-groups.is)
+
+pub brand-internal_group_keys_ok_rt-returns-then-not-parent_case {𝓁} : brand-internal_group_keys_ok_rt-returns-then-not-parent_case-goal {𝓁}
+brand-internal_group_keys_ok_rt-returns-then-not-parent_case known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ k. (lib_key_eq k known.args.trigger.now && opt_nat_eq (lookup_sep known.args.group.now.1.1 k) (Some known.args.child)) || (internal_ties_sep (page_assert_of known.args.parent.now) k && opt_nat_eq (lookup_sep known.args.group.now.1.1 k) (lookup_sep known.args.parent.now.1.1 k))) known.args.group.now.1.7 known.internal_group_keys.i known.element-value.value (grind only (known)) (grind only (known)))
+
+pub brand-internal_group_keys_ok_rt-internal_group_keys-preserved {𝓁} : brand-internal_group_keys_ok_rt-internal_group_keys-preserved-goal {𝓁}
+brand-internal_group_keys_ok_rt-internal_group_keys-preserved known =
+  grind (known, equal_clones, known.internal_group_keys.invariant, allb_take_suc (λ k. (lib_key_eq k known.args.trigger.now && opt_nat_eq (lookup_sep known.args.group.now.1.1 k) (Some known.args.child)) || (internal_ties_sep (page_assert_of known.args.parent.now) k && opt_nat_eq (lookup_sep known.args.group.now.1.1 k) (lookup_sep known.args.parent.now.1.1 k))) known.args.group.now.1.7 known.internal_group_keys.i known.element-value.value (grind only (known)))
+
+pub brand-internal_partition_ok_rt-returns-then-not-internal_group_partition_ok_rt {𝓁} : brand-internal_partition_ok_rt-returns-then-not-internal_group_partition_ok_rt-goal {𝓁}
+unfolding internal_partition_ok
+brand-internal_partition_ok_rt-returns-then-not-internal_group_partition_ok_rt known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ group. internal_group_partition_ok known.args.parent.now group known.args.trigger.now known.args.child) known.args.groups.now known.internal_partition.i known.element-groups.value known.element-groups.is (grind only (known)))
+
+pub brand-internal_partition_ok_rt-internal_partition-preserved {𝓁} : brand-internal_partition_ok_rt-internal_partition-preserved-goal {𝓁}
+unfolding internal_partition_ok
+brand-internal_partition_ok_rt-internal_partition-preserved known =
+  grind (known, equal_clones, known.internal_partition.invariant, allb_take_suc (λ group. internal_group_partition_ok known.args.parent.now group known.args.trigger.now known.args.child) known.args.groups.now known.internal_partition.i known.element-groups.value known.element-groups.is)
+
+pub brand-groups_self_ok_rt-returns-then-not-self_ok_mirror_rt {𝓁} : brand-groups_self_ok_rt-returns-then-not-self_ok_mirror_rt-goal {𝓁}
+unfolding groups_self_ok
+brand-groups_self_ok_rt-returns-then-not-self_ok_mirror_rt known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ m. self_ok (page_assert_of m)) known.args.groups.now known.groups_self.i known.element-groups.value known.element-groups.is (grind only (known)))
+
+pub brand-groups_self_ok_rt-groups_self-preserved {𝓁} : brand-groups_self_ok_rt-groups_self-preserved-goal {𝓁}
+unfolding groups_self_ok
+brand-groups_self_ok_rt-groups_self-preserved known =
+  grind (known, equal_clones, known.groups_self.invariant, allb_take_suc (λ m. self_ok (page_assert_of m)) known.args.groups.now known.groups_self.i known.element-groups.value known.element-groups.is)
+
+pub brand-pair_ok_all_rt-returns-then-not-pair_ok_mirror_rt {𝓁} : brand-pair_ok_all_rt-returns-then-not-pair_ok_mirror_rt-goal {𝓁}
+brand-pair_ok_all_rt-returns-then-not-pair_ok_mirror_rt known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (pair_ok (page_assert_of known.args.a.now)) (registry_part known.args.groups.now) known.pair_ok_all.i (page_assert_of known.element-groups.value) (get_elem_registry_part known.args.groups.now known.pair_ok_all.i known.element-groups.value known.element-groups.is) (grind only (known)))
+
+pub brand-pair_ok_all_rt-pair_ok_all-preserved {𝓁} : brand-pair_ok_all_rt-pair_ok_all-preserved-goal {𝓁}
+brand-pair_ok_all_rt-pair_ok_all-preserved known =
+  grind (known, equal_clones, known.pair_ok_all.invariant, registry_part_take_suc known.args.groups.now known.pair_ok_all.i known.element-groups.value known.element-groups.is, allb_append_single_gen (pair_ok (page_assert_of known.args.a.now)) (registry_part (take known.pair_ok_all.i known.args.groups.now)) (page_assert_of known.element-groups.value))
+
+pub brand-groups_pairwise_ok_rt-returns-then-i-len {𝓁} : brand-groups_pairwise_ok_rt-returns-then-i-len-goal {𝓁}
+brand-groups_pairwise_ok_rt-returns-then-i-len known =
+  grind (known, equal_clones, known.groups_pairwise.invariant, groups_pairwise_ok_registry known.args.groups.now, take_length_self known.args.groups.now)
+
+pub brand-groups_pairwise_ok_rt-returns-then-not-pair_ok_all_rt {𝓁} : brand-groups_pairwise_ok_rt-returns-then-not-pair_ok_all_rt-goal {𝓁}
+brand-groups_pairwise_ok_rt-returns-then-not-pair_ok_all_rt known =
+  grind (known, equal_clones, groups_pairwise_ok_registry known.args.groups.now, allb_false_of_get_elem_false (λ a. allb (pair_ok (page_assert_of a)) (registry_part known.args.groups.now)) known.args.groups.now known.groups_pairwise.i known.element-groups.value known.element-groups.is (grind only (known)))
+
+pub brand-groups_pairwise_ok_rt-groups_pairwise-preserved {𝓁} : brand-groups_pairwise_ok_rt-groups_pairwise-preserved-goal {𝓁}
+brand-groups_pairwise_ok_rt-groups_pairwise-preserved known =
+  grind (known, equal_clones, known.groups_pairwise.invariant, allb_take_suc (λ a. allb (pair_ok (page_assert_of a)) (registry_part known.args.groups.now)) known.args.groups.now known.groups_pairwise.i known.element-groups.value known.element-groups.is)
+
+pub brand-groups_kind_ok_rt-returns-then-groups-kind {𝓁} : brand-groups_kind_ok_rt-returns-then-groups-kind-goal {𝓁}
+unfolding groups_kind_ok
+brand-groups_kind_ok_rt-returns-then-groups-kind known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ m. eqb m.0.0 known.args.kind) known.args.groups.now known.groups_kind.i known.element-groups.value known.element-groups.is (grind only (known)))
+
+pub brand-groups_kind_ok_rt-groups_kind-preserved {𝓁} : brand-groups_kind_ok_rt-groups_kind-preserved-goal {𝓁}
+unfolding groups_kind_ok
+brand-groups_kind_ok_rt-groups_kind-preserved known =
+  grind (known, equal_clones, known.groups_kind.invariant, allb_take_suc (λ m. eqb m.0.0 known.args.kind) known.args.groups.now known.groups_kind.i known.element-groups.value known.element-groups.is)
+
+pub brand-groups_level_ok_rt-returns-then-groups-level {𝓁} : brand-groups_level_ok_rt-returns-then-groups-level-goal {𝓁}
+unfolding groups_level_ok
+brand-groups_level_ok_rt-returns-then-groups-level known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ m. eqb m.0.2 known.args.level) known.args.groups.now known.groups_level.i known.element-groups.value known.element-groups.is (grind only (known)))
+
+pub brand-groups_level_ok_rt-groups_level-preserved {𝓁} : brand-groups_level_ok_rt-groups_level-preserved-goal {𝓁}
+unfolding groups_level_ok
+brand-groups_level_ok_rt-groups_level-preserved known =
+  grind (known, equal_clones, known.groups_level.invariant, allb_take_suc (λ m. eqb m.0.2 known.args.level) known.args.groups.now known.groups_level.i known.element-groups.value known.element-groups.is)
+
+pub brand-groups_trigger_lookup_rt-returns-then-not-val_eq_rt {𝓁} : brand-groups_trigger_lookup_rt-returns-then-not-val_eq_rt-goal {𝓁}
+brand-groups_trigger_lookup_rt-returns-then-not-val_eq_rt known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ g. not (leaf_ties g known.args.key.now) || val_eq (leaf_lookup g known.args.key.now) known.args.applied.now) (registry_part known.args.groups.now) known.groups_trigger_lookup.i (page_assert_of known.element-groups.value) (get_elem_registry_part known.args.groups.now known.groups_trigger_lookup.i known.element-groups.value known.element-groups.is) (grind only (known)))
+
+pub brand-groups_trigger_lookup_rt-groups_trigger_lookup-preserved {𝓁} : brand-groups_trigger_lookup_rt-groups_trigger_lookup-preserved-goal {𝓁}
+brand-groups_trigger_lookup_rt-groups_trigger_lookup-preserved known =
+  grind (known, equal_clones, known.groups_trigger_lookup.invariant, registry_part_take_suc known.args.groups.now known.groups_trigger_lookup.i known.element-groups.value known.element-groups.is, allb_append_single_gen (λ g. not (leaf_ties g known.args.key.now) || val_eq (leaf_lookup g known.args.key.now) known.args.applied.now) (registry_part (take known.groups_trigger_lookup.i known.args.groups.now)) (page_assert_of known.element-groups.value))
+
+pub brand-pair_ok_keys_rt-returns-then-not-val_eq_rt {𝓁} : brand-pair_ok_keys_rt-returns-then-not-val_eq_rt-goal {𝓁}
+brand-pair_ok_keys_rt-returns-then-not-val_eq_rt known =
+  grind (known, equal_clones, allb_false_of_get_elem_false (λ k. not (tied_contains (tied_of_mirror known.args.a.now.1.6 known.args.a.now.1.7) known.args.a.now.0.3 known.args.a.now.0.4 k && tied_contains (tied_of_mirror known.args.b.now.1.6 known.args.b.now.1.7) known.args.b.now.0.3 known.args.b.now.0.4 k) || val_eq (lookup_cells known.args.a.now.1.0 k) (lookup_cells known.args.b.now.1.0 k)) known.args.keys.now known.pair_ok_keys.i known.element-keys.value known.element-keys.is (grind only (known)))
+
+pub brand-pair_ok_keys_rt-pair_ok_keys-preserved {𝓁} : brand-pair_ok_keys_rt-pair_ok_keys-preserved-goal {𝓁}
+brand-pair_ok_keys_rt-pair_ok_keys-preserved known =
+  grind (known, equal_clones, known.pair_ok_keys.invariant, allb_take_suc (λ k. not (tied_contains (tied_of_mirror known.args.a.now.1.6 known.args.a.now.1.7) known.args.a.now.0.3 known.args.a.now.0.4 k && tied_contains (tied_of_mirror known.args.b.now.1.6 known.args.b.now.1.7) known.args.b.now.0.3 known.args.b.now.0.4 k) || val_eq (lookup_cells known.args.a.now.1.0 k) (lookup_cells known.args.b.now.1.0 k)) known.args.keys.now known.pair_ok_keys.i known.element-keys.value known.element-keys.is)
+
+pub brand-root_candidate_rt-range_normalize_mirror-requires {𝓁} : brand-root_candidate_rt-range_normalize_mirror-requires-goal {𝓁}
+brand-root_candidate_rt-range_normalize_mirror-requires known =
+  grind (known, allb_elim mirror_canonical known.args.mirrors.now known.element-mirrors.value (grind only (known)) (elem_of_get_elem known.args.mirrors.now known.root_candidate.i known.element-mirrors.value known.element-mirrors.is))
+
+pub brand-range_normalize_mirror-returns {𝓁} : brand-range_normalize_mirror-returns-goal {𝓁}
+unfolding range_normalize_internal page_assert_of assert_to_mirror downgrade_tied
+brand-range_normalize_mirror-returns known =
+  grind (known, equal_clones, filter_not_false_id, assert_to_mirror_page_assert_of known.args.mirror.now (grind only (known)))
+
+pub brand-candidate_activate_leaf_facts-returns {𝓁} : brand-candidate_activate_leaf_facts-returns-goal {𝓁}
+brand-candidate_activate_leaf_facts-returns known =
+  grind only (known, key_eq_lib,
+    candidate_map_changed_ok (activate_or_normalize_leaf (registry_part known.args.groups.now)) known.args.mirrors.now known.args.known.now known.args.bound known.args.changed.now known.args.tied.now known.args.range.now known.args.pos.now
+      (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+      (λ m elem not_changed. activate_leaf_unchanged known.args.groups.now known.args.mirrors.now m elem (allb_elim mirror_canonical known.args.mirrors.now m (grind only (known)) elem) (grind only (known, not_changed)))
+      (λ m elem. activate_leaf_apply_facts (registry_part known.args.groups.now) m (allb_is_page_of_leaf (registry_part known.args.groups.now) (groups_kind_ok_leaf known.args.groups.now (grind only (known))))),
+    registry_lookup_ok_activate_leaf known.args.groups.now known.args.mirrors.now known.args.trigger.now known.args.applied.now (grind only (known)) (grind only (known)),
+    groups_kind_ok_leaf known.args.groups.now (grind only (known)),
+    allb_is_page_of_leaf (registry_part known.args.groups.now) (groups_kind_ok_leaf known.args.groups.now (grind only (known))),
+    groups_self_ok_elim known.args.groups.now (grind only (known)),
+    groups_pairwise_ok_elim known.args.groups.now (grind only (known)),
+    leaf_partition_condition known.args.parent.now known.args.groups.now known.args.trigger.now known.args.applied.now (grind only (known)) (grind only (known)) (grind only (known)))
+
+pub brand-candidate_activate_internal_facts-returns {𝓁} : brand-candidate_activate_internal_facts-returns-goal {𝓁}
+brand-candidate_activate_internal_facts-returns known =
+  grind only (known, key_eq_lib,
+    candidate_map_changed_ok (activate_or_normalize_internal known.args.level (registry_part known.args.groups.now)) known.args.mirrors.now known.args.known.now known.args.bound known.args.changed.now known.args.tied.now known.args.range.now known.args.pos.now
+      (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+      (λ m elem not_changed. activate_internal_unchanged known.args.level known.args.groups.now known.args.mirrors.now m elem (allb_elim mirror_canonical known.args.mirrors.now m (grind only (known)) elem) (grind only (known, not_changed)))
+      (λ m elem. activate_internal_apply_facts known.args.level (registry_part known.args.groups.now) m (allb_is_page_of_internal (registry_part known.args.groups.now) (groups_kind_ok_internal known.args.groups.now (grind only (known))))),
+    groups_kind_ok_internal known.args.groups.now (grind only (known)),
+    allb_is_page_of_internal (registry_part known.args.groups.now) (groups_kind_ok_internal known.args.groups.now (grind only (known))),
+    groups_level_ok_elim known.args.level known.args.groups.now (grind only (known)) (grind only (known)),
+    groups_self_ok_elim known.args.groups.now (grind only (known)),
+    groups_pairwise_ok_elim known.args.groups.now (grind only (known)),
+    internal_partition_condition known.args.parent.now known.args.groups.now known.args.sep_key.now known.args.child (grind only (known)) (grind only (known)) (grind only (known)))
+
+pub brand-candidate_root_facts-returns {𝓁} : brand-candidate_root_facts-returns-goal {𝓁}
+brand-candidate_root_facts-returns known =
+  grind only (known,
+    candidate_map_changed_ok (λ a. cond (page_id_eq a (mirror_pg known.args.root.now)) (page_assert_of known.args.root.now) (range_normalize_internal known.args.level a)) known.args.mirrors.now known.args.known.now known.args.bound known.args.changed.now known.args.tied.now known.args.range.now known.args.pos.now
+      (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known))
+      (λ m elem not_changed. root_unchanged known.args.level known.args.root.now known.args.mirrors.now m elem (allb_elim mirror_canonical known.args.mirrors.now m (grind only (known)) elem) (grind only (known, not_changed)))
+      (λ m elem. root_apply_facts known.args.level known.args.root.now m))
+
+pub brand-exchange_activate_leaf_writer-join-requires {𝓁} : brand-exchange_activate_leaf_writer-join-requires-goal {𝓁}
+brand-exchange_activate_leaf_writer-join-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_writer-join-2-requires {𝓁} : brand-exchange_activate_leaf_writer-join-2-requires-goal {𝓁}
+brand-exchange_activate_leaf_writer-join-2-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_writer-join-whole-requires {𝓁} : brand-exchange_activate_leaf_writer-join-whole-requires-goal {𝓁}
+brand-exchange_activate_leaf_writer-join-whole-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_writer-split-rest-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_writer-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_writer-split-rest-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_writer-split-rest-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_writer-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_writer-split-rest-requires-clause-fits generics known =
+  grind only (known, auth_assert_of, class_of_kind, append_assoc, decode_encode_part, compose_encode,
+    may_split_transition_composed4 (registry_part known.args.mirrors) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ] [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ] ++ [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ])) ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])) [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      (grind only (append_assoc)) (valid_registry_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active known.args.auth_keys known.args.known known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 known.args.candidate known.args.new (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known))) (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key, val_eq_refl known.args.new)) (grind (known, assoc_keys_pinned_of_mirrors, key_eq_refl known.args.key, val_eq_refl known.args.new, val_eq_refl known.args.before)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, val_eq_refl known.args.new)))
+      λ o ok. grind (known, append_assoc, registry_part_mirror_activate_leaf known.args.groups known.args.mirrors,  transition_activate_leaf (registry_part known.args.mirrors) (registry_part known.args.groups) known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.before (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound known.args.key known.args.new known.args.parent.0.1 known.args.parent.0.3 known.args.parent.0.4 known.args.parent.0.5 known.args.parent.1.0 known.args.parent.1.2 known.args.parent.1.3 known.args.parent.1.4 known.args.parent.1.5 (tied_of_mirror known.args.parent.1.6 known.args.parent.1.7) o (grind only (known, registry_page_only_part known.args.mirrors)) (grind only (known, registry_complete_page_ids known.args.mirrors)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (λ g elem key ties. grind (known, key_eq_lib key known.args.key, page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (known, elem_registry_of_mirror known.args.mirrors known.args.parent (lookup_mirror_elem known.args.mirrors known.args.parent.0.1 known.args.parent (grind only (known))), page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (append_assoc, ok))))
+pub brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_writer-split-reg_bundle-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])) ((registry_part known.args.candidate) ++ [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]) [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ] (append_assoc_sym (registry_part known.args.candidate) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])
+      (valid_registry_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 known.args.known known.args.bound known.args.candidate known.args.new (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known, key_eq_refl known.args.key)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key, val_eq_refl known.args.new)) (grind (known, assoc_keys_pinned_of_mirrors, key_eq_refl known.args.key, val_eq_refl known.args.new, val_eq_refl known.args.before)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, val_eq_refl known.args.new))))
+pub brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_writer-split-registry_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]) (registry_part known.args.candidate) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] refl (valid_registry_view_pin known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) known.args.ws known.args.key mode_exclusive (obs_known known.args.new) known.args.known known.args.bound known.args.candidate (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (key_eq_refl known.args.key)) (grind only (known)) (grind only (known))))
+pub brand-exchange_activate_leaf_writer-returns {𝓁} : brand-exchange_activate_leaf_writer-returns-goal {𝓁}
+brand-exchange_activate_leaf_writer-returns generics known = grind (known)
+
+pub brand-exchange_activate_leaf_undo-join-requires {𝓁} : brand-exchange_activate_leaf_undo-join-requires-goal {𝓁}
+brand-exchange_activate_leaf_undo-join-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_undo-join-2-requires {𝓁} : brand-exchange_activate_leaf_undo-join-2-requires-goal {𝓁}
+brand-exchange_activate_leaf_undo-join-2-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_undo-join-whole-requires {𝓁} : brand-exchange_activate_leaf_undo-join-whole-requires-goal {𝓁}
+brand-exchange_activate_leaf_undo-join-whole-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_undo-split-rest-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_undo-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_undo-split-rest-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_undo-split-rest-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_undo-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_undo-split-rest-requires-clause-fits generics known =
+  grind only (known, auth_assert_of, class_of_kind, append_assoc, decode_encode_part, compose_encode,
+    may_split_transition_composed4 (registry_part known.args.mirrors) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ] [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ] ++ [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ])) ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])) [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      (grind only (append_assoc)) (valid_registry_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active known.args.auth_keys known.args.known known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]) known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 known.args.candidate known.args.before (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known))) (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key, val_eq_refl known.args.new)) (grind (known, assoc_keys_pinned_of_mirrors, key_eq_refl known.args.key, val_eq_refl known.args.new, val_eq_refl known.args.before, lookup_last_append known.args.ws_prefix known.args.key known.args.key known.args.before)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, val_eq_refl known.args.before)))
+      λ o ok. grind (known, append_assoc, registry_part_mirror_activate_leaf known.args.groups known.args.mirrors,  transition_activate_leaf_undo (registry_part known.args.mirrors) (registry_part known.args.groups) known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]) known.args.new (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound known.args.key known.args.before known.args.parent.0.1 known.args.parent.0.3 known.args.parent.0.4 known.args.parent.0.5 known.args.parent.1.0 known.args.parent.1.2 known.args.parent.1.3 known.args.parent.1.4 known.args.parent.1.5 (tied_of_mirror known.args.parent.1.6 known.args.parent.1.7) o (grind only (known, registry_page_only_part known.args.mirrors)) (grind only (known, registry_complete_page_ids known.args.mirrors)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (λ g elem key ties. grind (known, key_eq_lib key known.args.key, page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (known, elem_registry_of_mirror known.args.mirrors known.args.parent (lookup_mirror_elem known.args.mirrors known.args.parent.0.1 known.args.parent (grind only (known))), page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (append_assoc, ok))))
+pub brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_undo-split-reg_bundle-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] ++ [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])) ((registry_part known.args.candidate) ++ [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]) [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ] (append_assoc_sym (registry_part known.args.candidate) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] [ auth_key known.args.key (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 ])
+      (valid_registry_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]) known.args.key mode_exclusive (obs_known known.args.new) (prov_of_mirror 2 known.args.tx known.args.new known.args.before) class_exclusive 1 known.args.known known.args.bound known.args.candidate known.args.before (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known, key_eq_refl known.args.key)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key, val_eq_refl known.args.new)) (grind (known, assoc_keys_pinned_of_mirrors, key_eq_refl known.args.key, val_eq_refl known.args.new, val_eq_refl known.args.before, lookup_last_append known.args.ws_prefix known.args.key known.args.key known.args.before)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, val_eq_refl known.args.before))))
+pub brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_undo-split-registry_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ]) (registry_part known.args.candidate) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.new) ] refl (valid_registry_view_pin known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.new) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]) known.args.key mode_exclusive (obs_known known.args.new) known.args.known known.args.bound known.args.candidate (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (key_eq_refl known.args.key)) (grind only (known)) (grind only (known))))
+pub brand-exchange_activate_leaf_undo-returns {𝓁} : brand-exchange_activate_leaf_undo-returns-goal {𝓁}
+brand-exchange_activate_leaf_undo-returns generics known = grind (known)
+
+pub brand-exchange_activate_leaf_remark-join-requires {𝓁} : brand-exchange_activate_leaf_remark-join-requires-goal {𝓁}
+brand-exchange_activate_leaf_remark-join-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_remark-join-2-requires {𝓁} : brand-exchange_activate_leaf_remark-join-2-requires-goal {𝓁}
+brand-exchange_activate_leaf_remark-join-2-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_remark-join-whole-requires {𝓁} : brand-exchange_activate_leaf_remark-join-whole-requires-goal {𝓁}
+brand-exchange_activate_leaf_remark-join-whole-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_remark-split-rest-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_remark-split-rest-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_remark-split-rest-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_remark-split-rest-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_remark-split-rest-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_remark-split-rest-requires-clause-fits generics known =
+  grind only (known, auth_assert_of, class_of_kind, append_assoc, decode_encode_part, compose_encode,
+    may_split_transition_composed4 (registry_part known.args.mirrors) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.prev) ∷ known.args.tail)) (known.args.ws_prefix ++ [(known.args.key, known.args.before)]), pin known.args.tx known.args.key mode_exclusive (obs_known known.args.prev) ] [ auth_key known.args.key (prov_of_mirror 1 0 known.args.prev None) class_exclusive 1 ] [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ] ++ [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ])) ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])) [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      (grind only (append_assoc)) (valid_registry_master_view_pin_auth (master_next known.args.next_tx) known.args.tx known.args.active known.args.auth_keys known.args.known known.args.bound (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix known.args.key mode_exclusive (obs_known known.args.before) (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 known.args.candidate known.args.before (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known))) (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known, assoc_keys_pinned_of_mirrors)) (allb_mem_map_prefix known.args.ws_prefix known.args.key known.args.before known.args.auth_keys (grind only (known))) (grind only (known)) (grind only (known, key_eq_refl known.args.key)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key, val_eq_refl known.args.before)) (grind (known, assoc_keys_pinned_of_mirrors, key_eq_refl known.args.key, val_eq_refl known.args.before, val_eq_refl known.args.before, lookup_last_append known.args.ws_prefix known.args.key known.args.key known.args.before)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, val_eq_refl known.args.before)))
+      λ o ok. grind (known, append_assoc, registry_part_mirror_activate_leaf known.args.groups known.args.mirrors, set_pinned_cons_not_mem known.args.key (mode_exclusive, obs_known known.args.prev) (mode_exclusive, obs_known known.args.before) (pinned_of_mirrors known.args.tail) (grind only (known, assoc_keys_pinned_of_mirrors known.args.tail, mem_key_false_of_allb_not known.args.key (pin_mirror_keys known.args.tail) (grind only (known)))), transition_activate_leaf_remark (registry_part known.args.mirrors) (registry_part known.args.groups) known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.prev) ∷ known.args.tail)) known.args.ws_prefix known.args.prev (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound known.args.key known.args.before known.args.parent.0.1 known.args.parent.0.3 known.args.parent.0.4 known.args.parent.0.5 known.args.parent.1.0 known.args.parent.1.2 known.args.parent.1.3 known.args.parent.1.4 known.args.parent.1.5 (tied_of_mirror known.args.parent.1.6 known.args.parent.1.7) o (grind only (known, registry_page_only_part known.args.mirrors)) (grind only (known, registry_complete_page_ids known.args.mirrors)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (λ g elem key ties. grind (known, key_eq_lib key known.args.key, page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind only (known)) (λ g elem ties. grind only (known, allb_elim (λ g. not (leaf_ties g known.args.key) || val_eq (leaf_lookup g known.args.key) known.args.before) (registry_part known.args.groups) g (grind only (known)) elem, ties, val_eq_true)) (grind (known, elem_registry_of_mirror known.args.mirrors known.args.parent (lookup_mirror_elem known.args.mirrors known.args.parent.0.1 known.args.parent (grind only (known))), page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (append_assoc, ok))))
+pub brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_remark-split-reg_bundle-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ ([ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] ++ [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])) ((registry_part known.args.candidate) ++ [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ]) [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ] (append_assoc_sym (registry_part known.args.candidate) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] [ auth_key known.args.key (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 ])
+      (valid_registry_view_pin_auth known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix known.args.key mode_exclusive (obs_known known.args.before) (prov_of_mirror 1 0 known.args.before None) class_exclusive 1 known.args.known known.args.bound known.args.candidate known.args.before (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (known, key_eq_refl known.args.key)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, key_eq_refl known.args.key, val_eq_refl known.args.before)) (grind (known, assoc_keys_pinned_of_mirrors, key_eq_refl known.args.key, val_eq_refl known.args.before, val_eq_refl known.args.before, lookup_last_append known.args.ws_prefix known.args.key known.args.key known.args.before)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known, val_eq_refl known.args.before))))
+pub brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_remark-split-registry_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ]) (registry_part known.args.candidate) [ tx_view known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix, pin known.args.tx known.args.key mode_exclusive (obs_known known.args.before) ] refl (valid_registry_view_pin known.args.tx (pinned_of_mirrors ((known.args.key, true, Some known.args.before) ∷ known.args.tail)) known.args.ws_prefix known.args.key mode_exclusive (obs_known known.args.before) known.args.known known.args.bound known.args.candidate (grind only (known)) (grind only (known, assoc_keys_pinned_of_mirrors)) (grind only (key_eq_refl known.args.key)) (grind only (known)) (grind only (known))))
+pub brand-exchange_activate_leaf_remark-returns {𝓁} : brand-exchange_activate_leaf_remark-returns-goal {𝓁}
+brand-exchange_activate_leaf_remark-returns generics known = grind (known)
+
+pub brand-exchange_activate_leaf_recovery-join-whole-requires {𝓁} : brand-exchange_activate_leaf_recovery-join-whole-requires-goal {𝓁}
+brand-exchange_activate_leaf_recovery-join-whole-requires generics known = grind (known)
+pub brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-laws {𝓁} : brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-fits {𝓁} : brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_leaf_recovery-split-registry_new-requires-clause-fits generics known =
+  grind (known, auth_assert_of, class_of_kind, append_assoc, decode_encode_part, compose_encode, valid_registry_master (master_next known.args.next_tx) known.args.active [] known.args.known known.args.bound known.args.mirrors (grind only (known)) (grind only (known)) (grind only (known, allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known)))),
+    may_split_transition ((registry_part known.args.mirrors) ++ [ auth_master (master_next known.args.next_tx) known.args.active [] known.args.known known.args.bound ])
+      ((registry_part known.args.candidate) ++ [ auth_master (master_next known.args.next_tx) known.args.active [] known.args.known known.args.bound ]) (registry_part known.args.candidate) [ auth_master (master_next known.args.next_tx) known.args.active [] known.args.known known.args.bound ]
+      (grind only (append_assoc)) (valid_registry_master (master_next known.args.next_tx) known.args.active [] known.args.known known.args.bound known.args.candidate (grind only (known)) (grind only (known)) (grind only (known, allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known)))))
+      λ o ok. grind (known, append_assoc, registry_part_mirror_activate_leaf known.args.groups known.args.mirrors, transition_activate_leaf_recovery (registry_part known.args.mirrors) (registry_part known.args.groups) (master_next known.args.next_tx) known.args.active known.args.known known.args.bound known.args.key known.args.applied known.args.parent.0.1 known.args.parent.0.3 known.args.parent.0.4 known.args.parent.0.5 known.args.parent.1.0 known.args.parent.1.2 known.args.parent.1.3 known.args.parent.1.4 known.args.parent.1.5 (tied_of_mirror known.args.parent.1.6 known.args.parent.1.7) o (grind only (known, registry_page_only_part known.args.mirrors)) (grind only (known, registry_complete_page_ids known.args.mirrors)) (grind only (known)) (grind only (known))  (grind only (known)) (grind only (known)) (λ g elem key ties. grind (known, key_eq_lib key known.args.key, page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (known, elem_registry_of_mirror known.args.mirrors known.args.parent (lookup_mirror_elem known.args.mirrors known.args.parent.0.1 known.args.parent (grind only (known))), page_assert_of_leaf_parent known.args.parent (grind only (known)) (grind only (known)))) (grind (append_assoc, ok))))
+pub brand-exchange_activate_leaf_recovery-returns {𝓁} : brand-exchange_activate_leaf_recovery-returns-goal {𝓁}
+brand-exchange_activate_leaf_recovery-returns generics known = grind (known)
+
+pub brand-exchange_activate_internal-join-whole-requires {𝓁} : brand-exchange_activate_internal-join-whole-requires-goal {𝓁}
+brand-exchange_activate_internal-join-whole-requires generics known = grind (known)
+pub brand-exchange_activate_internal-split-registry_new-requires-clause-laws {𝓁} : brand-exchange_activate_internal-split-registry_new-requires-clause-laws-goal {𝓁}
+brand-exchange_activate_internal-split-registry_new-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_activate_internal-split-registry_new-requires-clause-fits {𝓁} : brand-exchange_activate_internal-split-registry_new-requires-clause-fits-goal {𝓁}
+brand-exchange_activate_internal-split-registry_new-requires-clause-fits generics known =
+  grind (known, auth_assert_of, class_of_kind, append_assoc, decode_encode_part, compose_encode, valid_registry_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound known.args.mirrors (grind only (known)) (grind only (known)) (grind only (known, allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known)))),
+    may_split_transition ((registry_part known.args.mirrors) ++ [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ])
+      ((registry_part known.args.candidate) ++ [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]) (registry_part known.args.candidate) [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      (grind only (append_assoc)) (valid_registry_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound known.args.candidate (grind only (known)) (grind only (known)) (grind only (known, allb_ltb_of_leb known.args.active (master_next known.args.next_tx) (grind only (known)))))
+      λ o ok. grind (known, append_assoc, registry_part_mirror_activate_internal known.args.level known.args.groups known.args.mirrors, transition_activate_internal (registry_part known.args.mirrors) (registry_part known.args.groups) known.args.level known.args.sep_key known.args.child known.args.parent.0.1 known.args.parent.0.3 known.args.parent.0.4 known.args.parent.0.5 known.args.parent.0.6 known.args.parent.1.1 known.args.parent.1.2 known.args.parent.1.3 known.args.parent.1.4 known.args.parent.1.5 (tied_of_mirror known.args.parent.1.6 known.args.parent.1.7) (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound o (grind only (known, registry_page_only_part known.args.mirrors)) (grind only (known, registry_complete_page_ids known.args.mirrors)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (λ g elem key ties. grind (known, key_eq_lib key known.args.sep_key, page_assert_of_internal_parent known.args.parent known.args.level (grind only (known)) (grind only (known)) (grind only (known)))) (grind (known, elem_registry_of_mirror known.args.mirrors known.args.parent (lookup_mirror_elem known.args.mirrors known.args.parent.0.1 known.args.parent (grind only (known))), page_assert_of_internal_parent known.args.parent known.args.level (grind only (known)) (grind only (known)) (grind only (known)))) (grind (append_assoc, ok))))
+pub brand-exchange_activate_internal-returns {𝓁} : brand-exchange_activate_internal-returns-goal {𝓁}
+brand-exchange_activate_internal-returns generics known = grind (known)
+
+pub brand-exchange_root_publication-join-requires {𝓁} : brand-exchange_root_publication-join-requires-goal {𝓁}
+brand-exchange_root_publication-join-requires generics known = grind (known)
+pub brand-exchange_root_publication-join-whole-requires {𝓁} : brand-exchange_root_publication-join-whole-requires-goal {𝓁}
+brand-exchange_root_publication-join-whole-requires generics known = grind (known)
+pub brand-exchange_root_publication-split-reg_shape-requires-clause-laws {𝓁} : brand-exchange_root_publication-split-reg_shape-requires-clause-laws-goal {𝓁}
+brand-exchange_root_publication-split-reg_shape-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_root_publication-split-reg_shape-requires-clause-fits {𝓁} : brand-exchange_root_publication-split-reg_shape-requires-clause-fits-goal {𝓁}
+brand-exchange_root_publication-split-reg_shape-requires-clause-fits generics known =
+  grind (known, auth_assert_of, class_of_kind, append_assoc, decode_encode_part, compose_encode,
+    may_split_transition_composed3 (registry_part known.args.mirrors) [ tree_shape known.args.split_page known.args.level known.args.epoch ] [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      ((registry_part known.args.candidate) ++ ([ tree_shape known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) ] ++ [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ])) ((registry_part known.args.candidate) ++ [ tree_shape known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) ]) [ auth_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound ]
+      (grind only (append_assoc)) (valid_registry_shape_master (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) known.args.candidate (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)) (allb_leb_of_ltb known.args.known known.args.bound (grind only (known))) (grind only (known)) (grind only (known)) (grind only (known)) (grind only (known)))
+      λ o ok. grind (known, append_assoc, registry_part_mirror_root_registry (known.args.level + 1) known.args.root known.args.mirrors, transition_root_publication (registry_part known.args.mirrors) known.args.split_page known.args.level known.args.epoch known.args.root.0.1 None (Some known.args.leftmost) known.args.root.1.1 known.args.root.1.2 known.args.root.1.3 (master_next known.args.next_tx) known.args.active known.args.auth_keys known.args.known known.args.bound o (grind only (known, registry_page_only_part known.args.mirrors)) (grind only (known, registry_complete_page_ids known.args.mirrors)) (grind only (known, elem_registry_of_mirror known.args.mirrors (orphan_mirror known.args.root.0.1) (lookup_mirror_elem known.args.mirrors known.args.root.0.1 (orphan_mirror known.args.root.0.1) (grind only (known))))) (grind only (known)) (grind (append_assoc, ok))))
+pub brand-exchange_root_publication-split-registry_new-requires-clause-laws {𝓁} : brand-exchange_root_publication-split-registry_new-requires-clause-laws-goal {𝓁}
+brand-exchange_root_publication-split-registry_new-requires-clause-laws generics known = grind (known, is_algebra)
+pub brand-exchange_root_publication-split-registry_new-requires-clause-fits {𝓁} : brand-exchange_root_publication-split-registry_new-requires-clause-fits-goal {𝓁}
+brand-exchange_root_publication-split-registry_new-requires-clause-fits generics known =
+  grind (known, decode_encode_part,
+    may_split_split ((registry_part known.args.candidate) ++ [ tree_shape known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) ]) (registry_part known.args.candidate) [ tree_shape known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) ] refl
+      (valid_registry_append_tail known.args.candidate [ tree_shape known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) ]
+      (valid_registry_tail known.args.known known.args.bound known.args.candidate [ tree_shape known.args.root.0.1 (known.args.level + 1) (known.args.epoch + 1) ] (grind only (known)) (grind only (known)) (grind only (known)) (λ b elem. grind only (elem)) (λ a b elem_a elem_b. grind only (known, elem_a, elem_b, elem_registry_is_page known.args.candidate a elem_a, mem_page_id_of_elem known.args.candidate a elem_a)))))
+pub brand-exchange_root_publication-returns {𝓁} : brand-exchange_root_publication-returns-goal {𝓁}
+brand-exchange_root_publication-returns generics known = grind (known)
+
+pub brand-mirrors_canonical_rt-returns-then-not-mirror_canonical_rt {𝓁} : brand-mirrors_canonical_rt-returns-then-not-mirror_canonical_rt-goal {𝓁}
+brand-mirrors_canonical_rt-returns-then-not-mirror_canonical_rt known =
+  grind (known, allb_false_of_get_elem_false mirror_canonical known.args.mirrors.now known.mirrors_canonical.i known.element-mirrors.value known.element-mirrors.is (grind only (known)))
+pub brand-auth_key_mem_rt-returns-then-key_eq_vec {𝓁} : brand-auth_key_mem_rt-returns-then-key_eq_vec-goal {𝓁}
+brand-auth_key_mem_rt-returns-then-key_eq_vec known =
+  grind (known, mem_key_of_key_eq_elem known.args.keys.now known.args.key.now known.element-keys.value (elem_of_get_elem known.args.keys.now known.auth_key_mem.i known.element-keys.value known.element-keys.is) (grind only (known, key_eq_lib)))
+pub brand-auth_keys_all_mem_rt-returns-then-not-auth_key_mem_rt {𝓁} : brand-auth_keys_all_mem_rt-returns-then-not-auth_key_mem_rt-goal {𝓁}
+brand-auth_keys_all_mem_rt-returns-then-not-auth_key_mem_rt known =
+  grind (known, allb_false_of_get_elem_false (λ k. mem_key k known.args.auth_keys.now) known.args.keys.now known.auth_keys_all_mem.i known.element-keys.value known.element-keys.is (grind only (known)))
+
+pub brand-mirrors_canonical_rt-mirrors_canonical-preserved {𝓁} : brand-mirrors_canonical_rt-mirrors_canonical-preserved-goal {𝓁}
+brand-mirrors_canonical_rt-mirrors_canonical-preserved known =
+  grind (known, equal_clones, known.mirrors_canonical.invariant, allb_take_suc mirror_canonical known.args.mirrors.now known.mirrors_canonical.i known.element-mirrors.value known.element-mirrors.is)
+pub brand-auth_key_mem_rt-auth_key_mem-preserved {𝓁} : brand-auth_key_mem_rt-auth_key_mem-preserved-goal {𝓁}
+brand-auth_key_mem_rt-auth_key_mem-preserved known =
+  grind (known, key_eq_lib known.element-keys.value known.args.key.now, key_eq_sym known.args.key.now known.element-keys.value, known.auth_key_mem.invariant, mem_key_take_suc known.args.keys.now known.args.key.now known.auth_key_mem.i known.element-keys.value known.element-keys.is)
+pub brand-auth_keys_all_mem_rt-auth_keys_all_mem-preserved {𝓁} : brand-auth_keys_all_mem_rt-auth_keys_all_mem-preserved-goal {𝓁}
+brand-auth_keys_all_mem_rt-auth_keys_all_mem-preserved known =
+  grind (known, key_eq_lib, known.auth_keys_all_mem.invariant, allb_take_suc (λ k. mem_key k known.args.auth_keys.now) known.args.keys.now known.auth_keys_all_mem.i known.element-keys.value (grind only (known.element-keys.is)))
+pub brand-cons_pin_keys_rt-cons_pin_keys-preserved {𝓁} : brand-cons_pin_keys_rt-cons_pin_keys-preserved-goal {𝓁}
+brand-cons_pin_keys_rt-cons_pin_keys-preserved known =
+  grind (known, known.cons_pin_keys.invariant, pin_mirror_keys_take_suc known.args.tail.now known.cons_pin_keys.i known.element-tail.value known.element-tail.is)
+pub brand-write_set_keys_rt-write_set_keys-preserved {𝓁} : brand-write_set_keys_rt-write_set_keys-preserved-goal {𝓁}
+brand-write_set_keys_rt-write_set_keys-preserved known =
+  grind (known, known.write_set_keys.invariant, map_list_take_suc (λ e. e.0) known.args.ws.now known.write_set_keys.i known.element-ws.value known.element-ws.is)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once-exchange_activate_leaf_writer-requires {𝓁} : brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once-exchange_activate_leaf_writer-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once-exchange_activate_leaf_writer-requires generics known =
+  grind only (known.requires, known.args, known.before, equal_clones, lookup_mirror_pg, known.clone_bytes.ensures, known.clone_opt_bytes.ensures, known.clone_opt_bytes-2.ensures, known.clone_ws.ensures, known.clone_pin_mirrors.ensures, known.clone_nat_vec.ensures, known.clone_nat_vec-2.ensures, known.clone_auth_keys.ensures, known.clone_page_mirrors.ensures, known.clone_page_mirrors-2.ensures, known.clone_page_mirrors-3.ensures, known.clone_page_mirror.ensures, known.mem_nat_vec.ensures, known.auth_key_mem_rt.ensures, known.auth_keys_all_mem_rt.ensures, known.if-not-auth_keys_all_mem_rt-else-not-auth_keys_all_mem_rt, known.cons_pin_keys_rt.ensures, known.write_set_keys_rt.ensures, known.nat_vec_eq.ensures)
+
+
+pub brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires generics known =
+  grind (known, allb_elim, lookup_mirror_pg, equal_clones)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-with-done-requires-clause-allowed {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-with-done-requires-clause-allowed generics known =
+  let part : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → (key2 : AlgKey) → leaf_ties g key2 ≡ true → ((lib_key_eq key2 known.args.self.key.now ≡ true) × (leaf_lookup g key2 ≡ known.args.self.new.now)) ⊎ ((leaf_ties (page_assert_of known.in-Some.field-0) key2 ≡ true) × (leaf_lookup g key2 ≡ leaf_lookup (page_assert_of known.in-Some.field-0) key2)) = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let selfok : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → self_ok g ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pairok : (g1 : Assert) → (g2 : Assert) → Elem g1 (registry_part known.activate_groups_rt-groups.result) → Elem g2 (registry_part known.activate_groups_rt-groups.result) → pair_ok g1 g2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let fragname : known.match-take.registry_fragment.name ≡ generics.B-DbBrand.element_name = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take) in
+  let fragpart : known.match-take.registry_fragment.part ≡ encode_part (registry_part known.clone_page_mirrors-mirrors_old.result) = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take, known.clone_page_mirrors-mirrors_old.ensures) in
+  let knownids : known.clone_nat_vec-known_old.result ≡ page_ids_of known.clone_page_mirrors-mirrors_old.result = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let regok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.clone_page_mirrors-mirrors_old.result ≡ true = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let idxok : index_ok known.clone_page_mirrors-mirrors_old.result known.clone_tied_index-tied_old.result known.clone_range_index-range_old.result known.clone_pos_index-pos_old.result ≡ true = grind (known.before, known.clone_page_mirrors-mirrors_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures) in
+  let candform : known.activate_candidate_leaf_rt-candidate.result ≡ mirror_activate_leaf known.activate_groups_rt-groups.result known.clone_page_mirrors-mirrors_old.result = grind (known.activate_candidate_leaf_rt-candidate.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let candregok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.activate_candidate_leaf_rt-candidate.result ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let candknown : known.clone_nat_vec-known_old.result ≡ page_ids_of known.activate_candidate_leaf_rt-candidate.result = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let lookupok : registry_lookup_ok (registry_part known.activate_candidate_leaf_rt-candidate.result) known.args.self.key.now known.args.self.new.now ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pageok : allb is_page_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let leafok : allb is_leaf_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let parentlookup : lookup_mirror known.clone_page_mirrors-mirrors_old.result known.in-Some.field-0.0.1 ≡ Some known.in-Some.field-0 = grind (known.mirror_lookup_rt.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let parentkind : known.in-Some.field-0.0.0 ≡ 0 = grind (known) in
+  let parentcanon : mirror_canonical known.in-Some.field-0 ≡ true = grind (known) in
+  let candidxok : index_ok known.activate_candidate_leaf_rt-candidate.result known.candidate_indexes_tie-tied2.result.0 known.candidate_indexes_tie-tied2.result.1 known.candidate_indexes_tie-tied2.result.2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.candidate_indexes_tie-tied2.ensures) in
+  grind only (part, selfok, pairok, fragname, fragpart, knownids, regok, idxok, candform, candregok, candknown, lookupok, pageok, leafok, parentlookup, parentkind, parentcanon, candidxok, known.requires, known.args, known.before, known.candidate_activate_leaf_facts-_facts.ensures, known.clone_page_mirrors-mirrors_old.ensures, known.clone_nat_vec-known_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures, known.activate_candidate_leaf_rt-candidate.ensures, known.activate_groups_rt-groups.ensures, known.mirror_lookup_rt.ensures, known.mirror_canonical_rt.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once-exchange_activate_leaf_undo-requires {𝓁} : brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once-exchange_activate_leaf_undo-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once-exchange_activate_leaf_undo-requires generics known =
+  let wssub : allb (λ k. mem_key k known.args.parameter-1.old.auth_keys) (map_list (λ e. e.0) (known.args.self.ws_prefix.now ++ [(known.args.self.key.now, known.args.self.before.now)])) ≡ true = allb_mem_map_append_single known.args.self.ws_prefix.now known.args.self.key.now known.args.self.before.now known.args.parameter-1.old.auth_keys (grind (known.args, known.auth_keys_all_mem_rt.ensures, known.if-not-auth_keys_all_mem_rt-else-not-auth_keys_all_mem_rt, known.write_set_keys_rt.ensures)) (grind (known.args, known.auth_key_mem_rt.ensures)) in
+  grind only (wssub, known.requires, known.args, known.before, equal_clones, lookup_mirror_pg, known.clone_bytes.ensures, known.clone_opt_bytes.ensures, known.clone_opt_bytes-2.ensures, known.clone_ws.ensures, known.clone_pin_mirrors.ensures, known.clone_nat_vec.ensures, known.clone_nat_vec-2.ensures, known.clone_auth_keys.ensures, known.clone_page_mirrors.ensures, known.clone_page_mirrors-2.ensures, known.clone_page_mirrors-3.ensures, known.clone_page_mirror.ensures, known.mem_nat_vec.ensures, known.auth_key_mem_rt.ensures, known.auth_keys_all_mem_rt.ensures, known.if-not-auth_keys_all_mem_rt-else-not-auth_keys_all_mem_rt, known.cons_pin_keys_rt.ensures, known.write_set_keys_rt.ensures, known.nat_vec_eq.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires generics known =
+  grind (known, allb_elim, lookup_mirror_pg, equal_clones)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-with-done-requires-clause-allowed {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-with-done-requires-clause-allowed generics known =
+  let part : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → (key2 : AlgKey) → leaf_ties g key2 ≡ true → ((lib_key_eq key2 known.args.self.key.now ≡ true) × (leaf_lookup g key2 ≡ known.args.self.before.now)) ⊎ ((leaf_ties (page_assert_of known.in-Some.field-0) key2 ≡ true) × (leaf_lookup g key2 ≡ leaf_lookup (page_assert_of known.in-Some.field-0) key2)) = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let selfok : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → self_ok g ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pairok : (g1 : Assert) → (g2 : Assert) → Elem g1 (registry_part known.activate_groups_rt-groups.result) → Elem g2 (registry_part known.activate_groups_rt-groups.result) → pair_ok g1 g2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let fragname : known.match-take.registry_fragment.name ≡ generics.B-DbBrand.element_name = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take) in
+  let fragpart : known.match-take.registry_fragment.part ≡ encode_part (registry_part known.clone_page_mirrors-mirrors_old.result) = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take, known.clone_page_mirrors-mirrors_old.ensures) in
+  let knownids : known.clone_nat_vec-known_old.result ≡ page_ids_of known.clone_page_mirrors-mirrors_old.result = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let regok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.clone_page_mirrors-mirrors_old.result ≡ true = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let idxok : index_ok known.clone_page_mirrors-mirrors_old.result known.clone_tied_index-tied_old.result known.clone_range_index-range_old.result known.clone_pos_index-pos_old.result ≡ true = grind (known.before, known.clone_page_mirrors-mirrors_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures) in
+  let candform : known.activate_candidate_leaf_rt-candidate.result ≡ mirror_activate_leaf known.activate_groups_rt-groups.result known.clone_page_mirrors-mirrors_old.result = grind (known.activate_candidate_leaf_rt-candidate.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let candregok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.activate_candidate_leaf_rt-candidate.result ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let candknown : known.clone_nat_vec-known_old.result ≡ page_ids_of known.activate_candidate_leaf_rt-candidate.result = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let lookupok : registry_lookup_ok (registry_part known.activate_candidate_leaf_rt-candidate.result) known.args.self.key.now known.args.self.before.now ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pageok : allb is_page_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let leafok : allb is_leaf_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let parentlookup : lookup_mirror known.clone_page_mirrors-mirrors_old.result known.in-Some.field-0.0.1 ≡ Some known.in-Some.field-0 = grind (known.mirror_lookup_rt.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let parentkind : known.in-Some.field-0.0.0 ≡ 0 = grind (known) in
+  let parentcanon : mirror_canonical known.in-Some.field-0 ≡ true = grind (known) in
+  let candidxok : index_ok known.activate_candidate_leaf_rt-candidate.result known.candidate_indexes_tie-tied2.result.0 known.candidate_indexes_tie-tied2.result.1 known.candidate_indexes_tie-tied2.result.2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.candidate_indexes_tie-tied2.ensures) in
+  grind only (part, selfok, pairok, fragname, fragpart, knownids, regok, idxok, candform, candregok, candknown, lookupok, pageok, leafok, parentlookup, parentkind, parentcanon, candidxok, known.requires, known.args, known.before, known.candidate_activate_leaf_facts-_facts.ensures, known.clone_page_mirrors-mirrors_old.ensures, known.clone_nat_vec-known_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures, known.activate_candidate_leaf_rt-candidate.ensures, known.activate_groups_rt-groups.ensures, known.mirror_lookup_rt.ensures, known.mirror_canonical_rt.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once-exchange_activate_leaf_remark-requires {𝓁} : brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once-exchange_activate_leaf_remark-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once-exchange_activate_leaf_remark-requires generics known =
+  let wssub : allb (λ k. mem_key k known.args.parameter-1.old.auth_keys) (map_list (λ e. e.0) (known.args.self.ws_prefix.now ++ [(known.args.self.key.now, known.args.self.before.now)])) ≡ true = allb_mem_map_append_single known.args.self.ws_prefix.now known.args.self.key.now known.args.self.before.now known.args.parameter-1.old.auth_keys (grind (known.args, known.auth_keys_all_mem_rt.ensures, known.if-not-auth_keys_all_mem_rt-else-not-auth_keys_all_mem_rt, known.write_set_keys_rt.ensures)) (grind (known.args, known.auth_key_mem_rt.ensures)) in
+  grind only (wssub, known.requires, known.args, known.before, equal_clones, lookup_mirror_pg, allb_mem_map_prefix, known.clone_bytes.ensures, known.clone_opt_bytes.ensures, known.clone_opt_bytes-2.ensures, known.clone_ws.ensures, known.clone_pin_mirrors.ensures, known.clone_nat_vec.ensures, known.clone_nat_vec-2.ensures, known.clone_auth_keys.ensures, known.clone_page_mirrors.ensures, known.clone_page_mirrors-2.ensures, known.clone_page_mirrors-3.ensures, known.clone_page_mirror.ensures, known.mem_nat_vec.ensures, known.auth_key_mem_rt.ensures, known.auth_keys_all_mem_rt.ensures, known.if-not-auth_keys_all_mem_rt-else-not-auth_keys_all_mem_rt, known.cons_pin_keys_rt.ensures, known.write_set_keys_rt.ensures, known.nat_vec_eq.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires generics known =
+  grind (known, allb_elim, lookup_mirror_pg, equal_clones)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-with-done-requires-clause-allowed {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-with-done-requires-clause-allowed generics known =
+  let part : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → (key2 : AlgKey) → leaf_ties g key2 ≡ true → ((lib_key_eq key2 known.args.self.key.now ≡ true) × (leaf_lookup g key2 ≡ known.args.self.before.now)) ⊎ ((leaf_ties (page_assert_of known.in-Some.field-0) key2 ≡ true) × (leaf_lookup g key2 ≡ leaf_lookup (page_assert_of known.in-Some.field-0) key2)) = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let selfok : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → self_ok g ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pairok : (g1 : Assert) → (g2 : Assert) → Elem g1 (registry_part known.activate_groups_rt-groups.result) → Elem g2 (registry_part known.activate_groups_rt-groups.result) → pair_ok g1 g2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let fragname : known.match-take.registry_fragment.name ≡ generics.B-DbBrand.element_name = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take) in
+  let fragpart : known.match-take.registry_fragment.part ≡ encode_part (registry_part known.clone_page_mirrors-mirrors_old.result) = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take, known.clone_page_mirrors-mirrors_old.ensures) in
+  let knownids : known.clone_nat_vec-known_old.result ≡ page_ids_of known.clone_page_mirrors-mirrors_old.result = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let regok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.clone_page_mirrors-mirrors_old.result ≡ true = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let idxok : index_ok known.clone_page_mirrors-mirrors_old.result known.clone_tied_index-tied_old.result known.clone_range_index-range_old.result known.clone_pos_index-pos_old.result ≡ true = grind (known.before, known.clone_page_mirrors-mirrors_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures) in
+  let candform : known.activate_candidate_leaf_rt-candidate.result ≡ mirror_activate_leaf known.activate_groups_rt-groups.result known.clone_page_mirrors-mirrors_old.result = grind (known.activate_candidate_leaf_rt-candidate.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let candregok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.activate_candidate_leaf_rt-candidate.result ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let candknown : known.clone_nat_vec-known_old.result ≡ page_ids_of known.activate_candidate_leaf_rt-candidate.result = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let lookupok : registry_lookup_ok (registry_part known.activate_candidate_leaf_rt-candidate.result) known.args.self.key.now known.args.self.before.now ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pageok : allb is_page_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let leafok : allb is_leaf_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let parentlookup : lookup_mirror known.clone_page_mirrors-mirrors_old.result known.in-Some.field-0.0.1 ≡ Some known.in-Some.field-0 = grind (known.mirror_lookup_rt.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let parentkind : known.in-Some.field-0.0.0 ≡ 0 = grind (known) in
+  let parentcanon : mirror_canonical known.in-Some.field-0 ≡ true = grind (known) in
+  let candidxok : index_ok known.activate_candidate_leaf_rt-candidate.result known.candidate_indexes_tie-tied2.result.0 known.candidate_indexes_tie-tied2.result.1 known.candidate_indexes_tie-tied2.result.2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.candidate_indexes_tie-tied2.ensures) in
+  grind only (part, selfok, pairok, fragname, fragpart, knownids, regok, idxok, candform, candregok, candknown, lookupok, pageok, leafok, parentlookup, parentkind, parentcanon, candidxok, known.requires, known.args, known.before, known.candidate_activate_leaf_facts-_facts.ensures, known.clone_page_mirrors-mirrors_old.ensures, known.clone_nat_vec-known_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures, known.activate_candidate_leaf_rt-candidate.ensures, known.activate_groups_rt-groups.ensures, known.mirror_lookup_rt.ensures, known.mirror_canonical_rt.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once-exchange_activate_leaf_recovery-requires {𝓁} : brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once-exchange_activate_leaf_recovery-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once-exchange_activate_leaf_recovery-requires generics known =
+  let candform : known.clone_page_mirrors-2.result ≡ mirror_activate_leaf known.clone_page_mirrors-3.result known.clone_page_mirrors.result = grind (known.requires, known.args, known.clone_page_mirrors.ensures, known.clone_page_mirrors-2.ensures, known.clone_page_mirrors-3.ensures) in
+  let pageok : allb is_page_assertion (registry_part known.clone_page_mirrors-3.result) ≡ true = grind (known.requires, known.args, known.clone_page_mirrors-3.ensures) in
+  let leafok : allb is_leaf_assertion (registry_part known.clone_page_mirrors-3.result) ≡ true = grind (known.requires, known.args, known.clone_page_mirrors-3.ensures) in
+  let selfok : (g : Assert) → Elem g (registry_part known.clone_page_mirrors-3.result) → self_ok g ≡ true = grind (known.requires, known.args, known.clone_page_mirrors-3.ensures) in
+  let pairok : (g1 : Assert) → (g2 : Assert) → Elem g1 (registry_part known.clone_page_mirrors-3.result) → Elem g2 (registry_part known.clone_page_mirrors-3.result) → pair_ok g1 g2 ≡ true = grind (known.requires, known.args, known.clone_page_mirrors-3.ensures) in
+  let part : (g : Assert) → Elem g (registry_part known.clone_page_mirrors-3.result) → (key2 : AlgKey) → leaf_ties g key2 ≡ true → ((lib_key_eq key2 known.args.self.key.now ≡ true) × (leaf_lookup g key2 ≡ known.args.self.applied.now)) ⊎ ((leaf_ties (page_assert_of known.args.self.parent) key2 ≡ true) × (leaf_lookup g key2 ≡ leaf_lookup (page_assert_of known.args.self.parent) key2)) = grind (known.requires, known.args, known.clone_page_mirrors-3.ensures) in
+  grind only (candform, pageok, leafok, selfok, pairok, part, known.requires, known.args, known.before, equal_clones, lookup_mirror_pg, known.clone_bytes.ensures, known.clone_opt_bytes.ensures, known.clone_nat_vec.ensures, known.clone_nat_vec-2.ensures, known.clone_page_mirrors.ensures, known.clone_page_mirrors-2.ensures, known.clone_page_mirrors-3.ensures, known.clone_page_mirror.ensures, known.nat_vec_eq.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-candidate_activate_leaf_facts-_facts-requires generics known =
+  grind (known, allb_elim, lookup_mirror_pg, equal_clones)
+
+pub brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-with-done-requires-clause-allowed {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-with-done-requires-clause-allowed generics known =
+  let part : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → (key2 : AlgKey) → leaf_ties g key2 ≡ true → ((lib_key_eq key2 known.args.self.key.now ≡ true) × (leaf_lookup g key2 ≡ known.args.self.applied.now)) ⊎ ((leaf_ties (page_assert_of known.in-Some.field-0) key2 ≡ true) × (leaf_lookup g key2 ≡ leaf_lookup (page_assert_of known.in-Some.field-0) key2)) = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let selfok : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → self_ok g ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pairok : (g1 : Assert) → (g2 : Assert) → Elem g1 (registry_part known.activate_groups_rt-groups.result) → Elem g2 (registry_part known.activate_groups_rt-groups.result) → pair_ok g1 g2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let fragname : known.match-take.registry_fragment.name ≡ generics.B-DbBrand.element_name = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take) in
+  let fragpart : known.match-take.registry_fragment.part ≡ encode_part (registry_part known.clone_page_mirrors-mirrors_old.result) = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take, known.clone_page_mirrors-mirrors_old.ensures) in
+  let knownids : known.clone_nat_vec-known_old.result ≡ page_ids_of known.clone_page_mirrors-mirrors_old.result = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let regok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.clone_page_mirrors-mirrors_old.result ≡ true = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let idxok : index_ok known.clone_page_mirrors-mirrors_old.result known.clone_tied_index-tied_old.result known.clone_range_index-range_old.result known.clone_pos_index-pos_old.result ≡ true = grind (known.before, known.clone_page_mirrors-mirrors_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures) in
+  let candform : known.activate_candidate_leaf_rt-candidate.result ≡ mirror_activate_leaf known.activate_groups_rt-groups.result known.clone_page_mirrors-mirrors_old.result = grind (known.activate_candidate_leaf_rt-candidate.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let candregok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.activate_candidate_leaf_rt-candidate.result ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let candknown : known.clone_nat_vec-known_old.result ≡ page_ids_of known.activate_candidate_leaf_rt-candidate.result = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let lookupok : registry_lookup_ok (registry_part known.activate_candidate_leaf_rt-candidate.result) known.args.self.key.now known.args.self.applied.now ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let pageok : allb is_page_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let leafok : allb is_leaf_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures) in
+  let parentlookup : lookup_mirror known.clone_page_mirrors-mirrors_old.result known.in-Some.field-0.0.1 ≡ Some known.in-Some.field-0 = grind (known.mirror_lookup_rt.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let parentkind : known.in-Some.field-0.0.0 ≡ 0 = grind (known) in
+  let parentcanon : mirror_canonical known.in-Some.field-0 ≡ true = grind (known) in
+  let candidxok : index_ok known.activate_candidate_leaf_rt-candidate.result known.candidate_indexes_tie-tied2.result.0 known.candidate_indexes_tie-tied2.result.1 known.candidate_indexes_tie-tied2.result.2 ≡ true = grind (known.candidate_activate_leaf_facts-_facts.ensures, known.candidate_indexes_tie-tied2.ensures) in
+  grind only (part, selfok, pairok, fragname, fragpart, knownids, regok, idxok, candform, candregok, candknown, lookupok, pageok, leafok, parentlookup, parentkind, parentcanon, candidxok, known.requires, known.args, known.before, known.candidate_activate_leaf_facts-_facts.ensures, known.clone_page_mirrors-mirrors_old.ensures, known.clone_nat_vec-known_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures, known.activate_candidate_leaf_rt-candidate.ensures, known.activate_groups_rt-groups.ensures, known.mirror_lookup_rt.ensures, known.mirror_canonical_rt.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once-exchange_activate_internal-requires {𝓁} : brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once-exchange_activate_internal-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once-exchange_activate_internal-requires generics known =
+  grind only (known.requires, known.args, known.before, equal_clones, lookup_mirror_pg, known.clone_bytes.ensures, known.clone_nat_vec.ensures, known.clone_nat_vec-2.ensures, known.clone_auth_keys.ensures, known.clone_page_mirrors.ensures, known.clone_page_mirrors-2.ensures, known.clone_page_mirrors-3.ensures, known.clone_page_mirror.ensures, known.nat_vec_eq.ensures)
+
+pub brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-candidate_activate_internal_facts-_facts-requires {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-candidate_activate_internal_facts-_facts-requires-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-candidate_activate_internal_facts-_facts-requires generics known =
+  grind (known, allb_elim, lookup_mirror_pg, equal_clones)
+
+pub brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-with-done-requires-clause-allowed {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-with-done-requires-clause-allowed-goal {𝓁}
+brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-with-done-requires-clause-allowed generics known =
+  let part : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → (key2 : AlgKey) → internal_ties_sep g key2 ≡ true → ((lib_key_eq key2 known.args.self.sep_key.now ≡ true) × (internal_lookup_sep g key2 ≡ Some known.args.self.child)) ⊎ ((internal_ties_sep (page_assert_of known.in-Some.field-0) key2 ≡ true) × (internal_lookup_sep g key2 ≡ internal_lookup_sep (page_assert_of known.in-Some.field-0) key2)) = grind (known.candidate_activate_internal_facts-_facts.ensures) in
+  let selfok : (g : Assert) → Elem g (registry_part known.activate_groups_rt-groups.result) → self_ok g ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures) in
+  let pairok : (g1 : Assert) → (g2 : Assert) → Elem g1 (registry_part known.activate_groups_rt-groups.result) → Elem g2 (registry_part known.activate_groups_rt-groups.result) → pair_ok g1 g2 ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures) in
+  let fragname : known.match-take.registry_fragment.name ≡ generics.B-DbBrand.element_name = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take) in
+  let fragpart : known.match-take.registry_fragment.part ≡ encode_part (registry_part known.clone_page_mirrors-mirrors_old.result) = grind (known.before, known.if-not-present, known.match-take, known.take, known.borrow-take, known.clone_page_mirrors-mirrors_old.ensures) in
+  let knownids : known.clone_nat_vec-known_old.result ≡ page_ids_of known.clone_page_mirrors-mirrors_old.result = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let regok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.clone_page_mirrors-mirrors_old.result ≡ true = grind (known.before, known.clone_nat_vec-known_old.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let idxok : index_ok known.clone_page_mirrors-mirrors_old.result known.clone_tied_index-tied_old.result known.clone_range_index-range_old.result known.clone_pos_index-pos_old.result ≡ true = grind (known.before, known.clone_page_mirrors-mirrors_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures) in
+  let candform : known.activate_candidate_internal_rt-candidate.result ≡ mirror_activate_internal known.args.self.level known.activate_groups_rt-groups.result known.clone_page_mirrors-mirrors_old.result = grind (known.activate_candidate_internal_rt-candidate.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let candregok : registry_ok known.clone_nat_vec-known_old.result known.args.parameter-1.old.bound known.activate_candidate_internal_rt-candidate.result ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let candknown : known.clone_nat_vec-known_old.result ≡ page_ids_of known.activate_candidate_internal_rt-candidate.result = grind (known.candidate_activate_internal_facts-_facts.ensures, known.clone_nat_vec-known_old.ensures) in
+  let pageok : allb is_page_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures) in
+  let intok : allb is_internal_assertion (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures) in
+  let levelok : allb (internal_level_eq known.args.self.level) (registry_part known.activate_groups_rt-groups.result) ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures) in
+  let parentlookup : lookup_mirror known.clone_page_mirrors-mirrors_old.result known.in-Some.field-0.0.1 ≡ Some known.in-Some.field-0 = grind (known.mirror_lookup_rt.ensures, known.clone_page_mirrors-mirrors_old.ensures) in
+  let parentkind : known.in-Some.field-0.0.0 ≡ 1 = grind (known) in
+  let parentlevel : known.in-Some.field-0.0.2 ≡ known.args.self.level = grind (known) in
+  let parentcanon : mirror_canonical known.in-Some.field-0 ≡ true = grind (known) in
+  let candidxok : index_ok known.activate_candidate_internal_rt-candidate.result known.candidate_indexes_tie-tied2.result.0 known.candidate_indexes_tie-tied2.result.1 known.candidate_indexes_tie-tied2.result.2 ≡ true = grind (known.candidate_activate_internal_facts-_facts.ensures, known.candidate_indexes_tie-tied2.ensures) in
+  grind only (part, selfok, pairok, fragname, fragpart, knownids, regok, idxok, candform, candregok, candknown, pageok, intok, levelok, parentlookup, parentkind, parentlevel, parentcanon, candidxok, known.requires, known.args, known.before, known.candidate_activate_internal_facts-_facts.ensures, known.clone_page_mirrors-mirrors_old.ensures, known.clone_nat_vec-known_old.ensures, known.clone_tied_index-tied_old.ensures, known.clone_range_index-range_old.ensures, known.clone_pos_index-pos_old.ensures, known.activate_candidate_internal_rt-candidate.ensures, known.activate_groups_rt-groups.ensures, known.mirror_lookup_rt.ensures, known.mirror_canonical_rt.ensures)
+
+pub brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-invariant_of-shape_state {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-invariant_of-shape_state-goal {𝓁}
+brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-invariant_of-shape_state generics known =
+  grind (known)
+
+pub brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-returns {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-returns-goal {𝓁}
+brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-returns generics known =
   grind (known)

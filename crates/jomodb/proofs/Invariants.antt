@@ -27,6 +27,8 @@ from Rattle.jomodb.crate.given use
     tree-partition_leaf-given, tree-partition_internal-given,
     tree-impl-Tree-B-locate-given, tree-impl-Tree-B-split_leaf-given,
     tree-impl-Tree-B-split_leaf_chain-given,
+    tree-leaf_template_range-given,
+    tree-internal_template_range-given,
     tree-impl-Tree-B-post_separator-given,
     tree-impl-Tree-B-split_internal-given,
     tree-impl-Tree-B-split_internal_chain-given,
@@ -196,6 +198,12 @@ from Rattle.jomodb.crate.given use
     brand-exchange_undo_tie-given,
     brand-exchange_undo_tie_remark-given,
     brand-exchange_recovery_tie-given,
+    brand-exchange_activate_leaf_writer-given,
+    brand-exchange_activate_leaf_undo-given,
+    brand-exchange_activate_leaf_remark-given,
+    brand-exchange_activate_leaf_recovery-given,
+    brand-exchange_activate_internal-given,
+    brand-exchange_root_publication-given,
     brand-impl-MasterState-B-3-undo_tie_remark-closure-2-FnOnce-call_once-given,
     brand-impl-MasterState-B-3-undo_tie_remark-closure-1-FnOnce-call_once-given,
     brand-impl-RegistryState-B-2-recovery_tie-closure-1-FnOnce-call_once-given,
@@ -213,10 +221,62 @@ from Rattle.jomodb.crate.given use
     brand-impl-RegistryState-B-2-load_or_create-closure-1-FnOnce-call_once-given,
     brand-impl-RegistryState-B-2-load_or_create-closure-2-FnOnce-call_once-given,
     brand-impl-RegistryState-B-2-load_or_create-closure-3-FnOnce-call_once-given,
-    brand-impl-RegistryState-B-2-snapshot-closure-1-FnOnce-call_once-given
+    brand-impl-RegistryState-B-2-snapshot-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-root_publication-closure-1-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-given,
+    brand-impl-RegistryState-B-3-root_publication-closure-3-FnOnce-call_once-given,
+    brand-keys_in_range_vec-given,
+    brand-group_ties_key_rt-given,
+    brand-filter_not_group_ties-given,
+    brand-any_key_in_range_rt-given,
+    brand-any_group_ties_rt-given,
+    brand-group_range_contains_rt-given,
+    brand-overlaps_any_rt-given,
+    brand-group_ids_rt-given,
+    brand-activate_groups_rt-given,
+    brand-activate_candidate_leaf_rt-given,
+    brand-activate_candidate_internal_rt-given,
+    brand-root_candidate_rt-given,
+    brand-activate_changed_leaf_rt-given,
+    brand-activate_changed_internal_rt-given,
+    brand-root_changed_rt-given,
+    brand-cells_in_range_rt-given,
+    brand-seps_in_range_rt-given,
+    brand-cell_list_eq_rt-given,
+    brand-sep_list_eq_rt-given,
+    brand-lookup_cells_rt-given,
+    brand-lookup_sep_rt-given,
+    brand-leaf_group_keys_ok_rt-given,
+    brand-internal_group_keys_ok_rt-given,
+    brand-leaf_partition_ok_rt-given,
+    brand-internal_partition_ok_rt-given,
+    brand-pair_ok_keys_rt-given,
+    brand-pair_ok_all_rt-given,
+    brand-groups_self_ok_rt-given,
+    brand-groups_pairwise_ok_rt-given,
+    brand-groups_kind_ok_rt-given,
+    brand-groups_level_ok_rt-given,
+    brand-groups_trigger_lookup_rt-given,
+    brand-mirrors_canonical_rt-given,
+    brand-auth_key_mem_rt-given,
+    brand-auth_keys_all_mem_rt-given,
+    brand-cons_pin_keys_rt-given,
+    brand-write_set_keys_rt-given,
+    brand-split_templates_ok_rt-given
 from Rattle.jomodb.specs.Algebra use
     add_key, add_nat, agree_db_written, agree_session, allb,
     auth_assert_of, auth_asserts_of, mem_key, mem_nat,
+    mirror_canonical, pin_mirror_keys,
     mode_exclusive, mode_of_bool, mode_shared, obs_known,
     obs_of_opt, obs_pending, pin, pin_mirror_keys,
     pinned_of_mirrors, pins_of_mirrors, set_pinned,
@@ -247,7 +307,18 @@ from Rattle.jomodb.specs.Algebra use
     range_entry_eq, pos_pair_le, pos_pair_eq,
     mirror_tie_registry, tie_changed_pages,
     tied_pairs_of, range_entries_of,
-    filter_mirrors_changed
+    filter_mirrors_changed,
+    anyb, group_ties_key, group_range_contains,
+    group_ranges, overlaps_any, mirror_pg,
+    activate_groups, mirror_activate_leaf,
+    mirror_activate_internal, mirror_root_registry,
+    activate_changed_leaf, activate_changed_internal,
+    root_changed, cells_in_range, seps_in_range,
+    cell_list_eq, sep_list_eq, lookup_sep, key_eq,
+    leaf_partition_ok, internal_partition_ok, pair_ok,
+    groups_self_ok, groups_kind_ok, groups_level_ok,
+    internal_ties_sep, opt_nat_eq, tied_contains,
+    tied_of_mirror, filter_list
 from Rattle.std.contracts use string-String-read-Hidden,
     sync-keyed_mutex-KeyedMutex-read-Hidden,
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden,
@@ -714,6 +785,8 @@ tree-impl-Tree-B-split_leaf_chain generics = record {
   loop-g-2 = λ now. now.g ≤ now.groups;
   loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
   loop-i-2 = λ now. now.i ≤ now.start_1 × now.leaf.mode ≡ Write;
+  chain_leaf_templates = λ now. now.g ≤ now.groups
+    × now.leaf.mode ≡ Write;
   loop-g-3 = λ now. now.g ≤ now.groups;
 }
 
@@ -738,6 +811,8 @@ tree-impl-Tree-B-split_internal_chain generics = record {
   loop-g-2 = λ now. now.g ≤ now.groups;
   loop-i = λ now. now.start_g ≤ now.i × now.guard.mode ≡ Write;
   loop-i-2 = λ now. now.i ≤ now.end × now.node.mode ≡ Write;
+  chain_internal_templates = λ now. now.g ≤ now.groups
+    × now.node.mode ≡ Write;
   loop-g-3 = λ now. now.g ≤ now.groups;
 }
 -- ===== end tree section =====
@@ -2986,3 +3061,602 @@ brand-impl-RegistryState-B-2-undo_tie-closure-1-FnOnce-call_once generics = reco
   new-registry_fragment-ghosts = record { part = encode_part [] };
 }
 
+
+-- Tier B phase 5 chunk 4 brand helper loop invariants:
+-- each is the specs predicate/map over the processed
+-- prefix (take i), matching the runtime ensures exactly.
+abbrev pub brand-keys_in_range_vec {𝓁} :
+    brand-keys_in_range_vec-given {𝓁, _}
+brand-keys_in_range_vec = record {
+  keys_in_range_vec = λ now.
+    now.i ≤ length now.args.keys.now
+    × now.out ≡ keys_in_range now.args.low.now
+        now.args.high.now (take now.i now.args.keys.now);
+}
+
+abbrev pub brand-group_ties_key_rt {𝓁} :
+    brand-group_ties_key_rt-given {𝓁, _}
+brand-group_ties_key_rt = record {
+  group_ties = λ now.
+    now.i ≤ length now.args.groups.now
+    × group_ties_key
+        (registry_part (take now.i now.args.groups.now))
+        now.args.key.now ≡ false;
+}
+
+abbrev pub brand-filter_not_group_ties {𝓁} :
+    brand-filter_not_group_ties-given {𝓁, _}
+brand-filter_not_group_ties = record {
+  filter_group_ties = λ now.
+    now.i ≤ length now.args.keys.now
+    × now.out ≡ filter_list
+        (λ k. not (group_ties_key
+            (registry_part now.args.groups.now) k))
+        (take now.i now.args.keys.now);
+}
+
+abbrev pub brand-any_key_in_range_rt {𝓁} :
+    brand-any_key_in_range_rt-given {𝓁, _}
+brand-any_key_in_range_rt = record {
+  any_key_in_range = λ now.
+    now.i ≤ length now.args.keys.now
+    × anyb (in_range now.args.low.now now.args.high.now)
+        (take now.i now.args.keys.now) ≡ false;
+}
+
+abbrev pub brand-any_group_ties_rt {𝓁} :
+    brand-any_group_ties_rt-given {𝓁, _}
+brand-any_group_ties_rt = record {
+  any_group_ties = λ now.
+    now.i ≤ length now.args.keys.now
+    × anyb (group_ties_key
+            (registry_part now.args.groups.now))
+        (take now.i now.args.keys.now) ≡ false;
+}
+
+abbrev pub brand-group_range_contains_rt {𝓁} :
+    brand-group_range_contains_rt-given {𝓁, _}
+brand-group_range_contains_rt = record {
+  group_range_contains = λ now.
+    now.i ≤ length now.args.groups.now
+    × group_range_contains
+        (registry_part (take now.i now.args.groups.now))
+        now.args.low.now now.args.high.now ≡ false;
+}
+
+abbrev pub brand-overlaps_any_rt {𝓁} :
+    brand-overlaps_any_rt-given {𝓁, _}
+brand-overlaps_any_rt = record {
+  overlaps_any = λ now.
+    now.i ≤ length now.args.groups.now
+    × overlaps_any
+        (group_ranges
+            (registry_part
+                (take now.i now.args.groups.now)))
+        now.args.low.now now.args.high.now ≡ false;
+}
+
+abbrev pub brand-group_ids_rt {𝓁} :
+    brand-group_ids_rt-given {𝓁, _}
+brand-group_ids_rt = record {
+  group_ids = λ now.
+    now.i ≤ length now.args.groups.now
+    × now.out ≡ map_list mirror_pg
+        (take now.i now.args.groups.now);
+}
+
+abbrev pub brand-activate_groups_rt {𝓁} :
+    brand-activate_groups_rt-given {𝓁, _}
+brand-activate_groups_rt = record {
+  activate_groups = λ now.
+    now.i ≤ length now.args.templates.now
+    × now.out ≡ activate_groups now.args.parent.now
+        (take now.i now.args.templates.now)
+        now.args.trigger.now;
+}
+
+abbrev pub brand-activate_candidate_leaf_rt {𝓁} :
+    brand-activate_candidate_leaf_rt-given {𝓁, _}
+brand-activate_candidate_leaf_rt = record {
+  activate_candidate_leaf = λ now.
+    now.i ≤ length now.args.mirrors.now
+    × now.out ≡ mirror_activate_leaf
+        now.args.groups.now
+        (take now.i now.args.mirrors.now);
+}
+
+abbrev pub brand-activate_candidate_internal_rt {𝓁} :
+    brand-activate_candidate_internal_rt-given {𝓁, _}
+brand-activate_candidate_internal_rt = record {
+  activate_candidate_internal = λ now.
+    now.i ≤ length now.args.mirrors.now
+    × now.out ≡ mirror_activate_internal
+        now.args.level now.args.groups.now
+        (take now.i now.args.mirrors.now);
+}
+
+abbrev pub brand-root_candidate_rt {𝓁} :
+    brand-root_candidate_rt-given {𝓁, _}
+brand-root_candidate_rt = record {
+  root_candidate = λ now.
+    now.i ≤ length now.args.mirrors.now
+    × now.out ≡ mirror_root_registry now.args.level
+        now.args.root.now
+        (take now.i now.args.mirrors.now);
+}
+
+abbrev pub brand-activate_changed_leaf_rt {𝓁} :
+    brand-activate_changed_leaf_rt-given {𝓁, _}
+brand-activate_changed_leaf_rt = record {
+  activate_changed_leaf = λ now.
+    now.i ≤ length now.args.mirrors.now
+    × now.out ≡ activate_changed_leaf
+        now.args.groups.now
+        (take now.i now.args.mirrors.now);
+}
+
+abbrev pub brand-activate_changed_internal_rt {𝓁} :
+    brand-activate_changed_internal_rt-given {𝓁, _}
+brand-activate_changed_internal_rt = record {
+  activate_changed_internal = λ now.
+    now.i ≤ length now.args.mirrors.now
+    × now.out ≡ activate_changed_internal
+        now.args.level now.args.groups.now
+        (take now.i now.args.mirrors.now);
+}
+
+abbrev pub brand-root_changed_rt {𝓁} :
+    brand-root_changed_rt-given {𝓁, _}
+brand-root_changed_rt = record {
+  root_changed = λ now.
+    now.i ≤ length now.args.mirrors.now
+    × now.out ≡ root_changed now.args.level
+        now.args.root.now
+        (take now.i now.args.mirrors.now);
+}
+
+abbrev pub brand-cells_in_range_rt {𝓁} :
+    brand-cells_in_range_rt-given {𝓁, _}
+brand-cells_in_range_rt = record {
+  cells_in_range = λ now.
+    now.i ≤ length now.args.cells.now
+    × now.out ≡ cells_in_range now.args.low.now
+        now.args.high.now
+        (take now.i now.args.cells.now);
+}
+
+abbrev pub brand-seps_in_range_rt {𝓁} :
+    brand-seps_in_range_rt-given {𝓁, _}
+brand-seps_in_range_rt = record {
+  seps_in_range = λ now.
+    now.i ≤ length now.args.seps.now
+    × now.out ≡ seps_in_range now.args.low.now
+        now.args.high.now (take now.i now.args.seps.now);
+}
+
+abbrev pub brand-cell_list_eq_rt {𝓁} :
+    brand-cell_list_eq_rt-given {𝓁, _}
+brand-cell_list_eq_rt = record {
+  cell_list_eq = λ now.
+    now.i ≤ length now.args.a.now
+    × cell_list_eq (take now.i now.args.a.now)
+        (take now.i now.args.b.now) ≡ true;
+}
+
+abbrev pub brand-sep_list_eq_rt {𝓁} :
+    brand-sep_list_eq_rt-given {𝓁, _}
+brand-sep_list_eq_rt = record {
+  sep_list_eq = λ now.
+    now.i ≤ length now.args.a.now
+    × sep_list_eq (take now.i now.args.a.now)
+        (take now.i now.args.b.now) ≡ true;
+}
+
+abbrev pub brand-lookup_cells_rt {𝓁} :
+    brand-lookup_cells_rt-given {𝓁, _}
+brand-lookup_cells_rt = record {
+  lookup_cells = λ now.
+    now.i ≤ length now.args.cells.now
+    × lookup_cells (take now.i now.args.cells.now)
+        now.args.key.now ≡ None;
+}
+
+abbrev pub brand-lookup_sep_rt {𝓁} :
+    brand-lookup_sep_rt-given {𝓁, _}
+brand-lookup_sep_rt = record {
+  lookup_sep = λ now.
+    now.i ≤ length now.args.seps.now
+    × lookup_sep (take now.i now.args.seps.now)
+        now.args.key.now ≡ None;
+}
+
+abbrev pub brand-leaf_group_keys_ok_rt {𝓁} :
+    brand-leaf_group_keys_ok_rt-given {𝓁, _}
+brand-leaf_group_keys_ok_rt = record {
+  leaf_group_keys = λ now.
+    now.i ≤ length now.args.group.now.1.7
+    × allb
+        (λ k. (key_eq k now.args.trigger.now
+                && val_eq
+                    (lookup_cells
+                        now.args.group.now.1.0 k)
+                    now.args.applied.now)
+            || (leaf_ties
+                    (page_assert_of now.args.parent.now)
+                    k
+                && val_eq
+                    (lookup_cells
+                        now.args.group.now.1.0 k)
+                    (lookup_cells
+                        now.args.parent.now.1.0 k)))
+        (take now.i now.args.group.now.1.7) ≡ true;
+}
+
+abbrev pub brand-internal_group_keys_ok_rt {𝓁} :
+    brand-internal_group_keys_ok_rt-given {𝓁, _}
+brand-internal_group_keys_ok_rt = record {
+  internal_group_keys = λ now.
+    now.i ≤ length now.args.group.now.1.7
+    × allb
+        (λ k. (key_eq k now.args.trigger.now
+                && opt_nat_eq
+                    (lookup_sep now.args.group.now.1.1 k)
+                    (Some now.args.child))
+            || (internal_ties_sep
+                    (page_assert_of now.args.parent.now)
+                    k
+                && opt_nat_eq
+                    (lookup_sep now.args.group.now.1.1 k)
+                    (lookup_sep
+                        now.args.parent.now.1.1 k)))
+        (take now.i now.args.group.now.1.7) ≡ true;
+}
+
+abbrev pub brand-leaf_partition_ok_rt {𝓁} :
+    brand-leaf_partition_ok_rt-given {𝓁, _}
+brand-leaf_partition_ok_rt = record {
+  leaf_partition = λ now.
+    now.i ≤ length now.args.groups.now
+    × leaf_partition_ok now.args.parent.now
+        (take now.i now.args.groups.now)
+        now.args.trigger.now now.args.applied.now
+        ≡ true;
+}
+
+abbrev pub brand-internal_partition_ok_rt {𝓁} :
+    brand-internal_partition_ok_rt-given {𝓁, _}
+brand-internal_partition_ok_rt = record {
+  internal_partition = λ now.
+    now.i ≤ length now.args.groups.now
+    × internal_partition_ok now.args.parent.now
+        (take now.i now.args.groups.now)
+        now.args.trigger.now now.args.child ≡ true;
+}
+
+abbrev pub brand-pair_ok_keys_rt {𝓁} :
+    brand-pair_ok_keys_rt-given {𝓁, _}
+brand-pair_ok_keys_rt = record {
+  pair_ok_keys = λ now.
+    now.i ≤ length now.args.keys.now
+    × allb
+        (λ k. not (tied_contains
+                    (tied_of_mirror now.args.a.now.1.6
+                        now.args.a.now.1.7)
+                    now.args.a.now.0.3
+                    now.args.a.now.0.4 k
+                && tied_contains
+                    (tied_of_mirror now.args.b.now.1.6
+                        now.args.b.now.1.7)
+                    now.args.b.now.0.3
+                    now.args.b.now.0.4 k)
+            || val_eq
+                (lookup_cells now.args.a.now.1.0 k)
+                (lookup_cells now.args.b.now.1.0 k))
+        (take now.i now.args.keys.now) ≡ true;
+}
+
+abbrev pub brand-pair_ok_all_rt {𝓁} :
+    brand-pair_ok_all_rt-given {𝓁, _}
+brand-pair_ok_all_rt = record {
+  pair_ok_all = λ now.
+    now.i ≤ length now.args.groups.now
+    × allb (pair_ok (page_assert_of now.args.a.now))
+        (registry_part
+            (take now.i now.args.groups.now)) ≡ true;
+}
+
+abbrev pub brand-groups_self_ok_rt {𝓁} :
+    brand-groups_self_ok_rt-given {𝓁, _}
+brand-groups_self_ok_rt = record {
+  groups_self = λ now.
+    now.i ≤ length now.args.groups.now
+    × groups_self_ok (take now.i now.args.groups.now)
+        ≡ true;
+}
+
+abbrev pub brand-groups_pairwise_ok_rt {𝓁} :
+    brand-groups_pairwise_ok_rt-given {𝓁, _}
+brand-groups_pairwise_ok_rt = record {
+  groups_pairwise = λ now.
+    now.i ≤ length now.args.groups.now
+    × allb
+        (λ a. allb (pair_ok (page_assert_of a))
+            (registry_part now.args.groups.now))
+        (take now.i now.args.groups.now) ≡ true;
+}
+
+abbrev pub brand-groups_kind_ok_rt {𝓁} :
+    brand-groups_kind_ok_rt-given {𝓁, _}
+brand-groups_kind_ok_rt = record {
+  groups_kind = λ now.
+    now.i ≤ length now.args.groups.now
+    × groups_kind_ok now.args.kind
+        (take now.i now.args.groups.now) ≡ true;
+}
+
+abbrev pub brand-groups_level_ok_rt {𝓁} :
+    brand-groups_level_ok_rt-given {𝓁, _}
+brand-groups_level_ok_rt = record {
+  groups_level = λ now.
+    now.i ≤ length now.args.groups.now
+    × groups_level_ok now.args.level
+        (take now.i now.args.groups.now) ≡ true;
+}
+
+abbrev pub brand-groups_trigger_lookup_rt {𝓁} :
+    brand-groups_trigger_lookup_rt-given {𝓁, _}
+brand-groups_trigger_lookup_rt = record {
+  groups_trigger_lookup = λ now.
+    now.i ≤ length now.args.groups.now
+    × allb
+        (λ g. not (leaf_ties g now.args.key.now)
+            || val_eq (leaf_lookup g now.args.key.now)
+                now.args.applied.now)
+        (registry_part
+            (take now.i now.args.groups.now)) ≡ true;
+}
+
+abbrev pub brand-exchange_activate_leaf_writer {𝓁} : (generics : _) →
+    brand-exchange_activate_leaf_writer-given {𝓁} generics
+brand-exchange_activate_leaf_writer generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  new-4-ghosts = λ args. record { part = encode_part [] };
+  split-rest-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ ([ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.new)] ++ args.tail)) args.ws, pin args.tx args.key mode_exclusive (obs_known args.new) ] ++ [ auth_assert_of (args.key, 2, args.tx, args.new, args.before, 2, 1) ])),
+       encode_part [ auth_master (master_next args.next_tx) args.active args.auth_keys args.known args.bound ]) };
+  split-reg_bundle-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ [ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.new)] ++ args.tail)) args.ws, pin args.tx args.key mode_exclusive (obs_known args.new) ]),
+       encode_part [ auth_assert_of (args.key, 2, args.tx, args.new, args.before, 2, 1) ]) };
+  split-registry_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate),
+       encode_part [ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.new)] ++ args.tail)) args.ws, pin args.tx args.key mode_exclusive (obs_known args.new) ]) };
+}
+
+abbrev pub brand-exchange_activate_leaf_undo {𝓁} : (generics : _) →
+    brand-exchange_activate_leaf_undo-given {𝓁} generics
+brand-exchange_activate_leaf_undo generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  new-4-ghosts = λ args. record { part = encode_part [] };
+  split-rest-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ ([ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.new)] ++ args.tail)) (args.ws_prefix ++ [(args.key, args.before)]), pin args.tx args.key mode_exclusive (obs_known args.new) ] ++ [ auth_assert_of (args.key, 2, args.tx, args.new, args.before, 2, 1) ])),
+       encode_part [ auth_master (master_next args.next_tx) args.active args.auth_keys args.known args.bound ]) };
+  split-reg_bundle-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ [ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.new)] ++ args.tail)) (args.ws_prefix ++ [(args.key, args.before)]), pin args.tx args.key mode_exclusive (obs_known args.new) ]),
+       encode_part [ auth_assert_of (args.key, 2, args.tx, args.new, args.before, 2, 1) ]) };
+  split-registry_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate),
+       encode_part [ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.new)] ++ args.tail)) (args.ws_prefix ++ [(args.key, args.before)]), pin args.tx args.key mode_exclusive (obs_known args.new) ]) };
+}
+
+abbrev pub brand-exchange_activate_leaf_remark {𝓁} : (generics : _) →
+    brand-exchange_activate_leaf_remark-given {𝓁} generics
+brand-exchange_activate_leaf_remark generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  new-4-ghosts = λ args. record { part = encode_part [] };
+  split-rest-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ ([ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.before)] ++ args.tail)) args.ws_prefix, pin args.tx args.key mode_exclusive (obs_known args.before) ] ++ [ auth_assert_of (args.key, 1, 0, args.before, None, 2, 1) ])),
+       encode_part [ auth_master (master_next args.next_tx) args.active args.auth_keys args.known args.bound ]) };
+  split-reg_bundle-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ [ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.before)] ++ args.tail)) args.ws_prefix, pin args.tx args.key mode_exclusive (obs_known args.before) ]),
+       encode_part [ auth_assert_of (args.key, 1, 0, args.before, None, 2, 1) ]) };
+  split-registry_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate),
+       encode_part [ tx_view args.tx (pinned_of_mirrors ([(args.key, true, Some args.before)] ++ args.tail)) args.ws_prefix, pin args.tx args.key mode_exclusive (obs_known args.before) ]) };
+}
+
+abbrev pub brand-exchange_activate_leaf_recovery {𝓁} : (generics : _) →
+    brand-exchange_activate_leaf_recovery-given {𝓁} generics
+brand-exchange_activate_leaf_recovery generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  split-registry_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate),
+       encode_part [ auth_master (master_next args.next_tx) args.active [] args.known args.bound ]) };
+}
+
+abbrev pub brand-exchange_activate_internal {𝓁} : (generics : _) →
+    brand-exchange_activate_internal-given {𝓁} generics
+brand-exchange_activate_internal generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  split-registry_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate),
+       encode_part [ auth_master (master_next args.next_tx) args.active args.auth_keys args.known args.bound ]) };
+}
+
+abbrev pub brand-exchange_root_publication {𝓁} : (generics : _) →
+    brand-exchange_root_publication-given {𝓁} generics
+brand-exchange_root_publication generics = record {
+  new-ghosts = λ args. record { part = encode_part [] };
+  new-2-ghosts = λ args. record { part = encode_part [] };
+  new-3-ghosts = λ args. record { part = encode_part [] };
+  split-reg_shape-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate ++ [ tree_shape args.root.0.1 (args.level + 1) (args.epoch + 1) ]),
+       encode_part [ auth_master (master_next args.next_tx) args.active args.auth_keys args.known args.bound ]) };
+  split-registry_new-ghosts = λ args. record {
+    parts = λ part.
+      (encode_part (registry_part args.candidate),
+       encode_part [ tree_shape args.root.0.1 (args.level + 1) (args.epoch + 1) ]) };
+}
+
+abbrev pub brand-mirrors_canonical_rt {𝓁} :
+    brand-mirrors_canonical_rt-given {𝓁, _}
+brand-mirrors_canonical_rt = record {
+  mirrors_canonical = λ now. (now.i ≤ length now.args.mirrors.now
+    × allb mirror_canonical
+        (take now.i now.args.mirrors.now) ≡ true);
+}
+
+abbrev pub brand-auth_key_mem_rt {𝓁} :
+    brand-auth_key_mem_rt-given {𝓁, _}
+brand-auth_key_mem_rt = record {
+  auth_key_mem = λ now. (now.i ≤ length now.args.keys.now
+    × mem_key now.args.key.now
+        (take now.i now.args.keys.now) ≡ false);
+}
+
+abbrev pub brand-auth_keys_all_mem_rt {𝓁} :
+    brand-auth_keys_all_mem_rt-given {𝓁, _}
+brand-auth_keys_all_mem_rt = record {
+  auth_keys_all_mem = λ now. (now.i ≤ length now.args.keys.now
+    × allb (λ k. mem_key k now.args.auth_keys.now)
+        (take now.i now.args.keys.now) ≡ true);
+}
+
+abbrev pub brand-cons_pin_keys_rt {𝓁} :
+    brand-cons_pin_keys_rt-given {𝓁, _}
+brand-cons_pin_keys_rt = record {
+  cons_pin_keys = λ now. (now.i ≤ length now.args.tail.now
+    × now.out ≡ now.args.key.now
+        ∷ pin_mirror_keys
+            (take now.i now.args.tail.now));
+}
+
+abbrev pub brand-write_set_keys_rt {𝓁} :
+    brand-write_set_keys_rt-given {𝓁, _}
+brand-write_set_keys_rt = record {
+  write_set_keys = λ now. (now.i ≤ length now.args.ws.now
+    × now.out ≡ map_list (λ e. e.0)
+        (take now.i now.args.ws.now));
+}
+
+abbrev pub brand-split_templates_ok_rt {𝓁} :
+    brand-split_templates_ok_rt-given {𝓁, _}
+brand-split_templates_ok_rt = record {
+  split_templates_ok = λ now. ⊤;
+  split_templates_ok_2 = λ now. ⊤;
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_writer-closure-1-FnOnce-call_once generics = record {
+  new-master_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_writer-closure-2-FnOnce-call_once generics = record {
+  new-registry_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_undo-closure-1-FnOnce-call_once generics = record {
+  new-master_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_undo-closure-2-FnOnce-call_once generics = record {
+  new-registry_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_remark-closure-1-FnOnce-call_once generics = record {
+  new-master_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_remark-closure-2-FnOnce-call_once generics = record {
+  new-registry_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-1-FnOnce-call_once generics = record {
+  new-master_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_leaf_recovery-closure-2-FnOnce-call_once generics = record {
+  new-registry_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_internal-closure-1-FnOnce-call_once generics = record {
+  new-master_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-activate_internal-closure-2-FnOnce-call_once generics = record {
+  new-registry_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-root_publication-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) →
+    brand-impl-RegistryState-B-3-root_publication-closure-1-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-root_publication-closure-1-FnOnce-call_once generics = record {
+  new-master_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-root_publication-closure-2-FnOnce-call_once generics = record {
+  new-shape_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub brand-impl-RegistryState-B-3-root_publication-closure-3-FnOnce-call_once {𝓁} : ⦃the-sync-keyed_mutex-KeyedMutex-read : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄ ⦃the-sync-keyed_mutex-KeyedMutex-kept_invariants : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ → (generics : _) →
+    brand-impl-RegistryState-B-3-root_publication-closure-3-FnOnce-call_once-given {𝓁} generics
+brand-impl-RegistryState-B-3-root_publication-closure-3-FnOnce-call_once generics = record {
+  new-registry_fragment-ghosts = record { part = encode_part [] };
+}
+
+abbrev pub tree-leaf_template_range {𝓁} :
+    tree-leaf_template_range-given {𝓁, _}
+tree-leaf_template_range = record {
+  leaf_template_cells = λ now. ⊤;
+}
+
+abbrev pub tree-internal_template_range {𝓁} :
+    tree-internal_template_range-given {𝓁, _}
+tree-internal_template_range = record {
+  internal_template_seps = λ now. ⊤;
+}

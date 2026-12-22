@@ -572,29 +572,88 @@ FullRange containing the key downgrades to
 Keys((deposit intersect old_range) - {key}) retaining
 range_known, dropping absence ties and tying no
 out-of-range deposit cell); no whole-page re-tie is
-claimed. Context is threaded through Tree put/erase/
-delete and the split signatures, but a split
-application performs no tie in this chunk, so a later
-commit/undo mark can take the exact conditional
-fallback until split activation lands. Successful
-writer/undo tie may reorder pin mirrors to set-pin
-form; the mirrors list is not claimed unchanged.
-Candidate construction still scans/clones the mirror
-list; no stronger normalization cost bound is
-claimed. The same exact conditional fallback applies
-(absent registry/master, known-pages/bound
-disagreement, unknown or non-leaf target, candidate
-failure, bundle/stripe agreement failure, header read
-failure, split application): runtime proceeds
-exactly, writer/undo bundle fallback drops the bundle
-(AbsentFinishing where applicable), and no exchange
-claim attaches to that operation. Split activation
-(including the separator tie when posting splits the
-internal node), root publication, tied residency,
-the whole-tree abstract map, and the section 6.2
-locate/get/put/erase/scan ensures are not claimed,
-and there is no full Tier B claim for the running
-system. Load/learn boundary:
+claimed. Successful writer/undo tie may reorder pin
+mirrors to set-pin form; the mirrors list is not
+claimed unchanged. Chunk 4 of phase 5 is also landed
+in this working tree (uncommitted): split activation
+for transactional, recovery and internal splits, in
+two-way and chain forms, plus root publication.
+Activation runs in the parent-rewrite latch hold:
+the parent assertion transitions to its shrunken
+group and each sibling transitions from OrphanPage
+to leaf/internal content in one joined exchange
+(transactional leaf bundle+stripe+registry+master;
+duplicate-key undo activation combined with the
+re-mark; recovery leaf registry+master under
+auth_keys empty; internal registry+master, the
+caller bundle not joined). Tied state is partitioned
+from the parent, never constructed from copied
+images: previously tied keys/separators move to the
+group whose range contains them, only the triggering
+key (leaf put key with its applied presence/value;
+internal separator whose posting caused the split,
+only if it lands in a group -- a cut separator is
+tied when posted above or by root publication) is
+newly tied, FullRange groups arise only from a
+FullRange parent, sibling ranges are exact, and the
+parent group retains its low bound only if it was
+known before (an unknown parent low is never
+asserted as -infinity). The same exchange normalizes
+non-group assertions: group tied keys are removed
+from other leaves, a FullRange leaf overlapping a
+group range, holding a group-tied deposit key, or
+containing a group-tied key in its range downgrades
+to Keys((deposit intersect old_range) minus
+group_tied_keys), and same-kind assertions (internal
+same-level only) with overlapping known ranges clear
+range_known/header_tied, internal FullRange
+downgrading to Keys(deposit separators intersect
+old_range). Separator posting after activation ties
+only the separator (deposit entry becomes the posted
+child, Keys(S) -> Keys(S union {key}), FullRange
+stays; no header copy, header_tied/range_known
+unchanged), including when posting itself splits the
+internal node. Root publication holds the prepared
+root frame write latch continuously from construction
+through exact image build, flush-under-guard (image
+copied from the held guard, never re-latching;
+dirty_requested cleared only on flush success),
+sync, expected-root swap under the root latch, and
+the joined registry+shape+master publication
+exchange (orphan activates to whole-range FullRange
+internal content at level+1 with header_tied and
+range_known, every non-root same-level internal
+assertion with a known range is range-normalized,
+and TreeShape(new_root, level+1, epoch+1) is
+published against the predecessor shape); the latch
+is released only after publication, or after a
+flush/sync/swap failure decides the page remains an
+orphan forever, and a competing prepared root that
+loses the swap publishes nothing. Raw test-helper
+application (kind 0) performs no activation and
+makes no claim. Candidate construction still
+scans/clones the mirror list; no stronger
+normalization cost bound is claimed. The exact
+conditional fallback applies throughout (absent
+registry/master/shape, known-pages/bound or
+shape disagreement, unknown/non-leaf/non-internal
+or non-orphan target, template/parent/candidate/
+partition/group-ties-trigger/trigger-lookup failure,
+bundle/stripe agreement failure, level or epoch
+overflow, publication disagreement after a
+successful runtime swap): runtime proceeds exactly,
+writer/undo bundle fallback drops the bundle
+(AbsentFinishing where applicable), mirrors,
+indexes and fragments are unchanged by the failed
+exchange, and no exchange claim attaches to that
+operation; if separator posting fails after a
+duplicate-undo remark activation, the caller
+mirrors/write-set view is restored and the bundle
+dropped so the undo step retries exactly. Tied
+residency as a whole, the whole-tree abstract map,
+and the section 6.2 locate/get/put/erase/scan
+ensures are not claimed, and there is no full
+Tier B claim for the running system. Load/learn boundary:
 learn is claimed only under the tied-lookup check
 above; the load transition now resets tied state to
 empty, so a tied claim learned before a claim/load

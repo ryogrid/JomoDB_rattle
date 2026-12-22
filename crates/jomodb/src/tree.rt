@@ -39,8 +39,10 @@ use std::sync::{Arc, KeyedMutex, RwLock};
 ghost { from Rattle.core.specs.Threads.Algebra.Halves use count };
 
 use crate::brand::{
-    DbBrand, Fragment, MasterState, PinMirrorRt,
-    RegistryState, ShapeState,
+    DbBrand, Fragment, MasterState, PageMirrorRt,
+    PinMirrorRt, RegistryState, ShapeState,
+    clone_bytes, clone_opt_bytes, clone_pin_mirrors,
+    clone_ws,
 };
 use crate::lock_manager::LockManager;
 
@@ -560,6 +562,123 @@ fn stamp_dirty<B: DbBrand>(guard: &mut PageGuard<'_, B>, stamp: Lsn)
     guard.mark_dirty();
 }
 
+
+// Exact group-image templates for split activation
+// (design/10 section 5.3): kind, page, level, low,
+// high, right, leftmost, cells, separators, lsn,
+// dirty; header_tied/range_known/tied fields are
+// placeholders the registry activation construction
+// overwrites from the parent assertion and group
+// range (parent group low/range_known come from the
+// parent assertion, never asserted here).
+fn leaf_template(
+    pg: PageId,
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+    right: &Option<u64>,
+    cells: &[LeafData],
+    lsn: u64,
+) -> PageMirrorRt {
+    leaf_template_range(
+        pg, low, high, right, cells, 0, cells.len(),
+        lsn)
+}
+
+fn leaf_template_range(
+    pg: PageId,
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+    right: &Option<u64>,
+    cells: &[LeafData],
+    start: usize,
+    end: usize,
+    lsn: u64,
+) -> PageMirrorRt {
+    let mut cell_vec: Vec<(Vec<u8>, Vec<u8>)> =
+        Vec::new();
+    let mut i = start;
+    'leaf_template_cells: loop {
+        if i >= end || i >= cells.len() {
+            break;
+        }
+        cell_vec.push((
+            clone_bytes(&cells[i].key[..]),
+            clone_bytes(&cells[i].value[..]),
+        ));
+        i += 1;
+    }
+    (
+        (0, pg, 0, clone_opt_bytes(low),
+         clone_opt_bytes(high), *right, None),
+        (cell_vec, Vec::new(), lsn, true, false,
+         false, 0, Vec::new()),
+    )
+}
+
+fn internal_template(
+    pg: PageId,
+    level: u64,
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+    right: &Option<u64>,
+    leftmost: PageId,
+    seps: &[SepData],
+    lsn: u64,
+) -> PageMirrorRt {
+    internal_template_range(
+        pg, level, low, high, right, leftmost, seps,
+        0, seps.len(), lsn)
+}
+
+fn internal_template_range(
+    pg: PageId,
+    level: u64,
+    low: &Option<Vec<u8>>,
+    high: &Option<Vec<u8>>,
+    right: &Option<u64>,
+    leftmost: PageId,
+    seps: &[SepData],
+    start: usize,
+    end: usize,
+    lsn: u64,
+) -> PageMirrorRt {
+    let mut sep_vec: Vec<(Vec<u8>, u64)> = Vec::new();
+    let mut i = start;
+    'internal_template_seps: loop {
+        if i >= end || i >= seps.len() {
+            break;
+        }
+        sep_vec.push((
+            clone_bytes(&seps[i].key[..]),
+            seps[i].child,
+        ));
+        i += 1;
+    }
+    (
+        (1, pg, level, clone_opt_bytes(low),
+         clone_opt_bytes(high), *right,
+         Some(leftmost)),
+        (Vec::new(), sep_vec, lsn, true, false,
+         false, 0, Vec::new()),
+    )
+}
+
+fn opt_key(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(clone_bytes(bytes))
+    }
+}
+
+fn opt_page(id: PageId) -> Option<u64> {
+    if id == 0 {
+        None
+    } else {
+        Some(id)
+    }
+}
+
 /// Leaf-tie context threaded through Tree::put/erase
 /// (design/10 sections 3.3, 3.4, 5.2, 5.3): who is
 /// applying the key, so tree application can tie the
@@ -576,13 +695,17 @@ fn stamp_dirty<B: DbBrand>(guard: &mut PageGuard<'_, B>, stamp: Lsn)
 /// context for the duration of the tree operation; the
 /// caller moves them out of TxState and back, so the
 /// bundle invariant is stated on the context here.
-/// Split application threads the context through the
-/// split signatures but performs no tie in this chunk:
-/// split activation (partitioning tied sets and adding
-/// the triggering key) is a later chunk, so a split
-/// application may leave the tied lookup disagreeing
-/// and a later mark takes the exact conditional
-/// fallback until activation lands.
+/// Split application activates the split groups in
+/// the parent-rewrite latch hold (design/10 sections
+/// 3.3, 5.3): tied sets partition by group range and
+/// only the triggering key is newly tied, joining
+/// bundle + stripe + registry + master for writer /
+/// undo / duplicate-undo re-mark, registry + master
+/// under auth_keys empty for recovery. Kind 0 raw
+/// application performs no activation and makes no
+/// exchange claim. Exact conditional fallback drops
+/// a writer/undo bundle and the runtime split
+/// proceeds exactly.
 #[derive(Drop)]
 #[keyed_by(DbBrand)]
 #[keyed_by(HasKey)]
@@ -640,6 +763,19 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
     /// context and the applied key/value, or a header
     /// read failure, is the exact fallback: no exchange
     /// claim, and a writer/undo bundle is dropped.
+    pub(crate) fn clear_remarked(&mut self)
+        ensures {
+            self.new.kind ≡ self.old.kind
+            × self.new.tx ≡ self.old.tx
+            × self.new.key ≡ self.old.key
+            × self.new.before ≡ self.old.before
+            × self.new.new ≡ self.old.new
+            × self.new.remarked ≡ false
+        }
+    {
+        self.remarked = false;
+    }
+
     pub(crate) fn tie(
         &mut self,
         pool: &BufferPool<B>,
@@ -776,6 +912,127 @@ impl<'a, B: DbBrand> LeafTieCtx<'a, B> {
                 self.tx, key, &self.before,
                 bundle, mirrors, ws, pg, &high, &right, lsn,
                 dirty);
+            if outcome == 2 {
+                self.remarked = true;
+            }
+        }
+        guard.refresh_snapshot();
+    }
+
+    /// Activate split groups under the held parent
+    /// write latch, after the parent rewrite and
+    /// before any split guard is dropped. Templates
+    /// are the exact group images (parent group first,
+    /// then siblings in key order); the registry
+    /// method constructs groups from the current
+    /// parent assertion, so a tied set relaxed by a
+    /// concurrent normalization is partitioned as it
+    /// stands. Exact conditional fallback as in tie.
+    pub(crate) fn activate_leaf(
+        &mut self,
+        pool: &BufferPool<B>,
+        guard: &mut PageGuard<'_, B>,
+        key: &str,
+        applied: &Option<Vec<u8>>,
+        templates: &[PageMirrorRt],
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    )
+        requires {
+            self.old.kind ≤ 3
+            × self.old.remarked ≡ false
+            × (self.old.kind ≡ 2 ⊎ self.old.kind ≡ 3
+               → self.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              self.old.tx
+                              mirrors.old
+                              ws.old))
+                 × self.old.key ≡ key.now)
+            × (self.old.kind ≡ 2
+               → applied.now ≡ self.old.new)
+            × (self.old.kind ≡ 3
+               → applied.now ≡ self.old.before)
+        }
+        ensures {
+            self.new.kind ≡ self.old.kind
+            × self.new.tx ≡ self.old.tx
+            × self.new.key ≡ self.old.key
+            × self.new.before ≡ self.old.before
+            × self.new.new ≡ self.old.new
+            × (self.old.kind ≡ 2 ⊎ self.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              self.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (self.new.remarked ≡ false
+               → (mirrors.new ≡ mirrors.old
+                  ⊎ (obs : _)
+                      × mirrors.new
+                          ≡ specs.set_pin_mirror
+                              mirrors.old key.now
+                              true obs
+                      × specs.lookup_pin_mirror
+                          mirrors.old key.now
+                          ≡ Some (true, obs))
+                 × ws.new ≡ ws.old)
+            × (self.new.remarked ≡ true
+               → self.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some self.old.before)
+                 × ws.new ++ [(key.now, self.old.before)] ≡ ws.old)
+        }
+    {
+        if self.kind == 0 {
+            return;
+        }
+        let parent_pg = guard.page_id();
+        if self.kind == 1 {
+            pool.activate_leaf_recovery(
+                key.as_bytes(), applied, parent_pg,
+                templates);
+            guard.refresh_snapshot();
+            return;
+        }
+        let locks = match self.locks {
+            Some(locks) => locks,
+            None => {
+                *bundle = None;
+                return;
+            }
+        };
+        if self.kind == 2 {
+            locks.activate_leaf_writer_bundle(
+                self.tx, key, &self.before, &self.new,
+                bundle, mirrors, ws, parent_pg,
+                templates);
+        } else if self.kind == 3 {
+            let outcome = locks.activate_leaf_undo_bundle(
+                self.tx, key, &self.before,
+                bundle, mirrors, ws, parent_pg,
+                templates);
             if outcome == 2 {
                 self.remarked = true;
             }
@@ -1121,6 +1378,115 @@ impl<B: DbBrand> Tree<B> {
     // TODO(proof): ensures Ok implies the abstract map afterwards
     // maps key to value and is otherwise unchanged (same
     // boundary as get: design/08 section 3).
+
+    fn split_put_result(
+        outcome: Result<()>,
+        key: &str,
+        ctx: &mut LeafTieCtx<'_, B>,
+        bundle: &mut Option<Fragment>,
+        mirrors: &mut Vec<PinMirrorRt>,
+        ws: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        saved_mirrors: Vec<PinMirrorRt>,
+        saved_ws: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    ) -> Result<()>
+        requires {
+            ctx.old.kind ≤ 3
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → ctx.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         saved_mirrors) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.old.tx
+                              mirrors.old
+                              ws.old))
+                 × ctx.old.key ≡ key.now)
+            × (ctx.old.remarked ≡ false
+               → (mirrors.old ≡ saved_mirrors
+                  ⊎ (obs : _)
+                      × mirrors.old
+                          ≡ specs.set_pin_mirror
+                              saved_mirrors key.now
+                              true obs
+                      × specs.lookup_pin_mirror
+                          saved_mirrors key.now
+                          ≡ Some (true, obs))
+                 × ws.old ≡ saved_ws)
+            × (ctx.old.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.old
+                     ≡ specs.set_pin_mirror
+                         saved_mirrors key.now true
+                         (Some ctx.old.before)
+                 × ws.old ++ [(key.now, ctx.old.before)]
+                     ≡ saved_ws)
+        }
+        ensures {
+            ctx.new.kind ≡ ctx.old.kind
+            × ctx.new.tx ≡ ctx.old.tx
+            × ctx.new.key ≡ ctx.old.key
+            × ctx.new.before ≡ ctx.old.before
+            × ctx.new.new ≡ ctx.old.new
+            × (ctx.new.remarked ≡ true
+               → result ≡ Ok tt)
+            × (bundle.old ≡ None
+               → bundle.new ≡ None)
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new ≡ Some f
+                      × f.name ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part ctx.new.tx
+                              mirrors.new
+                              ws.new)))
+            × (ctx.new.remarked ≡ false
+               → (mirrors.new ≡ saved_mirrors
+                  ⊎ (obs : _)
+                      × mirrors.new
+                          ≡ specs.set_pin_mirror
+                              saved_mirrors key.now
+                              true obs
+                      × specs.lookup_pin_mirror
+                          saved_mirrors key.now
+                          ≡ Some (true, obs))
+                 × ws.new ≡ saved_ws)
+            × (ctx.new.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         saved_mirrors key.now true
+                         (Some ctx.old.before)
+                 × ws.new ++ [(key.now, ctx.old.before)]
+                     ≡ saved_ws)
+        }
+    {
+        // Remark activation already re-marked provenance;
+        // if separator posting then failed, restore the
+        // caller view and drop the bundle so the undo
+        // step retries exactly.
+        match outcome {
+            Err(e) => {
+                if ctx.remarked {
+                    ctx.clear_remarked();
+                    *mirrors = saved_mirrors;
+                    *ws = saved_ws;
+                    *bundle = None;
+                }
+                Err(e)
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+
     pub(crate) fn put(
         &self, key: &str, value: &[u8], stamp: Lsn,
         ctx: &mut LeafTieCtx<'_, B>,
@@ -1293,7 +1659,9 @@ impl<B: DbBrand> Tree<B> {
                 Some(cell) => cell.value = value.to_vec(),
                 None => return Err(ErrorState::corrupt()),
             }
-            return self.split_leaf(guard, &merged[..], stamp, ctx, bundle, mirrors, ws);
+            let saved_mirrors = clone_pin_mirrors(&mirrors[..]);
+            let saved_ws = clone_ws(&ws[..]);
+            return Self::split_put_result(self.split_leaf(guard, &merged[..], stamp, key, &Some(value.to_vec()), ctx, bundle, mirrors, ws), key, ctx, bundle, mirrors, ws, saved_mirrors, saved_ws);
         }
 
         if guard.page_mut().insert_leaf_cell(pos, key.as_bytes(), value)? {
@@ -1311,7 +1679,9 @@ impl<B: DbBrand> Tree<B> {
             pos,
             LeafData { key: key.as_bytes().to_vec(), value: value.to_vec() },
         );
-        self.split_leaf(guard, &merged[..], stamp, ctx, bundle, mirrors, ws)
+        let saved_mirrors = clone_pin_mirrors(&mirrors[..]);
+        let saved_ws = clone_ws(&ws[..]);
+        Self::split_put_result(self.split_leaf(guard, &merged[..], stamp, key, &Some(value.to_vec()), ctx, bundle, mirrors, ws), key, ctx, bundle, mirrors, ws, saved_mirrors, saved_ws)
     }
 
     /// Raw put with no leaf tie and no exchange claim
@@ -1344,6 +1714,8 @@ impl<B: DbBrand> Tree<B> {
         mut leaf: PageGuard<'_, B>,
         merged: &[LeafData],
         stamp: Lsn,
+        key: &str,
+        applied: &Option<Vec<u8>>,
         ctx: &mut LeafTieCtx<'_, B>,
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
@@ -1353,6 +1725,26 @@ impl<B: DbBrand> Tree<B> {
         requires {
             ctx.old.kind ≤ 3
             × ctx.old.remarked ≡ false
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → ctx.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              ctx.old.tx
+                              mirrors.old
+                              ws.old))
+                 × ctx.old.key ≡ key.now)
+            × (ctx.old.kind ≡ 2
+               → applied.now ≡ ctx.old.new)
+            × (ctx.old.kind ≡ 3
+               → applied.now ≡ ctx.old.before)
         }
         ensures {
             ctx.new.kind ≡ ctx.old.kind
@@ -1360,10 +1752,40 @@ impl<B: DbBrand> Tree<B> {
             × ctx.new.key ≡ ctx.old.key
             × ctx.new.before ≡ ctx.old.before
             × ctx.new.new ≡ ctx.old.new
-            × bundle.new ≡ bundle.old
-            × mirrors.new ≡ mirrors.old
-            × ws.new ≡ ws.old
-            × ctx.new.remarked ≡ false
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              ctx.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (ctx.new.remarked ≡ false
+               → (mirrors.new ≡ mirrors.old
+                  ⊎ (obs : _)
+                      × mirrors.new
+                          ≡ specs.set_pin_mirror
+                              mirrors.old key.now
+                              true obs
+                      × specs.lookup_pin_mirror
+                          mirrors.old key.now
+                          ≡ Some (true, obs))
+                 × ws.new ≡ ws.old)
+            × (ctx.new.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some ctx.old.before)
+                 × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
@@ -1384,7 +1806,7 @@ impl<B: DbBrand> Tree<B> {
                 };
                 return self.split_leaf_chain(
                     leaf, merged, &starts[..], &old_high[..], old_right,
-                    stamp, ctx, bundle, mirrors, ws,
+                    stamp, key, applied, ctx, bundle, mirrors, ws,
                 );
             }
         };
@@ -1436,6 +1858,29 @@ impl<B: DbBrand> Tree<B> {
         }
         stamp_dirty(&mut leaf, stamp);
 
+        // Split activation in the parent-rewrite latch
+        // hold (design/10 section 5.3): parent group
+        // plus sibling, exact images, tied partition
+        // plus the triggering key. Both guards are
+        // still held; snapshots refresh after.
+        let templates = vec![
+            leaf_template(
+                leaf_id, &None,
+                &Some(clone_bytes(&split_key[..])),
+                &Some(sibling_id), &merged[..p],
+                leaf.page().page_lsn()),
+            leaf_template(
+                sibling_id,
+                &Some(clone_bytes(&split_key[..])),
+                &opt_key(&old_high[..]),
+                &opt_page(old_right), &merged[p..],
+                sibling.page().page_lsn()),
+        ];
+        ctx.activate_leaf(
+            &self.pool, &mut leaf, key, applied,
+            &templates[..], bundle, mirrors, ws);
+        sibling.refresh_snapshot();
+
         // Both pages are published through the right link before
         // the separator exists; unlatch both, then post the
         // separator by re-descent.
@@ -1458,6 +1903,8 @@ impl<B: DbBrand> Tree<B> {
         old_high: &[u8],
         old_right: PageId,
         stamp: Lsn,
+        key: &str,
+        applied: &Option<Vec<u8>>,
         ctx: &mut LeafTieCtx<'_, B>,
         bundle: &mut Option<Fragment>,
         mirrors: &mut Vec<PinMirrorRt>,
@@ -1467,6 +1914,26 @@ impl<B: DbBrand> Tree<B> {
         requires {
             ctx.old.kind ≤ 3
             × ctx.old.remarked ≡ false
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → ctx.old.tx ≥ 1
+                 × specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.old) ≡ true
+                 × (bundle.old ≡ None
+                    ⊎ (f : _) × bundle.old
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              ctx.old.tx
+                              mirrors.old
+                              ws.old))
+                 × ctx.old.key ≡ key.now)
+            × (ctx.old.kind ≡ 2
+               → applied.now ≡ ctx.old.new)
+            × (ctx.old.kind ≡ 3
+               → applied.now ≡ ctx.old.before)
         }
         ensures {
             ctx.new.kind ≡ ctx.old.kind
@@ -1474,10 +1941,40 @@ impl<B: DbBrand> Tree<B> {
             × ctx.new.key ≡ ctx.old.key
             × ctx.new.before ≡ ctx.old.before
             × ctx.new.new ≡ ctx.old.new
-            × bundle.new ≡ bundle.old
-            × mirrors.new ≡ mirrors.old
-            × ws.new ≡ ws.old
-            × ctx.new.remarked ≡ false
+            × (ctx.old.kind ≡ 2 ⊎ ctx.old.kind ≡ 3
+               → specs.no_dup_keys
+                     (specs.pin_mirror_keys
+                         mirrors.new) ≡ true
+                 × (bundle.new ≡ None
+                    ⊎ (f : _) × bundle.new
+                        ≡ Some f
+                      × f.name
+                          ≡ B-DbBrand.element_name
+                      × f.part ≡ specs.encode_part
+                          (specs.bundle_part
+                              ctx.new.tx
+                              mirrors.new
+                              ws.new))
+                 × (bundle.old ≡ None
+                    → bundle.new ≡ None))
+            × (ctx.new.remarked ≡ false
+               → (mirrors.new ≡ mirrors.old
+                  ⊎ (obs : _)
+                      × mirrors.new
+                          ≡ specs.set_pin_mirror
+                              mirrors.old key.now
+                              true obs
+                      × specs.lookup_pin_mirror
+                          mirrors.old key.now
+                          ≡ Some (true, obs))
+                 × ws.new ≡ ws.old)
+            × (ctx.new.remarked ≡ true
+               → ctx.old.kind ≡ 3
+                 × mirrors.new
+                     ≡ specs.set_pin_mirror
+                         mirrors.old key.now true
+                         (Some ctx.old.before)
+                 × ws.new ++ [(key.now, ctx.old.before)] ≡ ws.old)
         }
         requires claim { specs.IsClaim File-ghosts.allows }
     {
@@ -1507,6 +2004,8 @@ impl<B: DbBrand> Tree<B> {
         // Build the siblings one guard at a time (pins: the leaf
         // plus one sibling). A failure here leaves the leaf
         // untouched and the built siblings unreachable.
+        let mut sibling_lsns: Vec<u64> = Vec::new();
+        sibling_lsns.push(0);
         let mut g = 1usize;
         while g < groups {
             let start_g = match starts.get(g) {
@@ -1561,6 +2060,7 @@ impl<B: DbBrand> Tree<B> {
                 i += 1;
             }
             stamp_dirty(&mut guard, stamp);
+            sibling_lsns.push(guard.page().page_lsn());
             drop(guard);
             g += 1;
         }
@@ -1596,6 +2096,86 @@ impl<B: DbBrand> Tree<B> {
             i += 1;
         }
         stamp_dirty(&mut leaf, stamp);
+        // Chain activation: all groups in one joined
+        // exchange at the parent rewrite. Sibling
+        // guards were dropped during construction, so
+        // no sibling snapshot is live to refresh; the
+        // parent snapshot refreshes in activate_leaf.
+        let mut templates: Vec<PageMirrorRt> =
+            Vec::new();
+        let mut g = 0usize;
+        'chain_leaf_templates: loop {
+            if g >= groups {
+                break;
+            }
+            let start_g = match starts.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let start_next = match starts.get(g + 1) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let id_g = match ids.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let low = if g == 0 {
+                None
+            } else {
+                match merged.get(start_g) {
+                    Some(cell) => {
+                        Some(clone_bytes(&cell.key[..]))
+                    }
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let high = if g + 1 == groups {
+                opt_key(old_high)
+            } else {
+                match merged.get(start_next) {
+                    Some(cell) => {
+                        Some(clone_bytes(&cell.key[..]))
+                    }
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let right = if g + 1 == groups {
+                opt_page(old_right)
+            } else {
+                match ids.get(g + 1) {
+                    Some(&v) => Some(v),
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let lsn_g = if g == 0 {
+                leaf.page().page_lsn()
+            } else {
+                match sibling_lsns.get(g) {
+                    Some(&v) => v,
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            templates.push(leaf_template_range(
+                id_g, &low, &high, &right, merged,
+                start_g, start_next, lsn_g));
+            g += 1;
+        }
+        ctx.activate_leaf(
+            &self.pool, &mut leaf, key, applied,
+            &templates[..], bundle, mirrors, ws);
         drop(leaf);
         // Post one separator per new sibling, in key order.
         let mut g = 1usize;
@@ -1709,8 +2289,11 @@ impl<B: DbBrand> Tree<B> {
             }
             return Ok(());
         }
+        let trigger_key = clone_bytes(&split_key[..]);
         seps.insert(idx, SepData { key: split_key, child: new_page });
-        self.split_internal(guard, &seps[..], leftmost, target_level, stamp)
+        self.split_internal(
+            guard, &seps[..], leftmost, target_level,
+            stamp, &trigger_key[..], new_page)
     }
 
     // Splits the write-latched internal node at `level` so that it
@@ -1723,6 +2306,8 @@ impl<B: DbBrand> Tree<B> {
         leftmost_child: PageId,
         level: u16,
         stamp: Lsn,
+        trigger_key: &[u8],
+        trigger_child: PageId,
     ) -> Result<()>
         requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
         requires claim { specs.IsClaim File-ghosts.allows }
@@ -1748,6 +2333,8 @@ impl<B: DbBrand> Tree<B> {
                     &old_high[..],
                     old_right,
                     stamp,
+                    trigger_key,
+                    trigger_child,
                 );
             }
         };
@@ -1805,6 +2392,31 @@ impl<B: DbBrand> Tree<B> {
         }
         stamp_dirty(&mut node, stamp);
 
+        // Internal activation in the parent-rewrite
+        // latch hold: registry + master, triggering
+        // separator tied only by a group it lands in
+        // (the cut separator is tied when posted
+        // above or by root publication).
+        let templates = vec![
+            internal_template(
+                node_id, level as u64, &None,
+                &Some(clone_bytes(&up_key[..])),
+                &Some(sibling_id), leftmost_child,
+                &merged[..m], node.page().page_lsn()),
+            internal_template(
+                sibling_id, level as u64,
+                &Some(clone_bytes(&up_key[..])),
+                &opt_key(&old_high[..]),
+                &opt_page(old_right), merged[m].child,
+                &merged[m + 1..],
+                sibling.page().page_lsn()),
+        ];
+        self.pool.activate_internal(
+            level as u64, trigger_key, trigger_child,
+            node_id, &templates[..]);
+        node.refresh_snapshot();
+        sibling.refresh_snapshot();
+
         drop(sibling);
         drop(node);
         self.post_separator(up_key, sibling_id, node_id, level, stamp)
@@ -1824,6 +2436,8 @@ impl<B: DbBrand> Tree<B> {
         old_high: &[u8],
         old_right: PageId,
         stamp: Lsn,
+        trigger_key: &[u8],
+        trigger_child: PageId,
     ) -> Result<()>
         requires { node.mode ≡ types.buffer_pool-LatchMode.Write }
         requires claim { specs.IsClaim File-ghosts.allows }
@@ -1850,6 +2464,8 @@ impl<B: DbBrand> Tree<B> {
         // separators are merged[starts[g], starts[g + 1] - 1); its
         // high key is the next cut separator's key, or the old
         // high key for the last group.
+        let mut sibling_lsns: Vec<u64> = Vec::new();
+        sibling_lsns.push(0);
         let mut g = 1usize;
         while g < groups {
             let start_g = match starts.get(g) {
@@ -1915,6 +2531,7 @@ impl<B: DbBrand> Tree<B> {
                 i += 1;
             }
             stamp_dirty(&mut guard, stamp);
+            sibling_lsns.push(guard.page().page_lsn());
             drop(guard);
             g += 1;
         }
@@ -1958,6 +2575,100 @@ impl<B: DbBrand> Tree<B> {
             i += 1;
         }
         stamp_dirty(&mut node, stamp);
+        // Chain internal activation: all groups in
+        // one joined registry + master exchange at
+        // the parent rewrite.
+        let mut templates: Vec<PageMirrorRt> =
+            Vec::new();
+        let mut g = 0usize;
+        'chain_internal_templates: loop {
+            if g >= groups {
+                break;
+            }
+            let start_g = match starts.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let start_next = match starts.get(g + 1) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            if start_g == 0 || start_next == 0 {
+                return Err(ErrorState::corrupt());
+            }
+            let id_g = match ids.get(g) {
+                Some(&v) => v,
+                None => return Err(ErrorState::corrupt()),
+            };
+            let low = if g == 0 {
+                None
+            } else {
+                match merged.get(start_g - 1) {
+                    Some(sep) => {
+                        Some(clone_bytes(&sep.key[..]))
+                    }
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let high = if g + 1 == groups {
+                opt_key(old_high)
+            } else {
+                match merged.get(start_next - 1) {
+                    Some(sep) => {
+                        Some(clone_bytes(&sep.key[..]))
+                    }
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let right = if g + 1 == groups {
+                opt_page(old_right)
+            } else {
+                match ids.get(g + 1) {
+                    Some(&v) => Some(v),
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let leftmost_g = if g == 0 {
+                leftmost_child
+            } else {
+                match merged.get(start_g - 1) {
+                    Some(sep) => sep.child,
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            let lsn_g = if g == 0 {
+                node.page().page_lsn()
+            } else {
+                match sibling_lsns.get(g) {
+                    Some(&v) => v,
+                    None => {
+                        return Err(
+                            ErrorState::corrupt());
+                    }
+                }
+            };
+            templates.push(internal_template_range(
+                id_g, level as u64, &low, &high,
+                &right, leftmost_g, merged, start_g,
+                start_next - 1, lsn_g));
+            g += 1;
+        }
+        self.pool.activate_internal(
+            level as u64, trigger_key, trigger_child,
+            node_id, &templates[..]);
+        node.refresh_snapshot();
         drop(node);
         // Post each cut separator, in key order; each points at
         // the page of the group that follows it.
@@ -2019,20 +2730,44 @@ impl<B: DbBrand> Tree<B> {
             return Err(ErrorState::corrupt());
         }
         stamp_dirty(&mut guard, stamp);
-        drop(guard); // the root latch is held only for the swap
-        // Ordering (C1): the new root page is written back and
-        // the DB file synced BEFORE the meta page is persisted
-        // pointing at it, so a crash cannot leave meta naming a
-        // root page that was never written. (The split pages
-        // below it are reachable through the old root's right
-        // links meanwhile; if their write-back is lost, the
-        // short-read/checksum path at open triggers the WAL
-        // rebuild.) If the flush/sync fails, the root is not
-        // installed and the error propagates; the prepared page
-        // is unreachable, as when the swap loses the race.
-        self.pool.flush_page(root_id)?;
+        // Prepared root write latch held continuously
+        // from construction through flush-under-guard,
+        // sync, root-latch swap and publication
+        // (design/10 sections 3.3, 5.3): a descent
+        // copying the new root after the swap blocks
+        // on this latch, so nothing can split or
+        // reinstall above the new root before the
+        // registry + shape + master publication, and a
+        // competing prepared root fails the
+        // expected-root swap and publishes nothing.
+        // Ordering (C1): the new root page is written
+        // back and the DB file synced BEFORE the meta
+        // page is persisted pointing at it. If the
+        // flush/sync/swap fails, no publication runs
+        // and the prepared page stays an orphan
+        // forever; the error/result propagates exactly
+        // as before. Publication false after a
+        // successful swap is the exact conditional
+        // fallback: the runtime root has moved, shape
+        // and registry are unchanged, and no
+        // publication claim attaches.
+        self.pool.flush_guard(&mut guard)?;
         self.disk.sync_db()?;
-        self.swap_root_page_id(split_page, root_id)
+        let swapped =
+            self.swap_root_page_id(split_page, root_id)?;
+        if swapped {
+            let seps = vec![(
+                clone_bytes(split_key), new_page)];
+            RegistryState::root_publication(
+                &self.registry, &self.shape,
+                &self.master, split_page,
+                split_level as u64, root_id,
+                split_page, &seps[..],
+                guard.page().page_lsn(), false);
+            guard.refresh_snapshot();
+        }
+        drop(guard);
+        Ok(swapped)
     }
 
     // ------------------------------------------------------------------

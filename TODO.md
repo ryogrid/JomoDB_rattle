@@ -767,11 +767,58 @@ semantics stay compatible; verified build green at each commit.
       on absent/disagreement/unknown or non-leaf
       target/candidate or agreement or header failure/
       split, bundle dropped where applicable, no
-      exchange claim. Not yet: split activation
-      (incl. separator tie when posting splits), root
-      publication, section 6.2 ensures/abstract-map
-      theorems, phase-5 stress/mutation gate; tied
-      residency and full Tier B not claimed.
+      exchange claim.
+      Phase 5 chunk 4 landed (working tree,
+      uncommitted): split activation transactional/
+      recovery/internal, two-way and chain, in the
+      parent-rewrite latch hold (transactional leaf
+      bundle+stripe+registry+master, duplicate-undo
+      activation+re-mark combined, recovery leaf
+      registry+master auth_keys empty, internal
+      registry+master; tied partition from parent,
+      only triggering key/separator newly tied and
+      only if it lands in a group, FullRange only
+      from FullRange parent, exact sibling ranges,
+      parent low retained only if previously known,
+      non-group tie/range normalization with
+      downgrade deposit intersect old_range minus
+      group tied keys incl. absence-tie containment;
+      separator tie when posting splits, separator-
+      only, no header copy); root publication with
+      prepared root write latch held through
+      flush-under-guard (dirty_requested cleared
+      only on success, never re-latching), sync,
+      expected-root swap and registry+shape+master
+      publication (whole-range FullRange root,
+      same-level range normalization, epoch+1;
+      flush/sync/swap loser remains orphan, publishes
+      nothing); raw kind-0 application no activation/
+      no claim; exact conditional fallback incl.
+      template/parent/candidate/partition/trigger
+      checks, level/epoch overflow, publication
+      disagreement after successful swap, and
+      remark-activation posting failure restoring
+      caller mirrors/write-set and dropping bundle.
+      Gates: verified build //crates/jomodb +
+      //crates/jomodb-cli:jomodb_cli exit 0, no
+      axioms, no new Owns/unconfined (test-helper
+      only, pre-existing), run-all green (294 unit,
+      repl, crash, stress incl. new root-split
+      concurrent phase D, C++ compat both
+      directions); scratch mutations refused:
+      group_tied Keys->FullRange, activation
+      normalization omitted, downgrade omitting
+      group-key removal, root range normalization
+      omitted, downgrade omitting old_range
+      intersection, flush-under-guard leaving
+      dirty_requested set, separator posting setting
+      header_tied. Not yet: section 6.2
+      ensures/abstract-map theorems, remaining
+      phase-5 gate (reservoir tied/deposit reset
+      retest, prepared-latch/sibling-ordering
+      mutation exhibits are by construction/stress,
+      not proof-refused); tied residency and full
+      Tier B not claimed.
       Load/learn boundary: learn claimed only under
       the tied-lookup check; load transition resets
       tied state to empty.
