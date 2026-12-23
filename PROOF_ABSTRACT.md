@@ -1,705 +1,645 @@
 # JomoDB_rattle: an abstract of the formal proofs
 
-This document explains, for readers without a background in
-formal methods, what has been **formally proved** about
-JomoDB_rattle — a port of the embedded key-value store
-[JomoDB](https://github.com/ryogrid/JomoDB) to the
-[Rattle](https://github.com/anthropics/rattle) language — what
-has *not* been proved, and roughly how each proof goes.
+Plain-language account of what is proved about current
+`master`, what is conditional, assumed, or merely tested.
+JomoDB_rattle is an embedded key-value store: B-link tree
+of 4 KiB pages, Clock buffer pool, strong strict 2PL
+No-Wait transactions, WAL recovery, two files (database
+plus append-only WAL). This is a summary, not a spec: the
+contracts in the source and
+[`docs/VERIFICATION.md`](docs/VERIFICATION.md) are
+authoritative and win on any disagreement. See also
+[`TODO.md`](TODO.md),
+[`docs/verification-build-output.txt`](docs/verification-build-output.txt)
+(evidence snapshot), [`design/07-io-claims.md`](design/07-io-claims.md)
+(design docs cited by number), and
+[`PROOF_ABSTRACT_JA.md`](PROOF_ABSTRACT_JA.md).
 
-It is a plain-language summary. The authoritative statements
-are the contracts in the source code
-([`crates/jomodb/src/`](crates/jomodb/src/),
-[`crates/jomodb-cli/src/`](crates/jomodb-cli/src/)) and the
-detailed inventory in
-[`docs/VERIFICATION.md`](docs/VERIFICATION.md). Where this
-document and those disagree, they win.
+## 1. Summary
 
-**Status note.** This file describes `master` after Tier B
-phase 7, the key-lock deadlock-freedom proof, and Phases
-A/B1-B3 of the internal deadlock-freedom program
-(2026-12-23; B2+B3 in one combined commit): the brand redesign phases 0-7 have landed —
-public brand API, sealed internal surface,
-session/master/stripe/registry fragments, tied page
-assertions, the recovery fold, and final wording/evidence —
-every key-lock request is proved to resolve grant-or-deny
-with no waiting outcome (section 4.4), the abstract
-internal wait-for model is proved acyclic, and the
-every internal lock class enforces the rank order by
-contract through linear rank tokens (design/12).
-Internal deadlock freedom of the running system is
-claimed in the conditional form of design/12
-section 5, with named bridge assumptions and
-livelock/starvation excluded (section 7). Two terms used early: a *pinning access* is an
-operation that locks a key and observes or sets its value
-(section 4.4), and *Tier A / Tier B* distinguish the
-earlier shadow/existential forms from the literal
-brand-based exchange forms now landed (conditional on the
-exchange succeeding; exact conditional fallback, section
-7).
+- **Safety.** Every arithmetic/indexing obligation in the
+  library and CLI is discharged: for all inputs, including
+  corrupt pages and torn WAL tails, proved code never
+  overflows, indexes out of bounds, divides by zero, or
+  shifts invalidly, except where it checks and returns an
+  error. `#[total]` functions also cannot panic and must
+  terminate, assuming no thread is starved.
+- **API.** Validation, error well-formedness, and stated
+  transaction phase transitions are proved at the entry
+  points; no caller discipline is assumed for validation
+  (4.1; claim/brand/path preconditions are in section 3).
+- **Foundations.** Page structure/surgery, codecs, CRC-32C,
+  key comparison, and WAL analysis carry exact contracts,
+  several conditional on a page invariant (4.2).
+- **I/O.** Every system call has a listed shape (Tier 1),
+  and occupancy facts state which ranges writes/syncs
+  covered (Tier 2). Occupancy never compares bytes: WAL
+  byte contents and physical durability are not proved.
+- **Isolation** (REPEATABLE READ level). The No-Wait grant
+  rule is exact; no dirty reads hold in exact-provenance
+  form for pinning accesses, subject to the first-learn and
+  poisoned-`Db` boundaries; pinned keys are stable.
+  Phantoms are possible and carry no claim (4.4).
+- **Brand algebra.** `Db<B>`/`Tx<B>` and ghost fragments
+  exchanged under locks are plumbed through begin/end,
+  locking, provenance, residency, commit, write-back, and
+  recovery, with an exact conditional fallback (4.5).
+- **Deadlock.** Key locks resolve grant-or-deny with no
+  waiting outcome (decision level; hypotheses in 4.6). Internal
+  locks/condvars/`BufferFull` park are conditional on rank
+  order, frame sub-potential, predicate and scheduler
+  progress. Livelock/starvation are not claimed (4.6).
+- **Abstract model.** Scan, tree invariant, Theorem B
+  recovery, redo, and rollback are proved over a model;
+  the bridge to real interleavings is informal (4.7).
 
-- Proof work plan and progress: [`TODO.md`](TODO.md)
-- Detailed inventory of proved / not proved:
-  [`docs/VERIFICATION.md`](docs/VERIFICATION.md)
-- Captured verified-build output:
-  [`docs/verification-build-output.txt`](docs/verification-build-output.txt)
-- Design documents: [`design/`](design/)
+Headline non-claims: bytes reaching the files, crash
+durability, serializability/snapshot isolation, phantom-
+freedom, fairness beyond the stated forms, and a second
+process on the same files (section 7).
 
----
+## 2. How to read this document
 
-## 1. In one paragraph
+- **Proved**: discharged by the verified build, no axioms.
+- **Conditional**: proved under named hypotheses (an
+  invariant, a successful exchange, progress). Dropping
+  the hypotheses is not licensed.
+- **Assumed**: trust base or named bridge (section 7).
+- **Tested**: covered by tests, which sample behaviour
+  rather than quantifying over inputs/interleavings.
 
-JomoDB_rattle is an embedded key-value store: 4 KiB pages, a
-concurrent B-link tree, a write-ahead log (WAL), strong
-strict two-phase locking (SS2PL) with No-Wait conflict
-handling, and crash
-recovery — byte-compatible on disk with the original C++
-JomoDB. Its library and command-line REPL are written in
-plain Rattle with contracts, and **every contract is
-discharged by a machine-checked proof**: the verified build
-(section 8) succeeds with no open goals, no axioms, and no
-function exempted from confinement (`#[unconfined]` count is
-zero). In plain terms, what is proved includes: the code
-cannot overflow an integer or index out of bounds on any
-input reachable through the proved entry points, including
-corrupt files; every system call it makes has one of a
-listed set of shapes, with proved bounds on what its WAL
-writes and syncs cover (section 4.3 gives the exact
-qualifiers); for pinning accesses through the public API,
-the observed value is classified by exact provenance as
-committed or the transaction's own, and while a key is
-pinned the per-step invariant excludes conflicting grants
-and other actors' provenance transitions on it (phantoms
-in range scans are allowed, as ANSI REPEATABLE READ
-permits; a literal interleaving-level theorem over other threads' steps is section 7 territory); the on-disk codecs, CRC, key
-ordering, log analysis, page invariants, and split
-arithmetic are proved correct; and rollback, scan
-completeness, whole-tree invariants, and crash recovery to
-the committed state are proved over an abstract model whose
-connection to the real code is informal, alongside the
-real-code Tier B statements: conditional exchange-form
-lock-table transition with learned provenance retained
-after entry removal, tied-residency abstract map observed
-at pinning validation, literal agree-fragment commit and
-write-back identity, transaction ids allocated by the
-master fragment with exhaustion answering `Corrupt`
-instead of wrapping, and a recovery fold that is
-base-relative for normal recovery and complete for
-rebuild. That last
-qualification — and a few others — are spelled out in
-section 7, because an honest boundary is part of the result.
+### Rattle and AnTT in brief
 
-## 2. A short guide to Rattle and AnTT
+Plain rattle has no runtime checks: overflow and
+out-of-bounds indexing are proof obligations, not panics.
+Contracts (`requires`/`ensures`) insert no runtime checks;
+the code performs the checks they name and the proofs show
+they suffice. AnTT is the proof language (`specs/` =
+definitions, `proofs/` = theorems). A **ghost fragment**
+is a proof-only token recording a fact; an **exchange** is
+a contract-level transaction on fragments under a lock,
+tying a runtime transition to that fact; a **brand** `B`
+distinguishes one instance's fragments from another's.
 
-Two languages are involved, and it helps to know which does
-what.
+### Tier 1/2 versus Tier A/B
 
-**Rattle** is the programming language. It looks like Rust —
-structs, enums, traits, `Mutex`, threads — with one big
-difference: it does not check arithmetic or indexing at run
-time. Instead, every operation that could overflow, go out
-of bounds, or divide by zero becomes a **proof obligation**:
-someone (usually the compiler's default tactic, sometimes a
-handwritten lemma) must prove it cannot happen, or the
-verified build fails. Functions can carry **contracts**:
-`requires` clauses (what the caller must establish) and
-`ensures` clauses (what the function guarantees on return).
-Attributes refine the promise: `#[total]` means "cannot
-panic and must terminate (assuming no thread is starved)",
-and `#[unconfined]` would mean
-"may do arbitrary I/O and promise nothing" — this codebase
-uses it nowhere in the library or CLI. Types can carry
-**ghost** fields and invariants: facts that exist only in
-proofs, cost nothing at run time, and let contracts talk
-about state (for example, "this lock entry's holders never
-contain a transaction twice").
+**Tier 1** = I/O call shapes, **Tier 2** = occupancy
+ensures (design/07). **Tier A** = the contract surface
+without the literal brand algebra (shadows, watermarks,
+union cover); **Tier B** = literal brand fragments, named
+by the brand element name, exchanged in the running system
+(design/10). Tier B is stronger in identity, not scope:
+it still says nothing about bytes.
 
-**AnTT** is the proof assistant, in the family of Agda and
-Lean. It is where the vocabulary of contracts is defined
-(the `specs/` folders beside each crate), where loop
-invariants and lemmas live (the `proofs/` folders), and
-where a few theorems about abstract models are proved by
-induction. A useful mental picture: Rattle code says what
-the program *does*, contracts say what it *promises*, and
-AnTT checks that the promises follow. If a contract is
-false, the build does not merely warn — it refuses, and
-prints the unproved goal with the facts available at that
-point. Several bugs below were found exactly that way.
+## 3. The system and its API
 
-One consequence is worth stating early. A plain `Mutex` in
-Rattle has a trivial contract-visible model: a caller
-cannot name what is inside it in a contract that composes
-across lock acquisitions. (Types stored inside can still
-carry ghost invariants of their own, which is how the lock
-entries and log state below get their per-step facts.) Much of the interesting
-state of a database (lock table, buffer pool frames, tree
-pages) sits behind mutexes and read-write locks, so some
-statements that are easy to say in English — "the tree as a
-whole maps each key to its value" — cannot be stated
-directly over mutex contents. Tier B closes much of that
-gap with branded assertion fragments exchanged under the
-locks (conditional exchange form, section 7); where a
-statement still cannot be phrased that way, the project
-proves it over an abstract model in AnTT and documents
-the informal bridge.
-
-## 3. The database in brief
-
-| Part | Role |
+| Piece | Role |
 |---|---|
-| Pages / buffer pool | 4 KiB pages, Clock eviction, per-frame latches |
-| B-link tree | Key search, insert, delete, range scan; right links let searches move sideways during splits |
-| WAL | Changes are logged before pages are written back; recovery redoes committed work and undoes losers |
-| Transactions / locks | Per-key shared/exclusive locks, held to transaction end (SS2PL); a conflicting request aborts the requester immediately (No-Wait) |
-| Recovery | On open: analyse the log, redo from the last checkpoint, undo uncommitted transactions; rebuild from the WAL if pages are torn |
+| `Db<B>` | Cheap-to-clone, thread-safe handle |
+| `Tx<B>` | Move-only transaction, `Send`, not `Sync` |
+| B-link tree | 4 KiB pages, Clock buffer pool |
+| Lock manager | 64 stripes, No-Wait key locks |
+| Log manager | Append-only WAL, flush watermarks |
+| Recovery | WAL analysis, redo/undo, rebuild |
+| CLI | REPL over the same library |
 
-The file format is byte-compatible with the C++ original,
-verified by tests in both directions (each implementation
-opens, writes, crashes, and recovers the other's files).
-That compatibility is *tested*, not proved — see section 7.
-Two behaviour changes were forced by the IO claim and are
-worth knowing: `Drop` performs no I/O (explicit
-rollback/shutdown are the claimed paths; dropping the last
-handle is crash-equivalent), and the REPL prints its prompt
-by default, suppressed with `--no-prompt`, because
-`is_terminal` has no claimed form.
+`Db::<B>::open(path, options, elem)` is the one opening
+entry point (`options.frame_count`, default 1024).
+Transactions offer `get`/`put`/`delete_`/`scan_range`
+(half-open `[start, end)`, empty bound unbounded), then
+`commit` or `rollback`. `Db::shutdown` alone terminates:
+it aborts active transactions, writes back dirty pages,
+appends a Checkpoint, and closes the files; idempotent on
+success, retryable on failure.
 
-## 4. What is proved, grouped
+Brand rules: one brand type per `Db` instance — a second
+instance, reopen, or retry after a failed open needs a
+fresh brand, and a failed open consumes its brand, so
+verified instances are bounded by brand types in source
+and there is no verified reopen/retry loop. In proved code
+`open` also carries caller-discharged preconditions: the
+Tier 1 claim ghost and `always io`, an `IsDbPath`
+precondition on the path (checked by `is_db_path`), the
+element part exactly the initial part, and the element
+name `B`'s `element_name`, instantiated by the caller
+(section 7); `Tx` operations and `shutdown` likewise
+carry `requires claim` (and `always io` where the abort
+backoff clock can run). The surface is
+sealed: only `Db<B>`, `Tx<B>`, `DbBrand`, `DbAlgebra`,
+`Options`, `Entry`, `Error`, `ErrorState`, `OsError`,
+`Result`, `is_db_path`, and version/limit constants are
+exported; internal modules are `pub(crate)`.
 
-### 4.1 Safety: the code cannot do the undefined things
+`Drop` performs no I/O (the claim leaves it no
+precondition): dropping a read-only `Tx` releases locks;
+a writing `Tx` leaves undo pending, locks retained, for
+`shutdown` force-abort or recovery; dropping the last
+`Db` without `shutdown` is crash-equivalent. Explicit
+`rollback`/`shutdown` are the claimed paths. The CLI
+prompt is on by default, suppressed with `--no-prompt`
+(`is_terminal` has no claimed form).
 
-This is the largest and most uniform part. For all inputs
-reachable through the proved entry points and their stated
-preconditions — corrupt on-disk pages, torn WAL tails,
-absurd argument lengths — the library and CLI never
-overflow or underflow an integer, never index a slice,
-vector, page
-image, or slot array out of bounds, and never divide by
-zero or shift invalidly. Where such a situation could
-arise, the code checks explicitly and returns an error
-(`Corrupt`, `ValueTooLarge`, …) instead. Several checks
-exist only because the proof demanded them: LSN,
-transaction-id, and page-count increments are checked
-additions that fail rather than wrap, and buffer-pool frame
-indices are re-validated after relocking rather than
-trusted across lock acquisitions.
+## 4. Proved claims
 
-Functions marked `#[total]` additionally cannot panic and
-must terminate (assuming no thread is starved). That covers
-the pure computation core: page accessors, CRC-32C,
-log-record encode/decode helpers, key comparison, split
-choice, error constructors. Anything that waits on a lock
-or does I/O is not total, and the contracts say so.
+### 4.1 Safety and the API contract
 
-*How it goes:* mostly automatically. The default tactic
-discharges the arithmetic and indexing goals once loop
-invariants are supplied; the human work was writing those
-invariants and adding the defensive checks above. Details:
-[`docs/VERIFICATION.md`](docs/VERIFICATION.md) section 1.
+Checks exist where the proof demanded them: LSN/tx-id/
+page-count increments are checked additions failing with
+`Corrupt`, and frame indices are re-validated after
+relocking. `#[total]` covers the pure core (page
+accessors, CRC-32C, codec helpers, comparison, split
+choice, error constructors); lock/I/O paths are not
+total — notably `Tree::root_page_id`, which can block.
 
-### 4.2 The public API keeps its promises
+API contracts are `ensures` clauses — what the caller may rely on —
+not preconditions forbidding bad input:
 
-Contracts on the public API are stated as `ensures` — what
-the caller may rely on — not as preconditions that forbid
-bad input, so no caller discipline is assumed:
+- **Validation is total.** `Tx::put` never succeeds with an empty key,
+  a key longer than 1024 bytes, or a value longer than 4025 bytes.
+  `get` and `delete_` likewise never succeed with an empty or
+  over-long key; `scan_range` bounds reject over-long only, since
+  empty bounds are legal. `Db::open` never succeeds with `frame_count
+  = 0`.
+- **Internal validation agrees.** The tree layer's key validator
+  succeeds only for keys of length 1..=1024 (empty only where
+  explicitly permitted), and `Tree::lookup` succeeds only when the
+  leaf's high-key length is at most 1024, the bound the transaction
+  layer's size arithmetic relies on.
+- **Phase transitions.** A fresh transaction state is `Active`; a
+  successful abort leaves the phase `Aborted`, including the
+  pending-undo retry path; aborting an already-committed transaction
+  is an error, not a silent success.
+- **Errors are well-formed.** Constructors produce the kind they
+  claim, with no OS error attached where none belongs, and error names
+  are non-empty.
 
-- `put` never succeeds with an empty key, a key over 1024
-  bytes, or a value over 4025 bytes; `get` and `delete_`
-  likewise reject empty or over-long keys, and
-  `scan_range` rejects over-long bounds (empty bounds are
-  legal); opening with
-  `frame_count = 0` never succeeds.
-- A fresh transaction is `Active`; the internal abort
-  transition, on success, leaves it `Aborted`, including
-  the pending-undo retry path, and aborting a committed
-  transaction is an error, not a silent success. (The
-  public `Tx::rollback`/`commit` phase ensures are still
-  to be written; the internal transitions are proved.) (This clause was false as first
-  written; the code was fixed to match it, not the other
-  way round — a good example of the proof process catching
-  a real discrepancy.)
-- Error constructors produce the kind they claim, with no
-  stray OS error attached where none belongs, and error
-  names are non-empty.
+(The 4025-byte bound is the per-operation limit's outer
+edge: values up to 1978 bytes always pass that limit, and
+larger ones may be admitted when the target leaf permits;
+placement of a ≤1978-byte value is still not guaranteed
+in mixed workloads — sections 6–7.) The finer
+error-liveness table — which errors leave the transaction
+usable, which abort it, `DbClosed` precedence — is implemented and
+tested, but its `ensures` clauses remain `TODO(proof)`.
 
-The finer error-liveness table (which errors leave a
-transaction usable, which abort it, `DbClosed` precedence)
-is implemented and tested, but its `ensures` clauses are
-not yet written.
+### 4.2 Foundations: pages, codecs, comparison, WAL
 
-### 4.3 I/O: every system call has a listed shape, and WAL coverage is bounded
+**Pages.** Images are 4096 bytes; header fields lie in
+their widths, cell sizes in 4..=5053, live content at
+most 4096 bytes, field stores preserve length. Structural
+validation (key order, non-overlap, keys below high key,
+level/type) runs on every load; failure is `Corrupt`.
+Ghost `page_keys` decodes the abstract key sequence;
+`PageStructOk` states: valid type byte, high-key length
+≤ 1024, slot array clear of content, cells legal and
+disjoint, keys strictly ascending and below the high key
+when present. `init` establishes it; `validate` Ok
+implies it. Surgery preserves it with exact effects, as
+conditional ensures: insert at a valid position below
+the high key / erase add/remove exactly the named
+key/cell; compact and header stores (seal, page
+LSN, right link) leave the sequence unchanged;
+`set_leftmost_child` likewise (or `[[]]` on an empty
+internal page); `split_at` partitions exactly (take/drop,
+both `PageStructOk`) given left keys below the new high
+key. Leaf search equals `lower_bound_of` the sequence,
+conditional on `PageStructOk` and the leaf type byte, as
+stated at get/lookup/put/erase call sites. Untied cells
+and a tree-layer map alone are not claimed (4.5).
 
-Early in the project all I/O was `#[unconfined]` — safe,
-but silent about what the program actually does to files.
-That has been replaced by an **IO claim**: a ghost
-predicate over the whole system-call log, stated once at
-the entry points and threaded through the I/O-performing
-call paths. The proved statement (Tier 1) is that every
-system call the library or CLI makes has one of the listed
-shapes: opens of the database, WAL, or rebuild path with
-the stated flags; renaming the rebuild file over the
-database; removing the rebuild file; positioned reads and
-writes on descriptors obtained from those opens; fsync;
-ftruncate; fstat; close; clock reads; and the CLI's
-terminal shapes.
-Anything else — a sequential write, an unlisted open, a
-socket, an exec — would make the proof fail.
+**Shapes.** Split point lies strictly inside the list;
+minimum cell/separator sizes (≥6/≥12 B) make accounting
+terminate; root id ≥ 1; comparison returns −1/0/1. Frame
+table non-empty, Clock hand inside it, fetch guards
+latched in exactly the requested mode, `fetch_new` never
+succeeds in read mode, pin counts saturation-checked. Watermarks:
+`flushed ≤ written ≤ next`. Lock manager: 64 stripes,
+index in 0..=63.
 
-On top of the shapes, **occupancy** ensures (Tier 2) bound
-what the writes cover, in terms of the history of file
-sessions. Two qualifiers matter throughout. Coverage is
-relative to `base`, the WAL end at open, so on reopen the
-pre-existing prefix is excluded. Coverage above the disk layer is
-otherwise a per-byte *union* over WAL-opened sessions;
-the literal identity statements are exactly the
-agree-fragment commit/write-back and AuthMaster
-begin/end statements below, tied to the brand element
-name, and they compare watermarks, never bytes.
+**Codecs/CRC.** Byte load/store, page (meta/tree/cell;
+seal = verify), and log-record round-trips are proved;
+`compare_bytes` is a total order with dictionary-order
+sign. CRC-32C equals its specification for all inputs
+(`"123456789"` → `0xE3069283`; empty → 0). Log encoding
+has the claimed length with explicit field truncation;
+decoding rejects spans not fitting the buffer.
 
-- At the disk layer, a successful positioned WAL write
-  covers its range and the contiguous prefix
-  `[base, covered)`, with `covered` reaching the write's
-  end unless the write started past the covered prefix; a
-  successful flush ends a WAL-opened session with a sync
-  postdating writes covering that prefix.
-- The log manager's watermarks always satisfy
-  `base ≤ flushed ≤ written ≤ next`, and every byte of
-  `[base, written)` was landed by a write in some
-  WAL-opened session (the session may differ per byte).
-- `flush_exact(target, agree)` succeeding implies the
-  caller's agree fragment has `synced >= target`, with
-  the agree fragment's name equal to the brand element
-  name — a short sync errors and poisons the database
-  instead of silently clamping. Page write-back first
-  leaves its per-call scratch agree fragment with
-  `synced >= page_lsn` (scratch fragment name equal to
-  the brand element name) before the page joins the
-  historical written-pages set and an
-  `AgreeDbWritten(page)` fragment is issued. The
-  written-pages set records meeting `write_page` calls
-  since wiring, carried across open attempts;
-  pre-wiring plain initialization writes are not in it.
-- A writing commit that succeeds leaves the transaction
-  handle's agree fragment with `synced >= durable_end`
-  (the Commit record's end) and the agree fragment's
-  name equal to the brand element name, in addition to
-  the Tier A shadow/union-cover statement. A read-only
-  commit resets `durable_end` to 0. Byte contents and
-  physical durability are still not proved (section 7).
+**WAL analysis.** `analyze_wal` returns the longest valid
+prefix, committed/loser classification per the stated
+rule, and the true maximum `max_tx_id`; the next seed
+exceeds it, or is `None` exactly at the u64 maximum.
 
-*How it goes:* the claim is a predicate, not a runtime
-token, so it composes with mutexes, group commit, and
-concurrent transactions without restructuring the code.
-The design, including the exact boundary (offsets and
-coverage are proved; the *bytes* are not compared; the
-commit and write-back statements above are literal
-agree-fragment statements tied to the brand element
-name, the begin/end slot statements
-are literal AuthMaster statements, and no
-other literal same-session identity above the disk
-layer is claimed), is in
-[`design/07-io-claims.md`](design/07-io-claims.md).
+### 4.3 I/O: call shapes and occupancy
 
-### 4.4 Isolation: no dirty reads, pinned keys are stable
+Tier 1 confines every system call to a listed shape:
+opens of database/WAL/rebuild paths with stated flags,
+rename `.rebuild` over the database, removal of
+`.rebuild`, positioned reads/writes, fsync, ftruncate,
+fstat, close, clock reads, and CLI terminal shapes
+(session start, read fd 0, write fd 1, raw write fd 2),
+  on descriptors from those opens or the standard streams.
+No library/CLI function is `#[unconfined]`; one claim
+covers the program, so terminal shapes are admitted in
+the library's claim though it makes none of those calls.
 
-This is the transaction-isolation core. A *pinning access*
-is an operation that locks a key and observes or sets its
-value: `get`, `put`/`delete_` (including their
-before-images and read-your-writes), and each key a
-`scan_range` returns. Two statements are proved:
+Tier 2 occupancy, in session-history terms:
 
-1. **No dirty reads.** Every pinning access observes a
-   value that is classified, by a per-key provenance ghost
-   kept in the lock entry, as *committed* or *the
-   transaction's own write* — and if the transaction holds
-   only a Shared lock, committed is forced. The provenance
-   is exact: it stores the value itself, the cell bytes
-   are compared against it at run time while the entry is
-   alive, and a mismatch aborts rather than answering.
-   The internal surface is sealed (`pub(crate)`), so
-   there is no public internal bypass; transaction ids
-   are allocated by the master fragment and exhaustion
-   answers `Corrupt` rather than wrapping. This excludes
-   observing another's uncommitted change, including from
-   a dropped or still-undoing writer, whose locks are
-   retained until undo completes. Learned provenance is
-   retained in the stripe deposit after holder-entry
-   removal, so relearn-after-removal is retired for
-   learned keys; first learn after reopen of an
-   untouched, untied key is the remaining boundary
-   (section 7).
-2. **Pinned-key stability.** While a transaction holds
-   Shared or Exclusive on a key, no other transaction
-   holds or can be granted Exclusive on it (nor Shared, if
-   it holds Exclusive); a denied request names a
-   conflicting holder; no provenance transition by another
-   actor can fire on the key, so no other transaction's
-   update, delete, or insert-over can take effect through
-   the provenance discipline; and the holder entry and its
-   provenance class survive other transactions' grants
-   and releases. The transaction handle also carries a
-   pinned-view shadow (cleared on commit, rollback, and
-   force-abort), so successive *successful* operations on
-   one handle compose temporally: a previously pinned view
-   equals the before-image a later operation sees, with a
-   runtime correspondence mismatch aborting rather than
-   answering, and `scan_range` returns entries that are
-   ascending, in range, duplicate-free, and matching the
-   shadow.
+- **Disk.** A successful WAL write covers its range and
+  the contiguous prefix `[base, covered)` (`base` = WAL
+  end at open; reopen excludes the pre-existing prefix;
+  `covered` reaches the write's end unless the write
+  started past the covered prefix). A successful flush
+  ends a made WAL session with a sync postdating writes
+  covering that prefix. Page writes and DB syncs
+  likewise cover the page range / end, with a successful
+  sync, in a made DB session.
+- **Log manager.** Invariant `base ≤ flushed ≤ written
+  ≤ next`; each byte of `[base, written)` was landed by
+  some made WAL session (possibly a different one per
+  byte); once `flushed > base`, some such session synced
+  after covering writes. `flush_up_to(target)` implies
+  union cover to some `goal ≤ target`, synced if
+  `goal > base`.
+- **`flush_exact(target, agree)`** success implies the
+  agree fragment has `synced >= target`, named as the
+  brand element. Short sync or target past next LSN
+  errors and poisons (no silent clamp/meeting); on error
+  `synced` is at least its old value.
+- **Commit.** Writing-commit success leaves the handle
+  agree fragment `synced >= durable_end` (Commit record
+  end), brand-named, plus the shadow form
+  (`synced_shadow >= durable_end`, union cover to
+  `goal <= durable_end`, a synced session). Read-only
+  commit: `durable_end = 0`, no further synced claim.
+- **Write-back** success first leaves its scratch agree
+  fragment `synced >= page_lsn`, brand-named, before the
+  page joins the written-pages set (meeting `write_page`
+  calls since wiring; pre-wiring initialization excluded)
+  and `AgreeDbWritten(page)` is issued; a made DB session
+  covered the page range. The set is historical (written
+  at least once since wiring): it does not state that the
+  page's current disk image equals its deposit, that it
+  is still dirty/clean, or that a later load returns the
+  written image.
+- **Bounds.** Appended records occupy `[lsn, lsn+size)`,
+  `lsn+size < 2^64`, `size ≥ 25`. Recovery:
+  `last_checkpoint_lsn ≤ valid_log_end ≤ wal_size`;
+  records read lie within the WAL, ≥ 25 B. Shutdown
+  checkpoint LSN uses checked addition.
 
-3. **Key-lock deadlock freedom (No-Wait).** Every key
-   lock request resolves grant-or-deny exactly once:
-   grantable, or denied with a named conflicting holder,
-   never left waiting (`grant_xor_deny` in
-   `crates/jomodb/proofs/NoWait.antt`, tied to
-   `grantable`'s true/false ensures; denial is the trace
-   model's state-unchanging kind-1 step). So no wait-for
-   edge between transactions over key locks can form and
-   a key-lock deadlock cycle is impossible. Internal
-   mutex/latch/condvar waits are covered separately by
-   the conditional claim of design/12 section 5
-   (section 7). Liveness is not claimed -- a denied
-   requester aborts (call-site inspection) and
-   abort-and-retry can livelock or starve.
+Boundary: commit/write-back/begin-end are literal
+brand-named fragment statements; other cover is a
+per-byte union over any WAL session, synced component
+"some session, some base". Commit-record contents, WAL
+bytes in the synced prefix, storage-stack sync semantics,
+and crash outcomes are not proved. The protocol (WAL
+rule, flush before write-back, checkpoint after
+force-abort, torn-page rebuild) is crash-tested.
 
-Together these are the load-bearing parts of REPEATABLE
-READ for point keys, in per-step and handle-shadow form.
-They are not a literal interleaving-level theorem over
-real thread execution (section 7); the lock-table
-transition itself is stated in conditional exchange form
-(section 7). **Phantoms
-are allowed**, explicitly: a scan locks only the keys it
-returns, so a key another transaction inserts into a
-scanned range can appear on rescan. That is ANSI
-REPEATABLE READ, not serializability and not snapshot
-isolation.
+### 4.4 Isolation: grant rule, provenance, pinning
 
-*How it goes:* the No-Wait grant rule and holder-list
-transitions are proved exactly over holder lists (a grant
-records the requester once, at the stronger mode, and
-preserves everyone else; release removes exactly the
-requester; an Exclusive holder is always sole). Exclusion
-lemmas and the provenance invariant
-("uncommitted-by-U implies U is the sole Exclusive holder")
-do the rest, per step. The composition of the per-step
-invariant over time is also written as a machine-checked
-induction over an abstract single-key trace model
-(`pinned_trace_stable`, `other_trace_stable` in
-[`crates/jomodb/proofs/Trace.antt`](crates/jomodb/proofs/Trace.antt)):
-any finite trace that never releases the pinning
-transaction ends with it still pinned and the provenance
-committed-or-own, and marks in the trace are necessarily
-its own. The correspondence between abstract traces and
-real thread interleavings is informal — the contract
-vocabulary cannot quantify over other threads' steps — and
-is labelled as such. Full statements:
-[`design/08-repeatable-read.md`](design/08-repeatable-read.md),
-[`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md).
+**Grant rule.** `grantable` is `true` iff no other holder
+conflicts (conflict-free = both Shared), `false` only
+with a named conflicting holder. A grant records the
+requester once at the stronger mode, preserving others;
+release removes exactly the requester. Stored entries
+satisfy: no transaction twice, Exclusive sole, non-empty.
+Hence a holder excludes other Exclusive grants, etc.
+Bookkeeping: granted `acquire_lock` records the key and
+never drops one, denied leaves `lock_keys` unchanged,
+`release_locks` empties it; the list is duplicate-free
+and contains every Active/Aborting write-set key.
 
-### 4.5 Foundations: codecs, CRC, ordering, log analysis
+**No dirty reads (exact provenance).** Each stripe's
+`AuthKey` assertion/mirror records committed or
+uncommitted-by-T, with exact value and before-image.
+Every pinning access (`get`, `put`/`delete_` before-image
+and read-your-writes, returned scan keys) states
+`ObservedExact`: observed value committed-or-own, Shared-
+only forces committed, returned provenance equals the
+observed bytes. `validate` runtime-compares cell bytes
+to the stored value, refusing (caller aborts) on
+mismatch. Learned provenance stays in the stripe deposit
+after holder-entry removal: no relearn-after-removal for
+learned keys in the `Db`'s life. Boundaries: first learn
+of an untouched, untied key (incl. after reopen,
+`auth_keys` empty) defines the cell as committed —
+equality to the recovered base map is not claimed (no
+open scan/deposits; learn only under tied-lookup check).
+Poisoned commits carry no durability ensures, their
+values are not claimed observable, and observations on a
+poisoned `Db` are excluded. Phantoms carry no claim.
 
-The pure-function layer is proved against specifications
-written in AnTT:
+**Pinned stability.** While `T` holds Shared/Exclusive,
+no other holds or can be granted Exclusive (nor Shared
+if `T` is Exclusive), denial names a holder, no other
+actor's `mark_*` can fire, provenance is committed
+(Shared) or committed-or-own (Exclusive), and `T`'s entry
+and class survive others' grants/releases. `mark_*`
+states version ≥ 1 with the actual count as witness.
+Abstract single-key trace induction composes this: a
+trace never releasing `T` ends pinned, marks `T`'s own;
+others-only traces leave provenance exactly unchanged.
+Trace-to-interleaving correspondence is informal.
 
-- **Bytes and codecs.** 2/4/8-byte load/store round-trips;
-  meta-page, tree-page, and cell encode/decode round-trips
-  with checksum seal matching verification; the log-record
-  codec round-trips (encode then decode is the identity,
-  and anything that decodes is an encoding).
-- **CRC-32C.** The implementation equals its specification
-  for every input, and the specification gives the
-  standard test vector `"123456789" → 0xE3069283`.
-- **Key comparison** is a total order whose sign is
-  dictionary order — reflexivity, antisymmetry, and
-  transitivity included, not just "returns −1, 0, or 1".
-- **Log analysis.** Recovery's analysis returns the
-  longest valid prefix of the WAL, classifies transactions
-  as committed or losers by the stated rule, reports the
-  true maximum transaction id, and the next-id seed exceeds
-  it (or is absent exactly at the u64 maximum, where
-  opening fails rather than reusing ids).
-- **Pages.** A page-unit ghost decodes the abstract key
-  sequence from the image bytes. The page invariant —
-  4096-byte image, legal disjoint cells, keys strictly
-  ascending and below the high key — is established by
-  initialisation, implied by successful structural
-  validation (which runs on every buffer-pool load; a page
-  that fails is `Corrupt`, never trusted), and preserved
-  by page surgery with exact key-sequence effects, under
-  each operation's stated hypotheses (valid position, key
-  below the high key, encoding bounds; for `split_at`,
-  left keys below the new high key): insert inserts
-  exactly that key, erase removes exactly that cell,
-  compaction and header stores change nothing, and
-  `split_at` partitions the sequence exactly. Leaf binary
-  search, on a leaf page satisfying the invariant, is
-  proved to return the lower bound of the abstract key
-  sequence.
+The `Tx` pinned-view shadow (cleared by force-abort/
+commit/rollback) gives temporal ensures: successful
+`get`/`put`/`delete_` state the new entry and that a
+prior pinned view equals the before-image/observed
+value, runtime-checked; `scan_range` returns ascending,
+in-range, duplicate-free entries matching the shadow.
+Completeness/phantom-freedom are not claimed.
 
-*How it goes:* specifications in
-[`crates/jomodb/specs/`](crates/jomodb/specs/), invariants
-and lemmas in
-[`crates/jomodb/proofs/`](crates/jomodb/proofs/), and
-contracts strengthened until the default tactic plus a
-modest number of handwritten lemmas close every goal. The
-page-surgery contracts are conditional on the page
-invariant. Tier B registry assertions tie selected
-cells/separators of real pages; untied cells, locate
-image-range as a guard ensures, and a tree-layer map
-alone are not claimed (section 7).
+### 4.5 The brand algebra in the running system
 
-### 4.6 Abstract-model theorems: scan, tree, recovery, rollback
+The counted assertion algebra is plumbed into the running system, not
+only stated over a model:
 
-Some statements are still not phrased as contracts on
-the real code (scan completeness and whole-tree
-invariant in full, for example). For those, the project
-proves the statement over an abstract
-model in AnTT ([`crates/jomodb/specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt),
-[`design/11-abstract-model.md`](design/11-abstract-model.md)).
-The model is deliberately small: a leaf chain with a root
-separator level (internal levels below the root, page ids,
-latches, buffer pool, and capacity are abstracted away),
-single-state scans, and content-level WAL events. Its
-theorems carry stated hypotheses where the corresponding
-code-side facts are not contracts:
+- **Begin/end.** Under the lifecycle mutex, AuthMaster is
+  the tx-id source: a begun id was not active, is added,
+  next advances past it, handle agree fragment issued by
+  the same exchange. Failed begins (closing/closed, sticky
+  WAL error, absent master, exhausted ids) consume no id;
+  exhaustion is `Corrupt`, never a wrap. The `TxView`
+  bundle in `TxState` holds the pinned mirror and a
+  write-history appending exactly `(key, before)` per
+  write push (suffix retained across undo pops). Finishing
+  runs the end exchange, removing the id if the master is
+  present; writing-drop/pending undo retain bundle and
+  slot until a finishing retry. The reservoir carries
+  master mirrors across open attempts, next id ≥ seed.
+- **Lock exchange and provenance.** Stripe `AuthKey` fragments and pin
+  fragments cover grant, denial, re-lock, upgrade, release, validate
+  learn/compare, and every mark. Where an exchange succeeds, the
+  lock-table transition is stated in exchange form, and learned
+  provenance is retained in the stripe deposit after the runtime
+  holder entry is removed.
+- **Tied registry.** The registry fragment carries tied
+  leaf/internal/orphan page assertions: writer and recovery ties,
+  load/claim tied reset, separator-only posting ties, split
+  activation, and root publication. Tied cells agree with known
+  provenance, and the abstract map is `map_lookup`/`own_lookup` over
+  the composed assertions as observed at Tx pinning validation. A
+  load/claim reset clears tied state.
+- **Recovery fold.** Normal recovery is base-relative: `recovered =
+  fold_images base_map (recovery_apps segment)`, with `base_map` not
+  enumerated. Torn-page rebuild is complete over the empty map:
+  `rebuilt = fold_images empty_map (rebuild_apps whole_prefix)`.
 
-- **Scan completeness and order**: filtering one abstract
-  tree state returns exactly the in-range keys, ascending,
-  without omission or duplication. This is not a theorem
-  about concurrent scans. (On real code, ascending /
-  in-range / duplicate-free and shadow correspondence are
-  proved; completeness is the model part.)
-- **Whole-tree invariant**: in the leaf-chain/root-separator
-  model, no duplicate keys anywhere, leaves in ascending
-  order, preserved by insert, delete, split, and root
-  split (the height-1-to-2 installation).
-- **Crash recovery**: the recovery target is the committed
-  state of the intact log prefix, key by key, with no
-  hypothesis on the durable starting content; the
-  agreement of the checkpoint and rebuild paths with that
-  target is proved under stated hypotheses (no commit
-  record spanning the checkpoint, accurate first
-  before-images, and, for the checkpoint path, durable
-  content equal to the committed pre-checkpoint state).
-- **Redo idempotence**: applying the same change twice
-  yields the same content as once (cell placement may
-  differ; content may not).
-- **Rollback correctness**: assuming before-images chain
-  accurately from a base content, rolling back restores
-  every before-image — inserted keys are removed, deleted
-  keys return, other keys are untouched — and undoing a
-  suffix then resuming with the retained write-set prefix
-  equals undoing the whole write set. The model proves
-  the content equality *if* pending undo is resumed; that
-  shutdown actually resumes and completes it in the real
-  code is tested, not proved. On real code, the internal
-  abort transitions and provenance transitions are proved;
-  the content-level statement is the model part.
+**Exact conditional fallback.** If an exchange cannot be made — absent
+fragment, mirror or agreement disagreement, unknown or non-target
+page, candidate or partition failure, bound/level/epoch overflow, or
+publication disagreement after a successful runtime swap — the runtime
+operation proceeds with its exact stated result, mirrors/fragments are
+unchanged by the failed exchange, a writer/undo bundle is dropped
+where applicable, and no Tier B exchange claim attaches to that
+operation. The non-exchange public-API ensures of 4.1
+and 4.4 still hold. Not
+claimed: first-learn equality to the recovered base map for an
+untouched, untied key; untied deposit cells/separators or range
+disjointness for range-unknown pages; locate image-range/level as a
+guard ensures; a tree-layer abstract map alone; enumeration of the
+normal-recovery base map; WAL-byte segment identity.
 
-These theorems are machine-checked, but the bridge from
-the abstract model to the running code is an informal
-correspondence argument, not a proof. Tier B adds
-real-code statements beside them — tied-residency map
-theorems over composed assertions and the recovery fold
-(base-relative normal, complete rebuild) — in the
-conditional forms section 7 states; it does not turn the
-model bridge itself into a proof.
+### 4.6 Deadlock freedom, in two forms
 
-## 5. Proof and implementation, side by side
+**Key locks (No-Wait, decision level).** Every request
+resolves grant-or-deny exactly once, no waiting outcome
+(`grant_or_deny` by holder-list induction,
+`grant_or_deny_exclusive`, `grant_xor_deny`), assuming
+modes are the two real ones (`LockMode` = Shared/
+Exclusive by enum inspection) and `grantable`'s ensures.
+Denial is the trace model's kind-1 self-loop, grant its
+kind-0 step; with no waiting kind, no key-lock wait-for
+edge or cycle can form. That is the whole claim. Denial
+aborts the requester (call-site inspection);
+abort-and-retry can livelock/starve.
 
-| Area | Where the proof lives | Plain meaning |
-|---|---|---|
-| Safety, totality | contracts throughout [`crates/jomodb/src/`](crates/jomodb/src/) and [`crates/jomodb-cli/src/`](crates/jomodb-cli/src/), invariants in [`proofs/Invariants.antt`](crates/jomodb/proofs/Invariants.antt) | No overflow, no out-of-bounds, no divide-by-zero, on inputs reachable through proved entry points |
-| API validation, phases | `ensures` in [`tx.rt`](crates/jomodb/src/tx.rt), [`db.rt`](crates/jomodb/src/db.rt) | Bad arguments never succeed; internal abort really aborts |
-| IO claim, occupancy | [`design/07-io-claims.md`](design/07-io-claims.md), [`proofs/Tier2.antt`](crates/jomodb/proofs/Tier2.antt) | Only listed system calls; WAL coverage (base-relative, union over sessions) and `flush_exact` bound proved |
-| Lock grant rule, exclusion | [`proofs/RepeatableRead.antt`](crates/jomodb/proofs/RepeatableRead.antt), [`proofs/Pinned.antt`](crates/jomodb/proofs/Pinned.antt) | Conflicting locks never coexist; No-Wait denial names the holder |
-| No dirty reads | [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md), [`proofs/Prov.antt`](crates/jomodb/proofs/Prov.antt) | Observed values classified committed-or-own, byte-exact against provenance; learned provenance retained after entry removal, first-learn boundary in section 7 |
-| Pinned stability, traces | [`design/08-repeatable-read.md`](design/08-repeatable-read.md), [`proofs/Trace.antt`](crates/jomodb/proofs/Trace.antt) | Per-step exclusion of other actors' transitions on pinned keys; induction over abstract traces |
-| Codecs, CRC, ordering | [`specs/Bytes.antt`](crates/jomodb/specs/Bytes.antt), [`specs/Codec.antt`](crates/jomodb/specs/Codec.antt), [`proofs/ErrCrc.antt`](crates/jomodb/proofs/ErrCrc.antt) | Round-trips hold; CRC matches spec and test vector; comparison is dictionary order |
-| Pages, split, search | [`specs/Page.antt`](crates/jomodb/specs/Page.antt), [`proofs/Page.antt`](crates/jomodb/proofs/Page.antt) | Page invariant, exact surgery effects, split partitions, search is lower bound |
-| Log analysis | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt), [`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt) | Longest valid prefix, committed/loser classification, true max tx id |
-| Scan/tree/recovery/rollback model | [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt), [`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt), [`design/11-abstract-model.md`](design/11-abstract-model.md) | Model-level correctness; bridge to code informal |
-| Tier B algebra | [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md) | Counted assertion algebra plumbed through phase 6 (brand API, session/master/stripe/registry fragments, tied pages, recovery fold); exchange claims conditional on exchange success, exact fallback otherwise |
+**Internal waits (conditional).** Internal
+`Mutex`/`RwLock`/`KeyedMutex`, two condvars, and the
+`BufferFull` park follow a rank order (highest first):
 
-## 6. Things found while formalising
+```
+close > lifecycle > TxState > frame > stripe >
+registry > shape > master > root > meta >
+pool_state > agree > test > flush > log_state >
+wal_file > auth_wal > db_file > auth_db
+```
 
-Formalising a statement is a good way to discover it was
-wrong. The notable finds — from refused proof goals,
-design review, audit, and counterexample tests — each
-fixed in code or in the statement and recorded in the
-design documents:
+A linear **rank token** at the minimum held rank is
+threaded through lock sites: acquiring at/above it is
+refused by the verified build (frame-to-frame acquisition
+is the exception, via `enter_frame` below), release
+restores the prior minimum via a linear save, I/O under a guard stays legal.
+All classes are token-enforced, no boundary mints;
+`entry` alone mints, at public-entry/Drop/pre-publication
+points holding no internal lock (and in the unproved
+test driver). The **sealing audit** (a test script, no
+production exceptions; section 7) checks no lock site
+escapes the discipline. `enter_frame` refuses
+stripe-or-lower → frame; frame-to-frame order is the
+sub-potential bridge below.
 
-- **Split-then-crash could brick the database**: metadata
-  pointing at a new root could
-  reach disk before the root page itself, and reopening
-  then failed permanently. Short reads are now classified
-  as corruption that triggers WAL rebuild, and the new
-  root is written back and synced before metadata persists.
-- **A checkpoint could be written after a failed undo**,
-  cementing a loser's writes. Checkpointing is now gated
-  on force-abort fully succeeding, with pending-undo state
-  retained for retry.
-- **The 1978-byte value guarantee is false** in mixed
-  workloads: a large value followed by a maximum-length
-  key can make a 1978-byte value unplaceable. The guarantee
-  was weakened in the documents with a counterexample
-  test, rather than proved as stated.
-- **False contract clauses**: an abort that claimed
-  success on a committed transaction, a page-guard clause
-  stated about the wrong side of a borrow, a `#[total]`
-  claim on a function that takes a lock. In each case the
-  proof refused, and the code or clause was corrected.
-- **Phantoms are real**, as in the Lean version: scans lock
-  returned keys only. The isolation claim was stated in
-  the ANSI form from the start rather than discovered
-  false later.
+Abstract wait-for nodes are `(rank, sub-potential)`,
+lexicographic; only frames use nonzero sub-potential.
+Steps: blocking acquisition holding a higher node,
+condvar reacquisition retaining higher locks, structural
+frame edges with decreasing sub-potential. Path induction
+gives last node < first, hence no cycle/closing step.
+The `BufferFull` park adds no edge and is deadline-
+bounded (100 µs backoff doubling to 2 ms, 10 s/entry,
+token at TxState/frame rank across `park_timeout`; key
+requests against it are denied, not queued). Bounded
+exit per entry is claimed, modulo the duration of the
+last undo attempt after the final wake; retry success
+is not.
 
-## 7. What is not proved (the honest boundary)
+Claim, exactly: if (i) blocking acquisitions follow the
+rank order (token-enforced, sealing-audited), (ii) frame
+structural edges admit a decreasing sub-potential
+(descent level drops; move-right/scan high keys strictly
+rise; runtime-guarded to `Corrupt`), (iii) condvar
+predicates progress (waiters wake true or sticky-error),
+and (iv) the scheduler runs runnable threads, then no
+threads are deadlocked on internal locks, condvars, or
+the park. Further bridges: B-link structural validity;
+pin protocol (eviction victim latch-free, load latch
+before any guard); retained-fragment uniqueness with
+bounded learn retry/poison exit; I/O completion;
+thread-to-step reading. Sub-potential existence and that
+reading are documented bridge, not contracted. Fairness
+is not claimed: arbitrary waits, livelock/starvation,
+`BufferFull` success, RwLock writer starvation.
+Unlevelled std contracts do not state this at all.
 
-- **Tier B exchange claims are conditional.** Phases 0-6
-  have landed and phase 7 is this final wording/evidence
-  pass. Where an exchange succeeds, the lock-table
-  transition, tied-cell agreement, abstract map
-  (`map_lookup`/`own_lookup` over composed assertions at
-  Tx pinning validation), split/root transitions and
-  recovery tied application are stated in exchange form.
-  Exact conditional fallback: if an exchange cannot be
-  made (absent fragment, mirror/agreement disagreement,
-  unknown or non-target page, candidate/partition
-  failure, bound/level/epoch overflow, publication
-  disagreement after a successful runtime swap), the
-  runtime operation proceeds with its exact stated
-  result, mirrors/fragments are unchanged by the failed
-  exchange, a writer/undo bundle is dropped where
-  applicable, and no Tier B exchange claim attaches to
-  that operation; public-API ensures still hold. Design:
-  [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md)
-  sections 6.2-6.3.
-- **First learn / base map.** Normal recovery is
-  base-relative and rebuild is complete over the empty
-  map, but the normal-recovery base map is not
-  enumerated, WAL-byte segment identity is not claimed,
-  and first-learn equality to the base map for an
-  untouched, untied key is not claimed (no open scan, no
-  segment-key deposits; `auth_keys` publishes empty; a
-  load/claim reset clears tied state). Untied deposit
-  cells/separators, range disjointness for range-unknown
-  pages, locate image-range/level as a guard ensures,
-  and a tree-layer abstract map alone are not claimed.
-  A poisoned commit carries no durability ensures, its
-  values are not claimed observable, and pinning
-  observations on a poisoned `Db` are excluded from the
-  no-dirty-reads claim.
-- **Abstract-model bridges are informal.** Scan
-  completeness, whole-tree invariant, Theorem-B recovery,
-  redo idempotence, and content-level rollback are proved
-  over the model (section 4.6), not over the code. The
-  abstract trace induction likewise does not machine-check
-  its correspondence to real thread interleavings.
-- **I/O bytes and physical durability.** Call shapes,
-  coverage, and watermark bounds are proved; what bytes
-  reach the file and what a crash leaves behind are not.
-  "Commit succeeded, therefore data survives a crash" is
-  covered by crash tests (kill -9, torn-page rebuild,
-  mutual crash recovery with the C++ implementation), not
-  by proof.
-- **Second process / brand lifetime.** Files are not
-  locked against another process. One brand type serves
-  one `Db` instance for the program's life, failed open
-  and reopen included; there is no verified reopen/retry
-  loop and verified instances are bounded by brand types
-  written in source. `DbAlgebra` is non-generic; the
-  brand tie is the `open` requires plus owner invariants.
-- **Internal deadlock freedom** is claimed only
-  conditionally (design/12 section 5): if every real
-  blocking acquisition follows the rank order
-  (token-enforced for every internal lock class,
-  sealing-audited, no boundary mints), every frame
-  structural edge admits a decreasing sub-potential,
-  condvar predicates progress, and the scheduler
-  eventually runs runnable threads, then no set of
-  threads is deadlocked on internal locks, condvars,
-  or the BufferFull park. The bridge assumptions are
-  named in design/12: B-link structural validity
-  (runtime-guarded to Corrupt), the pin protocol,
-  retained-fragment uniqueness with bounded restore
-  retry, I/O completion. **Fairness is excluded**:
-  arbitrary waits, abort-retry livelock/starvation,
-  BufferFull retry success (the park is bounded-exit
-  with no wait-for edge), and RwLock writer
-  starvation are not claimed, and a second process on
-  the same files remains excluded.
-- **Termination and panic-freedom** hold only where
-  `#[total]` is claimed.
-- **The test helper** (`jomodb-test-helper`) is
-  `proved = False`, outside the verified surface, as is
-  everything in `tests/`. Byte-compatibility with the C++
-  implementation is tested in both directions, not proved.
-- **Trust base.** The result trusts the Rattle compiler,
-  its standard-library contracts, and AnTT, at the commit
-  in section 8, plus the caller's discharge of the
-  `Db::open` requires (element part exactly
-  `initial_part`, name instantiated as `B::element_name`).
-  No axioms are used and no user-defined `Owns` instances
-  have been added; if that changes, the build prints
-  axioms and this document must be updated.
+### 4.7 The abstract model
 
-## 8. How to verify it yourself
+Over the abstract model, the following are proved: scan completeness
+and order, the whole-tree invariant, Theorem B recovery on both paths,
+redo idempotence, and rollback correctness, including before-image
+restoration and pending-undo resume. These theorems quantify over the
+model's maps, pages, and log segments under the model's stated
+abstractions and hypotheses — an idealised tree and log, with
+concurrency, byte layout, and the storage stack abstracted away. They
+are the cleanest statements of what the algorithms are meant to
+achieve, and the real-code counterparts are the conditional statements
+of 4.4 and 4.5.
+
+The bridge from model to program is informal, not machine-checked —
+for these theorems, for the abstract trace induction of 4.4, and for
+the wait-for model of 4.6. Nothing in the verified build checks that a
+real execution is an instance of the model; that correspondence rests
+on the design notes and on testing.
+
+## 5. Where each claim lives
+
+| Claim | Artefacts |
+|---|---|
+| Safety, API, phases | [`crates/jomodb/src/`](crates/jomodb/src/lib.rt), [`crates/jomodb-cli/src/main.rt`](crates/jomodb-cli/src/main.rt) |
+| Pages, surgery, search | [`specs/Page.antt`](crates/jomodb/specs/Page.antt), [`proofs/Page.antt`](crates/jomodb/proofs/Page.antt), [`src/page.rt`](crates/jomodb/src/page.rt) |
+| Codecs, CRC, compare | [`proofs/Codec.antt`](crates/jomodb/proofs/Codec.antt), [`proofs/Bytes.antt`](crates/jomodb/proofs/Bytes.antt), [`proofs/ErrCrc.antt`](crates/jomodb/proofs/ErrCrc.antt) |
+| WAL analysis, recovery | [`specs/Recovery.antt`](crates/jomodb/specs/Recovery.antt), [`proofs/Recovery.antt`](crates/jomodb/proofs/Recovery.antt), [`src/recovery.rt`](crates/jomodb/src/recovery.rt) |
+| I/O shapes (Tier 1) | [`design/07-io-claims.md`](design/07-io-claims.md), [`proofs/Disk.antt`](crates/jomodb/proofs/Disk.antt) |
+| Occupancy (Tier 2) | [`design/07-io-claims.md`](design/07-io-claims.md), [`proofs/Tier2.antt`](crates/jomodb/proofs/Tier2.antt), [`proofs/LogManager.antt`](crates/jomodb/proofs/LogManager.antt) |
+| Grant rule, exclusion | [`design/08-repeatable-read.md`](design/08-repeatable-read.md), [`proofs/LockManager.antt`](crates/jomodb/proofs/LockManager.antt) |
+| Key-lock deadlock | [`proofs/NoWait.antt`](crates/jomodb/proofs/NoWait.antt), [`design/08-repeatable-read.md`](design/08-repeatable-read.md) |
+| Exact provenance | [`design/09-no-dirty-reads.md`](design/09-no-dirty-reads.md), [`proofs/Prov.antt`](crates/jomodb/proofs/Prov.antt) |
+| Pinned stability, trace | [`proofs/Pinned.antt`](crates/jomodb/proofs/Pinned.antt), [`proofs/Trace.antt`](crates/jomodb/proofs/Trace.antt), [`proofs/PinnedShadow.antt`](crates/jomodb/proofs/PinnedShadow.antt) |
+| Brand algebra, registry, fold | [`design/10-brand-token-redesign.md`](design/10-brand-token-redesign.md), [`specs/Algebra.antt`](crates/jomodb/specs/Algebra.antt), [`proofs/Algebra.antt`](crates/jomodb/proofs/Algebra.antt), [`proofs/Brand.antt`](crates/jomodb/proofs/Brand.antt), [`src/brand.rt`](crates/jomodb/src/brand.rt) |
+| Abstract model | [`design/11-abstract-model.md`](design/11-abstract-model.md), [`specs/Abstract.antt`](crates/jomodb/specs/Abstract.antt), [`proofs/Abstract.antt`](crates/jomodb/proofs/Abstract.antt) |
+| Internal deadlock | [`design/12-internal-deadlock-freedom.md`](design/12-internal-deadlock-freedom.md), [`specs/Deadlock.antt`](crates/jomodb/specs/Deadlock.antt), [`proofs/Deadlock.antt`](crates/jomodb/proofs/Deadlock.antt), [`src/rank.rt`](crates/jomodb/src/rank.rt) |
+| Repeatable-read boundary | [`design/08-repeatable-read.md`](design/08-repeatable-read.md), [`proofs/RepeatableRead.antt`](crates/jomodb/proofs/RepeatableRead.antt) |
+| Inventory of claims | [`docs/VERIFICATION.md`](docs/VERIFICATION.md) |
+
+## 6. What the proof found
+
+- **False abort contract**: "successful abort leaves
+  `Aborted`" failed on the pending-undo retry path; the
+  code was fixed to match.
+- **`root_page_id` not total**: it takes a blocking lock;
+  totality covers only the pure core.
+- **Wrapping counters**: LSN/tx-id/page-count increments
+  are now checked additions failing with `Corrupt`;
+  tx-id exhaustion consumes no id.
+- **1978-byte counterexample**: ≤1978 B passes the
+  per-operation limit, but a large value then a max-length
+  key can make it unplaceable; `ValueTooLarge` + abort is
+  documented/tested, not proved away.
+- **Hang paths**: notifier-less log-geometry waits,
+  oversized-write buffer misalignment, missing flush/
+  retained-take notifications, an unbounded restore learn
+  spin, and corrupt cyclic page links. Now: sticky
+  `Corrupt` poison, notifications, bounded retry, or
+  `Corrupt` before re-fetch — the hang is removed or
+  becomes an error.
+- **Drop/prompt**: `Drop` does no I/O and the CLI prompt
+  needs `--no-prompt` (section 3).
+
+## 7. Assumed, tested, and not claimed
+
+**Assumed.** The rattle compiler, std contracts, and AnTT
+at rattle commit
+`3237c1496bb7566637d2bacf51c67d8c984d4e56` ("Initial
+release"; no version number), plus caller discharge of
+the `open` brand, claim, and `IsDbPath` requires (and
+the `Tx`/`shutdown` claim requires, section 3). No
+axioms, no user `Owns`
+(the one `unsafe impl Algebra` names the proved
+composition); if that changes, the build prints axioms
+and the inventory must be updated. Bridges: model-to-
+program correspondence, B-link structural validity,
+frame sub-potential/thread-to-step, pin protocol,
+retained-fragment uniqueness, predicate progress, I/O
+completion, scheduler progress.
+
+**Tested, not proved.** `./tests/run-all.sh`: sealing
+audit, unit suite (304 checks), REPL transcripts, crash
+harness (`kill -9`, torn-page rebuild), concurrency
+stress, and C++ cross-compatibility both directions incl.
+mutual crash recovery (skipped with `SKIP_COMPAT=1` or
+when the C++ tree is unavailable). Behaviour/byte parity, durability
+protocol, error-liveness table, and REPL wording rest on
+these tests.
+
+**Not claimed.**
+
+- I/O byte contents, WAL bytes in the synced prefix, storage-stack
+  sync semantics, torn writes below the page/WAL granularity the
+  format handles by CRC/rebuild, and physical crash/power-loss
+  durability. "Commit succeeded ⇒ data survives a crash" is tested.
+  The historical written-pages set likewise claims no current
+  disk-image content (4.3).
+- First-learn equality to the recovered base map, enumeration of that
+  base map, WAL-byte segment identity, untied cells/separators, range
+  disjointness for range-unknown pages, locate image-range/level as a
+  guard ensures, and a tree-layer abstract map alone.
+- Serializability, snapshot isolation, scan snapshot equality,
+  phantom-freedom, and a literal interleaving-level theorem over other
+  threads' steps for the running system.
+- Liveness and fairness: arbitrary waits, abort-and-retry
+  livelock/starvation, `BufferFull` retry success, RwLock writer
+  starvation.
+- Termination and panic-freedom outside `#[total]`; elsewhere the code
+  may block or abort on panic.
+- A second process on the same files (files are not locked), and the
+  unconditional 1978-byte placement guarantee in mixed workloads.
+- Stronger functional properties still marked `TODO(proof)` in the
+  sources.
+
+The test helper (`jomodb-test-helper`) is `proved = False`, in its own
+Bazel package, with the tree's one pre-existing `#[unconfined]`; it
+and everything in `tests/` are outside the verified surface. `bazelisk
+build //crates/jomodb:all` therefore builds only proved targets. The
+plain `./build.sh` build (`rattle build --unproved`) compiles the same
+sources without proof checking and carries no guarantee.
+
+## 8. Verifying it yourself
 
 ```sh
 bazelisk build //crates/jomodb //crates/jomodb-cli:jomodb_cli
 ```
 
-Bazel 9.3.1 is pinned in `.bazelversion` (bazelisk fetches
-it). A Rattle tree is required: `MODULE.bazel` points at it
-with an absolute `local_path_override` — edit that path if
-your tree is elsewhere. The build succeeds only when every
-proof goal is discharged, and prints any axioms it relied
-on (currently none). Development and verification used the
-Rattle source tree at commit
-`3237c1496bb7566637d2bacf51c67d8c984d4e56` ("Initial
-release"; the compiler has no version number, so the commit
-hash is the version identifier). A captured clean-build log
-is in
-[`docs/verification-build-output.txt`](docs/verification-build-output.txt),
-re-captured for phase 7 on master `9f20e4d` plus the
-phase-7 wording/evidence files only (clean verified
-build, axiom/unconfined greps, run-all with C++
-compatibility, and a negative control removing the
-`flush_exact` short-sync check, rejected).
+Bazel 9.3.1 is pinned in `.bazelversion`; bazelisk fetches it. A
+rattle tree is required: `MODULE.bazel` points at it with an absolute
+`local_path_override` (`/home/ryo/work/rattle/rattle`) — edit that
+path if your tree is elsewhere. The build succeeds only when every
+proof goal is discharged, and it uses no axioms. The verification
+targets are the `jomodb` library and the `jomodb-cli` REPL, with AnTT
+`specs/` and `proofs/` beside each.
+[`docs/verification-build-output.txt`](docs/verification-build-output.txt)
+is a snapshot of verified-build evidence, kept as a record; rerunning
+the command above is the check, not the snapshot.
 
-Behavioural tests, including crash suites and (unless
-skipped or the C++ tree is unavailable) C++
-cross-compatibility suites:
+## 9. Glossary
 
-```sh
-./tests/run-all.sh
-```
-
-The plain `./build.sh` build compiles the same sources with
-`rattle build --unproved` — same program, no proof checking,
-no guarantee.
-
-Preserved branches mark the proof milestones:
-`no-verification` (before any verification),
-`pre-section5-proof` (before the section-5-scope proof
-programme), and `pre-tier-b` (before the brand redesign).
-
-## 9. Mini-glossary
-
-| Term | Meaning |
-|---|---|
-| Contract | A `requires`/`ensures` pair: what a caller must establish, what a function guarantees |
-| Proof obligation / goal | A fact the build requires to be proved, e.g. "this index is in bounds" |
-| Ghost | Proof-only state or fields; no run-time existence or cost |
-| Invariant | A fact maintained at every step, e.g. on a type or across a loop |
-| Axiom | A fact assumed without proof; this project uses none |
-| IO claim | A ghost predicate over the system-call log: only listed call shapes may occur |
-| Occupancy | Which byte ranges proved writes/syncs cover, in session-history terms |
-| Provenance | Per-key record of whether the current value is committed or some transaction's uncommitted write |
-| Pinning access | An operation that locks a key and observes or sets its value |
-| Phantom | A new key appearing in a repeated range scan; allowed by ANSI REPEATABLE READ |
-| WAL rule | Before a dirty page is written back, the WAL is synced up to that page's LSN (proved in watermark and literal agree-fragment form, section 4.3) |
-| Session / base / shadow | A file session is one open file's history; `base` is the WAL end at open; a shadow is a contract-visible copy of a watermark kept on a handle |
-| Brand (Tier B) | A type-level identity tying ghost state to one database instance, so contracts can name shared state |
-| Abstract model | A mathematical model of the algorithm, proved in AnTT, with an informal bridge to the code |
+- **Pinning access**: access holding the key lock while
+  observing (`get`, before-image/read-your-writes,
+  returned scan keys); isolation claims use these.
+- **Provenance**: ghost record committed vs
+  uncommitted-by-T, with exact value/before-image.
+- **Fragment/exchange**: proof-only fact token / locked
+  contract transaction tying a transition to it.
+- **Brand**: `B` in `Db<B>`/`Tx<B>`; one per instance,
+  consumed even by a failed open.
+- **Tied/untied**: registry assertion links a cell/
+  separator to known provenance, or not (no claim).
+- **Conditional fallback**: failed exchange ⇒ exact
+  stated result, fragments unchanged, no exchange claim.
+- **Rank token**: linear token at the minimum held rank;
+  acquiring at/above it is refused by the build.
+- **Wait-for edge**: X waits for Y's lock. Key locks form
+  none; internal edges are proved acyclic in the model.
+- **Tier 1/2**: I/O shapes / occupancy. **Tier A/B**:
+  non-literal surface / literal brand fragments.
+- **Occupancy / made session**: which byte ranges writes
+  and syncs in a session (one opening of a file) covered,
+  in session-history terms — never which bytes.
+- **Agree fragment / shadow**: the fragment recording a
+  synced watermark (`synced >= …`), brand-named in Tier B;
+  a shadow is its non-literal Tier A counterpart.
+- **AuthMaster / reservoir**: the fragment that is the
+  transaction-id source and active-set record; the
+  reservoir carries its mirrors across open attempts.
+- **Sub-potential**: the extra decreasing measure that
+  orders frame-to-frame structural edges within the one
+  frame rank (4.6); its existence is a bridge, not proved.
