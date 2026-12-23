@@ -214,9 +214,11 @@ preconditions:
   brand, keyed mutex or IO thread is needed for Tier 1: the
   session-uniform claim makes the unknown session irrelevant.
   Mutexes stay unleveled (a leveled guard may do no IO while held,
-  since any syscall may block); internal deadlock-freedom
-  remains unproved, as now (key-lock deadlock freedom is
-  proved separately, design/08 section 2.3).
+  since any syscall may block); internal deadlock freedom
+  was unproved at this Tier 1 stage and is since claimed in
+  the conditional form of design/12 section 5, via rank
+  tokens rather than leveled guards (key-lock deadlock
+  freedom is proved separately, design/08 section 2.3).
 - `Drop` impls (`DbInner`, `Tx`, `File` itself): drop has no
   precondition, so IO in drop must be claim-preserving for any
   state — it is, since every call shape is admitted and closes are

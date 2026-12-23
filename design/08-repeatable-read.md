@@ -413,24 +413,26 @@ each waiting for a key lock held by the next is
 impossible. That is the entire deadlock claim, and its
 boundary is explicit:
 
-- **Internal waits are not covered.** The stripe mutex,
-  frame latches, buffer-pool load condvar, WAL condvar
-  and flush mutex do block. Their contracts are
-  unlevelled and cannot state deadlock freedom;
-  latch/mutex ordering remains a design property audited
-  against the lock graph plus stress tests
-  (design/10 sections 3.4, 6.3). Whole-system deadlock
-  freedom is not proved.
+- **Internal waits are not covered by this section.**
+  The stripe mutex, frame latches, buffer-pool load
+  condvar, WAL condvar and flush mutex do block.
+  Internal deadlock freedom over them is claimed in
+  the conditional form of design/12 section 5 (Phases
+  A/B1-B3: rank-token contract enforcement and sealing
+  audit, with frame sub-potential as a documented
+  bridge and condvar predicate, I/O and scheduler
+  progress as assumptions).
 - **Liveness is not covered.** Denial aborts the
   requester -- the four `acquire_lock` call sites in
   `tx.rt` return `TxAborted`, which is call-site
   inspection, not an ensures -- and an application that
   retries aborted transactions can livelock or starve
   under contention. Abort undo itself park-retries a
-  `BufferFull` step under a bounded per-step deadline
+  `BufferFull` step under a bounded per-entry deadline
   while still holding the transaction's locks; that wait
-  is real, is not a key-lock wait-for edge, and is not
-  proved to terminate the abort.
+  is real, is not a key-lock wait-for edge, has bounded
+  exit and no wait-for edge in the design/12 section 5
+  claim, but its eventual success is not guaranteed.
 
 ## 3. Boundary: final Tier B statement
 
@@ -458,14 +460,17 @@ by the failed exchange, a writer/undo bundle is dropped
 where applicable, and no Tier B exchange claim attaches
 to that operation. Public-API ensures still hold.
 
+Internal (mutex/latch/condvar/BufferFull park) deadlock
+freedom is claimed in the conditional form of design/12
+section 5.
+
 Not proved / not claimed: a literal interleaving-level
 theorem over other threads' steps (trace correspondence
 informal); scan snapshot equality, serializability or
 snapshot isolation (phantoms are semantics);
-whole-system/internal (mutex/latch/condvar) deadlock
-freedom and liveness/fairness, including
-livelock/starvation under abort-and-retry and the
-BufferFull abort-undo wait (section 2.3 boundary);
+liveness/fairness, including livelock/starvation under
+abort-and-retry and BufferFull abort-undo retry success
+(section 2.3 boundary);
 second process on the same files;
 first-learn equality to the recovered base map for an
 untouched, untied key; untied cells/separators and

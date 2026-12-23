@@ -55,8 +55,9 @@ section 8.3) wherever the dialect would have panicked.
   locks, held to transaction end (strict, two-phase). A lock conflict
   aborts the *requester* immediately (no waiting for a key lock,
   hence no key-lock deadlock and no deadlock detection;
-  decision-level proof in design/08 section 2.3, internal
-  mutex/latch deadlock not proved). Range scans S-lock every key they return; keys that do
+  decision-level proof in design/08 section 2.3; internal
+  mutex/latch/condvar deadlock freedom is claimed in the
+  conditional form of design/12 section 5). Range scans S-lock every key they return; keys that do
   not exist are not locked, so **phantoms are possible** (a known,
   accepted gap, as in the original) and no snapshot is promised.
   The resulting isolation is ANSI REPEATABLE READ.

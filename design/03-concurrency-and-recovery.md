@@ -36,9 +36,11 @@ Normative detail remains in the original design 03/04/05/06.
   design/08 section 2.3), so no wait-for edge between
   transactions over key locks can form. That claim is only
   about key locks -- the internal stripe/latch/pool/WAL
-  mutex and condvar waits do block and their deadlock
-  freedom is a lock-ordering design property, not proved;
-  nor is liveness (abort-and-retry can livelock or starve).
+  mutex and condvar waits do block, and their deadlock
+  freedom is claimed in the conditional form of
+  design/12 section 5 (rank-token enforcement plus named
+  bridge/progress assumptions); liveness is not claimed
+  (abort-and-retry can livelock or starve).
 - **Lock table.** Striped hash table (stripe count and hash as in
   the original): each stripe is a `Mutex<HashMap<Key, LockEntry>>`
   where `LockEntry` records holder tx IDs and mode. Striping keeps
@@ -65,8 +67,9 @@ before-images are read under the key lock); `scan_range` is the
 exception, S-locking returned keys under the leaf read latch.
 No-Wait acquisition never waits for the key lock, so neither
 order creates a key-lock wait-for edge; the latch/mutex waits
-themselves are ordered by the rules above, audited, not proved
-deadlock-free.
+themselves follow the rank order of design/12, and internal
+deadlock freedom is claimed in the conditional form of
+design/12 section 5.
 
 ## 2. Buffer pool
 
